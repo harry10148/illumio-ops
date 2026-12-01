@@ -261,9 +261,8 @@ def test_sql_many_exact_ports_stays_within_sqlite_expression_depth():
 
 
 def test_sql_many_cidr_nets_stays_within_sqlite_expression_depth():
-    import sqlite3
-
     import ipaddress
+    import sqlite3
 
     nets = tuple(f"10.{(i >> 16) & 255}.{(i >> 8) & 255}.{i & 255}/32" for i in range(1100))
     where, params = to_sql(spec(src=EndpointFilter(ips=nets)))

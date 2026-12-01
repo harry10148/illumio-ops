@@ -8,7 +8,6 @@ from illumio_ops.services.flowsource_anomaly import _port_clause, peer_destinati
 from illumio_ops.services.reports.reads import port_clause
 from tests.services.collect.conftest import configured_ctx
 
-
 T0 = datetime(2026, 10, 20, tzinfo=UTC)
 T1 = datetime(2026, 10, 25, tzinfo=UTC)
 

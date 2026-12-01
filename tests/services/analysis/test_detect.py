@@ -173,10 +173,10 @@ def test_all_stale_admin_groups_disable_the_detector(ctx):
 
 
 def test_detection_accepts_more_than_one_thousand_pce_admin_ports(ctx):
-    from illumio_ops.store.flowdb import ransomware
+    from illumio_ops.domain.filter import FilterSpec
     from illumio_ops.services.analysis.context import load_lateral_context
     from illumio_ops.services.flowsource import flow_totals
-    from illumio_ops.domain.filter import FilterSpec
+    from illumio_ops.store.flowdb import ransomware
 
     services = [{"name": f"admin-{i}", "port": 1000 + i * 2, "proto": 6 if i % 2 == 0 else 17,
                  "severity": "high", "category": "admin"} for i in range(1100)]

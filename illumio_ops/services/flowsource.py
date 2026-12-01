@@ -30,8 +30,8 @@ from illumio_ops.domain.filter import (
     port_matches,
     service_hrefs,
     sql_any,
-    sql_port_pairs,
     sql_functions,
+    sql_port_pairs,
     to_pce_payload,
     to_sql,
 )
