@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, TypeVar
 
 from illumio_ops.domain.anomaly import is_public
-from illumio_ops.domain.filter import PortProto
+from illumio_ops.domain.filter import PortProto, sql_any, sql_port_pairs
 from illumio_ops.domain.values import DIRECTORY_PORTS, IngestSource
 from illumio_ops.services.collect.guard import require_same_pce
 from illumio_ops.services.context import AppContext
@@ -124,8 +124,18 @@ def peer_destinations(ctx: AppContext, members: Collection[str], *, ports: Seque
     port_sql = ""
     port_params: list[int] = []
     if ports:
-        parts = []
+        pairs = [(pp.port, pp.proto) for pp in ports if pp.port is not None and pp.to_port is None]
+        other_terms: list[str] = []
+        other_params: list[int] = []
+        if pairs:
+            pair_sql, pair_params = sql_port_pairs(pairs)
+            parts = [pair_sql]
+            port_params.extend(pair_params)
+        else:
+            parts = []
         for pp in ports:
+            if pp.port is not None and pp.to_port is None:
+                continue
             clause, params = [], []
             if pp.port is not None and pp.to_port is not None:
                 clause.append("port BETWEEN ? AND ?")
@@ -136,9 +146,11 @@ def peer_destinations(ctx: AppContext, members: Collection[str], *, ports: Seque
             if pp.proto is not None:
                 clause.append("proto = ?")
                 params.append(pp.proto)
-            parts.append("(" + " AND ".join(clause) + ")")
-            port_params += params
-        port_sql = " AND (" + " OR ".join(parts) + ")"
+            other_terms.append("(" + " AND ".join(clause) + ")")
+            other_params += params
+        parts.extend(other_terms)
+        port_params.extend(other_params)
+        port_sql = " AND (" + sql_any(parts) + ")"
     with _reading(ctx) as conn:
         for chunk in _chunks(members):
             out |= {(r[0], r[1]) for r in conn.execute(
@@ -153,15 +165,9 @@ PortSpec = tuple[int, int | None]  # (port, protocol or None for any)
 
 def _port_clause(ports: Sequence[PortSpec]) -> tuple[str, list[int]]:
     """Each directory port with its own protocol (TCP 8443 added as directory does not make UDP 8443 one)."""
-    parts, params = [], []
-    for port, proto in ports:
-        if proto is None:
-            parts.append("port = ?")
-            params.append(port)
-        else:
-            parts.append("(port = ? AND proto = ?)")
-            params += [port, proto]
-    return "(" + " OR ".join(parts) + ")", params
+    if not ports:
+        return "()", []
+    return sql_port_pairs(ports)
 
 
 def directory_sources(ctx: AppContext, ports: Collection[PortSpec], *, since: datetime) -> dict[str, int]:

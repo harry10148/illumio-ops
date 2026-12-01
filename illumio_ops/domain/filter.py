@@ -223,6 +223,38 @@ def _split_ips(ips: tuple[str, ...]) -> tuple[list[str], list[str]]:
     return exact, nets
 
 
+def sql_any(terms: Sequence[str]) -> str:
+    """Join SQL conditions with a balanced OR tree, keeping expression depth logarithmic."""
+    if not terms:
+        return "0"
+    level = list(terms)
+    while len(level) > 1:
+        level = [f"({level[i]} OR {level[i + 1]})" if i + 1 < len(level) else level[i]
+                 for i in range(0, len(level), 2)]
+    return level[0]
+
+
+def sql_port_pairs(ports: Collection[tuple[int, int | None]], *, port_expr: str = "port",
+                   proto_expr: str = "proto") -> tuple[str, list[int]]:
+    """Compile (port, protocol) pairs into protocol groups with IN lists and shallow ORs."""
+    groups: dict[int | None, list[int]] = {}
+    for port, proto in sorted(set(ports), key=str):
+        groups.setdefault(proto, []).append(port)
+    terms: list[str] = []
+    params: list[int] = []
+    for proto in sorted(groups, key=lambda value: (-1 if value is None else value)):
+        values = groups[proto]
+        marks = ",".join("?" for _ in values)
+        inside = f"{port_expr} IN ({marks})"
+        if proto is not None:
+            terms.append(f"({proto_expr} = ? AND {inside})")
+            params.extend([proto, *values])
+        else:
+            terms.append(f"({inside})")
+            params.extend(values)
+    return (sql_any(terms) if terms else "0"), params
+
+
 def ip_in_net(ip: Any, net: Any) -> int:
     try:
         return int(parse_ip_token(str(ip)) in ipaddress.ip_network(str(net), strict=False))
@@ -376,10 +408,10 @@ def _sql_side(ep: EndpointFilter, side: str, a: str, params: list[Any]) -> str:
     if ep.hrefs:
         addresses.insert(0, parts.pop())
     if addresses:
-        parts.append("(" + " OR ".join(addresses) + ")")
+        parts.append("(" + sql_any(addresses) + ")")
     if not parts:
         return "1"
-    return "(" + (" AND " if ep.match == "all" else " OR ").join(parts) + ")"
+    return "(" + (" AND ".join(parts) if ep.match == "all" else sql_any(parts)) + ")"
 
 
 def _sql_labels_with_groups(ep: EndpointFilter, side: str, a: str, params: list[Any]) -> str:
@@ -447,9 +479,21 @@ def to_sql(spec: FilterSpec, *, table_alias: str = "f", wide: bool = False) -> t
             clause = f"({_sql_side(ep, 'src', a, params)} OR {_sql_side(ep, 'dst', a, params)})"
             clauses.append(f"NOT {clause}" if negate else clause)
     for ports, services, negate in ((spec.ports, spec.services, False), (spec.exclude_ports, spec.exclude_services, True)):
-        terms = [_sql_port(p, a, params) for p in ports] + ([_sql_services(services, a, params)] if services else [])
+        singles = [(p.port, p.proto) for p in ports if p.port is not None and p.to_port is None]
+        rest_params: list[Any] = []
+        terms = []
+        if singles:
+            pair_sql, pair_params = sql_port_pairs(
+                singles, port_expr=f"COALESCE({a}.port, -1)", proto_expr=f"{a}.proto")
+            terms.append(pair_sql)
+            params.extend(pair_params)
+        terms.extend(_sql_port(p, a, rest_params) for p in ports if p.port is None or p.to_port is not None)
+        if services:
+            terms.append(_sql_services(services, a, rest_params))
+        params.extend(rest_params)
         if terms:
-            clauses.append(("NOT (" if negate else "(") + " OR ".join(terms) + ")")
+            joined = sql_any(terms)
+            clauses.append(("NOT (" if negate else "(") + joined + ")")
     if spec.windows_services:
         clauses.append(_sql_in(f"lower({a}.windows_service)", [ascii_lower(x) for x in spec.windows_services], params,
                                negate=False))

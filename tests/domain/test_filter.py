@@ -241,6 +241,42 @@ def test_no_port_is_not_any_port():
     assert matches(spec(ports=(PortProto(proto=6),)), _row({"port": 443, "proto": 6}))
 
 
+def test_sql_many_exact_ports_stays_within_sqlite_expression_depth():
+    import sqlite3
+
+    ports = tuple(PortProto(port=p, proto=proto) for proto in (6, 17) for p in range(1000, 1550))
+    s = spec(ports=ports + (PortProto(port=2000, to_port=2010, proto=6), PortProto(proto=1)))
+    where, params = to_sql(s)
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE flows (is_primary, last_detected, first_detected, port, proto)")
+    conn.executemany("INSERT INTO flows VALUES (1, ?, ?, ?, ?)", [
+        ("2026-10-24T12:00:00.000+00:00", "2026-10-24T11:00:00.000+00:00", 1000, 6),
+        ("2026-10-24T12:00:00.000+00:00", "2026-10-24T11:00:00.000+00:00", 1549, 17),
+        ("2026-10-24T12:00:00.000+00:00", "2026-10-24T11:00:00.000+00:00", 2005, 6),
+        ("2026-10-24T12:00:00.000+00:00", "2026-10-24T11:00:00.000+00:00", 443, 6),
+        ("2026-10-24T12:00:00.000+00:00", "2026-10-24T11:00:00.000+00:00", None, 1),
+    ])
+    assert conn.execute(f"SELECT port, proto FROM flows f WHERE {where}", params).fetchall() == [
+        (1000, 6), (1549, 17), (2005, 6), (None, 1)]
+
+
+def test_sql_many_cidr_nets_stays_within_sqlite_expression_depth():
+    import sqlite3
+
+    import ipaddress
+
+    nets = tuple(f"10.{(i >> 16) & 255}.{(i >> 8) & 255}.{i & 255}/32" for i in range(1100))
+    where, params = to_sql(spec(src=EndpointFilter(ips=nets)))
+    conn = sqlite3.connect(":memory:")
+    conn.create_function("ip_in_net", 2, lambda ip, net: int(ipaddress.ip_address(ip) in ipaddress.ip_network(net)))
+    conn.execute("CREATE TABLE flows (is_primary, last_detected, first_detected, src_ip)")
+    conn.executemany("INSERT INTO flows VALUES (1, ?, ?, ?)", [
+        ("2026-10-24T12:00:00.000+00:00", "2026-10-24T11:00:00.000+00:00", "10.0.0.10"),
+        ("2026-10-24T12:00:00.000+00:00", "2026-10-24T11:00:00.000+00:00", "10.0.9.9"),
+    ])
+    assert conn.execute(f"SELECT src_ip FROM flows f WHERE {where}", params).fetchall() == [("10.0.0.10",)]
+
+
 def test_new_conditions_stay_local_in_the_payload():
     """What the PCE cannot filter goes to the residual, never to a wider payload."""
     s = spec(ports=(PortProto(port=-1, proto=6),), initiator_processes=("bash",),

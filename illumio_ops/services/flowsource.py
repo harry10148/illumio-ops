@@ -29,6 +29,8 @@ from illumio_ops.domain.filter import (
     matches,
     port_matches,
     service_hrefs,
+    sql_any,
+    sql_port_pairs,
     sql_functions,
     to_pce_payload,
     to_sql,
@@ -490,7 +492,7 @@ def _where_any(conn: Any, spec: FilterSpec | Sequence[FilterSpec]) -> tuple[str,
         w, p = to_sql(s, wide=wide_window(conn, s))
         parts.append(f"({w})")
         params += p
-    return f"({' OR '.join(parts)})", params
+    return (f"({sql_any(parts)})" if parts else "()"), params
 
 
 def group_for_findings(conn: Any, spec: FilterSpec | Sequence[FilterSpec], *, env_key: str, table: str) -> None:
@@ -588,11 +590,7 @@ def _ports_sql(ports: Collection[tuple[int, int | None]], alias: str = "f") -> t
     """(port, proto) pairs as one SQL condition; proto None matches the port on any protocol. No pairs: false."""
     if not ports:
         return "0", []
-    parts, params = [], []
-    for port, proto in sorted(ports, key=str):
-        parts.append(f"({alias}.port = ?)" if proto is None else f"({alias}.port = ? AND {alias}.proto = ?)")
-        params += [port] if proto is None else [port, proto]
-    return f"({' OR '.join(parts)})", params
+    return sql_port_pairs(ports, port_expr=f"{alias}.port", proto_expr=f"{alias}.proto")
 
 # A record of one UTC day spans less than a day (one collected live may reach a little into the next). The PCE keeps
 # older traffic by the week — lab 26.2 and SaaS 26.30, 2026-11-14: a day of the week before last, asked alone, came

@@ -7,6 +7,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
+from illumio_ops.domain.filter import sql_port_pairs
 from illumio_ops.services.collect.guard import require_same_pce
 from illumio_ops.services.context import AppContext
 from illumio_ops.store.flowdb import analysis
@@ -34,15 +35,9 @@ def utc_days(start: datetime, end: datetime) -> tuple[str, str]:
 
 
 def port_clause(ports: Sequence[PortSpec], *, column: str = "port", proto_column: str = "proto") -> tuple[str, list[int]]:
-    parts, params = [], []
-    for port, proto in ports:
-        if proto is None:
-            parts.append(f"{column} = ?")
-            params.append(port)
-        else:
-            parts.append(f"({column} = ? AND {proto_column} = ?)")
-            params += [port, proto]
-    return ("(" + " OR ".join(parts) + ")" if parts else "0"), params
+    if not ports:
+        return "0", []
+    return sql_port_pairs(ports, port_expr=column, proto_expr=proto_column)
 
 
 def rollup_sources_on_ports(conn: sqlite3.Connection, days: tuple[str, str], ports: Sequence[PortSpec], *,

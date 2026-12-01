@@ -172,6 +172,25 @@ def test_all_stale_admin_groups_disable_the_detector(ctx):
     assert not [d for d in _detections(ctx) if d["detector"] == "non_admin_group"]
 
 
+def test_detection_accepts_more_than_one_thousand_pce_admin_ports(ctx):
+    from illumio_ops.store.flowdb import ransomware
+    from illumio_ops.services.analysis.context import load_lateral_context
+    from illumio_ops.services.flowsource import flow_totals
+    from illumio_ops.domain.filter import FilterSpec
+
+    services = [{"name": f"admin-{i}", "port": 1000 + i * 2, "proto": 6 if i % 2 == 0 else 17,
+                 "severity": "high", "category": "admin"} for i in range(1100)]
+    with ctx.flows().connect() as conn:
+        ransomware.upsert_services(conn, "/orgs/1/workloads/admin", services,
+                                   source_updated_at="2026-10-24T11:00:00Z", at=NOW)
+    result = run_detection(ctx, now=NOW)
+    assert result.window is not None
+    admin = load_lateral_context(ctx, now=NOW).admin_ports
+    totals = flow_totals(ctx, FilterSpec(start=NOW - minutes(90), end=NOW),
+                         admin_ports={(entry.port, entry.proto) for entry in admin.entries})
+    assert totals.flows >= 0
+
+
 def test_gap_in_lookback_marks_incomplete(ctx):
     # Final review #9: the detectors look back a window before the evaluated range; a gap there counts.
     with ctx.flows().connect() as conn:
