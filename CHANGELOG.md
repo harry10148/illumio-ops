@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.17.1] - 2026-12-01
+
+### Fixed
+
+- Detection stopped running when the PCE rated a service with a wide port range as a high-risk admin service. The
+  PCE reports such a service once per port (a lab RMM service on UDP 40000-41000 gave 1,065 management ports), and
+  the detection query joined every port with OR, which SQLite refuses past a depth of 1,000 ("Expression tree is too
+  large"). Every port, address and filter list is now written as IN lists per protocol and balanced OR trees, so no
+  list length reaches that limit. Traffic collection itself kept running; detection catches up on the missed window
+  on its next run.
+
+### Changed
+
+- A PCE high-risk admin service with more than 16 port/protocol pairs is left out of the management ports. A wide
+  range overlaps the operating system's ephemeral ports, so ordinary high-port traffic would count as management
+  traffic. Settings › Lateral movement names each service left out and how many ports it has; a port can still be
+  added there by hand.
+- Tests that compared against a fixed date now pass a fixed "now", and the install tests find packages installed
+  for the user.
+
 ## [6.17.0] - 2026-11-27
 
 From the 6.16.1 UI evaluation (alongside 6.16.2's fixes); the owner chose each behaviour below.
