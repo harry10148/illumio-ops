@@ -12,6 +12,8 @@ from illumio_ops.domain.values import PortClass, builtin_protocols
 
 Selector = tuple[str, str]  # (label key, label value)
 
+PCE_ADMIN_MAX_PORTS = 16
+
 
 @dataclass(frozen=True)
 class AdminPort:
@@ -31,6 +33,7 @@ GRAPH_CLASSES = EXECUTION_OR_DATA  # the exposure graph: directory edges would m
 @dataclass(frozen=True)
 class AdminPortSet:
     entries: tuple[AdminPort, ...]
+    skipped_pce: tuple[tuple[str, int], ...] = ()  # (service name, distinct port/proto count)
 
     @cached_property
     def _lookup(self) -> dict[tuple[int, int | None], PortClass]:
@@ -69,14 +72,24 @@ def effective_admin_ports(builtin: Sequence[tuple[int, str, PortClass]], pce_adm
     """Built-in list (each port on its own protocols, values.builtin_protocols) ∪ the PCE's high-risk services of category admin (when included; remote execution) ∪ ports
     added, minus the ports removed; a removal without a protocol removes the port for every protocol."""
     candidates = [AdminPort(p, proto, name, "builtin", cls) for p, name, cls in builtin for proto in builtin_protocols(p)]
+    skipped_pce: tuple[tuple[str, int], ...] = ()
     if include_pce:
-        candidates += [AdminPort(p, proto, name, "pce", PortClass.REMOTE) for p, proto, name in pce_admin]
+        by_name: dict[str, set[tuple[int, int]]] = {}
+        for port, proto, name in pce_admin:
+            by_name.setdefault(name, set()).add((port, proto))
+        skipped_pce = tuple(sorted((name, len(pairs)) for name, pairs in by_name.items()
+                                   if len(pairs) > PCE_ADMIN_MAX_PORTS))
+        skipped_names = {name for name, _ in skipped_pce}
+        # Wide service ranges overlap OS ephemeral ports; treating those as management ports creates false lateral
+        # movement signals. A lab RMM service spanning UDP 40000-41000 added 1,008 such port/proto pairs.
+        candidates += [AdminPort(p, proto, name, "pce", PortClass.REMOTE) for p, proto, name in pce_admin
+                       if name not in skipped_names]
     candidates += [AdminPort(p, proto, None, "added", cls) for p, proto, cls in extra]
 
     def gone(e: AdminPort) -> bool:
         return any(p == e.port and (proto is None or proto == e.proto) for p, proto in removed)
 
-    return AdminPortSet(tuple(dict.fromkeys(e for e in candidates if not gone(e))))
+    return AdminPortSet(tuple(dict.fromkeys(e for e in candidates if not gone(e))), skipped_pce)
 
 
 @dataclass(frozen=True)

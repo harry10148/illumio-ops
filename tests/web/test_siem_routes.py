@@ -174,13 +174,13 @@ def test_the_status_says_which_destinations_do_not_verify(client):
     assert st["destinations"][0]["tls_unverified"] is True
 
 
-def _fill(ctx, rows):
+def _fill(ctx, rows, *, now=NOW):
     from datetime import timedelta
     with ctx.db() as conn:
         for i, (error, days, payload) in enumerate(rows):
             store.quarantine(conn, destination_id=DEST, source="audit", record_id=i, external_id=f"audit:{i}",
-                             event_time=NOW, payload=payload, sent_as="[]", error=error, attempts=2,
-                             at=NOW - timedelta(days=days))
+                             event_time=now, payload=payload, sent_as="[]", error=error, attempts=2,
+                             at=now - timedelta(days=days))
         return [d.id for d in store.dlq_after(conn, destination_id=DEST, after_id=0, limit=100)]
 
 
@@ -224,9 +224,11 @@ def test_purge_and_resend_all_act_on_what_the_error_filter_shows(client, ctx):
 
 
 def test_purge_older_than_days(client, ctx):
+    from datetime import UTC, datetime
+
     login(client)
     configured(client)
-    _fill(ctx, [("e", 40, "old"), ("e", 1, "new")])
+    _fill(ctx, [("e", 40, "old"), ("e", 1, "new")], now=datetime.now(UTC))
     r = post(client, "/api/siem/dlq/purge", {"destination_id": DEST, "older_than_days": 30})
     assert r.status_code == 200 and r.get_json()["data"]["deleted"] == 1
     with ctx.db() as conn:

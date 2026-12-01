@@ -456,6 +456,8 @@
   "lateral_proto": "Protocol",
   "proto_any": "Any",
   "lateral_include_pce": "Include the PCE's ransomware-risk services of category admin",
+  "lateral_pce_skipped": "Skipped PCE services with more than {max} port/proto pairs (wide ranges can make ordinary high ports look like management ports): {services}",
+  "lateral_pce_skipped_service": "{name} ({ports} ports)",
   "lateral_critical_title": "Critical assets",
   "lateral_critical_hint": "Hosts with any of these labels count as critical assets.",
   "lateral_admin_title": "Admin groups",

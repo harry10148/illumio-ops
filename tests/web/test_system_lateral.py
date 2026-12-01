@@ -41,6 +41,18 @@ def test_get_returns_effective_ports_with_sources(client, ctx):
     assert st["observation_days_used"] == 30
 
 
+def test_get_lists_skipped_wide_pce_admin_services(client, ctx):
+    login(client)
+    with ctx.flows().connect() as conn:
+        ransomware.upsert_services(conn, "/orgs/1/workloads/w1", [
+            {"name": "Wide RMM", "port": port, "proto": 17, "severity": "high", "category": "admin"}
+            for port in range(40000, 40017)], source_updated_at=None, at=NOW)
+    data = _get(client)
+    assert data["skipped_pce_services"] == [{"name": "Wide RMM", "ports": 17}]
+    assert data["pce_admin_max_ports"] == 16
+    assert not any(p["name"] == "Wide RMM" for p in data["effective_ports"])
+
+
 def test_put_validates_and_bumps_revision(client, ctx):
     login(client)
     data = _get(client)

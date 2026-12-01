@@ -2,7 +2,9 @@
 skipped: the dependencies are already here), a 5.x tree shaped like .106's."""
 import json
 import os
+import shlex
 import shutil
+import site
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +26,8 @@ def bundle(tmp_path_factory):
     (b / "wheels").mkdir()
     (b / "python" / "bin").mkdir(parents=True)
     py = b / "python" / "bin" / "python3"
-    py.write_text(f'#!/bin/sh\nfor a in "$@"; do [ "$a" = pip ] && exit 0; done\nexec {sys.executable} "$@"\n')
+    py.write_text(f'#!/bin/sh\nfor a in "$@"; do [ "$a" = pip ] && exit 0; done\n'
+                  f'PYTHONPATH={shlex.quote(site.getusersitepackages())}:$PYTHONPATH exec {sys.executable} "$@"\n')
     py.chmod(0o755)
     shutil.copytree(REPO / "illumio_ops", b / "illumio_ops", ignore=shutil.ignore_patterns("__pycache__"))
     return b

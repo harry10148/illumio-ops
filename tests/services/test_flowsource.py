@@ -47,7 +47,7 @@ def _spec(start, end, **kw):
 
 
 def test_store_only_window_source_store(collected, fake_traffic):
-    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc")
+    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc", now=NOW)
     assert q.coverage.source == "store" and len(q.rows) == 3 and q.coverage.gaps == []
     assert fake_traffic.calls == [] and q.limit_hit is False
     assert q.rows[0].last_detected >= q.rows[-1].last_detected
@@ -56,11 +56,11 @@ def test_store_only_window_source_store(collected, fake_traffic):
 
 def test_filter_is_applied_in_store(collected):
     q = query_flows(collected, _spec(NOW - minutes(60), NOW, initiator_user="u1"), limit=100,
-                    order="last_detected_desc")
+                    order="last_detected_desc", now=NOW)
     assert [r.initiator_user for r in q.rows] == ["LAB\\u1"]
     q = query_flows(collected, _spec(NOW - minutes(60), NOW,
                                      src=EndpointFilter(labels=(LabelCond(key="env", values=("Dev",)),))),
-                    limit=100, order="last_detected_desc")
+                    limit=100, order="last_detected_desc", now=NOW)
     assert len(q.rows) == 3
 
 
@@ -74,14 +74,15 @@ def test_uncovered_windows_list_gaps_without_pce_call(collected, fake_traffic):
 
 
 def test_window_after_watermark_is_not_yet_collected(collected):
-    q = query_flows(collected, _spec(NOW - minutes(60), NOW + minutes(15)), limit=100, order="last_detected_desc")
+    q = query_flows(collected, _spec(NOW - minutes(60), NOW + minutes(15)), limit=100,
+                    order="last_detected_desc", now=NOW)
     assert [(g[0], g[1], g[2]) for g in q.coverage.gaps] == [(NOW, NOW + minutes(15), "not_yet_collected")]
 
 
 def test_fill_gaps_queries_pce_and_marks_mixed(collected, fake_traffic):
     fake_traffic.answer = lambda s, e, m: [raw_flow(7, e - minutes(2), e - minutes(1))]
     q = query_flows(collected, _spec(NOW - minutes(60), NOW + minutes(15)), limit=100,
-                    order="last_detected_desc", fill_gaps=True)
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
     assert q.coverage.source == "mixed" and len(q.rows) == 4
     assert q.coverage.filled_from_pce == [(NOW, NOW + minutes(15))] and q.coverage.gaps == []
     with collected.flows().connect() as conn:
@@ -94,7 +95,7 @@ def test_a_gap_across_a_utc_midnight_is_asked_a_day_at_a_time(collected, fake_tr
     day's beside it, counted twice. Each query stays inside one UTC day and ends before the next begins."""
     midnight = (NOW + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     q = query_flows(collected, _spec(NOW - minutes(60), midnight + minutes(90)), limit=100,
-                    order="last_detected_desc", fill_gaps=True)
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
     assert fake_traffic.calls == [(pce_time(NOW), pce_time(midnight - timedelta(seconds=1))),
                                   (pce_time(midnight), pce_time(midnight + minutes(90)))]
     assert q.coverage.filled_from_pce == [(NOW, midnight + minutes(90))] and q.coverage.gaps == []
@@ -102,14 +103,14 @@ def test_a_gap_across_a_utc_midnight_is_asked_a_day_at_a_time(collected, fake_tr
 
 def test_fill_gaps_with_zero_rows_is_still_mixed(collected, fake_traffic):
     q = query_flows(collected, _spec(NOW - minutes(60), NOW + minutes(15)), limit=100,
-                    order="last_detected_desc", fill_gaps=True)
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
     assert q.coverage.source == "mixed" and len(q.rows) == 3
 
 
 def test_fill_gaps_pce_failure_keeps_gap(collected, fake_traffic):
     fake_traffic.answer = lambda s, e, m: (_ for _ in ()).throw(PceQueryError("timeout"))
     q = query_flows(collected, _spec(NOW - minutes(60), NOW + minutes(15)), limit=100,
-                    order="last_detected_desc", fill_gaps=True)
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
     assert [g[2] for g in q.coverage.gaps] == ["ingest_failed"] and q.coverage.source == "store"
     assert len(q.rows) == 3
 
@@ -118,7 +119,8 @@ def test_unresolved_ingest_gap_is_reported(collected):
     with collected.flows().connect() as conn:
         ingest_state.record_gap(conn, IngestSource.TRAFFIC, NOW - minutes(50), NOW - minutes(40), "failed", "x", NOW)
         ingest_state.record_gap(conn, IngestSource.TRAFFIC, NOW - minutes(10), NOW - minutes(9), "truncated", "y", NOW)
-    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc")
+    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100,
+                    order="last_detected_desc", now=NOW)
     assert sorted(g[2] for g in q.coverage.gaps) == ["ingest_failed", "truncated"] and q.coverage.truncated
 
 
@@ -126,18 +128,18 @@ def test_dedupe_across_store_and_pce(collected, fake_traffic):
     same = raw_flow(1, NOW - minutes(31), NOW - minutes(21), user="LAB\\u1")
     fake_traffic.answer = lambda s, e, m: [same]
     q = query_flows(collected, _spec(NOW - timedelta(hours=30), NOW), limit=100, order="last_detected_desc",
-                    fill_gaps=True)
+                    fill_gaps=True, now=NOW)
     assert len(q.rows) == 3
 
 
 def test_limit_hit_flag(collected):
-    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=2, order="last_detected_desc")
+    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=2, order="last_detected_desc", now=NOW)
     assert len(q.rows) == 2 and q.limit_hit is True
 
 
 def test_never_collected_is_one_gap(tmp_path, fake_traffic):
     ctx = configured_ctx(tmp_path)
-    q = query_flows(ctx, _spec(NOW - minutes(60), NOW), limit=10, order="last_detected_desc")
+    q = query_flows(ctx, _spec(NOW - minutes(60), NOW), limit=10, order="last_detected_desc", now=NOW)
     assert q.rows == [] and [g[2] for g in q.coverage.gaps] == ["not_yet_collected"]
     assert q.coverage.store_to is None
 
@@ -152,7 +154,7 @@ def test_a_pce_switch_during_a_filled_query_is_not_answered_with_both_pces(colle
     fake_traffic.answer = switch_then_answer
     with pytest.raises(StaleGeneration):
         query_flows(collected, _spec(NOW - minutes(60), NOW + minutes(15)), limit=100,
-                    order="last_detected_desc", fill_gaps=True)
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
 
 
 def test_reads_refuse_while_the_store_still_holds_another_pces_data(collected):
@@ -163,7 +165,7 @@ def test_reads_refuse_while_the_store_still_holds_another_pces_data(collected):
     collected.settings.update(collected.settings.current().revision,
                               lambda d: d["pce"].update({"url": "https://pce-b.example.com:8443"}))
     with pytest.raises(BindingMismatch):
-        query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc")
+        query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc", now=NOW)
     with pytest.raises(BindingMismatch):
         query_events(collected, start=NOW - minutes(60), end=NOW, limit=100)
 
@@ -174,7 +176,7 @@ def test_gap_filling_stops_at_its_row_budget(collected, fake_traffic, monkeypatc
     monkeypatch.setattr(flowsource, "FILL_BUDGET", 3)
     fake_traffic.answer = lambda s, e, m: [raw_flow(10 + i, e - minutes(3), e - minutes(2)) for i in range(5)][:m]
     q = query_flows(collected, _spec(NOW - timedelta(hours=25), NOW + minutes(15)), limit=100,
-                    order="last_detected_desc", fill_gaps=True)
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
     assert len(fake_traffic.calls) == 1  # the second gap is not read once the budget is spent
     assert [g[2] for g in q.coverage.gaps] == ["truncated", "truncated"]
 
@@ -188,10 +190,10 @@ def test_fill_keeps_connection_whose_partner_is_stored(collected, fake_traffic):
     inn = raw_flow(1, NOW - minutes(31), NOW - minutes(21), direction="inbound", user="svc-db")
     fake_traffic.answer = lambda s, e, m: [out, inn]
     q = query_flows(collected, _spec(NOW - minutes(60), NOW, initiator_user="u1", service_user="svc-db"), limit=100,
-                    order="last_detected_desc", fill_gaps=True)
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
     assert [(r.initiator_user, r.service_user) for r in q.rows] == [("LAB\\u1", "svc-db")]
     everything = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc",
-                             fill_gaps=True)
+                             fill_gaps=True, now=NOW)
     assert len(everything.rows) == 3  # the stored row of flow 1 is not listed a second time
 
 
@@ -212,7 +214,8 @@ def test_fill_that_re_pairs_a_stored_record_does_not_count_twice(collected, fake
         ingest_state.record_gap(conn, IngestSource.TRAFFIC, NOW - minutes(35), NOW - minutes(15), "failed", "x", NOW)
     a2 = rec("outbound", NOW - minutes(31), NOW - minutes(24), None)  # earlier: pairing takes b from a
     fake_traffic.answer = lambda s, e, m: [a, b, a2]
-    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc", fill_gaps=True)
+    q = query_flows(collected, _spec(NOW - minutes(60), NOW), limit=100, order="last_detected_desc",
+                    fill_gaps=True, now=NOW)
     mine = [r for r in q.rows if r.src_ip == "10.0.1.5"]
     assert len(mine) == 2 and sum(r.bytes_in or 0 for r in mine) == 600
 
@@ -332,8 +335,11 @@ def test_increments_keep_each_connections_decision(collected):
 def test_repairing_shrink_is_not_counted_again(collected):
     """An inbound 10 and a separate outbound 1; the inbound's range grows until the two pair, and the outbound
     grows to 10: one connection of 10 plus the 1 counted before the pairing, never 16."""
-    inbound = lambda last: _flow(T - minutes(60), last, direction="inbound", conns=10)
-    outbound = lambda conns: _flow(T - minutes(30), T - minutes(29), conns=conns)
+    def inbound(last):
+        return _flow(T - minutes(60), last, direction="inbound", conns=10)
+
+    def outbound(conns):
+        return _flow(T - minutes(30), T - minutes(29), conns=conns)
     _put(collected, [inbound(T - minutes(50)), outbound(1)], T)
     _put(collected, [inbound(T - minutes(35)), outbound(5)], T + minutes(10))
     _put(collected, [outbound(10)], T + minutes(20))

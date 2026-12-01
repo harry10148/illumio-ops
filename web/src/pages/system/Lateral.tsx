@@ -386,6 +386,15 @@ export function Lateral() {
                  onChange={(e) => change({ ...settings, include_pce_admin_services: e.target.checked })} />
           {t("lateral_include_pce")}
         </label>
+        {view.skipped_pce_services.length > 0 && (
+          <p className="hint" data-role="pce-skipped">
+            {t("lateral_pce_skipped", {
+              max: String(view.pce_admin_max_ports),
+              services: view.skipped_pce_services.map((service) =>
+                t("lateral_pce_skipped_service", { name: service.name, ports: String(service.ports) })).join(", "),
+            })}
+          </p>
+        )}
         </div>
 
         <div className="block">

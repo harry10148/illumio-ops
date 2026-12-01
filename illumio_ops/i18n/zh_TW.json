@@ -456,6 +456,8 @@
   "lateral_proto": "協定",
   "proto_any": "任何",
   "lateral_include_pce": "納入 PCE 勒索風險服務中類別為 admin 者",
+  "lateral_pce_skipped": "略過 PCE 上 port 數超過 {max} 的服務（大範圍會把一般高位 port 誤當成管理 port）：{services}",
+  "lateral_pce_skipped_service": "{name}（{ports} 個 port）",
   "lateral_critical_title": "重要資產",
   "lateral_critical_hint": "帶有任一個這些 Label 的主機都算重要資產。",
   "lateral_admin_title": "管理群組",

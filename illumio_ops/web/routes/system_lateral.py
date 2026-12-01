@@ -11,6 +11,7 @@ from illumio_ops.services.analysis.status import (
     IpListChoice,
     LabelChoice,
     LateralStatus,
+    SkippedPceService,
     lateral_overview,
 )
 from illumio_ops.settings.schema import LateralSettings
@@ -22,6 +23,8 @@ class LateralView(BaseModel):
     revision: int
     settings: LateralSettings
     effective_ports: list[AdminPortView]
+    skipped_pce_services: list[SkippedPceService]
+    pce_admin_max_ports: int
     label_choices: list[LabelChoice]
     ip_list_choices: list[IpListChoice]
     status: LateralStatus
@@ -46,6 +49,7 @@ def _view() -> LateralView:
     s = ctx.settings.current()
     o = lateral_overview(ctx)
     return LateralView(revision=s.revision, settings=s.lateral, effective_ports=o.effective_ports,
+                       skipped_pce_services=o.skipped_pce_services, pce_admin_max_ports=o.pce_admin_max_ports,
                        label_choices=o.label_choices, ip_list_choices=o.ip_list_choices, status=o.status)
 
 

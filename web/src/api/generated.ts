@@ -3260,14 +3260,24 @@ value: string
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "SkippedPceService".
+ */
+export interface SkippedPceService {
+name: string
+ports: number
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "LateralView".
  */
 export interface LateralView {
 effective_ports: AdminPortView[]
 ip_list_choices: IpListChoice[]
 label_choices: LabelChoice[]
+pce_admin_max_ports: number
 revision: number
 settings: LateralSettings
+skipped_pce_services: SkippedPceService[]
 status: LateralStatus
 }
 /**

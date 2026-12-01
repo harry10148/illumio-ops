@@ -27,6 +27,24 @@ def test_pce_admin_services_toggle():
     assert {e.source for e in ps.entries} == {"builtin"}
 
 
+def test_wide_pce_admin_service_is_skipped_but_sixteen_pairs_are_kept():
+    wide = [(port, 17, "Wide RMM") for port in range(40000, 40017)]
+    wide.append(wide[0])  # The cutoff counts distinct pairs, not duplicate PCE rows.
+    within_limit = [(port, 6, "Narrow RMM") for port in range(50000, 50016)]
+    ps = effective_admin_ports(BUILTIN, wide + within_limit, extra=(), removed=(), include_pce=True)
+    assert ps.skipped_pce == (("Wide RMM", 17),)
+    assert not any(e.name == "Wide RMM" for e in ps.entries)
+    assert sum(e.name == "Narrow RMM" for e in ps.entries) == 16
+
+
+def test_wide_pce_skip_does_not_affect_other_sources_or_user_additions():
+    wide = [(port, 17, "Wide RMM") for port in range(40000, 40017)]
+    ps = effective_admin_ports(BUILTIN, wide, extra=((40000, 17, PortClass.REMOTE),),
+                               removed=((22, None),), include_pce=True)
+    assert ps.skipped_pce == (("Wide RMM", 17),)
+    assert {(e.port, e.source) for e in ps.entries} == {(445, "builtin"), (40000, "added")}
+
+
 def test_any_protocol_entry_matches_both():
     # A port added without a protocol matches both (built-ins carry their own protocols since 2026-10-27).
     ps = effective_admin_ports(BUILTIN, PCE, extra=((4444, None, PortClass.REMOTE),), removed=(), include_pce=True)

@@ -44519,6 +44519,24 @@
             "title": "PortEntry",
             "type": "object"
           },
+          "SkippedPceService": {
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "ports": {
+                "title": "Ports",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "ports"
+            ],
+            "title": "SkippedPceService",
+            "type": "object"
+          },
           "StaleSelectorView": {
             "properties": {
               "key": {
@@ -44569,12 +44587,23 @@
             "title": "Label Choices",
             "type": "array"
           },
+          "pce_admin_max_ports": {
+            "title": "Pce Admin Max Ports",
+            "type": "integer"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
           },
           "settings": {
             "$ref": "#/$defs/LateralSettings"
+          },
+          "skipped_pce_services": {
+            "items": {
+              "$ref": "#/$defs/SkippedPceService"
+            },
+            "title": "Skipped Pce Services",
+            "type": "array"
           },
           "status": {
             "$ref": "#/$defs/LateralStatus"
@@ -44584,6 +44613,8 @@
           "revision",
           "settings",
           "effective_ports",
+          "skipped_pce_services",
+          "pce_admin_max_ports",
           "label_choices",
           "ip_list_choices",
           "status"
@@ -45819,6 +45850,24 @@
             "title": "PortEntry",
             "type": "object"
           },
+          "SkippedPceService": {
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "ports": {
+                "title": "Ports",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "ports"
+            ],
+            "title": "SkippedPceService",
+            "type": "object"
+          },
           "StaleSelectorView": {
             "properties": {
               "key": {
@@ -45869,12 +45918,23 @@
             "title": "Label Choices",
             "type": "array"
           },
+          "pce_admin_max_ports": {
+            "title": "Pce Admin Max Ports",
+            "type": "integer"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
           },
           "settings": {
             "$ref": "#/$defs/LateralSettings"
+          },
+          "skipped_pce_services": {
+            "items": {
+              "$ref": "#/$defs/SkippedPceService"
+            },
+            "title": "Skipped Pce Services",
+            "type": "array"
           },
           "status": {
             "$ref": "#/$defs/LateralStatus"
@@ -45884,6 +45944,8 @@
           "revision",
           "settings",
           "effective_ports",
+          "skipped_pce_services",
+          "pce_admin_max_ports",
           "label_choices",
           "ip_list_choices",
           "status"

@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from illumio_ops.domain.lateral import PCE_ADMIN_MAX_PORTS
 from illumio_ops.domain.values import DetectorKind, DetectorState, PortClass
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.context import AppContext
@@ -33,6 +34,11 @@ class LabelChoice(BaseModel):
 class IpListChoice(BaseModel):
     href: str
     name: str
+
+
+class SkippedPceService(BaseModel):
+    name: str
+    ports: int
 
 
 class LabelGroupChoice(BaseModel):
@@ -99,6 +105,8 @@ class LateralStatus(BaseModel):
 
 class LateralOverview(BaseModel):
     effective_ports: list[AdminPortView]
+    skipped_pce_services: list[SkippedPceService]
+    pce_admin_max_ports: int
     label_choices: list[LabelChoice]
     ip_list_choices: list[IpListChoice]  # the PCE's active IP lists, for an alert rule's exclusion
     status: LateralStatus
@@ -131,6 +139,9 @@ def lateral_overview(ctx: AppContext, *, now: datetime | None = None) -> Lateral
         effective_ports=[AdminPortView(port=e.port, proto=e.proto, name=e.name, source=e.source,
                                                    category=e.category)
                          for e in lc.admin_ports.entries],
+        skipped_pce_services=[SkippedPceService(name=name, ports=count)
+                              for name, count in lc.admin_ports.skipped_pce],
+        pce_admin_max_ports=PCE_ADMIN_MAX_PORTS,
         label_choices=[LabelChoice(key=k, values=vs[:MAX_LABEL_VALUES], truncated=len(vs) > MAX_LABEL_VALUES)
                        for k, vs in sorted(by_key.items())],
         ip_list_choices=[IpListChoice(href=h, name=n) for h, n in lists],
