@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 import responses
@@ -142,14 +143,15 @@ LAB_WARNING = [{"status": "warning", "notifications": [], "nodes": [{
 
 
 @responses.activate
-def test_health_warning_passes_and_says_why():
+def test_health_warning_below_the_resource_limit_passes_and_says_why():
     responses.add(responses.GET, NOOP, status=204)
     responses.add(responses.GET, HEALTH, json=LAB_WARNING)
     responses.add(responses.GET, NODE, status=200)
     res = probe_pce(_client(), DeploymentType.ON_PREM)
     assert [(r.name, r.ok, r.category) for r in res] == [
-        (ProbeName.NOOP, True, "ok"), (ProbeName.HEALTH, True, "warning"), (ProbeName.NODE_AVAILABLE, True, "ok")]
-    assert res[1].detail_key == "probe_health_warning"
+        (ProbeName.NOOP, True, "ok"), (ProbeName.HEALTH, True, "resource_warning"),
+        (ProbeName.NODE_AVAILABLE, True, "ok")]
+    assert res[1].detail_key == "probe_health_resource_warning"
     assert res[1].notes == ("pce memory warning 82%",)
 
 
@@ -187,3 +189,57 @@ def test_application_group_metrics_are_named_by_the_nodes_hostname():
         "10.0.0.9 Failure Rate: collector_post_failure_count_per_hour critical (40)")
     many = [{"status": "critical", "notifications": [{"message": f"m{i}"} for i in range(9)], "nodes": [], "groups": []}]
     assert len(health_notes_from_body(json.dumps(many))) == MAX_NOTES
+
+
+def _warning(**node):
+    base = {"hostname": "pce", "cpu": {"status": "normal", "percent": 28}, "memory": {"status": "normal", "percent": 50},
+            "disk": [{"location": "disk", "value": {"status": "normal", "percent": 21}}],
+            "services": {"status": "normal", "running": ["a"]}}
+    return [{"status": "warning", "notifications": [], "nodes": [base | node], "groups": [{"group": None, "status": "warning"}]}]
+
+
+@pytest.mark.parametrize(("body", "minor"), [
+    (_warning(memory={"status": "warning", "percent": 89}), True),
+    (_warning(cpu={"status": "warning", "percent": 85}, memory={"status": "warning", "percent": 82}), True),
+    (_warning(disk=[{"location": "disk", "value": {"status": "warning", "percent": 89.9}}]), True),
+    (_warning(memory={"status": "warning", "percent": 90}), False),  # at the limit: alerted
+    (_warning(memory={"status": "warning", "percent": 82}, cpu={"status": "warning", "percent": 97}), False),
+    (_warning(memory={"status": "warning"}), False),  # no percent: cannot be weighed
+    (_warning(), False),  # nothing found: the cause is unknown
+    (_warning(memory={"status": "warning", "percent": 82}, services={"status": "warning", "partial": ["x"]}), False),
+    (_warning(memory={"status": "warning", "percent": 82},
+              metrics=[{"metric": "Flow Rate", "entries": [{"values": [{"status": "warning", "name": "f"}]}]}]), False),
+    ([_warning(memory={"status": "warning", "percent": 82})[0] | {"notifications": [{"message": "x"}]}], False),
+    ([_warning(memory={"status": "warning", "percent": 82})[0] | {"network": {"replication": [
+        {"type": "intracluster", "status": "warning", "details": {"lag": 45}}]}}], False),
+])
+def test_only_a_resource_reading_below_the_limit_makes_a_warning_minor(body, minor):
+    from illumio_ops.pce.health import is_resource_warning
+    assert is_resource_warning(json.dumps(body)) is minor
+
+
+def test_a_node_without_its_readings_is_not_minor():
+    # an unreachable node of a multi-node cluster carries no readings: the warning may be about it
+    from illumio_ops.pce.health import is_resource_warning
+    body = _warning(memory={"status": "warning", "percent": 82})
+    body[0]["nodes"].append({"hostname": "core1"})
+    assert not is_resource_warning(json.dumps(body))
+
+
+@responses.activate
+def test_health_warning_at_the_resource_limit_fails_with_the_reading():
+    responses.add(responses.GET, NOOP, status=204)
+    responses.add(responses.GET, HEALTH, json=_warning(memory={"status": "warning", "percent": 93}))
+    res = probe_pce(_client(), DeploymentType.ON_PREM)
+    assert (res[-1].name, res[-1].ok, res[-1].category, res[-1].detail_key) == (
+        ProbeName.HEALTH, False, "warning", "probe_health_bad")
+    assert res[-1].notes == ("pce memory warning 93%",)
+    assert len(res) == 2
+
+
+def test_the_words_name_the_limit_the_code_applies():
+    from illumio_ops.pce.health import RESOURCE_ALERT_PERCENT
+    for lang in ("en", "zh_TW"):
+        words = json.loads((Path(__file__).resolve().parents[2] / "illumio_ops" / "i18n" / f"{lang}.json").read_text())
+        for key in ("probe_health_resource_warning", "scn_sys_pce_health"):
+            assert f"{RESOURCE_ALERT_PERCENT}%" in words[key], (lang, key)

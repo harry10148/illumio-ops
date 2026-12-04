@@ -14,10 +14,14 @@ from illumio_ops.domain.values import DeploymentType, ProbeName
 from illumio_ops.pce.client import PceClient, PceTransportError
 
 _HEALTH_BAD_ORDER = ("critical", "error", "degraded", "warning")
-# A PCE reporting `warning` (lab 2026-12-04: one node at 80-82% memory for hours) still answers the API and
-# collects: only a serious state is alerted. The probe passes, so it ends no run and starts no failing streak;
-# System › PCE connection still shows it, with what the PCE found.
-_PASSING = frozenset({"ok", "warning"})
+# A PCE at `warning` only because a node's CPU, memory or disk is busy below RESOURCE_ALERT_PERCENT (lab 2026-12-04:
+# one node at 80-82% memory for hours, an hourly HIGH alert) still answers the API and collects: the probe passes as
+# `resource_warning`, so it ends no run and starts no failing streak, and System › PCE connection shows it with the
+# reading. Every other `warning` fails as before: a reading at or above the limit, and any other cause (a PCE
+# notification, an unreachable node, replication lag, a degraded service, an application metric, no cause found).
+RESOURCE_ALERT_PERCENT = 90
+_RESOURCES = ("cpu", "memory")
+_PASSING = frozenset({"ok", "resource_warning"})
 # What a bad /health says about itself (its notifications, else its nodes' non-normal readings), kept for the
 # alert and the GUI: a few, each cut to a bound.
 MAX_NOTES = 5
@@ -39,7 +43,8 @@ DETAIL_KEYS: dict[str, str] = {
     "ca_bundle": "probe_transport_ca_bundle",
     "other": "probe_transport_other",
     "health_unknown": "probe_health_unknown",
-    "warning": "probe_health_warning",
+    "resource_warning": "probe_health_resource_warning",
+    "warning": "probe_health_bad",
     "degraded": "probe_health_bad",
     "error": "probe_health_bad",
     "critical": "probe_health_bad",
@@ -148,6 +153,61 @@ def _group_findings(groups: object, names: dict[str, str]) -> list[str]:
     return out
 
 
+def _resource_readings(node: dict[str, Any]) -> list[object]:
+    disks = node.get("disk")
+    return [node.get(part) for part in _RESOURCES] + [
+        d.get("value") for d in (disks if isinstance(disks, list) else []) if isinstance(d, dict)]
+
+
+def _bad_dicts(item: object) -> list[dict[str, Any]]:
+    """Every object under `item` that rates itself bad, at any depth (a group's own roll-up excluded: it repeats
+    what is under it, or the readings of the nodes)."""
+    out: list[dict[str, Any]] = []
+    stack: list[object] = [item]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack += x
+        elif isinstance(x, dict):
+            if _bad(x.get("status")) and "group" not in x:
+                out.append(x)
+            stack += [v for v in x.values() if isinstance(v, list | dict)]
+    return out
+
+
+def is_resource_warning(text: str) -> bool:
+    """A `warning` /health whose only causes are node CPU, memory or disk readings, each below RESOURCE_ALERT_PERCENT.
+    Anything else that rates itself bad, a notification, or a node without its readings (unreachable) makes it not."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return False
+    entries = data if isinstance(data, list) else [data]
+    readings: list[int] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return False
+        if entry.get("notifications") or _bad(entry.get("status")) not in ("", "warning"):
+            return False
+        listed = entry.get("nodes")
+        nodes = listed if isinstance(listed, list) else []
+        resource_ids: set[int] = set()
+        for node in nodes:
+            if not isinstance(node, dict) or not all(isinstance(node.get(part), dict) for part in _RESOURCES):
+                return False
+            for reading in _resource_readings(node):
+                if isinstance(reading, dict) and _bad(reading.get("status")):
+                    percent = reading.get("percent")
+                    if _bad(reading.get("status")) != "warning" or not isinstance(percent, int | float):
+                        return False
+                    readings.append(int(percent))
+                    resource_ids.add(id(reading))
+        rest = {k: v for k, v in entry.items() if k not in ("status", "notifications")}
+        if any(id(d) not in resource_ids for d in _bad_dicts(rest)):
+            return False
+    return bool(readings) and max(readings) < RESOURCE_ALERT_PERCENT
+
+
 def health_notes_from_body(text: str) -> tuple[str, ...]:
     """What a /api/v2/health body says is wrong: its notification messages (every entry's), then its nodes' and its
     application groups' non-normal readings; each once, each cut to NOTE_CHARS, at most MAX_NOTES."""
@@ -198,7 +258,7 @@ def probe_pce(client: PceClient, deployment: DeploymentType) -> list[ProbeResult
             if body == "":
                 category = "health_unknown"
             elif body in _HEALTH_BAD_ORDER:
-                category = body
+                category = "resource_warning" if body == "warning" and is_resource_warning(text) else body
                 notes = health_notes_from_body(text)
         out.append(_result(name, r.status, category, notes))
         if category not in _PASSING or deployment is DeploymentType.SAAS:

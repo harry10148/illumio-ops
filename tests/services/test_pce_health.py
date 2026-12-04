@@ -101,7 +101,7 @@ def test_stored_result_keeps_the_pces_notes(tmp_path):
 
 
 @responses.activate
-def test_a_pce_that_stays_at_warning_starts_no_failing_streak_and_no_alert(tmp_path):
+def test_a_pce_at_warning_below_the_resource_limit_starts_no_failing_streak_and_no_alert(tmp_path):
     # lab 2026-12-04: memory at 82% kept /health at `warning` for hours and raised an hourly HIGH alert.
     from datetime import UTC, datetime
 
@@ -109,7 +109,8 @@ def test_a_pce_that_stays_at_warning_starts_no_failing_streak_and_no_alert(tmp_p
     ctx = make_ctx(tmp_path)
     _configure(ctx, deployment_type="on_prem")
     body = [{"status": "warning", "notifications": [],
-             "nodes": [{"hostname": "pce", "memory": {"status": "warning", "percent": 82}}]}]
+             "nodes": [{"hostname": "pce", "cpu": {"status": "normal", "percent": 20},
+                       "memory": {"status": "warning", "percent": 82}}]}]
     for _ in range(3):
         responses.add(responses.GET, f"{BASE}/api/v2/noop", status=204)
         responses.add(responses.GET, f"{BASE}/api/v2/health", json=body)
@@ -117,6 +118,23 @@ def test_a_pce_that_stays_at_warning_starts_no_failing_streak_and_no_alert(tmp_p
         pce_health.run_probe(ctx)
     assert pce_health.failing_streak(ctx) == 0
     _, stored = pce_health.latest(ctx)
-    assert [(r.ok, r.category) for r in stored][1] == (True, "warning")
+    assert [(r.ok, r.category) for r in stored][1] == (True, "resource_warning")
     assert stored[1].notes == ("pce memory warning 82%",)
     assert evaluate_system(ctx, now=datetime.now(UTC)).fired == 0
+
+
+@responses.activate
+def test_a_pce_at_warning_at_the_resource_limit_is_alerted_after_two_checks(tmp_path):
+    from datetime import UTC, datetime
+
+    from illumio_ops.services.alerts.evaluate import evaluate_system
+    ctx = make_ctx(tmp_path)
+    _configure(ctx, deployment_type="on_prem")
+    body = [{"status": "warning", "notifications": [], "nodes": [
+        {"hostname": "pce", "cpu": {"status": "normal", "percent": 20}, "memory": {"status": "warning", "percent": 91}}]}]
+    for _ in range(2):
+        responses.add(responses.GET, f"{BASE}/api/v2/noop", status=204)
+        responses.add(responses.GET, f"{BASE}/api/v2/health", json=body)
+        pce_health.run_probe(ctx)
+    assert pce_health.failing_streak(ctx) == 2
+    assert evaluate_system(ctx, now=datetime.now(UTC)).fired == 1

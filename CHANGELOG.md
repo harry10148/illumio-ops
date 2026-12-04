@@ -7,12 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.17.3] - 2026-12-04
+
+### Changed
+
+- 6.17.2 stopped alerting on every PCE `warning`; the owner wants a busy PCE alerted once it is close to full. A
+  `warning` whose only causes are node CPU, memory or disk readings, each below 90%, passes the health check: no
+  alert, no failing streak, shown on System › PCE connection in the warning tone with the reading. A reading at 90% or
+  more fails the check and is alerted after two checks in a row, as is every other `warning` (a PCE notification, an
+  unreachable node, replication lag, a degraded service, an application metric, or no cause found) and `critical`.
+
 ## [6.17.2] - 2026-12-04
 
 ### Changed
 
 - A PCE reporting its health as `warning` no longer counts as a failed health check, so it raises no alert and starts
-  no failing streak; only `critical` (and an unreachable or unreadable PCE) does. The lab PCE stayed at `warning` for
+  no failing streak; only `critical` (and an unreachable or unreadable PCE) does. (Narrowed in 6.17.3.) The lab PCE stayed at `warning` for
   hours with one node at 80-82% memory and sent a HIGH alert every hour, while it kept answering the API and
   collecting. Per the PCE documentation, `warning` also covers a node unreachable in a multi-node cluster, database
   replication lag over 30 seconds and a degraded required service: these are now shown on System › PCE connection
