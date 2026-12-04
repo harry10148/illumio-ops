@@ -123,3 +123,45 @@ def test_same_pce_at_a_new_address_keeps_the_data(context, live_app, fake_pce):
     with ctx.flows().connect() as conn:
         assert binding.current(conn).pce_url == moved
         assert conn.execute("SELECT count(*) FROM workloads").fetchone()[0] == 1
+
+
+def _warning_body(percent: int) -> list[dict]:
+    return [{"status": "warning", "notifications": [], "nodes": [{
+        "hostname": "pce", "cpu": {"status": "normal", "percent": 28},
+        "memory": {"status": "warning", "percent": percent}}]}]
+
+
+def test_a_busy_pce_below_the_limit_reads_as_a_warning_with_its_reading(context, live_app, fake_pce):
+    # lab 2026-12-04: memory at 82% kept /health at warning; it is shown, not alerted
+    fake_pce.set("/api/v2/health", 200, _warning_body(82))
+    page = context.new_page()
+    _open_pce_page(page, live_app.url)
+    _fill_connection(page, fake_pce.url)
+    page.click("button[type=submit]")
+    page.wait_for_selector("text=Saved.")
+    page.click("text=Test connection")
+    page.wait_for_selector(".probe-row >> nth=2")
+    row = page.locator(".probe-row").nth(1)
+    assert row.get_attribute("data-tone") == "warn"
+    assert "below the 90% that is alerted" in row.inner_text()
+    assert row.locator(".probe-notes li").all_inner_texts() == ["pce memory warning 82%"]
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        box, notes = row.bounding_box(), row.locator(".probe-notes").bounding_box()
+        assert notes["x"] + notes["width"] <= box["x"] + box["width"] + 1, width
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), width
+
+
+def test_a_pce_at_the_limit_reads_as_failed(context, live_app, fake_pce):
+    fake_pce.set("/api/v2/health", 200, _warning_body(93))
+    page = context.new_page()
+    _open_pce_page(page, live_app.url)
+    _fill_connection(page, fake_pce.url)
+    page.click("button[type=submit]")
+    page.wait_for_selector("text=Saved.")
+    page.click("text=Test connection")
+    page.wait_for_selector(".probe-row >> nth=1")
+    row = page.locator(".probe-row").nth(1)
+    assert row.get_attribute("data-tone") == "crit"
+    assert row.locator(".probe-notes li").all_inner_texts() == ["pce memory warning 93%"]
+    assert page.locator(".probe-row").count() == 2
