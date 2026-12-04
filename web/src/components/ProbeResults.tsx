@@ -30,9 +30,16 @@ export function ProbeResults({ checkedAt, results, stale = false }: Props) {
       )}
       <ul className="probe-list">
         {results.map((r) => (
-          <li key={r.name} data-tone={r.ok ? "ok" : "crit"} className="probe-row">
+          <li key={r.name} data-tone={!r.ok ? "crit" : r.category === "warning" ? "warn" : "ok"} className="probe-row">
             <span className="probe-name">{t(PROBE_LABEL_KEYS[r.name])}</span>
-            <span className="probe-detail">{t(r.detail_key, { status: r.category })}</span>
+            <span className="probe-detail">
+              {t(r.detail_key, { status: r.category })}
+              {r.notes && r.notes.length > 0 && (
+                <ul className="probe-notes">
+                  {r.notes.map((n) => <li key={n}>{n}</li>)}
+                </ul>
+              )}
+            </span>
           </li>
         ))}
       </ul>

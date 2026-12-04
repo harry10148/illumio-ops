@@ -85,7 +85,7 @@ def test_probe_writes_latest(client):
     run = r.get_json()["data"]
     assert r.status_code == 200
     assert run["results"] == [{"name": "noop", "ok": False, "status": 401, "category": "auth_failed",
-                               "detail_key": "probe_auth_failed"}]
+                               "detail_key": "probe_auth_failed", "notes": []}]
     latest = client.get("/api/system/pce/latest", environ_overrides=LOCAL).get_json()["data"]
     assert latest["run"]["results"] == run["results"] and latest["run"]["checked_at"] == run["checked_at"]
 

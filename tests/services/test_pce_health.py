@@ -98,3 +98,25 @@ def test_stored_result_keeps_the_pces_notes(tmp_path):
     results = pce_health.run_probe(ctx)
     assert results[-1].notes == ("database_monitor is down",)
     assert pce_health.latest(ctx)[1] == results
+
+
+@responses.activate
+def test_a_pce_that_stays_at_warning_starts_no_failing_streak_and_no_alert(tmp_path):
+    # lab 2026-12-04: memory at 82% kept /health at `warning` for hours and raised an hourly HIGH alert.
+    from datetime import UTC, datetime
+
+    from illumio_ops.services.alerts.evaluate import evaluate_system
+    ctx = make_ctx(tmp_path)
+    _configure(ctx, deployment_type="on_prem")
+    body = [{"status": "warning", "notifications": [],
+             "nodes": [{"hostname": "pce", "memory": {"status": "warning", "percent": 82}}]}]
+    for _ in range(3):
+        responses.add(responses.GET, f"{BASE}/api/v2/noop", status=204)
+        responses.add(responses.GET, f"{BASE}/api/v2/health", json=body)
+        responses.add(responses.GET, f"{BASE}/api/v2/node_available", status=200)
+        pce_health.run_probe(ctx)
+    assert pce_health.failing_streak(ctx) == 0
+    _, stored = pce_health.latest(ctx)
+    assert [(r.ok, r.category) for r in stored][1] == (True, "warning")
+    assert stored[1].notes == ("pce memory warning 82%",)
+    assert evaluate_system(ctx, now=datetime.now(UTC)).fired == 0

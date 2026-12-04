@@ -46184,6 +46184,14 @@
               "name": {
                 "$ref": "#/$defs/ProbeName"
               },
+              "notes": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Notes",
+                "type": "array"
+              },
               "ok": {
                 "title": "Ok",
                 "type": "boolean"
@@ -46279,6 +46287,14 @@
               },
               "name": {
                 "$ref": "#/$defs/ProbeName"
+              },
+              "notes": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Notes",
+                "type": "array"
               },
               "ok": {
                 "title": "Ok",

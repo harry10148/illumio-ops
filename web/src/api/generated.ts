@@ -3341,6 +3341,7 @@ export interface ProbeItem {
 category: string
 detail_key: string
 name: ProbeName
+notes?: string[]
 ok: boolean
 status: (number | null)
 }

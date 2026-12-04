@@ -78,6 +78,7 @@ class ProbeItem(BaseModel):
     status: int | None
     category: str
     detail_key: str
+    notes: list[str] = []  # what a bad or warning /health said is wrong, in the PCE's words
 
 
 class ProbeRun(BaseModel):
@@ -104,8 +105,8 @@ def _view() -> PceConnection:
 
 
 def _items(results: list[ProbeResult]) -> list[ProbeItem]:
-    return [ProbeItem(name=r.name, ok=r.ok, status=r.status, category=r.category, detail_key=r.detail_key)
-            for r in results]
+    return [ProbeItem(name=r.name, ok=r.ok, status=r.status, category=r.category, detail_key=r.detail_key,
+                      notes=list(r.notes)) for r in results]
 
 
 @api_route(bp, OP_GET)

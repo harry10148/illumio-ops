@@ -2,18 +2,24 @@
 
 noop (authenticated, every deployment) -> on-prem only: /health must be 200 with
 a body status that is known and not bad -> /node_available must be 200 or 202.
-The first failing probe ends the run.
+The first failing probe ends the run. A /health of `warning` passes: see _PASSING.
 """
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Any
 
 from illumio_ops.domain.values import DeploymentType, ProbeName
 from illumio_ops.pce.client import PceClient, PceTransportError
 
 _HEALTH_BAD_ORDER = ("critical", "error", "degraded", "warning")
-# What a bad /health says about itself (its notifications), kept for the alert: a few, each cut to a bound.
+# A PCE reporting `warning` (lab 2026-12-04: one node at 80-82% memory for hours) still answers the API and
+# collects: only a serious state is alerted. The probe passes, so it ends no run and starts no failing streak;
+# System › PCE connection still shows it, with what the PCE found.
+_PASSING = frozenset({"ok", "warning"})
+# What a bad /health says about itself (its notifications, else its nodes' non-normal readings), kept for the
+# alert and the GUI: a few, each cut to a bound.
 MAX_NOTES = 5
 NOTE_CHARS = 300
 
@@ -33,7 +39,7 @@ DETAIL_KEYS: dict[str, str] = {
     "ca_bundle": "probe_transport_ca_bundle",
     "other": "probe_transport_other",
     "health_unknown": "probe_health_unknown",
-    "warning": "probe_health_bad",
+    "warning": "probe_health_warning",
     "degraded": "probe_health_bad",
     "error": "probe_health_bad",
     "critical": "probe_health_bad",
@@ -81,25 +87,95 @@ def health_status_from_body(text: str) -> str:
     return ""
 
 
+def _bad(status: object) -> str:
+    s = str(status or "").strip().lower()
+    return s if s in _HEALTH_BAD_ORDER else ""
+
+
+def _pct(reading: dict[str, Any]) -> str:
+    return f" {reading['percent']}%" if isinstance(reading.get("percent"), int | float) else ""
+
+
+def _metric_findings(metrics: object, host: str) -> list[str]:
+    out: list[str] = []
+    for m in metrics if isinstance(metrics, list) else []:
+        for e in (m.get("entries") or []) if isinstance(m, dict) else []:
+            for v in (e.get("values") or []) if isinstance(e, dict) else []:
+                if isinstance(v, dict) and (st := _bad(v.get("status"))):
+                    unit = f" {v['unit']}" if v.get("unit") else ""
+                    out.append(f"{m.get('metric')}: {v.get('name')} {st} ({v.get('value')}{unit})")
+    return [f"{host} {f}" if host else f for f in out]
+
+
+def _node_findings(node: dict[str, Any]) -> list[str]:
+    """One node's non-normal readings, in the PCE's own field names (the lab's warning came with no notification:
+    only `memory: warning 82%` said why)."""
+    host = str(node.get("hostname") or node.get("ip_address") or "").strip()
+    out: list[str] = []
+    for part in ("cpu", "memory"):
+        reading = node.get(part)
+        if isinstance(reading, dict) and (st := _bad(reading.get("status"))):
+            out.append(f"{part} {st}{_pct(reading)}")
+    disks = node.get("disk")
+    for d in disks if isinstance(disks, list) else []:
+        value = d.get("value") if isinstance(d, dict) else None
+        if isinstance(value, dict) and (st := _bad(value.get("status"))):
+            out.append(f"disk {d.get('location') or ''} {st}{_pct(value)}".replace("  ", " "))
+    services = node.get("services")
+    if isinstance(services, dict):
+        for key in ("not_running", "not running", "partial"):
+            names = services.get(key)
+            if isinstance(names, list) and names:
+                out.append(f"services {key}: {', '.join(map(str, names))}")
+    return [f"{host} {f}" if host else f for f in out] + _metric_findings(node.get("metrics"), host)
+
+
+def _group_findings(groups: object, names: dict[str, str]) -> list[str]:
+    """The application metrics under `groups` (groups → components → contents → cluster → {node, metrics}), whose
+    node is named by IP address: shown by the node's hostname when `nodes` gave one."""
+    out: list[str] = []
+    stack: list[object] = [groups]
+    while stack:
+        item = stack.pop(0)
+        if isinstance(item, list):
+            stack[:0] = item
+        elif isinstance(item, dict):
+            if isinstance(item.get("metrics"), list):
+                node = str(item.get("node") or "").strip()
+                out += _metric_findings(item["metrics"], names.get(node, node))
+            else:
+                stack[:0] = [v for v in item.values() if isinstance(v, list | dict)]
+    return out
+
+
 def health_notes_from_body(text: str) -> tuple[str, ...]:
-    """The notification messages of a /api/v2/health body (every node's), each once, at most MAX_NOTES."""
+    """What a /api/v2/health body says is wrong: its notification messages (every entry's), then its nodes' and its
+    application groups' non-normal readings; each once, each cut to NOTE_CHARS, at most MAX_NOTES."""
     try:
         data = json.loads(text)
     except (ValueError, TypeError):
         return ()
-    nodes = data if isinstance(data, list) else [data]
+    entries = [e for e in (data if isinstance(data, list) else [data]) if isinstance(e, dict)]
+    found: list[str] = []
+    for entry in entries:
+        notes = entry.get("notifications")
+        found += [str(n.get("message") or "") for n in (notes if isinstance(notes, list) else []) if isinstance(n, dict)]
+    for entry in entries:
+        nodes = [n for n in entry.get("nodes") or [] if isinstance(n, dict)] if isinstance(entry.get("nodes"), list) else []
+        for node in nodes:
+            found += _node_findings(node)
+        names = {str(n.get("ip_address")): str(n.get("hostname")) for n in nodes if n.get("ip_address") and n.get("hostname")}
+        found += _group_findings(entry.get("groups"), names)
     out: list[str] = []
-    for node in nodes:
-        notes = node.get("notifications") if isinstance(node, dict) else None
-        for n in notes if isinstance(notes, list) else []:
-            message = " ".join(str(n.get("message") or "").split())[:NOTE_CHARS] if isinstance(n, dict) else ""
-            if message and message not in out:
-                out.append(message)
+    for raw in found:
+        message = " ".join(raw.split())[:NOTE_CHARS]
+        if message and message not in out:
+            out.append(message)
     return tuple(out[:MAX_NOTES])
 
 
 def _result(name: ProbeName, status: int | None, category: str, notes: tuple[str, ...] = ()) -> ProbeResult:
-    return ProbeResult(name, category == "ok", status, category, DETAIL_KEYS[category], notes)
+    return ProbeResult(name, category in _PASSING, status, category, DETAIL_KEYS[category], notes)
 
 
 def probe_pce(client: PceClient, deployment: DeploymentType) -> list[ProbeResult]:
@@ -125,6 +201,6 @@ def probe_pce(client: PceClient, deployment: DeploymentType) -> list[ProbeResult
                 category = body
                 notes = health_notes_from_body(text)
         out.append(_result(name, r.status, category, notes))
-        if category != "ok" or deployment is DeploymentType.SAAS:
+        if category not in _PASSING or deployment is DeploymentType.SAAS:
             return out
     return out

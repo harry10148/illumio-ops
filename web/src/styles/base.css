@@ -240,6 +240,7 @@ button[aria-busy="true"]:disabled { cursor: progress; }
   overflow-wrap: anywhere;
 }
 .probe-name { font-weight: 600; }
+.probe-notes { margin: var(--space-2) 0 0; padding-left: var(--space-6); font-family: var(--font-mono); font-size: var(--fs-mini); }
 
 /* ── narrow screens: the navigation folds into a menu button above the content ── */
 @media (max-width: 860px) {

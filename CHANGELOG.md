@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.17.2] - 2026-12-04
+
+### Changed
+
+- A PCE reporting its health as `warning` no longer counts as a failed health check, so it raises no alert and starts
+  no failing streak; only `critical` (and an unreachable or unreadable PCE) does. The lab PCE stayed at `warning` for
+  hours with one node at 80-82% memory and sent a HIGH alert every hour, while it kept answering the API and
+  collecting. Per the PCE documentation, `warning` also covers a node unreachable in a multi-node cluster, database
+  replication lag over 30 seconds and a degraded required service: these are now shown on System › PCE connection
+  only. `critical` is a required service missing.
+
+### Fixed
+
+- A failed PCE health check now says what is wrong even when the PCE attaches no notification: it lists the
+  non-normal CPU, memory, disk, services and metric readings of the PCE's nodes and application groups, in the PCE's
+  own field names (for example `pce memory warning 82%`). System › PCE connection shows them under the health row,
+  which reads in the warning tone for a PCE at `warning`.
+
 ## [6.17.1] - 2026-12-01
 
 ### Fixed
