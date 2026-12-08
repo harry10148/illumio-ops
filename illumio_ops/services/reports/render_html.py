@@ -69,6 +69,9 @@ _CSS = """
 .cover[data-top="low"] { border-top-color: #4B5563; }
 .conclusion { font-size: 1.35em; line-height: 1.5; font-weight: 600; color: var(--text-1); margin: 0.6em 0 0.8em; }
 .mitre-chips { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.host-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
+.host-chip { display: inline-block; max-width: 100%; padding: 1px 8px; border-radius: 999px; font-weight: 600;
+  color: var(--accent-fg); background: var(--surface-2); border: 1px solid var(--line); overflow-wrap: anywhere; }
 @media print {
   thead { display: table-header-group; }
   tr { break-inside: avoid; }
@@ -608,6 +611,13 @@ def _card(i: int, f: Finding, number: int | None, lang: Language) -> str:
     rows = []
     if f.what:
         rows.append((tr(lang, "rpt_card_what"), _esc(f.what)))
+    if f.hosts:
+        more = (f'<span data-role="hosts-more">{_esc(tr(lang, "rpt_card_hosts_more", n=f.hosts_more))}</span>'
+                if f.hosts_more else "")
+        if f.hosts_top:
+            more += f'<span data-role="hosts-top">{_esc(tr(lang, "rpt_card_hosts_top"))}</span>'
+        rows.append((tr(lang, "rpt_card_hosts"), '<span class="host-chips" data-role="finding-hosts">' + "".join(
+            f'<span class="host-chip">{_esc(h)}</span>' for h in f.hosts) + more + "</span>"))
     if f.why:
         rows.append((tr(lang, "rpt_card_why"), _esc(f.why)))
     see = ("" if number is None else

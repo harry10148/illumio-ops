@@ -64,6 +64,9 @@ class Kpi(_Model):
     note: str | None = None
 
 
+FINDING_HOSTS_MAX = 10  # hosts a finding names; the rest are counted (Finding.hosts_more)
+
+
 class Finding(_Model):
     severity: Severity
     title: str
@@ -71,6 +74,11 @@ class Finding(_Model):
     action: str
     techniques: tuple[tuple[str, str], ...] = ()  # MITRE ATT&CK (id, official English name), never translated
     what: str = ""  # what happened (the fact); empty: the card's first part is the title alone
+    # The hosts it is about, by name, the most involved first: shown apart from the words so they stand out. A
+    # builder lists at most FINDING_HOSTS_MAX and says how many more there were (hosts_more).
+    hosts: tuple[str, ...] = ()
+    hosts_more: int = Field(default=0, ge=0)
+    hosts_top: bool = False  # the hosts are the top of a ranking (the most connections first), not all of them
     # What to do, as a code: findings with the same code are one thing to do (domain/actions.py). action_short is
     # the one imperative sentence of that thing; action_focus one sentence naming where most of it is (may be empty).
     action_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")

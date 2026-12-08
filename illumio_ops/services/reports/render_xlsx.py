@@ -16,6 +16,7 @@ from openpyxl.utils import get_column_letter
 from illumio_ops.domain.report import (
     XLSX_ROW_CAP,
     Cell,
+    Finding,
     ReportDocument,
     period_text,
     techniques_text,
@@ -72,6 +73,15 @@ def _sheet(wb: Workbook, title: str, rows: list[list[Cell]], *, bold_rows: set[i
         ws.append(out)
 
 
+def _hosts_text(f: Finding, lang: Language) -> str | None:
+    if not f.hosts:
+        return None
+    more = f" {tr(lang, 'rpt_card_hosts_more', n=f.hosts_more)}" if f.hosts_more else ""
+    if f.hosts_top:
+        more += f" {tr(lang, 'rpt_card_hosts_top')}"
+    return ", ".join(f.hosts) + more
+
+
 def _summary_rows(doc: ReportDocument, tz: tzinfo | None) -> tuple[list[list[Cell]], set[int]]:
     """(the rows, which of them are bold: the title and each header — counted from 1)."""
     lang = doc.lang
@@ -96,10 +106,11 @@ def _summary_rows(doc: ReportDocument, tz: tzinfo | None) -> tuple[list[list[Cel
         rows += [[], [tr(lang, "rpt_findings_title")]]
         if doc.findings:
             rows.append([tr(lang, "rpt_col_severity"), tr(lang, "rpt_xlsx_finding"), tr(lang, "rpt_card_what"),
-                         tr(lang, "rpt_card_why"), tr(lang, "rpt_card_do"), tr(lang, "rpt_col_mitre")])
+                         tr(lang, "rpt_card_hosts"), tr(lang, "rpt_card_why"), tr(lang, "rpt_card_do"),
+                         tr(lang, "rpt_col_mitre")])
             bold.add(len(rows))
-            rows += [[tr(lang, "severity_" + f.severity.value), f.title, f.what or None, f.why, f.action,
-                      techniques_text(f.techniques) or None] for f in doc.findings]
+            rows += [[tr(lang, "severity_" + f.severity.value), f.title, f.what or None, _hosts_text(f, lang),
+                      f.why, f.action, techniques_text(f.techniques) or None] for f in doc.findings]
         # the same judgement as the HTML's first page: rules that were not evaluated are never "nothing to do"
         if todo.nothing:
             rows.append([tr(lang, "rpt_findings_none")])

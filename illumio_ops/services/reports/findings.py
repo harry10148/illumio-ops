@@ -17,6 +17,7 @@ rows), as 5.x counted rows. What differs from 5.x:
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 import traceback
@@ -44,6 +45,7 @@ from illumio_ops.domain.findings_rules import (
     ranked,
 )
 from illumio_ops.domain.report import (
+    FINDING_HOSTS_MAX,
     Column,
     Finding,
     Section,
@@ -81,6 +83,8 @@ class _Run:
     def __init__(self, conn: sqlite3.Connection, t: ReportRuleThresholds, lang: Language, admin: set[tuple[int, int | None]],
                  names: Callable[[str], str], exposure: dict[str, Any] | None) -> None:
         self.conn, self.t, self.lang, self.admin, self.names, self.exposure = conn, t, lang, admin, names, exposure
+        self.hosts: list[str] = []  # the hosts the current rule's rankings named (RuleOutcome.hosts)
+        self.hosts_top = False
 
     def sum(self, cond: str, params: list[Any], column: str = "flows") -> int:
         return int(self.conn.execute(f"SELECT COALESCE(SUM({column}), 0) FROM {_AGG} WHERE {cond}",
@@ -90,6 +94,9 @@ class _Run:
         """'name (n), …' for the top rows of a (key, count) query, and the name of the first row (a rule's focus):
         one read gives both, and the first name is never cut back out of the joined text (a name may hold a comma)."""
         rows = [(self.names(str(k)), n) for k, n in self.conn.execute(sql + f" LIMIT {TOP}", params)]
+        if sql.startswith(("SELECT src_key", "SELECT dst_key")):
+            self.hosts += [name for name, _ in rows]
+            self.hosts_top = self.hosts_top or len(rows) == TOP
         return ", ".join(f"{name} ({n:,})" for name, n in rows), rows[0][0] if rows else ""
 
     def ports_text(self, cond: str, params: list[Any]) -> str:
@@ -384,8 +391,12 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
             exposure = {**exposure, "hosts": [h for h in exposure.get("hosts") or () if h.get("key") in present]}
         run = _Run(conn, thresholds, lang, admin, names, exposure)
         for rule_id, rule in RULE_FUNCTIONS.items():
+            run.hosts, run.hosts_top = [], False
             try:
                 outcome = rule(run)
+                if outcome is not None and run.hosts:
+                    outcome = dataclasses.replace(outcome, hosts=tuple(dict.fromkeys(run.hosts)),
+                                                  hosts_top=run.hosts_top)
             except Exception as exc:  # noqa: BLE001 - one rule's failure is reported, the others still run
                 logger.error("findings rule {} failed: {}", rule_id, traceback.format_exc())
                 outcome = RuleOutcome(rule_id, None, "", "", {}, error=f"{type(exc).__name__}: {exc}"[:300])
@@ -413,6 +424,8 @@ def as_findings(outcomes: list[RuleOutcome], lang: Language) -> tuple[Finding, .
         out.append(Finding(
             severity=o.severity, title=name, what=tr(lang, o.desc_key, **_params(o)), why=tr(lang, info.why_key),
             action=tr(lang, o.rec_key, **_params(o)), techniques=info.techniques, action_code=code,
+            hosts=o.hosts[:FINDING_HOSTS_MAX], hosts_more=max(0, len(o.hosts) - FINDING_HOSTS_MAX),
+            hosts_top=o.hosts_top,
             action_short=tr(lang, ACTION_SHORT_KEYS[code]),
             action_focus=tr(lang, "rpt_act_focus", finding=name, top=o.focus) if o.focus else ""))
     return tuple(out)

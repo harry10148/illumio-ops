@@ -36,6 +36,7 @@ from illumio_ops.services.reports.common import (
     severity_name,
     tr,
 )
+from illumio_ops.services.reports.detection_words import detection_sentence, how_judged
 from illumio_ops.services.reports.reads import reading
 from illumio_ops.services.reports.registry import BuildInput
 from illumio_ops.services.reports.render_html import fmt_time
@@ -168,15 +169,20 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         return named.get(key) or host_name(lateral.hosts, key, lang)
 
     detection_table_rows = tuple(
-        (severity_name(lang, str(row["severity"])), detector_name(lang, str(row["detector"])),
-         shown(str(row["subject_key"])), row["first_seen"], row["last_seen"], row["occurrences"],
+        (severity_name(lang, str(row["severity"])),
+         # the detector and what it saw in one column: a ninth column would make the table scroll on screen
+         tr(lang, "rpt_det_kind_what", kind=detector_name(lang, str(row["detector"])),
+            what=detection_sentence(lang, str(row["detector"]), str(row["summary_json"]),
+                                    shown(str(row["subject_key"])))),
+         shown(str(row["subject_key"])),
+         row["first_seen"], row["last_seen"], row["occurrences"],
          tr(lang, "rpt_yes") if row["critical_asset"] else tr(lang, "rpt_no"),
          tr(lang, "rpt_yes") if _marked(row, marks) else tr(lang, "rpt_no"))
         for row in detection_rows)
     detail = TableBlock(
         title=tr(lang, "rpt_det_tbl_list"),
         columns=(Column(key="severity", label=tr(lang, "rpt_col_severity")),
-                 Column(key="kind", label=tr(lang, "rpt_col_detector")),
+                 Column(key="kind", label=tr(lang, "rpt_det_col_kind_what")),
                  Column(key="host", label=tr(lang, "rpt_col_host"), kind="host"),
                  Column(key="first", label=tr(lang, "rpt_col_first_seen"), kind="time"),
                  Column(key="last", label=tr(lang, "rpt_col_last_seen"), kind="time"),
@@ -284,6 +290,8 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         sections=(
             Section(id="by_kind", title=tr(lang, "rpt_det_sec_by_kind"), blocks=tuple(
                 b for b in (none_line, by_kind) if b is not None)),
+            Section(id="how_judged", title=tr(lang, "rpt_det_sec_how"), intro=tr(lang, "rpt_det_how_intro"),
+                    blocks=(how_judged(lang, [k for k in all_kinds if kind_counts.get(k, (0, 0))[0]]),)),
             Section(id="detection_list", title=tr(lang, "rpt_det_sec_list"), blocks=(detail,)),
             Section(id="hosts", title=tr(lang, "rpt_det_sec_hosts"), blocks=(host_table,)),
             Section(id="alert_history", title=tr(lang, "rpt_det_sec_alerts"),

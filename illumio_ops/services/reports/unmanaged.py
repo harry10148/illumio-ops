@@ -12,6 +12,7 @@ from typing import Any
 from illumio_ops.domain.anomaly import is_public
 from illumio_ops.domain.netaddr import address_scope
 from illumio_ops.domain.report import (
+    FINDING_HOSTS_MAX,
     Column,
     Finding,
     Kpi,
@@ -56,6 +57,7 @@ class _Endpoint:
     ports: list[tuple[int, int, int]] = field(default_factory=list)  # (connections, port, proto), busiest first
     admin_in: list[tuple[int, int]] = field(default_factory=list)    # management ports it connected to managed hosts on
     admin_peers: int = 0                                               # managed hosts it reached on those ports
+    admin_peer_keys: list[str] = field(default_factory=list)          # those hosts, the most connections first
 
     @property
     def address(self) -> str:
@@ -86,6 +88,9 @@ def _endpoints(conn: sqlite3.Connection, days: tuple[str, str],
         for ep, peers in conn.execute(f"SELECT ep, COUNT(DISTINCT peer) FROM ({inbound}) GROUP BY ep",
                                       [*params, *admin_params]):
             out[ep].admin_peers = int(peers)
+        for ep, peer in conn.execute(f"SELECT ep, peer FROM ({inbound}) GROUP BY ep, peer "
+                                     "ORDER BY ep, SUM(connections) DESC, peer", [*params, *admin_params]):
+            out[ep].admin_peer_keys.append(str(peer))
     return out
 
 
@@ -174,10 +179,17 @@ def build_unmanaged(inp: BuildInput) -> ReportDocument:
                               html_note=t("rpt_unm_public_top", n=PUBLIC_HTML_ROWS))
     # an internet source first, then by managed hosts reached: the findings run from the highest severity down
     flagged = sorted(admin_eps, key=lambda e: (not is_public(e.address), -e.admin_peers, e.key))[:5]
+    from illumio_ops.services.hosts import display_names
+    peer_names = display_names(inp.ctx, {k for e in flagged for k in e.admin_peer_keys[:FINDING_HOSTS_MAX]},
+                               lang=lang)
     findings = tuple(Finding(severity=Severity.MEDIUM if not is_public(e.address) else Severity.HIGH,
+                             hosts=tuple(peer_names.get(k) or k for k in e.admin_peer_keys[:FINDING_HOSTS_MAX]),
+                             hosts_more=max(0, len(e.admin_peer_keys) - FINDING_HOSTS_MAX),
                              title=t("rpt_unm_finding_admin", address=e.address,
                                      ports=", ".join(port_text(p, q) for p, q in e.admin_in), peers=e.admin_peers),
-                             why=t("rpt_unm_why_admin"), action=t("rpt_unm_action_admin"), action_code="unmanaged",
+                             why=t("rpt_unm_why_admin_public" if is_public(e.address) else "rpt_unm_why_admin"),
+                             action=t("rpt_unm_action_admin_public" if is_public(e.address) else "rpt_unm_action_admin"),
+                             action_code="unmanaged",
                              action_short=t("rpt_act_unmanaged"),
                              action_focus=t("rpt_unm_focus", address=e.address, peers=e.admin_peers))
                      for e in flagged)

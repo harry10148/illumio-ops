@@ -82,19 +82,21 @@ def _row(rows, first):
     return next(i for i, r in enumerate(rows) if r and r[0] == first)
 
 
-def test_xlsx_findings_have_a_header_and_six_columns():
+def test_xlsx_findings_have_a_header_and_seven_columns():
     from illumio_ops.domain.report import Finding
     from illumio_ops.domain.values import Severity
     doc = make_doc(findings=(
         Finding(severity=Severity.HIGH, title="SMB", what="12 hosts", why="w", action="a",
-                techniques=(("T1486", "Data Encrypted for Impact"),)),
+                techniques=(("T1486", "Data Encrypted for Impact"),), hosts=("dc", "ftp"), hosts_more=10),
         Finding(severity=Severity.LOW, title="No fact", why="w2", action="a2")))
     ws, rows = _summary(doc)
     head = _row(rows, "Severity")
-    assert rows[head][:6] == ["Severity", "Finding", "What happened", "Why it matters", "What to do", "MITRE ATT&CK"]
+    assert rows[head][:7] == ["Severity", "Finding", "What happened", "Hosts involved", "Why it matters", "What to do",
+                              "MITRE ATT&CK"]
     assert rows[head - 1][0] == "Findings"
-    assert rows[head + 1][:6] == ["High", "SMB", "12 hosts", "w", "a", "T1486 Data Encrypted for Impact"]
-    assert rows[head + 2][:6] == ["Low", "No fact", None, "w2", "a2", None]  # no fact: the cell is left empty
+    assert rows[head + 1][:7] == ["High", "SMB", "12 hosts", "dc, ftp and 10 more", "w", "a",
+                                  "T1486 Data Encrypted for Impact"]
+    assert rows[head + 2][:7] == ["Low", "No fact", None, None, "w2", "a2", None]  # no fact: the cell is left empty
     assert ws.cell(row=head + 1, column=1).font.bold and not ws.cell(row=head + 2, column=1).font.bold
 
 

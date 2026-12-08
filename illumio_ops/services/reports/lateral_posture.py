@@ -11,6 +11,7 @@ from typing import Any
 
 from illumio_ops.domain.lateral import HostInfo
 from illumio_ops.domain.report import (
+    FINDING_HOSTS_MAX,
     BarBlock,
     Column,
     Finding,
@@ -84,9 +85,15 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
         action = FINDING_KINDS.get(item.get("kind"))
         if action is None:
             continue
-        params = {k: shown(v) for k, v in (item.get("params") or {}).items() if not isinstance(v, (dict, list))}
+        raw = item.get("params") or {}
+        params = {k: shown(v) for k, v in raw.items() if not isinstance(v, (dict, list))}
+        named = [shown(raw[k]) for k in ("host", "via", "target", "asset") if isinstance(raw.get(k), str) and raw[k]]
+        named += [shown(v) for k in ("sample_targets", "sample_sources") for v in raw.get(k) or () if isinstance(v, str)]
+        involved = list(dict.fromkeys(str(n) for n in named))
         code, short = FINDING_ACTIONS[item["kind"]]
         out.append(Finding(severity=Severity(item.get("severity", "medium")),
+                           hosts=tuple(involved[:FINDING_HOSTS_MAX]),
+                           hosts_more=max(0, len(involved) - FINDING_HOSTS_MAX),
                            title=tr(lang, item["title_key"], **params), why=tr(lang, item["why_key"], **params),
                            action=tr(lang, action), action_code=code, action_short=tr(lang, short)))
         if len(out) == 5:

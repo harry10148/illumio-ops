@@ -161,6 +161,8 @@ class RuleOutcome:
     params: dict[str, Any]
     error: str | None = None
     focus: str = ""
+    hosts: tuple[str, ...] = ()  # the hosts its rankings named, as shown; hosts_top: those rankings were cut at their top
+    hosts_top: bool = False
 
 
 def ranked(outcomes: list[RuleOutcome]) -> list[RuleOutcome]:
