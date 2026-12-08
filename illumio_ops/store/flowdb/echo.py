@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from illumio_ops.domain.echo import MIRROR_WINDOW, EchoRow, candidate, echoes, service_score
+from illumio_ops.domain.echo import (
+    MIRROR_WINDOW,
+    EchoRow,
+    candidate,
+    echoes,
+    service_score,
+)
 from illumio_ops.store.flowdb.db import db_time
 
 
@@ -95,7 +101,9 @@ def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[s
             if any(r["echo"] for r in raw):  # a record judged before, no longer a candidate (its state moved on)
                 out += [Judged(r["id"], r["conn_key"], False) for r in raw if r["echo"]]
             continue
-        found = echoes(rows, days, judge=lambda r: candidate(r) and lo <= db_time(r.last) <= hi)
+        def in_span(r: EchoRow, lo: str = lo, hi: str = hi) -> bool:
+            return candidate(r) and lo <= db_time(r.last) <= hi
+        found = echoes(rows, days, judge=in_span)
         for r in raw:
             if not lo <= r["last_detected"] <= hi:
                 continue

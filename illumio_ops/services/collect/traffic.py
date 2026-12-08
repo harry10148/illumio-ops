@@ -40,7 +40,11 @@ from illumio_ops.services.collect.windows import asked_end, harvest, slices
 from illumio_ops.services.context import AppContext
 from illumio_ops.store.flowdb import ingest_state
 from illumio_ops.store.flowdb.db import FlowDb, StaleGeneration, db_day, transaction
-from illumio_ops.store.flowdb.flows import judge_echo_backlog, refresh_rollups, upsert_flows
+from illumio_ops.store.flowdb.flows import (
+    judge_echo_backlog,
+    refresh_rollups,
+    upsert_flows,
+)
 
 SOURCE = IngestSource.TRAFFIC
 CATCH_UP_IS_LATE = timedelta(hours=1)

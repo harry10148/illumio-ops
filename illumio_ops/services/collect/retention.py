@@ -17,8 +17,8 @@ from illumio_ops.store.flowdb import (
     ransomware,
     workloads,
 )
-from illumio_ops.store.flowdb.db import FlowDb, StaleGeneration, db_day
 from illumio_ops.store.flowdb import echo as echo_store
+from illumio_ops.store.flowdb.db import FlowDb, StaleGeneration, db_day
 from illumio_ops.store.flowdb.events import (
     count_live_events_before,
     delete_events_before,

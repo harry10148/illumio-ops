@@ -42,7 +42,7 @@ def test_the_crosscheck_reads_the_rule_as_the_store_does():
                   decision=rng.choice(["unknown", "unknown", "allowed"]))
         flows.append(Flow(**{**f.__dict__, "first": at, "last": at + timedelta(minutes=rng.randrange(0, 30))}))
     days = {(ip, p, 17): rng.randrange(0, 40) for ip in ips for p in (53, 443, 5938, 4253, 11255, 51413)}
-    score = lambda ip, port, proto: days.get((ip, port, proto), 0)  # noqa: E731
+    score = lambda ip, port, proto: days.get((ip, port, proto), 0)
     rows = [EchoRow(key=i, src_ip=f.src_ip, dst_ip=f.dst_ip, port=f.port, proto=f.proto, state=f.state,
                     decision=f.decision, first=f.first, last=f.last) for i, f in enumerate(flows)]
     store = echoes(rows, score)
