@@ -126,3 +126,13 @@ def test_xlsx_a_custom_report_has_no_findings_block():
     from illumio_ops.domain.values import ReportType
     values = [r[0] for r in _summary(make_doc(report_type=ReportType.CUSTOM, kpis=()))[1] if r]
     assert "Findings" not in values and "Nothing in this report needs action this period." not in values
+
+
+def test_xlsx_chinese_text_fits_its_column_or_wraps(doc_with_rows):
+    """A CJK character takes two columns: counted as one, 30 Chinese characters looked like they fit a 31-wide column,
+    stayed unwrapped, and their second half hid under the next cell."""
+    for text, wraps in (("勒" * 20, False), ("勒" * 30, True)):
+        ws = next(w for w in _wb(doc_with_rows(1, cell=text)).worksheets if w.title != "Summary")
+        assert bool(ws["A2"].alignment.wrap_text) == wraps
+        if not wraps:
+            assert ws.column_dimensions["A"].width >= 40

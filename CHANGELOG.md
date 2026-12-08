@@ -31,6 +31,9 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   every SMB connection from the Windows kernel was an unexpected initiator.
 - Direction reversal no longer judges ICMP ("port 0") or protocols whose two ends use one port (mDNS, NetBIOS, NTP);
   new port on a known pair no longer judges ICMP. Half of the reversals on lab .106 were mDNS.
+- XLSX columns are sized and wrapped by display width: a Chinese character takes two columns, so a Chinese cell
+  sized by its characters ran past its column, unwrapped, and hid under the next cell (78 000 cells in the lab .106
+  Chinese reports, none now).
 
 ### Changed
 

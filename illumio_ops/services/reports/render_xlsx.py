@@ -4,6 +4,7 @@ says when there is no finding is render_html.to_do's judgement, the one the HTML
 Text that a spreadsheet would run as a formula is prefixed with an apostrophe."""
 from __future__ import annotations
 
+import unicodedata
 from datetime import tzinfo
 from io import BytesIO
 from typing import Any
@@ -28,7 +29,7 @@ from illumio_ops.services.reports.sheets import RESERVED, sheet_names
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 MAX_WIDTH = 60
 WRAP = Alignment(wrap_text=True, vertical="top")
-WRAP_FROM = MAX_WIDTH - 10  # characters; shorter text fits its column
+WRAP_FROM = MAX_WIDTH - 10  # columns (display_width); shorter text fits its column
 BOLD = Font(bold=True)
 SUMMARY_SHEET = {Language.EN: RESERVED[0], Language.ZH_TW: RESERVED[1]}
 
@@ -39,8 +40,16 @@ def safe(value: Cell) -> Cell:
     return value
 
 
+def display_width(text: str) -> int:
+    """How many columns a text takes: a CJK (wide) character takes two. Counting characters made a Chinese
+    cell of 30 characters look like it fit a 31-wide column, unwrapped, and its end hid under the next cell."""
+    if text.isascii():
+        return len(text)
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+
+
 def _width(value: object) -> int:
-    return min(len(str(value)) if value is not None else 0, MAX_WIDTH)
+    return min(display_width(str(value)) if value is not None else 0, MAX_WIDTH)
 
 
 def _sheet(wb: Workbook, title: str, rows: list[list[Cell]], *, bold_rows: set[int], freeze_after: int | None) -> None:
@@ -64,7 +73,7 @@ def _sheet(wb: Workbook, title: str, rows: list[list[Cell]], *, bold_rows: set[i
                 cell = WriteOnlyCell(ws, value=value)
                 cell.font = BOLD
                 out.append(cell)
-            elif isinstance(v, str) and len(v) > WRAP_FROM:
+            elif isinstance(v, str) and display_width(v) > WRAP_FROM:
                 cell = WriteOnlyCell(ws, value=value)
                 cell.alignment = WRAP
                 out.append(cell)
