@@ -15,8 +15,8 @@ def _days(ip, port, proto):
     return service_score(d, TOPS.get((ip, proto), 40), port)
 
 
-def _row(key, src, dst, port, *, proto=17, ingest=True, at=T):
-    return EchoRow(key=key, src_ip=src, dst_ip=dst, port=port, proto=proto, ingest=ingest,
+def _row(key, src, dst, port, *, proto=17, ingest=True, blocked=False, at=T):
+    return EchoRow(key=key, src_ip=src, dst_ip=dst, port=port, proto=proto, ingest=ingest, blocked=blocked,
                    first=at, last=at + timedelta(minutes=1))
 
 
@@ -59,6 +59,13 @@ def test_the_other_way_of_a_vens_connection_is_an_echo_whatever_scores_more():
     assert echoes(rows, _days) == {"reply"}
     rows[0] = _row("ven", "10.0.0.9", "8.8.4.4", 51413, ingest=False, at=T + timedelta(hours=2))
     assert echoes(rows, _days) == set()  # not at the same time: the ports decide, and 11255 is the service
+
+
+def test_a_connection_a_ven_reported_blocked_proves_no_reply():
+    # blocked: no reply ever came back, so an ingested record the other way is a connection of its own
+    rows = [_row("ven", "10.0.0.9", "8.8.4.4", 51413, ingest=False, blocked=True),
+            _row("other", "8.8.4.4", "10.0.0.9", 11255)]
+    assert echoes(rows, _days) == set()
 
 
 def test_a_long_lived_client_port_loses_a_tie_to_a_port_below_the_ephemeral_ones():

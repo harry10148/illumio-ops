@@ -79,7 +79,7 @@ def recurrence(conn: sqlite3.Connection) -> Callable[[str, int, int], int]:
     return score
 
 
-_ROWS = ("SELECT id, conn_key, src_ip, dst_ip, port, proto, ingest, first_detected, last_detected, echo "
+_ROWS = ("SELECT id, conn_key, src_ip, dst_ip, port, proto, ingest, policy_decision, first_detected, last_detected, echo "
          "FROM flows WHERE src_ip = ? AND dst_ip = ? AND proto = ? AND last_detected >= ? AND first_detected <= ?")
 
 
@@ -94,7 +94,7 @@ def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[s
         if a != b:
             raw += conn.execute(_ROWS, (b, a, proto, *wide)).fetchall()
         rows = [EchoRow(key=r["id"], src_ip=r["src_ip"], dst_ip=r["dst_ip"], port=r["port"], proto=r["proto"],
-                        ingest=bool(r["ingest"]), first=datetime.fromisoformat(r["first_detected"]),
+                        ingest=bool(r["ingest"]), blocked=r["policy_decision"] == "blocked", first=datetime.fromisoformat(r["first_detected"]),
                         last=datetime.fromisoformat(r["last_detected"])) for r in raw]
         if not any(candidate(r) for r in rows):
             if any(r["echo"] for r in raw):  # a record judged before, no longer a candidate (its reporter now known)

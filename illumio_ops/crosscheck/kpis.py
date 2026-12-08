@@ -234,17 +234,21 @@ def without_echoes(flows: Iterable[Flow], recurrence: Callable[[str, int, int], 
     """The records that are no echo, by the definition the store applies (its own code is not called: this is the
     check of it). Only a record flow ingest reported between two addresses, on TCP or UDP, can be one. It is not when
     a VEN reported its own 4-tuple within ten minutes of it (it is a copy: pair() leaves it out). It is when a VEN
-    reported the opposite way between the two addresses within ten minutes, on another port. With neither, it is when
+    reported the opposite way between the two addresses within ten minutes, on another port, not blocked. With
+    neither, it is when
     within ten minutes there is a record the opposite way on another port that is more its source's service than its
     own port is its destination's. recurrence: that score, from the store's days per destination port."""
     flows = list(flows)
     seen: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
     by_ven: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
+    answered: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
     for f in flows:
         if f.port is not None:
             seen.setdefault((f.src_ip, f.dst_ip, f.proto, f.port), []).append((f.first, f.last))
             if not f.ingest:
                 by_ven.setdefault((f.src_ip, f.dst_ip, f.proto, f.port), []).append((f.first, f.last))
+                if f.decision != "blocked":
+                    answered.setdefault((f.src_ip, f.dst_ip, f.proto, f.port), []).append((f.first, f.last))
     ports: dict[tuple[str, str, int], list[int]] = {}
     for src, dst, proto, port in seen:
         ports.setdefault((src, dst, proto), []).append(port)
@@ -258,7 +262,7 @@ def without_echoes(flows: Iterable[Flow], recurrence: Callable[[str, int, int], 
             lo, hi = f.first - ECHO_WINDOW, f.last + ECHO_WINDOW
             if not near(by_ven.get((f.src_ip, f.dst_ip, f.proto, f.port), []), lo, hi):
                 back = [q for q in ports.get((f.dst_ip, f.src_ip, f.proto), ()) if q != f.port]
-                if any(near(by_ven.get((f.dst_ip, f.src_ip, f.proto, q), []), lo, hi) for q in back):
+                if any(near(answered.get((f.dst_ip, f.src_ip, f.proto, q), []), lo, hi) for q in back):
                     continue
                 own = recurrence(f.dst_ip, f.port, f.proto)
                 if any(recurrence(f.src_ip, q, f.proto) > own and near(seen[(f.dst_ip, f.src_ip, f.proto, q)], lo, hi)

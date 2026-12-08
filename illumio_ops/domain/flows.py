@@ -200,7 +200,11 @@ def _larger(a: int | None, b: int | None) -> int | None:
 
 def merge_sightings(a: FlowRecord, b: FlowRecord) -> FlowRecord:
     """Two copies of one PCE record (same record_key, e.g. from both halves of a split window):
-    counters only grow, a known byte count is never replaced by none, the later copy wins the rest."""
+    counters only grow, a known byte count is never replaced by none, the later copy wins the rest. A VEN's record
+    and an ingested one can share a key (lab .106, one day: 90 of 27 799 keys, first seen in the same second): that
+    is no copy but the connection reported twice, and the VEN's record is kept as it came (connections())."""
+    if a.ingest != b.ingest:
+        return b if a.ingest else a
     later, earlier = (b, a) if b.last_detected >= a.last_detected else (a, b)
     return replace(
         later,

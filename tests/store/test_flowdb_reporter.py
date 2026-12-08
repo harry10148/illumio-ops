@@ -132,3 +132,34 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
             (22, "snapshot", None, 1)]
         days = {(NOW - timedelta(days=d)).date().isoformat() for d in (0, 2)}
         assert {r[0] for r in c.execute("SELECT day FROM echo_backlog WHERE step = 1")} == days
+
+
+@pytest.mark.parametrize("ven_first", [True, False])
+def test_a_vens_record_and_an_ingested_one_under_one_key_keep_the_vens(conn, ven_first):
+    # lab .106, one day: 90 keys held both (first seen in the same second); the VEN's record is the one kept
+    ven = _rec(A, B, 443, client_type="endpoint", state="timed out", decision="potentially_blocked",
+               process="chrome.exe", conns=141)
+    ingested = replace(ven, client_type="flowlink", state="snapshot", policy_decision="unknown", own_process=None,
+                       num_connections=330, last_detected=ven.last_detected + timedelta(seconds=3))
+    for r in ([ven, ingested] if ven_first else [ingested, ven]):
+        upsert_flows(conn, [r], origin=DataOrigin.INGEST, now=NOW, increments="cycle")
+    row = conn.execute("SELECT client_type, ingest, policy_decision, num_connections, initiator_process "
+                       "FROM flows").fetchall()
+    assert [tuple(r) for r in row] == [("endpoint", 0, "potentially_blocked", 141, "chrome.exe")]
+    grew = conn.execute("SELECT SUM(connections) FROM flow_increments").fetchone()[0]
+    assert grew == (141 if ven_first else 330)  # measured as it came; after the VEN's, nothing grows past it
+
+
+def test_one_batch_with_both_under_one_key_keeps_the_vens():
+    from illumio_ops.domain.flows import merge_sightings
+    ven = _rec(A, B, 443, client_type="server", state="closed", decision="allowed", process="curl", conns=3)
+    ingested = replace(ven, client_type="flowlink", state="snapshot", policy_decision="unknown", own_process=None,
+                       num_connections=9)
+    assert merge_sightings(ven, ingested) == ven and merge_sightings(ingested, ven) == ven
+
+
+def test_the_connections_count_is_the_vens_not_its_copys(conn):
+    ven = _rec(A, B, 443, client_type="server", state="closed", decision="allowed", conns=3)
+    copy = _rec(A, B, 443, client_type="flowlink", conns=50, at=NOW + timedelta(seconds=20))
+    upsert_flows(conn, [ven, copy], origin=DataOrigin.INGEST, now=NOW, increments="cycle")
+    assert conn.execute("SELECT SUM(connections) FROM flow_increments").fetchone()[0] == 3

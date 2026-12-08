@@ -107,6 +107,7 @@ Order = Literal["last_detected_desc", "connections_desc"]
 DECIDED = ("allowed", "potentially_blocked", "blocked")
 NOT_BLOCKED = ("allowed", "potentially_blocked")
 UNDECIDED = "unknown"
+BLOCKED = "blocked"
 
 
 def decision_sql(column: str, decisions: Sequence[str] = DECIDED) -> str:
@@ -302,7 +303,7 @@ def _stored_records(conn: Any, tuples: set[tuple[str, str, int | None, int]]) ->
 
 def _echo_row(key: object, r: FlowRecord) -> EchoRow:
     return EchoRow(key=key, src_ip=r.src_ip, dst_ip=r.dst_ip, port=r.port, proto=r.proto, ingest=r.ingest,
-                   first=r.first_detected, last=r.last_detected)
+                   blocked=r.policy_decision == BLOCKED, first=r.first_detected, last=r.last_detected)
 
 
 def _echo_keys(conn: Any, records: dict[str, FlowRecord]) -> set[str]:
@@ -317,13 +318,14 @@ def _echo_keys(conn: Any, records: dict[str, FlowRecord]) -> set[str]:
     for k in sorted(candidates):
         r = records[k]
         lo, hi = db_time(r.first_detected - MIRROR_WINDOW), db_time(r.last_detected + MIRROR_WINDOW)
-        for s in conn.execute("SELECT id, record_key, src_ip, dst_ip, port, proto, ingest, first_detected, "
-                              "last_detected FROM flows WHERE ((src_ip = ? AND dst_ip = ?) OR (src_ip = ? AND dst_ip = ?)) "
+        for s in conn.execute("SELECT id, record_key, src_ip, dst_ip, port, proto, ingest, policy_decision, "
+                              "first_detected, last_detected FROM flows WHERE ((src_ip = ? AND dst_ip = ?) OR (src_ip = ? AND dst_ip = ?)) "
                               "AND proto = ? AND last_detected >= ? AND first_detected <= ?",
                               (r.dst_ip, r.src_ip, r.src_ip, r.dst_ip, r.proto, lo, hi)):
             if s["record_key"] not in records:  # one read live as well is there as read
                 stored[s["id"]] = EchoRow(key=("stored", s["id"]), src_ip=s["src_ip"], dst_ip=s["dst_ip"],
                                           port=s["port"], proto=s["proto"], ingest=bool(s["ingest"]),
+                                          blocked=s["policy_decision"] == BLOCKED,
                                           first=datetime.fromisoformat(s["first_detected"]),
                                           last=datetime.fromisoformat(s["last_detected"]))
     found = echoes([*rows.values(), *stored.values()], echo_store.recurrence(conn),

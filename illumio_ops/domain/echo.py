@@ -18,12 +18,13 @@ an address to itself; a record stored without client_type is told by the look, p
 
 A VEN at either end settles it. An ingested record of a connection the VEN reported is its copy (domain/flows.py:
 connections), not an echo. An ingested record the opposite way of a VEN's record between the same two addresses, at
-the same time and on another port, is the other half of the connection the VEN reported: an echo. With no VEN's
-record either way, an echo is told from the record it mirrors by which end's port is a service, read as
-service_score: a service port is there on (nearly) every day its host is reached at all, the way that host's busiest
-port is; a client port turns up on some of them. An ingested record is an echo when a record of the opposite
-direction between the same two addresses, overlapping it in time, has a port that scores higher than its own. When
-neither scores higher, it is kept: unclear counts as reported (spec §6.5.7).
+the same time and on another port, is the other half of the connection the VEN reported: an echo (not when the VEN
+reported it blocked: a blocked connection has no other half). With no VEN's record either way, an echo is told from
+the record it mirrors by which end's port is a service, read as service_score: a service port is there on (nearly)
+every day its host is reached at all, the way that host's busiest port is; a client port turns up on some of them. An
+ingested record is an echo when a record of the opposite direction between the same two addresses, overlapping it in
+time, has a port that scores higher than its own. When neither scores higher, it is kept: unclear counts as reported
+(spec §6.5.7).
 
 Scored against the host's busiest port, not by days alone: a NAT gateway reused its client ports on 8 to 13 of 37
 days, more days than a web server it reached on two was ever seen on, so days alone judged 12 800 of its real
@@ -58,6 +59,7 @@ class EchoRow:
     port: int | None
     proto: int
     ingest: bool  # flow ingest reported it (domain/flows.py: ingested)
+    blocked: bool  # a VEN reported it blocked: no reply ever came back
     first: datetime
     last: datetime
 
@@ -122,12 +124,16 @@ def echoes(rows: Sequence[EchoRow], recurrence: Callable[[str, int, int], int],
                                          for port, spans in ports.items()), key=lambda x: (-x[0], x[1]))
               for (src, dst, proto), ports in by_port.items()}
     # The records a VEN reported, per direction and port: a candidate is a copy of one of the same port, or the other
-    # half of one the opposite way on another port.
+    # half of one the opposite way on another port, if that connection happened (one blocked had no other half).
     reported: dict[tuple[str, str, int], dict[int, list[tuple[datetime, datetime]]]] = {}
+    happened: dict[tuple[str, str, int], dict[int, list[tuple[datetime, datetime]]]] = {}
     for r in rows:
         if not r.ingest and r.port is not None:
             reported.setdefault((r.src_ip, r.dst_ip, r.proto), {}).setdefault(r.port, []).append((r.first, r.last))
+            if not r.blocked:
+                happened.setdefault((r.src_ip, r.dst_ip, r.proto), {}).setdefault(r.port, []).append((r.first, r.last))
     seen_by_ven = {k: {port: _sightings(spans) for port, spans in ports.items()} for k, ports in reported.items()}
+    answered = {k: {port: _sightings(spans) for port, spans in ports.items()} for k, ports in happened.items()}
     out: set[Hashable] = set()
     for r in rows:
         if not judge(r):
@@ -138,7 +144,7 @@ def echoes(rows: Sequence[EchoRow], recurrence: Callable[[str, int, int], int],
         if same is not None and same.overlap(lo, hi):
             continue  # a copy of a connection a VEN reported
         if any(port != r.port and seen.overlap(lo, hi)
-               for port, seen in seen_by_ven.get((r.dst_ip, r.src_ip, r.proto), {}).items()):
+               for port, seen in answered.get((r.dst_ip, r.src_ip, r.proto), {}).items()):
             out.add(r.key)
             continue
         own = days[(r.src_ip, r.dst_ip, r.proto, r.port)]
