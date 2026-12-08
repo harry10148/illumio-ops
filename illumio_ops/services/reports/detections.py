@@ -28,6 +28,7 @@ from illumio_ops.services.alerts.channels import scrub
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.context import AppContext
+from illumio_ops.services.reports import method
 from illumio_ops.services.reports.common import (
     detector_name,
     host_key,
@@ -268,6 +269,10 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         limits.append(tr(lang, "rpt_det_alert_floor_unknown"))
     elif inp.start < known_from:
         limits.append(tr(lang, "rpt_det_alert_floor_partial", since=fmt_time(known_from.isoformat(), inp.tz)))
+    ch = method.change(inp.ctx)
+    if ch is not None and method.counted_before(ch, inp.start):  # detections of the period made by the old count
+        limits.append(tr(lang, "rpt_det_method_changed", version=ch.version,
+                         date=fmt_time((ch.settled_at or ch.changed_at).isoformat(), inp.tz)))
 
     total_detections = sum(n for n, _ in kind_counts.values())
     high_critical = sum(high for _, high in kind_counts.values())

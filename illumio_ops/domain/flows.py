@@ -7,10 +7,10 @@ reporting side (F10): outbound = the initiator, inbound = the serving process.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from illumio_ops.domain.identity import normalize_process
 from illumio_ops.domain.values import FlowDirection
@@ -18,6 +18,12 @@ from illumio_ops.domain.values import FlowDirection
 # Two records of one connection: same 4-tuple, opposite direction, and time ranges that overlap
 # or sit at most this far apart (F11: 150 of 154 pairs overlapped; first_detected rarely matches).
 PAIRING_MAX_GAP_SECONDS = 600
+
+# Who reported a record: the PCE's client_type (lab 26.2.20, SaaS 26.30; its documentation names no values). A VEN
+# ("server", "endpoint") knows the direction of what it reports. Flow ingest ("flowlink": NetFlow, IPFIX or sFlow an
+# exporter sends) does not: it has a record for each direction of a connection (domain/echo.py), and a copy of what a
+# VEN at either end reported. Any other value is taken as reported, as a VEN's is.
+INGEST_CLIENT = "flowlink"
 
 
 class FlowShapeError(ValueError):
@@ -53,6 +59,21 @@ class FlowRecord:
     state: str | None
     transmission: str | None
     network_href: str | None
+    client_type: str | None = None  # None: the PCE did not say (a record stored before 6.18.0 has none)
+
+    @property
+    def ingest(self) -> bool:
+        return ingested(self.client_type, state=self.state, decision=self.policy_decision,
+                        own_process=self.own_process)
+
+
+def ingested(client_type: str | None, *, state: str | None, decision: str, own_process: str | None) -> bool:
+    """Whether flow ingest reported the record. Without client_type (stored before 6.18.0, or a PCE that leaves it out)
+    by what ingested records look like: a snapshot without a decision or a process of its own end (lab .106,
+    2026-12-09: 577 of 582 such records were flowlink's, the other 5 an idle VEN's; every flowlink record was one)."""
+    if client_type is not None:
+        return client_type == INGEST_CLIENT
+    return state == "snapshot" and decision == "unknown" and not own_process
 
 
 def parse_time(value: Any) -> datetime:
@@ -140,7 +161,13 @@ def normalize_flow(raw: Mapping[str, Any]) -> FlowRecord:
         state=raw.get("state") or None,
         transmission=raw.get("transmission") or None,
         network_href=network.get("href") or None,
+        client_type=_client_type(raw),
     )
+
+
+def _client_type(raw: Mapping[str, Any]) -> str | None:
+    value = raw.get("client_type")
+    return value.strip().lower() or None if isinstance(value, str) else None
 
 
 def record_key(r: FlowRecord) -> str:
@@ -173,7 +200,11 @@ def _larger(a: int | None, b: int | None) -> int | None:
 
 def merge_sightings(a: FlowRecord, b: FlowRecord) -> FlowRecord:
     """Two copies of one PCE record (same record_key, e.g. from both halves of a split window):
-    counters only grow, a known byte count is never replaced by none, the later copy wins the rest."""
+    counters only grow, a known byte count is never replaced by none, the later copy wins the rest. A VEN's record
+    and an ingested one can share a key (lab .106, one day: 90 of 27 799 keys, first seen in the same second): that
+    is no copy but the connection reported twice, and the VEN's record is kept as it came (connections())."""
+    if a.ingest != b.ingest:
+        return b if a.ingest else a
     later, earlier = (b, a) if b.last_detected >= a.last_detected else (a, b)
     return replace(
         later,
@@ -185,28 +216,58 @@ def merge_sightings(a: FlowRecord, b: FlowRecord) -> FlowRecord:
     )
 
 
+T = TypeVar("T")
+
+
+def connections(records: Sequence[T], *, outbound: Callable[[T], bool], span: Callable[[T], tuple[datetime, datetime]],
+                ingest: Callable[[T], bool]) -> list[tuple[T, T | None, list[T]]]:
+    """The connections among one 4-tuple's records, given in (first_detected, record_key) order, as (primary, partner,
+    copies). The records a VEN reported pair first: every outbound record takes the first unmatched inbound record
+    within the pairing gap, the rest stand alone, and the primary is the outbound record of a pair. An ingested record
+    within the pairing gap of a record a VEN reported is that connection's copy (an exporter saw what the VEN
+    reported): it joins the first such connection and is never its primary, so the connection counts once, as the VEN
+    reported it. The ingested records left pair among themselves the same way (lab .106: every flowlink record with a
+    VEN's of its tuple overlapped it in time)."""
+    def pair(items: list[T]) -> list[tuple[T, T | None, list[T]]]:
+        outs = [x for x in items if outbound(x)]
+        ins = [x for x in items if not outbound(x)]
+        used: set[int] = set()
+        res: list[tuple[T, T | None, list[T]]] = []
+        for o in outs:
+            partner = None
+            for idx, i in enumerate(ins):
+                if idx not in used and ranges_within(*span(o), *span(i)):
+                    used.add(idx)
+                    partner = i
+                    break
+            res.append((o, partner, []))
+        res.extend((i, None, []) for idx, i in enumerate(ins) if idx not in used)
+        return res
+
+    out = pair([r for r in records if not ingest(r)])
+    rest: list[T] = []
+    for r in records:
+        if not ingest(r):
+            continue
+        home = next((c for c in out if any(ranges_within(*span(r), *span(m)) for m in (c[0], c[1]) if m is not None)),
+                    None)
+        if home is None:
+            rest.append(r)
+        else:
+            home[2].append(r)
+    return out + pair(rest)
+
+
 def group_pairs(records: list[FlowRecord]) -> list[tuple[FlowRecord, FlowRecord | None]]:
-    """(primary, partner) per connection, decided like the flow store does it: per 4-tuple,
-    outbound and inbound records each in (first_detected, record_key) order, every outbound
-    record takes the first unmatched inbound record within the pairing gap; the rest stand alone.
-    The primary is the outbound record of a pair."""
+    """(primary, partner) per connection, decided like the flow store does it (connections()). An ingested copy of a
+    connection a VEN reported is no connection of its own: it is left out."""
     by_tuple: dict[tuple[str, str, int | None, int], list[FlowRecord]] = {}
     for r in records:
         by_tuple.setdefault((r.src_ip, r.dst_ip, r.port, r.proto), []).append(r)
     out: list[tuple[FlowRecord, FlowRecord | None]] = []
     for group in by_tuple.values():
         group.sort(key=lambda r: (r.first_detected, record_key(r)))
-        outs = [r for r in group if r.direction is FlowDirection.OUTBOUND]
-        ins = [r for r in group if r.direction is FlowDirection.INBOUND]
-        used: set[int] = set()
-        for o in outs:
-            partner = None
-            for idx, i in enumerate(ins):
-                if idx not in used and ranges_within(o.first_detected, o.last_detected,
-                                                     i.first_detected, i.last_detected):
-                    used.add(idx)
-                    partner = i
-                    break
-            out.append((o, partner))
-        out.extend((i, None) for idx, i in enumerate(ins) if idx not in used)
+        out.extend((p, q) for p, q, _ in connections(group, outbound=lambda r: r.direction is FlowDirection.OUTBOUND,
+                                                     span=lambda r: (r.first_detected, r.last_detected),
+                                                     ingest=lambda r: r.ingest))
     return out

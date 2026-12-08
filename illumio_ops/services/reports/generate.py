@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from loguru import logger
 
 from illumio_ops.domain.conclusion import conclusion
+from illumio_ops.domain.echo import HISTORY_DAYS
 from illumio_ops.domain.filter import FilterSpec
 from illumio_ops.domain.report import CAVEATS_MAX, ReportDocument
 from illumio_ops.domain.values import (
@@ -41,6 +42,7 @@ from illumio_ops.services.context import AppContext
 from illumio_ops.services.coverage import store_coverage
 from illumio_ops.services.flowsource import LONG_RECORD_DAYS, longest_record_days
 from illumio_ops.services.ondemand import OnDemandFailed, OnDemandResult, pull_period
+from illumio_ops.services.reports import method
 from illumio_ops.services.reports.common import utc_days_note
 from illumio_ops.services.reports.deliver import deliver, gui_link
 from illumio_ops.services.reports.finish import finish
@@ -60,6 +62,7 @@ from illumio_ops.services.reports.render_html import fmt_time, render_html
 from illumio_ops.services.reports.render_xlsx import render_xlsx, safe
 from illumio_ops.settings.schema import PceSettings, Settings
 from illumio_ops.store import reports as store
+from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb.db import StaleGeneration
 
 ERROR_DETAIL_MAX = 500
@@ -198,7 +201,11 @@ def traffic_covered(ctx: AppContext, start: datetime, end: datetime, *, now: dat
     with ctx.flows().connect() as conn:
         cov = store_coverage(conn, IngestSource.TRAFFIC, (start, end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
-    return cov.covers_any and not cov.gaps
+        # a day not judged yet by the counting rules of the day after it (method.py) is no number to compare with,
+        # nor one the store could not judge again (method.before_rejudged)
+        waiting = echo_store.unjudged_days(conn, start, end)
+        old = method.before_rejudged(echo_store.counting_change(conn), start)
+    return cov.covers_any and not cov.gaps and not waiting and not old
 
 
 def availability(ctx: AppContext) -> dict[ReportType, str | None]:
@@ -540,7 +547,9 @@ def run_queued(ctx: AppContext, *, now: datetime | None = None, lane: Lane | Non
         with ctx.db() as conn:
             store.record_kpis(conn, report_type=row.report_type, pce_target=row.pce_target,
                               match_json=history.match_key(row.params), period_start=row.period_start,
-                              period_end=row.period_end, kpis=kpis, at=datetime.now(UTC), complete=complete)
+                              period_end=row.period_end, kpis=kpis, at=datetime.now(UTC), complete=complete,
+                              counting=method.counting_of(ctx, row.period_start)
+                              if history.reads_traffic(ctx, params) else method.COUNTING)
     except Exception:  # noqa: BLE001 - the report is made: its numbers not being kept must not stop its email
         logger.error("report {}: its key numbers were not kept: {}", row.id, traceback.format_exc())
     if params.email:
@@ -609,10 +618,12 @@ def archive_caveat(res: archive_read.ArchiveResult, lang: Language) -> tuple[str
 
 
 def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Language, *, now: datetime,
-                  tz: tzinfo | None, flows: bool = False) -> CoverageText:
+                  tz: tzinfo | None, flows: bool = False, reads_log: bool = False) -> CoverageText:
     """What the report says about traffic in the period: the data-quality lines (whole period, or where it starts and
     every gap) and the one sentence for under the conclusion.
-    flows: the report reads the flows table (kept flow_days), not the rollups (rollup_days)."""
+    flows: the report reads the flows table (kept flow_days), not the rollups (rollup_days).
+    reads_log: a report reading the flows table also reads the new-connection log, kept longer and counted the old way
+    before the first day judged again (method.before_rejudged)."""
     settings = ctx.settings.current()
     fdb = ctx.flows()
     retention = settings.collection.retention
@@ -621,6 +632,12 @@ def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Languag
         require_same_pce(conn, settings.pce)
         cov = store_coverage(conn, IngestSource.TRAFFIC, (start, end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
+        # the records still kept: a period reaching past the flow retention is counted from where they start
+        kept = max(start, ctx.traffic_floor(retention.flow_days, now))
+        acc = echo_store.accounting(conn, kept, end) if kept < end else None
+        ch = echo_store.counting_change(conn)
+        waiting = echo_store.unjudged_days(conn, method.previous_start(start, end), end)
+        history = echo_store.history_days(conn)
 
     def tr(key: str, **params: object) -> str:
         return translate(lang, key, {k: str(v) for k, v in params.items()})
@@ -628,15 +645,30 @@ def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Languag
     lines = []
     if settings.collection.mode is CollectionMode.ALERT and not ctx.ondemand:
         lines.append(tr("rpt_quality_alert_mode", days=settings.collection.retention.flow_days))
+    # How the records were counted: where each went, and when the rules changed if the period or the one before it
+    # began before that (a report made then said other numbers).
+    old_days = method.old_days_lines(ch, lang) \
+        if ch is not None and (not flows or reads_log) and method.before_rejudged(ch, start) \
+        else None
+    counting = (*(method.accounting_lines(acc, lang, kept_from=kept if kept > start else None, tz=tz)
+                  if acc is not None else ()),
+                *((method.changed_note(ch, lang, tz),)
+                  if ch is not None and method.counted_before(ch, method.previous_start(start, end)) else ()),
+                *((old_days[0],) if old_days else ()))
+    rejudging = (*((old_days[1],) if old_days else ()), *((tr("rpt_caveat_rejudging", n=waiting),) if waiting else ()))
+    # NetFlow's records in the period, told with too few days of ports: some echoes are still counted
+    if acc is not None and (acc.copies or acc.echoes or acc.counted_ingested) and history < HISTORY_DAYS:
+        counting = (*counting, tr("rpt_quality_short_history", n=history, days=HISTORY_DAYS))
+        rejudging = (*rejudging, tr("rpt_caveat_short_history", n=history))
     if not cov.gaps:
         lines.append(tr("rpt_quality_traffic_whole"))
-        return CoverageText(lines=tuple(lines), caveats=())
+        return CoverageText(lines=(*lines, *counting), caveats=rejudging[:CAVEATS_MAX])
     for a, b, reason in cov.gaps[:MAX_GAP_LINES]:
         lines.append(tr("rpt_quality_gap", start=fmt_time(a.isoformat(), tz), end=fmt_time(b.isoformat(), tz),
                         reason=tr(GAP_REASON_KEYS.get(reason, "rpt_gap_reason_ingest_failed"))))
     if len(cov.gaps) > MAX_GAP_LINES:
         lines.append(tr("rpt_quality_gaps_more", n=len(cov.gaps) - MAX_GAP_LINES))
-    return CoverageText(lines=tuple(lines), caveats=gap_caveats(cov.gaps, lang))
+    return CoverageText(lines=(*lines, *counting), caveats=(*gap_caveats(cov.gaps, lang), *rejudging)[:CAVEATS_MAX])
 
 
 def coverage_note(ctx: AppContext, start: datetime, end: datetime, lang: Language, *, now: datetime,

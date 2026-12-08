@@ -129,11 +129,19 @@ def _confidence(conf: Mapping[str, Any]) -> Confidence:
 
 def detection_items(detections: Sequence[Mapping[str, Any]], *, names: Mapping[str, str | None],
                     now: datetime) -> list[FocusItem]:
-    """Detections seen in the last 7 days, each as one item opening its evidence in the workbench."""
-    out = []
+    """Detections seen in the last 7 days, each as one item opening its evidence in the workbench. A detection seen
+    again after it had ended is a second row with the same fingerprint: it is one item, the most severe row's (the
+    latest of those)."""
+    latest: dict[str, Mapping[str, Any]] = {}
     for d in detections:
         if datetime.fromisoformat(str(d["last_seen"])) < now - WEEK:
             continue
+        was = latest.get(str(d["fingerprint"]))
+        if was is None or ((SEVERITY_POINTS[Severity(d["severity"])], str(d["last_seen"]))
+                           > (SEVERITY_POINTS[Severity(was["severity"])], str(was["last_seen"]))):
+            latest[str(d["fingerprint"])] = d
+    out = []
+    for d in latest.values():
         kind = DetectorKind(d["detector"])
         summary = dict(d.get("summary") or {})
         subject = str(d["subject_key"])

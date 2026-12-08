@@ -19,7 +19,7 @@ from typing import Literal
 
 from illumio_ops.domain.anomaly import is_public
 from illumio_ops.domain.echo import MIRROR_WINDOW
-from illumio_ops.domain.flows import FlowRecord, ranges_within, record_key
+from illumio_ops.domain.flows import INGEST_CLIENT, FlowRecord, connections, record_key
 from illumio_ops.domain.identity import account_key, endpoint_key
 from illumio_ops.domain.netaddr import outside
 from illumio_ops.domain.values import (
@@ -63,7 +63,8 @@ _REFRESH = (
     "service_process = CASE WHEN direction = 'inbound' THEN COALESCE(service_process, ?) ELSE service_process END, "
     "service_user = CASE WHEN direction = 'inbound' THEN COALESCE(service_user, ?) ELSE service_user END, "
     "origin = CASE WHEN origin = 'ingest' THEN 'ingest' ELSE ? END, "
-    "ingested_at = CASE WHEN ? = 'ingest' THEN ? ELSE ingested_at END "
+    "ingested_at = CASE WHEN ? = 'ingest' THEN ? ELSE ingested_at END, "
+    "client_type = COALESCE(client_type, ?) "  # once said, kept: one record has one reporter
     "WHERE id = ?"
 )
 
@@ -73,10 +74,15 @@ _INSERT = (
     "src_label_set, dst_label_set, port, proto, initiator_process, initiator_user, service_process, "
     "service_user, windows_service, policy_decision, first_detected, last_detected, num_connections, "
     "bytes_in, bytes_out, own_bytes_in, own_bytes_out, state, transmission, network_href, origin, ingested_at, "
-    "counted_connections, counted_bytes) "  # a new record: none of its counts recorded as growth yet
+    "client_type, ingest, counted_connections, counted_bytes) "  # a new record: no count recorded as growth yet
     "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-    "0, 0)"
+    "?, ?, 0, 0)"
 )
+
+# Whether flow ingest reported a row (domain/flows.py: ingested), for a row whose client_type or own process changed.
+INGEST_SQL = (f"CASE WHEN client_type IS NOT NULL THEN client_type = '{INGEST_CLIENT}' ELSE state = 'snapshot' "
+              "AND policy_decision = 'unknown' AND (CASE WHEN direction = 'outbound' THEN initiator_process "
+              "ELSE service_process END) IS NULL END")
 
 
 def _insert(conn: sqlite3.Connection, r: FlowRecord, key: str, conn_key: str, origin: DataOrigin, stamp: str) -> None:
@@ -91,7 +97,7 @@ def _insert(conn: sqlite3.Connection, r: FlowRecord, key: str, conn_key: str, or
         None if outbound else r.own_process, None if outbound else r.own_user,
         r.windows_service, r.policy_decision, db_time(r.first_detected), db_time(r.last_detected),
         r.num_connections, r.bytes_in, r.bytes_out, r.bytes_in, r.bytes_out, r.state, r.transmission, r.network_href,
-        origin.value, stamp,
+        origin.value, stamp, r.client_type, int(r.ingest),
     ))
 
 
@@ -103,14 +109,41 @@ def _refresh(conn: sqlite3.Connection, row_id: int, r: FlowRecord, origin: DataO
         r.bytes_in, r.bytes_in, r.bytes_in, r.bytes_out, r.bytes_out, r.bytes_out,
         last, r.state,
         r.own_process, r.own_user, r.own_process, r.own_user,
-        origin.value, origin.value, stamp, row_id,
+        origin.value, origin.value, stamp, r.client_type, row_id,
     ))
+    conn.execute(f"UPDATE flows SET ingest = {INGEST_SQL} WHERE id = ?", (row_id,))
 
 
 # The record's own counts (a primary row's bytes_* are its connection's).
 _STORED = ("SELECT id, conn_key, direction, last_detected, num_connections, own_bytes_in AS bytes_in, "
            "own_bytes_out AS bytes_out, initiator_process, "
-           "initiator_user, service_process, service_user, origin, counted_connections FROM flows WHERE record_key = ?")
+           "initiator_user, service_process, service_user, origin, counted_connections, client_type, ingest FROM flows "
+           "WHERE record_key = ?")
+
+# A VEN's record replacing an ingested one stored under the same key (domain/flows.py: merge_sightings): it is taken
+# as it came. What was recorded as counted stays: the growth after it is measured from there.
+_OVERWRITE = (
+    "UPDATE flows SET src_key = ?, dst_key = ?, src_href = ?, dst_href = ?, src_hostname = ?, dst_hostname = ?, "
+    "src_managed = ?, dst_managed = ?, src_mode = ?, dst_mode = ?, src_label_set = ?, dst_label_set = ?, "
+    "initiator_process = CASE WHEN direction = 'outbound' THEN ? ELSE initiator_process END, "
+    "initiator_user = CASE WHEN direction = 'outbound' THEN ? ELSE initiator_user END, "
+    "service_process = CASE WHEN direction = 'inbound' THEN ? ELSE service_process END, "
+    "service_user = CASE WHEN direction = 'inbound' THEN ? ELSE service_user END, "
+    "windows_service = ?, policy_decision = ?, last_detected = ?, num_connections = ?, bytes_in = ?, bytes_out = ?, "
+    "own_bytes_in = ?, own_bytes_out = ?, state = ?, transmission = ?, network_href = ?, client_type = ?, ingest = 0, "
+    "origin = CASE WHEN origin = 'ingest' THEN 'ingest' ELSE ? END, "
+    "ingested_at = CASE WHEN ? = 'ingest' THEN ? ELSE ingested_at END WHERE id = ?")
+
+
+def _overwrite(conn: sqlite3.Connection, row_id: int, r: FlowRecord, origin: DataOrigin, stamp: str) -> None:
+    conn.execute(_OVERWRITE, (
+        endpoint_key(r.src_href, r.src_ip), endpoint_key(r.dst_href, r.dst_ip), r.src_href, r.dst_href,
+        r.src_hostname, r.dst_hostname, int(r.src_managed), int(r.dst_managed), r.src_mode, r.dst_mode,
+        label_set_id(conn, r.src_labels), label_set_id(conn, r.dst_labels),
+        r.own_process, r.own_user, r.own_process, r.own_user, r.windows_service, r.policy_decision,
+        db_time(r.last_detected), r.num_connections, r.bytes_in, r.bytes_out, r.bytes_in, r.bytes_out, r.state,
+        r.transmission, r.network_href, r.client_type, origin.value, origin.value, stamp, row_id,
+    ))
 
 
 def _adds_nothing(old: sqlite3.Row, r: FlowRecord, origin: DataOrigin) -> bool:
@@ -123,6 +156,7 @@ def _adds_nothing(old: sqlite3.Row, r: FlowRecord, origin: DataOrigin) -> bool:
             and not more_bytes(r.bytes_in, old["bytes_in"]) and not more_bytes(r.bytes_out, old["bytes_out"])
             and not (r.own_process and old[f"{side}_process"] is None)
             and not (r.own_user and old[f"{side}_user"] is None)
+            and not (r.client_type and old["client_type"] is None)
             and (old["origin"] == DataOrigin.INGEST.value or old["origin"] == origin.value))
 
 
@@ -131,19 +165,20 @@ def _first(values: list[str | None]) -> str | None:
 
 
 def _merge_connection(conn: sqlite3.Connection, conn_key: str) -> None:
-    """Pick the primary row of one connection and complete each row with the other side's
-    attributes (a lone row has nothing from the other side). The primary row's bytes are the largest
+    """Pick the primary row of one connection (a VEN's record over an ingested copy) and complete each row with
+    the other side's attributes (a lone row has nothing from the other side). The primary row's bytes are the largest
     own count among the connection's records, recomputed every time: a record re-paired into another
     connection takes its bytes along (F10). Every other row shows its own count."""
     rows = conn.execute(
         "SELECT id, direction, initiator_process, initiator_user, service_process, service_user, "
-        "bytes_in, bytes_out, own_bytes_in, own_bytes_out, echo FROM flows WHERE conn_key = ? ORDER BY id",
+        "bytes_in, bytes_out, own_bytes_in, own_bytes_out, echo, ingest FROM flows WHERE conn_key = ? ORDER BY id",
         (conn_key,)).fetchall()
     if not rows:
         return
     outs = [row for row in rows if row["direction"] == FlowDirection.OUTBOUND.value]
     ins = [row for row in rows if row["direction"] == FlowDirection.INBOUND.value]
-    live = [row for row in outs + ins if not row["echo"]]
+    # A VEN's record before an ingested copy (connections()), then outbound before inbound.
+    live = sorted((row for row in outs + ins if not row["echo"]), key=lambda row: row["ingest"])
     primary = live[0] if live else None
     conn.execute("UPDATE flows SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE conn_key = ?",
                  (primary["id"] if primary else None, conn_key))
@@ -154,8 +189,9 @@ def _merge_connection(conn: sqlite3.Connection, conn_key: str) -> None:
                  (_first([i["service_process"] for i in ins]), _first([i["service_user"] for i in ins]),
                   conn_key, FlowDirection.OUTBOUND.value))
     own = {row["id"]: (_own(row, "in"), _own(row, "out")) for row in rows}
-    known_in = [v[0] for v in own.values() if v[0] is not None]
-    known_out = [v[1] for v in own.values() if v[1] is not None]
+    basis = [own[row["id"]] for row in ([row for row in rows if not row["ingest"]] or rows)]
+    known_in = [v[0] for v in basis if v[0] is not None]  # a VEN's counts, when it reported the connection
+    known_out = [v[1] for v in basis if v[1] is not None]
     total = (max(known_in) if known_in else None, max(known_out) if known_out else None)
     for row in rows:
         want = total if primary is not None and row["id"] == primary["id"] else own[row["id"]]
@@ -173,34 +209,26 @@ def _repair_tuple(conn: sqlite3.Connection, tup: tuple[str, str, int | None, int
                   written: set[str]) -> tuple[set[str], int]:
     """Re-decide which records of one (src, dst, port, proto) are the same connection.
 
-    Deterministic whatever order the records arrived in: outbound and inbound records are each
-    taken in (first_detected, record_key) order, and every outbound record is matched with the
-    first unmatched inbound record whose time range is within the pairing gap. Everything else
-    stands alone — when it is unclear, count separately (spec §6.5.7).
-    Returns (the connections that changed — those holding a record written in this batch, and
-    both sides of every record that moved — and the pairs formed). Connections of the tuple that
-    did not change are left alone: the tuple recurs daily, and touching them would mark every past
-    day's rollup and archive as changed."""
+    Deterministic whatever order the records arrived in: the records in (first_detected, record_key) order go to
+    domain/flows.py's connections() (a VEN's records pair, an ingested record joins the connection a VEN reported as
+    its copy, the ingested records left pair among themselves). Everything else stands alone — when it is unclear,
+    count separately (spec §6.5.7). Returns (the connections that changed — those holding a record written in this
+    batch, and both sides of every record that moved — and the pairs formed). Connections of the tuple that did not
+    change are left alone: the tuple recurs daily, and touching them would mark every past day's rollup and archive
+    as changed."""
     rows = conn.execute(
-        "SELECT id, record_key, conn_key, direction, first_detected, last_detected FROM flows "
+        "SELECT id, record_key, conn_key, direction, first_detected, last_detected, ingest FROM flows "
         "WHERE src_ip = ? AND dst_ip = ? AND port IS ? AND proto = ? ORDER BY first_detected, record_key", tup,
     ).fetchall()
-    outs = [r for r in rows if r["direction"] == FlowDirection.OUTBOUND.value]
-    ins = [r for r in rows if r["direction"] == FlowDirection.INBOUND.value]
     want = {r["id"]: str(r["record_key"]) for r in rows}
-    used: set[int] = set()
     pairs = 0
-    for o in outs:
-        o_first, o_last = datetime.fromisoformat(o["first_detected"]), datetime.fromisoformat(o["last_detected"])
-        for i in ins:
-            if i["id"] in used:
-                continue
-            if ranges_within(o_first, o_last, datetime.fromisoformat(i["first_detected"]),
-                             datetime.fromisoformat(i["last_detected"])):
-                used.add(i["id"])
-                want[i["id"]] = str(o["record_key"])
-                pairs += 1
-                break
+    for primary, partner, copies in connections(
+            rows, outbound=lambda r: r["direction"] == FlowDirection.OUTBOUND.value,
+            span=lambda r: (datetime.fromisoformat(r["first_detected"]), datetime.fromisoformat(r["last_detected"])),
+            ingest=lambda r: bool(r["ingest"])):
+        for other in ([partner] if partner is not None else []) + copies:
+            want[other["id"]] = str(primary["record_key"])
+        pairs += partner is not None
     keys: set[str] = set()
     for r in rows:
         if r["conn_key"] != want[r["id"]]:
@@ -331,7 +359,13 @@ Increments = Literal["cycle", "late", "none"]
 INCREMENT_KEEP = timedelta(hours=26)
 
 _CONNECTION_ROWS = ("SELECT record_key, is_primary, num_connections, bytes_in, bytes_out, own_bytes_in, own_bytes_out, "
-                    "first_detected, last_detected, counted_connections, counted_bytes FROM flows WHERE conn_key = ?")
+                    "first_detected, last_detected, counted_connections, counted_bytes, ingest FROM flows "
+                    "WHERE conn_key = ?")
+
+
+def _counting(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """The rows whose counts are the connection's: a VEN's, when it has one (an ingested copy's are the exporter's)."""
+    return [r for r in rows if not r["ingest"]] or rows
 
 
 def _bytes_total(bytes_in: int | None, bytes_out: int | None) -> int | None:
@@ -347,7 +381,7 @@ def _settle_untracked(conn: sqlite3.Connection, conn_key: str) -> None:
         return
     conn.execute("UPDATE flows SET counted_connections = ?, counted_bytes = ? "
                  "WHERE conn_key = ? AND counted_connections IS NULL",
-                 (max(int(r["num_connections"]) for r in rows),
+                 (max(int(r["num_connections"]) for r in _counting(rows)),
                   _bytes_total(primary["bytes_in"], primary["bytes_out"]) or 0, conn_key))
 
 
@@ -361,7 +395,7 @@ def _record_growth(conn: sqlite3.Connection, conn_key: str, *, before_last: dict
     primary = next((r for r in rows if r["is_primary"]), None)
     if primary is None:
         return 0, None
-    total = max(int(r["num_connections"]) for r in rows)
+    total = max(int(r["num_connections"]) for r in _counting(rows))
     total_bytes = _bytes_total(primary["bytes_in"], primary["bytes_out"])
     # A row that never had its counts recorded (written before 0005, joined by a pairing) counts in full.
     counted = max(int(r["num_connections"] if r["counted_connections"] is None else r["counted_connections"])
@@ -479,6 +513,9 @@ def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, ori
         for r in records:
             key = record_key(r)
             old = conn.execute(_STORED, (key,)).fetchone()
+            if old is not None and r.ingest and not old["ingest"]:  # an ingested record under a VEN's key: the
+                unchanged += 1                                        # VEN's stays as it came
+                continue
             if old is not None and _adds_nothing(old, r, origin):
                 unchanged += 1
                 continue
@@ -488,7 +525,10 @@ def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, ori
                 _settle_untracked(conn, str(old["conn_key"]))
             if old is not None:
                 days.add(str(old["last_detected"])[:10])
-                _refresh(conn, int(old["id"]), r, origin, stamp)
+                if old["ingest"] and not r.ingest:
+                    _overwrite(conn, int(old["id"]), r, origin, stamp)
+                else:
+                    _refresh(conn, int(old["id"]), r, origin, stamp)
                 refreshed += 1
             else:
                 _insert(conn, r, key, key, origin, stamp)
@@ -607,27 +647,49 @@ def judge_echo_backlog(conn: sqlite3.Connection, *, seconds: float | None = ECHO
                 return sorted(changed)
             with transaction(conn):
                 judged: list[echo_store.Judged] = []
+                moved: set[str] = set()
                 done = 0
-                while done < len(left) and done < ECHO_PART_PAIRS and len(judged) < ECHO_PART_RECORDS:
+                while (done < len(left) and done < ECHO_PART_PAIRS
+                       and len(judged) + len(moved) < ECHO_PART_RECORDS):
+                    moved |= _repair_pair(conn, left[done], span)
                     judged += echo_store.judge(conn, {left[done]: span})
                     done += 1
-                changed |= _apply_judged(conn, judged)
+                changed |= _apply_judged(conn, judged, moved)
                 echo_store.judged_pairs(conn, day, left[done - 1])
             left = left[done:]
         if spent():
             break
         with transaction(conn):
             echo_store.judged_day(conn, day)
+    if not spent():
+        with transaction(conn):
+            echo_store.settle(conn, datetime.now(UTC))
     return sorted(changed)
 
 
-def _apply_judged(conn: sqlite3.Connection, judged: list[echo_store.Judged]) -> set[str]:
-    """Apply what judging changed; the days whose records changed."""
-    keys = sorted(_apply_echoes(conn, judged))
+def _repair_pair(conn: sqlite3.Connection, pair: tuple[str, str, int], span: tuple[str, str]) -> set[str]:
+    """Pair anew the tuples between two addresses that have an ingested record last seen within `span` (a store
+    kept before 6.18.0 counted an ingested copy of a VEN's connection as a connection of its own): the connections
+    that changed."""
+    a, b, proto = pair
+    tuples = conn.execute("SELECT DISTINCT src_ip, dst_ip, port, proto FROM flows WHERE src_ip IN (?, ?) "
+                          "AND dst_ip IN (?, ?) AND proto = ? AND ingest = 1 AND last_detected >= ? "
+                          "AND last_detected <= ?", (a, b, a, b, proto, *span)).fetchall()
+    keys: set[str] = set()
+    for t in sorted((tuple(t) for t in tuples), key=str):
+        keys |= _repair_tuple(conn, (t[0], t[1], t[2], t[3]), set())[0]
+    return keys
+
+
+def _apply_judged(conn: sqlite3.Connection, judged: list[echo_store.Judged],
+                  moved: set[str] | frozenset[str] = frozenset()) -> set[str]:
+    """Apply what judging changed and the connections pairing moved records between; the days whose records
+    changed."""
+    keys = sorted(_apply_echoes(conn, judged) | moved)
     for conn_key in keys:
         _merge_connection(conn, conn_key)
-    for conn_key in sorted({j.conn_key for j in judged if not j.echo}):  # a record no longer an echo
-        _update_baselines(conn, conn_key)                                # is a connection again
+    for conn_key in sorted({j.conn_key for j in judged if not j.echo} | moved):  # a record no longer an echo is
+        _update_baselines(conn, conn_key)                                        # a connection again, so is one moved
     _forget_echoes(conn, [j.id for j in judged if j.echo])
     days: set[str] = set()
     for i in range(0, len(keys), 500):
@@ -789,6 +851,10 @@ def mark_rollup_days(conn: sqlite3.Connection, days: Sequence[str]) -> None:
 
 def mark_loaded_days(conn: sqlite3.Connection, days: Sequence[str]) -> None:
     """Rows were loaded into these days without upsert_flows (an archive read back, a copied store): their echoes are
-    to be judged and their rollups built."""
+    to be judged and their rollups built. A row archived before 6.18.0 has no client_type: told by its look."""
+    for d in sorted(set(days)):
+        start = datetime.fromisoformat(f"{d}T00:00:00+00:00")
+        conn.execute(f"UPDATE flows SET ingest = {INGEST_SQL} WHERE client_type IS NULL AND last_detected >= ? "
+                     "AND last_detected < ?", (db_time(start), db_time(start + timedelta(days=1))))
     echo_store.enqueue(conn, days)
     mark_rollup_days(conn, days)

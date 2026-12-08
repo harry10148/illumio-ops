@@ -160,3 +160,13 @@ def test_every_focus_key_is_listed():
              + setup_items(critical_set=False, admin_set=False, stale=[("admin_groups", "a", "b")], collected=False)
              + health_items(failing_jobs=["x"], probe_ok=False) + gap_item(failed=1, truncated=0))
     assert {i.title_key for i in built} | {i.why_key for i in built} <= every
+
+
+def test_a_detection_seen_again_is_one_item_with_its_most_severe_row():
+    rows = [det("account_fanout", "acct|bob", "medium", last=NOW - timedelta(days=3)),
+            det("account_fanout", "acct|bob", "high", last=NOW - timedelta(days=2)),
+            det("account_fanout", "acct|bob", "medium", last=NOW - timedelta(days=1)),
+            det("account_fanout", "acct|eve", "medium")]
+    items = detection_items(rows, names={}, now=NOW)
+    assert sorted(i.fingerprint for i in items) == ["det|acct|bob", "det|acct|eve"]
+    assert next(i for i in items if i.fingerprint == "det|acct|bob").severity is Severity.HIGH

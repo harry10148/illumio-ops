@@ -21,6 +21,7 @@ from typing import Any
 
 from illumio_ops.domain.report import ReportDocument
 from illumio_ops.services.context import AppContext
+from illumio_ops.services.reports import method
 from illumio_ops.services.reports.common import tr
 from illumio_ops.services.reports.generate import comparable, pce_target
 from illumio_ops.services.reports.registry import BuildInput, ReportParams
@@ -47,12 +48,32 @@ def _previous(ctx: AppContext, *, report_type: str, target: str, params: Mapping
                  and r.complete is not False and (r.complete or not whole_only)), None)
 
 
+def reads_traffic(ctx: AppContext, params: ReportParams) -> bool:
+    """The report's numbers come from traffic records (also the weekly overview and rule usage), so they depend on
+    how those are counted (method.py)."""
+    from illumio_ops.domain.values import ReportType
+    from illumio_ops.services.reports.registry import specs
+    spec = specs().get(params.report_type)
+    if spec is None:
+        return False
+    # rule usage counts the same records; ransomware's exposure and the detections are made from them
+    return (params.report_type in (ReportType.POLICY_USAGE, ReportType.RANSOMWARE, ReportType.DETECTIONS)
+            or spec.own_traffic
+            or (spec.needs_traffic and (spec.needs_traffic_for is None or spec.needs_traffic_for(ctx, params))))
+
+
+def _counted_alike(ctx: AppContext, params: ReportParams, found: store.KpiRecord) -> bool:
+    return found.counting == method.COUNTING or not reads_traffic(ctx, params)
+
+
 def previous_values(inp: BuildInput) -> dict[str, float | int | None] | None:
     install = inp.install or inp.ctx  # the records are the install's, also when the report reads a throwaway store
     found = _previous(install, report_type=inp.params.report_type.value,
                       target=pce_target(install.settings.current().pce), params=inp.params.model_dump(mode="json"),
                       start=inp.start, end=inp.end, tz=inp.tz)
-    return None if found is None else {str(k["key"]): k.get("value") for k in found.kpis if "key" in k}
+    if found is None or not _counted_alike(install, inp.params, found):  # with_stored_previous says why
+        return None
+    return {str(k["key"]): k.get("value") for k in found.kpis if "key" in k}
 
 
 def with_stored_previous(ctx: AppContext, doc: ReportDocument, row: store.ReportRow, params: ReportParams, *,
@@ -61,6 +82,17 @@ def with_stored_previous(ctx: AppContext, doc: ReportDocument, row: store.Report
     one; one data note then says they are the numbers of the report made at that time."""
     if all(k.value is None or k.previous is not None for k in doc.kpis):
         return doc
+    other = _previous(ctx, report_type=row.report_type, target=row.pce_target, params=row.params,
+                      start=row.period_start, end=row.period_end, tz=tz)
+    if other is not None and not _counted_alike(ctx, params, other):
+        # the previous report counted traffic records otherwise (method.py): say so, unless the data notes already
+        # say when the counting changed
+        ch = method.change(ctx)
+        if ch is not None and method.changed_note(ch, doc.lang, tz) in doc.data_quality:
+            return doc
+        note = tr(doc.lang, "rpt_quality_previous_other_counting", version=method.COUNTING,
+                  at=fmt_time(other.recorded_at.isoformat(), tz))
+        return doc.model_copy(update={"data_quality": (*doc.data_quality, note)})
     # Only a report that read its whole period: a count over a period with time missing is no number to measure
     # this period against (the builder itself gives no previous number then — spec §4.3).
     found = _previous(ctx, report_type=row.report_type, target=row.pce_target, params=row.params,

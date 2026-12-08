@@ -7,29 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
-## [6.18.0] - 2026-12-08
+## [6.18.0] - 2026-12-09
 
 ### Fixed
 
-- Network flow data sent to the PCE (NetFlow, IPFIX or sFlow through Flowlink) has a record for each direction of a
-  connection, and the PCE keeps the destination port only: the reply half came back as a record of its own (state
-  `snapshot`, no decision) with the ends swapped and the host's own client port as the port. On lab .106 these came from
-  the gateway's NetFlow export to Flowlink, not from VENs: of the snapshot records without a decision (the 287 000
-  echoes among them), 463 000 had no VEN at either end, and 99.6% carried no process name. Read as stated, an internet
-  address had opened the host's TeamViewer, WinRM or Global Catalog port: on lab .106 these were most of the unmanaged
-  report's admin-port findings and 586 000 of 1.7M stored records. Such a record is now an echo when a record the other
-  way, overlapping it in time, has a port that is more its host's service (days seen, against the host's busiest port).
-  Echoes stay in the store, flagged, and count in no connection, rollup, baseline, detection or new-connection log
-  (which also fed the SIEM new-connections feed). Records stored before the upgrade are judged after each traffic cycle,
-  about 30 s of each, whether the cycle read anything or not (lab .106: 37 days in 215 s of judging, 6 cycles, about an
-  hour at the default interval; reports read in that time still count the days not yet judged); rollups older than the
-  flow retention (35 days by default) keep what they had. Gap-filling from the PCE and the crosscheck tool leave echoes
-  out too. On lab .106, 14 days of detection went from 1 253 to 1 045, and the new-connection log from 534 000 lines to
-  326 000. Not every echo is told: when the far end's main service is another port (a web server mostly on 80, reached
-  on 443), the real record can be judged the echo instead (about 650 records under port 1024 on lab .106); and a record
-  written before the rest of the day showed it to be an echo (its mirror, or the other port's sightings) stays a
-  connection (0.4% of echoes). A cycle's write takes about twice as long as before: on lab .106's busiest cycle of a day
-  (48 600 records) 11.7 s instead of 4.9 s, the mean 1.7 s instead of 0.8 s.
+- Network flow data sent to the PCE through Flowlink (NetFlow, IPFIX or sFlow) came back as more records than there
+  were connections. NetFlow exports each direction of a connection, and the PCE keeps the destination port only: the
+  reply half came back as a record of its own with the ends swapped and the host's own client port as the port (an
+  echo; read as stated, an internet address had opened the host's TeamViewer, WinRM or Global Catalog port). And a
+  connection a VEN reported came back a second time from the gateway's export (a copy), so it counted twice. Each record
+  is now judged by who reported it, which the PCE says in `client_type` and is now stored with the record: a VEN's
+  record is always a connection, as the VEN reported it, and a record from an address to itself is never an echo. An
+  ingested record of a connection a VEN reported within ten minutes is a copy: the connection counts once, with the
+  VEN's counts. An ingested record is an echo when a VEN reported the other way, not blocked, on another port at the
+  same time; else when the other way's port is more its host's service (its share of the host's records, then days
+  seen; on a tie, a port under 32768, where Linux client ports start, over one above it). Records stored before the
+  upgrade carry no reporter and are told by their look (a snapshot with no decision and no process name, which in a lab
+  sample was Flowlink's in 577 of 582 records). Echoes and copies stay in the store, flagged, and count in no
+  connection, rollup, baseline, detection or new-connection log (which also feeds the SIEM new-connections feed).
+  Records stored before the upgrade are judged again after each traffic cycle, about 30 s of each (lab .106: 37 days
+  and 1.7M records in 465 s of judging, about 16 cycles); rollups older than the flow retention (35 days by default)
+  keep what they had. Gap-filling from the PCE and the crosscheck tool count the same way. An install whose traffic
+  comes from VENs only counts as before (NFR SaaS: one hour, 2 935 records, none ingested, no change). On lab .106: 577
+  000 of 1.7M stored records are echoes; 14 days of detection went from 1 253 (6.17) to 986, the new-connection log
+  from 534 000 lines to 290 000. On lab traffic with a BitTorrent client (40 minutes, 45 000 records), 11 751 copies
+  and 6 647 echoes; connections counted from an internet address to a private one went from 8 188 to 1 391, 1 016 of
+  them reported by the host's own VEN. Not every echo is told: a connection only NetFlow saw, between two ports that
+  are equally a service of their hosts, keeps the direction it was reported in (on 7 lab days, 131 of the 22 482
+  counted records from an internet address to a private one were NetFlow-only between two ports above 1023, and
+  21 870 came from the host's own VEN), and a record written before the rest of the day showed it to be an echo stays
+  a connection. On 14 lab days (966 000
+  records) the counted records went from 657 545 to 474 761 and the connections in them from 42.8M to 33.2M, nearly
+  all of it NetFlow copies (186 663).
 - Process names compare in any case: the PCE says `System`, the expected initiators of port 445 said `system`, and
   every SMB connection from the Windows kernel was an unexpected initiator.
 - Direction reversal no longer judges ICMP ("port 0") or protocols whose two ends use one port (mDNS, NetBIOS, NTP);
@@ -48,9 +57,37 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 - New management connection, unexpected initiator and authentication to a non-directory host leave out a destination
   at a public address no workload holds: the far end chooses that port, so it names no service there. On lab .106, 14
   days: 36 such detections, 27 of them a BitTorrent client's peers (on 88, 2049, 3268, 5938, 5985 …), 7 two cloud
-  servers reached on port 88, 2 a laptop's SSH to its cloud VMs; 1 045 detections became 1 009, every other kind
-  unchanged. Authentication traffic to the internet was high; it is no longer judged (none of the 10 was one). A
-  public address the PCE knows as a workload (a gateway) is still judged.
+  servers reached on port 88, 2 a laptop's SSH to its cloud VMs; every other kind unchanged. Authentication traffic
+  to the internet was high; it is no longer judged (none of the 10 was one). A public address the PCE knows as a
+  workload (a gateway) is still judged.
+- Every report that reads traffic says, in its data notes, where the period's records went: counted as connections,
+  the other end's VEN record, NetFlow repeating a connection already counted, echoes; how many connections only
+  NetFlow saw (their direction inferred from the ports); and how many records were kept before the reporter was
+  stored. Each part is counted on its own and they add up to the records kept (the PCE's records once merged by
+  key); records in none of them would be said. The counts are of all records, not this report's filter, over the
+  reports' own window (the records seen during the period), so with no filter the counted part is the report's flow
+  count; a period reaching past the flow retention is counted from where the records start.
+- Echoes are told by the days of ports a store holds: with one day of lab traffic, 23 697 records counted and 1 131
+  echoes for a day that, with three days or more before it, had 14 082 and 10 751 (13 926 and 10 910 with seven or
+  fourteen). A report whose period has NetFlow records, from a store holding fewer than three days of ports (just
+  installed or cleared, or a short on-demand pull), says its numbers may run higher.
+- A finished backfill has its days judged again with every day's history, as the days kept at an upgrade are, so a
+  store filled by a backfill counts as an upgraded one does (on 14 lab days judged day by day, again: 50 to 80
+  records a day of the first three changed, none after).
+- Days whose records were past the flow retention at the upgrade keep their old rollups and new-connection log: a
+  report reaching into them says that part is the old count, and no previous period starts there.
+- Numbers counted the old way are not compared with. The flow store records when the counting changed for the traffic
+  it held and when it had judged all of it again; detections, daily lateral snapshots and the key numbers of reports
+  made before then are no previous period, and the report says so and since when. While days are still being judged,
+  a caveat under the conclusion says how many, and a period with such days is no previous period either. Reports'
+  key numbers carry the counting they were made by, so clearing the collected data (which rebuilds the flow store)
+  does not make old numbers comparable.
+- A detection that ended and was seen again was listed twice on the home page's focus list; it is listed once, from
+  its most severe sighting. The lateral posture report merges findings that read the same, naming every host involved,
+  so a repeat no longer takes one of its five places.
+- The installation guide says what 6.18.0 changes in the numbers, what reports say while the store is judged again,
+  how to start from a clean store instead, and not to put a gateway's WAN address on a PCE workload when using
+  Flowlink.
 
 ## [6.17.3] - 2026-12-04
 

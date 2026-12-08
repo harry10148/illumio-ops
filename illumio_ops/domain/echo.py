@@ -8,17 +8,23 @@ on random UDP ports, 5938 among them. Read as it stands, such a record says a pu
 TeamViewer, WinRM or Global Catalog port: on lab 227 000 of the 260 000 records "from outside to a managed host"
 were these. The PCE marks ingested flows' decision unknown (its documentation) and gave them state snapshot (lab).
 
-That these are ingested, not a VEN's (lab .106, 2026-12-08, 37 days): 463 000 snapshot records without a decision
-have no VEN at either end (the Fortigate and the internet, the Imperva, the ESXi host), which only flow ingest can
-report; 99.6% of such records carry no process name, where a VEN's mostly do; the gateway exports NetFlow to the
-lab's Flowlink host (UDP 2055), and every echo but 4 is between subnets or ends on the gateway, where it sees them.
-A VEN in idle mode also reports snapshot records without a decision; about 470 echoes were on idle hosts.
+Who reported a record is the PCE's client_type (domain/flows.py: "flowlink" for flow ingest, "server" or "endpoint"
+for a VEN). Before 6.18.0 the store kept none, and told ingested records by their look: a snapshot without a decision
+(lab .106, 2026-12-08, 37 days: 463 000 such records had no VEN at either end; 99.6% carried no process name). That
+look also took in VEN records: an idle VEN reports snapshots without a decision too, and its records of pce.lab.local
+to itself, a proxy's and an SSH server's were judged echoes. Now only an ingested record can be an echo, never one of
+an address to itself; a record stored without client_type is told by the look, process name included (2026-12-09: of
+582 such records in a lab sample, 577 were flowlink's and 5 an idle VEN's).
 
-An echo is told from the record it mirrors by which end's port is a service, read as service_score: a service port
-is there on (nearly) every day its host is reached at all, the way that host's busiest port is; a client port turns
-up on some of them. A snapshot record without a decision is an echo when a record of the opposite direction between
-the same two addresses, overlapping it in time, has a port that scores higher than its own. When neither scores higher,
-it is kept: unclear counts as reported (spec §6.5.7).
+A VEN at either end settles it. An ingested record of a connection the VEN reported is its copy (domain/flows.py:
+connections), not an echo. An ingested record the opposite way of a VEN's record between the same two addresses, at
+the same time and on another port, is the other half of the connection the VEN reported: an echo (not when the VEN
+reported it blocked: a blocked connection has no other half). With no VEN's record either way, an echo is told from
+the record it mirrors by which end's port is a service, read as service_score: a service port is there on (nearly)
+every day its host is reached at all, the way that host's busiest port is; a client port turns up on some of them. An
+ingested record is an echo when a record of the opposite direction between the same two addresses, overlapping it in
+time, has a port that scores higher than its own. When neither scores higher, it is kept: unclear counts as reported
+(spec §6.5.7).
 
 Scored against the host's busiest port, not by days alone: a NAT gateway reused its client ports on 8 to 13 of 37
 days, more days than a web server it reached on two was ever seen on, so days alone judged 12 800 of its real
@@ -37,8 +43,6 @@ from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-SNAPSHOT = "snapshot"
-UNDECIDED = "unknown"
 PORT_PROTOCOLS = frozenset({6, 17})  # TCP, UDP
 # How far apart in time an echo and the record it mirrors may be: the two halves of a connection are exported for the
 # same span, so their times overlap; the margin is for the exporter's and the collector's batching. Kept this tight on
@@ -54,23 +58,36 @@ class EchoRow:
     dst_ip: str
     port: int | None
     proto: int
-    state: str | None
-    decision: str
+    ingest: bool  # flow ingest reported it (domain/flows.py: ingested)
+    blocked: bool  # a VEN reported it blocked: no reply ever came back
     first: datetime
     last: datetime
 
 
 def candidate(r: EchoRow) -> bool:
-    """Only a snapshot record without a decision can be an echo, as ingested flows are: a record with a decision, or
-    one of a connection seen opening or closing, is a VEN's, which knows the direction of what it reports."""
-    return r.state == SNAPSHOT and r.decision == UNDECIDED and r.port is not None and r.proto in PORT_PROTOCOLS
+    """Only an ingested record between two addresses can be an echo: a VEN knows the direction of what it reports."""
+    return r.ingest and r.port is not None and r.proto in PORT_PROTOCOLS and r.src_ip != r.dst_ip
 
 
-def service_score(days: int, top: int) -> int:
+# Where the operating systems' ephemeral (client) ports start: Linux 32768, Windows and macOS 49152. A tie-break only,
+# between two ingested records with no VEN's record of their connection: a long-lived client socket is its host's
+# busiest port as surely as the server's port is the server's (lab .106: a tunnel client's UDP port 33970, used every
+# day, outscored on days alone the tunnel servers' 7844, and 140 of its connections were judged echoes of their own
+# replies; its VEN's records now decide that one). Not ports under 1024 before the rest: scanners send from such
+# ports (lab: 139.162.124.188 from 594 and 899 to the gateway's 4500 and 10443), and so does an NFS client.
+EPHEMERAL_FLOOR = 32768
+# The days of ports a store needs before its echoes are told: until then a host's service ports and its client ports
+# look alike. Lab traffic, one day judged with the days before it: 1 day, 23 697 records counted, 1 131 echoes; 3 days,
+# 14 082 and 10 751; 7 and 14 days, 13 926 and 10 910.
+HISTORY_DAYS = 3
+
+
+def service_score(days: int, top: int, port: int) -> int:
     """How much a port is its host's service: its days against the days of the host's busiest port (per mille), then
-    its days (between two ports that score alike, the one seen on more days). days: on how many days the host was a
-    destination on the port; top: the most days any of its ports was."""
-    return (1000 * days // top if top else 0) * 1000 + days
+    whether it lies below the ephemeral ports, then its days. days: on how many days the host was a destination on the
+    port; top: the most days any of its ports was."""
+    share = 1000 * days // top if top else 0
+    return (share * 2 + (port < EPHEMERAL_FLOOR)) * 1_000_000 + days
 
 
 @dataclass(frozen=True)
@@ -110,16 +127,35 @@ def echoes(rows: Sequence[EchoRow], recurrence: Callable[[str, int, int], int],
     ranked = {(src, dst, proto): sorted(((days[(src, dst, proto, port)], port, _sightings(spans))
                                          for port, spans in ports.items()), key=lambda x: (-x[0], x[1]))
               for (src, dst, proto), ports in by_port.items()}
+    # The records a VEN reported, per direction and port: a candidate is a copy of one of the same port, or the other
+    # half of one the opposite way on another port, if that connection happened (one blocked had no other half).
+    reported: dict[tuple[str, str, int], dict[int, list[tuple[datetime, datetime]]]] = {}
+    happened: dict[tuple[str, str, int], dict[int, list[tuple[datetime, datetime]]]] = {}
+    for r in rows:
+        if not r.ingest and r.port is not None:
+            reported.setdefault((r.src_ip, r.dst_ip, r.proto), {}).setdefault(r.port, []).append((r.first, r.last))
+            if not r.blocked:
+                happened.setdefault((r.src_ip, r.dst_ip, r.proto), {}).setdefault(r.port, []).append((r.first, r.last))
+    seen_by_ven = {k: {port: _sightings(spans) for port, spans in ports.items()} for k, ports in reported.items()}
+    answered = {k: {port: _sightings(spans) for port, spans in ports.items()} for k, ports in happened.items()}
     out: set[Hashable] = set()
     for r in rows:
         if not judge(r):
             continue
         assert r.port is not None  # candidate() holds it
+        lo, hi = r.first - MIRROR_WINDOW, r.last + MIRROR_WINDOW
+        same = seen_by_ven.get((r.src_ip, r.dst_ip, r.proto), {}).get(r.port)
+        if same is not None and same.overlap(lo, hi):
+            continue  # a copy of a connection a VEN reported
+        if any(port != r.port and seen.overlap(lo, hi)
+               for port, seen in answered.get((r.dst_ip, r.src_ip, r.proto), {}).items()):
+            out.add(r.key)
+            continue
         own = days[(r.src_ip, r.dst_ip, r.proto, r.port)]
         for d, port, seen in ranked.get((r.dst_ip, r.src_ip, r.proto), ()):
             if d <= own:
                 break
-            if port != r.port and seen.overlap(r.first - MIRROR_WINDOW, r.last + MIRROR_WINDOW):
+            if port != r.port and seen.overlap(lo, hi):
                 out.add(r.key)
                 break
     return out

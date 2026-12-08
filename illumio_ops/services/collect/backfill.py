@@ -29,6 +29,7 @@ from illumio_ops.services.collect.traffic import (
 )
 from illumio_ops.services.collect.windows import slices
 from illumio_ops.services.context import AppContext
+from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb import ingest_state
 from illumio_ops.store.flowdb.db import FlowDb, StaleGeneration, db_day, transaction
 from illumio_ops.store.flowdb.events import upsert_events
@@ -162,6 +163,11 @@ def _run_backfill(ctx: AppContext, *, start: datetime, end: datetime, plan: Plan
                 gaps += len(t_trunc) + len(e_trunc)
                 skipped += s1 + s2
     with fdb.writing(gen) as conn:
+        if IngestSource.TRAFFIC in reads:
+            # Each day was judged as it was written, with the history of the days before it only; judged again with
+            # every day's, as the days kept at an upgrade are, a store filled by a backfill counts as one that was
+            # upgraded (flowdb echo_backlog, judged a little each traffic cycle).
+            echo_store.enqueue(conn, [db_day(a) for a, _ in _days(start, end)])
         plans[plan] = {**plans[plan], "done_through": end.isoformat(), "finished": True}
         if plan == "initial":  # what the initial backfills have read so far, whatever the mode was
             plans["initial_done"] = sorted({*plans.get("initial_done", []), *names})

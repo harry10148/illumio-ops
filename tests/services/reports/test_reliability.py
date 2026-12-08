@@ -11,6 +11,7 @@ from illumio_ops.jobs import scheduler
 from illumio_ops.services.reports import (
     generate,
     history,
+    method,
     registry,
     retention,
     schedules,
@@ -352,5 +353,6 @@ def test_a_report_of_a_state_does_not_compare_with_a_number_known_to_be_a_part(c
             store.record_kpis(conn, report_type="readiness", pce_target=target,
                               match_json=history.match_key(inp.params.model_dump(mode="json")),
                               period_start=datetime(2026, 10, 13, tzinfo=UTC), period_end=inp.start,
-                              kpis=[{"key": "predicted_blocked", "value": 100}], at=NOW, complete=complete)
+                              kpis=[{"key": "predicted_blocked", "value": 100}], at=NOW, complete=complete,
+                              counting=method.COUNTING)
         assert history.previous_values(inp) == expected, complete

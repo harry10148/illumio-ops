@@ -75,12 +75,12 @@ def recurrence(conn: sqlite3.Connection) -> Callable[[str, int, int], int]:
     def score(ip: str, port: int, proto: int) -> int:
         top = conn.execute("SELECT top FROM port_tops WHERE dst_ip = ? AND proto = ?", (ip, proto)).fetchone()
         days = int(conn.execute(_DAYS_OF, (ip, port, proto)).fetchone()[0])
-        return service_score(days, int(top[0]) if top else 0)
+        return service_score(days, int(top[0]) if top else 0, port)
     return score
 
 
-_ROWS = ("SELECT id, conn_key, src_ip, dst_ip, port, proto, state, policy_decision, first_detected, last_detected, "
-         "echo FROM flows WHERE src_ip = ? AND dst_ip = ? AND proto = ? AND last_detected >= ? AND first_detected <= ?")
+_ROWS = ("SELECT id, conn_key, src_ip, dst_ip, port, proto, ingest, policy_decision, first_detected, last_detected, echo "
+         "FROM flows WHERE src_ip = ? AND dst_ip = ? AND proto = ? AND last_detected >= ? AND first_detected <= ?")
 
 
 def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[str, str]]) -> list[Judged]:
@@ -94,11 +94,10 @@ def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[s
         if a != b:
             raw += conn.execute(_ROWS, (b, a, proto, *wide)).fetchall()
         rows = [EchoRow(key=r["id"], src_ip=r["src_ip"], dst_ip=r["dst_ip"], port=r["port"], proto=r["proto"],
-                        state=r["state"], decision=r["policy_decision"],
-                        first=datetime.fromisoformat(r["first_detected"]),
+                        ingest=bool(r["ingest"]), blocked=r["policy_decision"] == "blocked", first=datetime.fromisoformat(r["first_detected"]),
                         last=datetime.fromisoformat(r["last_detected"])) for r in raw]
         if not any(candidate(r) for r in rows):
-            if any(r["echo"] for r in raw):  # a record judged before, no longer a candidate (its state moved on)
+            if any(r["echo"] for r in raw):  # a record judged before, no longer a candidate (its reporter now known)
                 out += [Judged(r["id"], r["conn_key"], False) for r in raw if r["echo"]]
             continue
         def in_span(r: EchoRow, lo: str = lo, hi: str = hi) -> bool:
@@ -119,10 +118,11 @@ def backlog(conn: sqlite3.Connection, step: int, *, newest_first: bool) -> list[
 
 
 def day_pairs(conn: sqlite3.Connection, day: str) -> set[tuple[str, str, int]]:
-    """The address pairs with a candidate record last seen on `day`."""
+    """The address pairs with an ingested record last seen on `day`: its echoes are judged, its copies of a VEN's
+    connections paired (store/flowdb/flows.py)."""
     start = datetime.fromisoformat(f"{day}T00:00:00+00:00")
     rows = conn.execute("SELECT DISTINCT src_ip, dst_ip, proto FROM flows WHERE last_detected >= ? AND last_detected < ? "
-                        "AND state = 'snapshot' AND policy_decision = 'unknown' AND port IS NOT NULL",
+                        "AND ingest = 1",
                         (db_time(start), db_time(start + timedelta(days=1))))
     return {(min(a, b), max(a, b), p) for a, b, p in rows}
 
@@ -164,3 +164,76 @@ def ports_noted(conn: sqlite3.Connection, day: str) -> None:
 
 def judged_day(conn: sqlite3.Connection, day: str) -> None:
     conn.execute("DELETE FROM echo_backlog WHERE day = ?", (day,))
+
+
+@dataclass(frozen=True)
+class CountingChange:
+    version: str
+    changed_at: datetime
+    settled_at: datetime | None  # None: days stored before are still being judged
+    from_day: str | None = None  # before this UTC day the store kept no records to judge again: what it holds of
+    # those days (rollups, the new-connection log) is the old count
+
+
+def counting_change(conn: sqlite3.Connection) -> CountingChange | None:
+    """The last change of the counting rules this store's traffic went through (None: it was counted by these rules
+    from its first record)."""
+    r = conn.execute("SELECT version, changed_at, settled_at, from_day FROM counting_change ORDER BY changed_at DESC "
+                     "LIMIT 1").fetchone()
+    if r is None:
+        return None
+    return CountingChange(r[0], datetime.fromisoformat(r[1]), datetime.fromisoformat(r[2]) if r[2] else None, r[3])
+
+
+def settle(conn: sqlite3.Connection, at: datetime) -> None:
+    """Every day stored before the change is judged: from `at` on, what is recorded is counted by the new rules."""
+    if conn.execute("SELECT 1 FROM echo_backlog LIMIT 1").fetchone() is None:
+        conn.execute("UPDATE counting_change SET settled_at = ? WHERE settled_at IS NULL", (db_time(at),))
+
+
+def history_days(conn: sqlite3.Connection) -> int:
+    """How many days of ports the store has noted: what its echoes are told by (domain/echo.py HISTORY_DAYS)."""
+    return int(conn.execute("SELECT COUNT(DISTINCT day) FROM port_days").fetchone()[0])
+
+
+def unjudged_days(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
+    """How many UTC days of [start, end) still wait in the backlog."""
+    first, last = db_time(start)[:10], db_time(end - timedelta(microseconds=1))[:10]
+    return int(conn.execute("SELECT COUNT(*) FROM echo_backlog WHERE day >= ? AND day <= ?", (first, last)
+                            ).fetchone()[0])
+
+
+@dataclass(frozen=True)
+class Accounting:
+    """Where the records of a period went (last seen in it): every one is a connection (counted), the other end's
+    VEN record of one, flow ingest's repeat of one already counted, or an echo."""
+    records: int
+    counted: int
+    other_end: int
+    copies: int
+    echoes: int
+    counted_ingested: int  # connections only flow ingest reported: their direction is told by their ports
+    unsaid: int  # records stored without who reported them (before 6.18.0): told by their look
+    unaccounted: int  # in none of the four (a primary flagged an echo, say): never expected, shown when there are
+
+    @property
+    def parts(self) -> int:
+        return self.counted + self.other_end + self.copies + self.echoes
+
+
+def accounting(conn: sqlite3.Connection, start: datetime, end: datetime) -> Accounting:
+    # Each part counted on its own, so that they are seen to add up. A connection's record that is not its primary:
+    # a VEN's is the other end's (a VEN record is primary before any ingested one, flows.connections), an ingested
+    # one repeats a connection already counted.
+    # The window is the reports' own (domain/filter.to_sql: seen during the period, even if it began before or lasted
+    # past it), so that the counted part is the number of flows the reports show.
+    r = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(is_primary = 1 AND echo = 0), 0), COALESCE(SUM(echo = 1 AND is_primary = 0), 0), "
+        "COALESCE(SUM(is_primary = 0 AND echo = 0 AND ingest = 1), 0), "
+        "COALESCE(SUM(is_primary = 0 AND echo = 0 AND ingest = 0), 0), "
+        "COALESCE(SUM(is_primary = 1 AND echo = 0 AND ingest = 1), 0), COALESCE(SUM(client_type IS NULL), 0) "
+        "FROM flows WHERE last_detected >= ? AND first_detected <= ?", (db_time(start), db_time(end))).fetchone()
+    records, counted, echoes_n, copies, other_end, counted_ingested, unsaid = (int(v) for v in r)
+    return Accounting(records=records, counted=counted, other_end=other_end, copies=copies, echoes=echoes_n,
+                      counted_ingested=counted_ingested, unsaid=unsaid,
+                      unaccounted=records - counted - other_end - copies - echoes_n)

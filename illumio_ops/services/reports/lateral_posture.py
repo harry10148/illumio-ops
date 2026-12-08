@@ -26,7 +26,7 @@ from illumio_ops.services.analysis.anomaly_inputs import directory_servers
 from illumio_ops.services.analysis.context import LateralContext, load_lateral_context
 from illumio_ops.services.analysis.lateral_defaults import Initiator, lateral_defaults
 from illumio_ops.services.collect.mode import collects
-from illumio_ops.services.reports import reads
+from illumio_ops.services.reports import method, reads
 from illumio_ops.services.reports.common import (
     DECISION_KEYS,
     detector_name,
@@ -80,7 +80,9 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
         if isinstance(value, str) and (value in hosts or value.startswith("ip:") or "workloads/" in value):
             return host_name(hosts, value, lang)
         return value
-    out = []
+    # Items that read the same (the same detection seen again, chains from one host to one target through different
+    # hosts) are one finding naming every host involved: the list in rank order, the first of them keeping its place.
+    merged: dict[tuple[str, str, str], tuple[Severity, list[str], str, str]] = {}
     for item in (focus or {}).get("items") or ():
         action = FINDING_KINDS.get(item.get("kind"))
         if action is None:
@@ -89,15 +91,21 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
         params = {k: shown(v) for k, v in raw.items() if not isinstance(v, (dict, list))}
         named = [shown(raw[k]) for k in ("host", "via", "target", "asset") if isinstance(raw.get(k), str) and raw[k]]
         named += [shown(v) for k in ("sample_targets", "sample_sources") for v in raw.get(k) or () if isinstance(v, str)]
-        involved = list(dict.fromkeys(str(n) for n in named))
-        code, short = FINDING_ACTIONS[item["kind"]]
-        out.append(Finding(severity=Severity(item.get("severity", "medium")),
-                           hosts=tuple(involved[:FINDING_HOSTS_MAX]),
-                           hosts_more=max(0, len(involved) - FINDING_HOSTS_MAX),
-                           title=tr(lang, item["title_key"], **params), why=tr(lang, item["why_key"], **params),
-                           action=tr(lang, action), action_code=code, action_short=tr(lang, short)))
-        if len(out) == 5:
-            break
+        title, why = tr(lang, item["title_key"], **params), tr(lang, item["why_key"], **params)
+        key = (item["kind"], title, why)
+        if key in merged:
+            merged[key][1].extend(str(n) for n in named)
+            continue
+        if len(merged) == 5:
+            continue  # still read on: a later item may read as one already listed
+        merged[key] = (Severity(item.get("severity", "medium")), [str(n) for n in named], title, why)
+    out = []
+    for (kind, _, _), (severity, named_all, title, why) in merged.items():
+        involved = list(dict.fromkeys(named_all))
+        code, short = FINDING_ACTIONS[kind]
+        out.append(Finding(severity=severity, hosts=tuple(involved[:FINDING_HOSTS_MAX]),
+                           hosts_more=max(0, len(involved) - FINDING_HOSTS_MAX), title=title, why=why,
+                           action=tr(lang, FINDING_KINDS[kind]), action_code=code, action_short=tr(lang, short)))
     return tuple(out)
 
 
@@ -461,7 +469,12 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
             conn, previous_period(inp.start, inp.end, inp.tz)[0], inp.start).values())
         rows, total = analysis.detections_first_seen_between(conn, inp.start, inp.end, limit=DETECTION_ROWS)
     prev_start, _ = previous_period(inp.start, inp.end, inp.tz)
-    if not traffic_covered(inp.ctx, prev_start, inp.start, now=inp.now):
+    # Detections and daily snapshots recorded before the counting rules changed keep the old count (method.py):
+    # nothing is compared with them.
+    ch = method.change(inp.ctx)
+    snaps = [s for s in snaps if not method.counted_before(
+        ch, datetime.fromisoformat(f"{s[0]}T00:00:00+00:00") + timedelta(days=1))]
+    if not traffic_covered(inp.ctx, prev_start, inp.start, now=inp.now) or method.counted_before(ch, prev_start):
         before_count: int | None = None
     else:
         before_count = before

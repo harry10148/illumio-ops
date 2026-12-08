@@ -199,7 +199,8 @@ def _read_traffic(inp: BuildInput, ctx: AppContext, prev_start: datetime, pulled
     outcomes = (findings.run_rules(ctx, spec, ctx.settings.current().reports.rule_thresholds, inp.lang, now=inp.now)
                 if totals.flows else [])
     return Traffic(totals=totals, before=before, new=new, outcomes=outcomes,
-                   coverage=coverage_text(ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz, flows=True),
+                   coverage=coverage_text(ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz, flows=True,
+                                          reads_log=True),
                    notes=(*(ondemand_lines(pulled, inp.start, inp.end, inp.lang, inp.tz) if pulled is not None else ()),
                           *utc_days_note(inp.start, inp.end, inp.lang)),
                    reaches=reaches, long_before=long_before)

@@ -154,6 +154,15 @@ class Flow:
     connections: int
     draft: Draft | None
     state: str | None = None
+    client_type: str | None = None  # who reported it; None: the PCE did not say
+    process: bool = False  # the record names a process of its own end
+
+    @property
+    def ingest(self) -> bool:
+        """Flow ingest reported it ("flowlink"); unsaid, a snapshot without a decision or a process."""
+        if self.client_type is not None:
+            return self.client_type == "flowlink"
+        return self.state == "snapshot" and self.decision == "unknown" and not self.process
 
     @property
     def identity(self) -> tuple[str, str, str, int | None, int, datetime]:
@@ -213,7 +222,9 @@ def parse_flow(raw: Mapping[str, Any], *, draft: bool = False) -> Flow | None:
                 port=port if isinstance(port, int) and not isinstance(port, bool) else None, proto=proto,
                 decision=decision.strip().lower(), first=first, last=last,
                 connections=conns if isinstance(conns, int) and not isinstance(conns, bool) and conns >= 0 else 0,
-                draft=d, state=raw.get("state") if isinstance(raw.get("state"), str) else None)
+                draft=d, state=raw.get("state") if isinstance(raw.get("state"), str) else None,
+                client_type=ct.strip().lower() or None if isinstance(ct := raw.get("client_type"), str) else None,
+                process=bool(svc.get("process_name")))
 
 
 ECHO_WINDOW = timedelta(minutes=10)
@@ -221,53 +232,80 @@ ECHO_WINDOW = timedelta(minutes=10)
 
 def without_echoes(flows: Iterable[Flow], recurrence: Callable[[str, int, int], int]) -> list[Flow]:
     """The records that are no echo, by the definition the store applies (its own code is not called: this is the
-    check of it): a snapshot record without a decision (as flow-ingested records are), between two addresses that
-    within ten minutes of it have a record in the opposite direction on another port that is more its source's service
-    than its own port is its destination's (TCP and UDP only). recurrence: that score, from the store's days per
-    destination port."""
+    check of it). Only a record flow ingest reported between two addresses, on TCP or UDP, can be one. It is not when
+    a VEN reported its own 4-tuple within ten minutes of it (it is a copy: pair() leaves it out). It is when a VEN
+    reported the opposite way between the two addresses within ten minutes, on another port, not blocked. With
+    neither, it is when
+    within ten minutes there is a record the opposite way on another port that is more its source's service than its
+    own port is its destination's. recurrence: that score, from the store's days per destination port."""
     flows = list(flows)
     seen: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
+    by_ven: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
+    answered: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
     for f in flows:
         if f.port is not None:
             seen.setdefault((f.src_ip, f.dst_ip, f.proto, f.port), []).append((f.first, f.last))
+            if not f.ingest:
+                by_ven.setdefault((f.src_ip, f.dst_ip, f.proto, f.port), []).append((f.first, f.last))
+                if f.decision != "blocked":
+                    answered.setdefault((f.src_ip, f.dst_ip, f.proto, f.port), []).append((f.first, f.last))
     ports: dict[tuple[str, str, int], list[int]] = {}
     for src, dst, proto, port in seen:
         ports.setdefault((src, dst, proto), []).append(port)
+
+    def near(spans: list[tuple[datetime, datetime]], lo: datetime, hi: datetime) -> bool:
+        return any(first <= hi and last >= lo for first, last in spans)
+
     out = []
     for f in flows:
-        if f.state == "snapshot" and f.decision == "unknown" and f.port is not None and f.proto in (6, 17):
-            own = recurrence(f.dst_ip, f.port, f.proto)
+        if f.ingest and f.port is not None and f.proto in (6, 17) and f.src_ip != f.dst_ip:
             lo, hi = f.first - ECHO_WINDOW, f.last + ECHO_WINDOW
-            if any(q != f.port and recurrence(f.src_ip, q, f.proto) > own
-                   and any(first <= hi and last >= lo for first, last in seen[(f.dst_ip, f.src_ip, f.proto, q)])
-                   for q in ports.get((f.dst_ip, f.src_ip, f.proto), ())):
-                continue
+            if not near(by_ven.get((f.src_ip, f.dst_ip, f.proto, f.port), []), lo, hi):
+                back = [q for q in ports.get((f.dst_ip, f.src_ip, f.proto), ()) if q != f.port]
+                if any(near(answered.get((f.dst_ip, f.src_ip, f.proto, q), []), lo, hi) for q in back):
+                    continue
+                own = recurrence(f.dst_ip, f.port, f.proto)
+                if any(recurrence(f.src_ip, q, f.proto) > own and near(seen[(f.dst_ip, f.src_ip, f.proto, q)], lo, hi)
+                       for q in back):
+                    continue
         out.append(f)
     return out
 
 
 def pair(flows: Iterable[Flow]) -> list[tuple[Flow, Flow | None]]:
-    """(primary, partner) per connection: per 4-tuple, each outbound record (in first-seen order) takes the first
-    unused inbound record whose time range overlaps or lies at most PAIRING_GAP away; the rest stand alone. The
-    primary is the outbound record of a pair."""
+    """(primary, partner) per connection: per 4-tuple, first the records a VEN reported: each outbound record (in
+    first-seen order) takes the first unused inbound record whose time range overlaps or lies at most PAIRING_GAP away,
+    the rest stand alone, the primary is the outbound record of a pair. A record flow ingest reported within
+    PAIRING_GAP of a record of such a connection is its copy and no connection; the other ingested records pair the
+    same way among themselves."""
     groups: dict[tuple[str, str, int | None, int], list[Flow]] = {}
     for f in flows:
         groups.setdefault((f.src_ip, f.dst_ip, f.port, f.proto), []).append(f)
-    out: list[tuple[Flow, Flow | None]] = []
-    for group in groups.values():
-        group.sort(key=lambda f: (f.first, repr(f.identity)))
+
+    def close(a: Flow, b: Flow) -> bool:
+        return max(a.first, b.first) - min(a.last, b.last) <= PAIRING_GAP
+
+    def matched(group: list[Flow]) -> list[tuple[Flow, Flow | None]]:
         outs = [f for f in group if f.direction == "outbound"]
         ins = [f for f in group if f.direction == "inbound"]
         used: set[int] = set()
+        res: list[tuple[Flow, Flow | None]] = []
         for o in outs:
             partner = None
             for i, f in enumerate(ins):
-                if i not in used and max(o.first, f.first) - min(o.last, f.last) <= PAIRING_GAP:
+                if i not in used and close(o, f):
                     used.add(i)
                     partner = f
                     break
-            out.append((o, partner))
-        out += [(f, None) for i, f in enumerate(ins) if i not in used]
+            res.append((o, partner))
+        return res + [(f, None) for i, f in enumerate(ins) if i not in used]
+
+    out: list[tuple[Flow, Flow | None]] = []
+    for group in groups.values():
+        group.sort(key=lambda f: (f.first, repr(f.identity)))
+        ven = matched([f for f in group if not f.ingest])
+        rest = [f for f in group if f.ingest and not any(close(f, m) for p in ven for m in p if m is not None)]
+        out += ven + matched(rest)
     return out
 
 

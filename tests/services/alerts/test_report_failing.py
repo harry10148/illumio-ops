@@ -73,7 +73,7 @@ def test_the_upgrade_marks_what_was_over_and_leaves_what_was_not(tmp_path, monke
                      "'p', '2026-10-20', '2026-10-27', '2026-10-27', ?)", (status, SID, email))
     conn.commit()
     monkeypatch.undo()
-    assert db.migrate(conn) == 22
+    assert db.migrate(conn) == 23
     rows = [tuple(r) for r in conn.execute("SELECT status, email_status, alert_checked, attempts FROM reports ORDER BY id")]
     assert rows == [("failed", None, 1, 0), ("done", "failed", 1, 0), ("done", "sending", 0, 0),
                     ("running", None, 0, 1), ("queued", None, 0, 0)]
