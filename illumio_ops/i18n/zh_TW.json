@@ -4095,7 +4095,7 @@
   "rpt_quality_records": "此期間收錄的 PCE 流量紀錄共 {records} 筆（全部紀錄，不套用本報表的篩選條件；單位是紀錄，一筆紀錄可包含多次連線）：{counted} 筆計入連線；{other_end} 筆是同一連線另一端 VEN 的紀錄；{copies} 筆是 NetFlow 對已計入連線的重複回報（有 VEN 紀錄時以 VEN 為準）；{echoes} 筆是 NetFlow 匯出的回應方向紀錄（回聲）。後三類不另計為連線，四類加總等於收錄的筆數。",
   "rpt_quality_records_ingested": "計為連線的 {counted} 筆中，有 {n} 筆只有 NetFlow 回報、沒有 VEN 的紀錄，連線方向是依兩端的 port 推斷的。",
   "rpt_quality_records_unsaid": "其中 {n} 筆是升級到 6.18.0 之前收錄的，當時沒有保存 PCE 的回報來源，依紀錄特徵（snapshot、沒有判定、沒有程式名稱）判斷是否來自 NetFlow。",
-  "rpt_quality_method_changed": "{date} 升級到 {version} 時，流量紀錄的計算方式改變：VEN 的紀錄一律照實計入，NetFlow 對同一連線的重複回報與回應方向紀錄不再另計。此時間之前產生的報表、偵測與每日快照是用舊方式計算的，數字會比較多，本報表不拿這些舊數字比較；流量的上一期數字是依新方式重新計算的。",
+  "rpt_quality_method_changed": "{date} 升級到 {version} 時，流量紀錄的計算方式改變：VEN 的紀錄一律照實計入，NetFlow 對同一連線的重複回報與回應方向紀錄不再另計。此時間之前產生的報表、偵測與每日快照是用舊方式計算的，數字會比較多，本報表不拿這些舊數字比較；本報表若列出流量的上一期數字，是依新方式重新計算的。",
   "rpt_caveat_rejudging": "還有 {n} 天的流量紀錄正在依完整的歷史重新判定（升級或回填之後會進行）；完成前本報表的數字可能變動，尚在判定的期間也不拿來跟本期比較。",
   "rpt_det_method_changed": "本期有部分偵測是在 {date}（升級到 {version}、計算方式改變）之前產生的；當時 NetFlow 的回應方向紀錄與重複回報也被當成連線，這些偵測會比之後多。",
   "rpt_quality_previous_other_counting": "上一期的報表（{at} 產生）是用 {version} 之前的方式計算流量紀錄的，數字會比較多，本報表不拿它來比較。",
