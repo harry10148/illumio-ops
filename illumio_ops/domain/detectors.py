@@ -25,6 +25,7 @@ from illumio_ops.domain.lateral import (
     AdminPortSet,
     HostInfo,
 )
+from illumio_ops.domain.netaddr import outside
 from illumio_ops.domain.segment import FlowSegment
 from illumio_ops.domain.values import (
     DetectorKind,
@@ -245,6 +246,17 @@ def of_class(inp: DetectorInput, classes: Collection[PortClass]) -> list[Obs]:
     return [o for o in inp.obs if ports.matches(o.port, o.proto, classes)]
 
 
+def beyond_estate(o: Obs) -> bool:
+    """A destination at a public address no workload holds. Its port is the far end's choice: a peer-to-peer client
+    reaches peers on whatever port each listens on, a cloud server serves on whatever port it likes, so the port names
+    no service there, and the detectors that read a port as a service (new management connection, unexpected
+    initiator, authentication to a non-directory host) leave such a destination out. Lab .106, 14 days: of 36 such
+    findings 27 were a BitTorrent client's peers (on 88, 2049, 3268, 5938, 5985 …), 7 two cloud servers reached on
+    port 88 (seen in the gateway's NetFlow only, no process), 2 a laptop's SSH to its cloud VMs. Movement inside the
+    estate is what they judge; a public address the PCE knows as a workload (a gateway) is judged."""
+    return outside(o.dst_ip, o.dst_href)
+
+
 def _dst_host(o: Obs, inp: DetectorInput) -> HostInfo:
     return inp.hosts(o.dst_key, o.dst_ip, o.dst_hostname, o.dst_labels)
 
@@ -322,8 +334,9 @@ def detect_fanout(inp: DetectorInput) -> tuple[list[Detection], DetectorStatus]:
 
 
 def detect_new_admin(inp: DetectorInput) -> tuple[list[Detection], DetectorStatus]:
-    """A source → destination × management port the baseline first saw in this window. Not before the
-    baseline is full: until then everything looks new (the status says how many days have accumulated)."""
+    """A source → destination × management port the baseline first saw in this window, the destination inside the
+    estate (beyond_estate). Not before the baseline is full: until then everything looks new (the status says how
+    many days have accumulated)."""
     if not inp.baseline_full:
         return [], DetectorStatus(DetectorKind.NEW_ADMIN_CONNECTION, DetectorState.ACCUMULATING,
                                   "detector_baseline_accumulating",
@@ -331,7 +344,7 @@ def detect_new_admin(inp: DetectorInput) -> tuple[list[Detection], DetectorStatu
     lo, hi = inp.window
     seen: dict[tuple[str, str, int, int], Obs] = {}
     for o in of_class(inp, EXECUTION_OR_DATA):
-        if not evaluable(o, inp):
+        if not evaluable(o, inp) or beyond_estate(o):
             continue
         key = (o.src_key, o.dst_key, o.port if o.port is not None else -1, o.proto)
         first = inp.baseline_first_seen.get(key)
@@ -579,16 +592,16 @@ def detect_account_fanout(inp: DetectorInput) -> tuple[list[Detection], Detector
 
 
 def detect_unexpected_initiator(inp: DetectorInput) -> tuple[list[Detection], DetectorStatus]:
-    """A management-port connection started by a process not on that port's expected list. Ports without
-    a list are not evaluated; a connection without process data cannot be judged and is counted, never
-    called unexpected."""
+    """A management-port connection started by a process not on that port's expected list, the destination inside
+    the estate (beyond_estate). Ports without a list are not evaluated; a connection without process data cannot be
+    judged and is counted, never called unexpected."""
     cfg = inp.config
     found: dict[tuple[str, str, int, int], Obs] = {}
     targets: dict[tuple[str, str, int, int], list[Obs]] = {}
     judged = not_evaluable = 0
     listed: list[Obs] = []
     for o in of_class(inp, EXECUTION):
-        if not evaluable(o, inp) or o.port is None:
+        if not evaluable(o, inp) or o.port is None or beyond_estate(o):
             continue
         expected = cfg.expected.get((o.port, o.proto), cfg.expected.get((o.port, None)))
         if expected is None:

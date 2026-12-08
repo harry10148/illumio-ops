@@ -26,6 +26,7 @@ from illumio_ops.domain.detectors import (
     _dst_host,
     _kinds_without,
     _src_host,
+    beyond_estate,
     ends,
     evaluable,
     not_blocked,
@@ -395,7 +396,9 @@ def _servers_status(kind: DetectorKind, data: AnomalyData) -> DetectorStatus:
 
 def detect_auth_to_non_dc(inp: DetectorInput) -> tuple[list[Detection], DetectorStatus]:
     """① Authentication or directory traffic going to a host that is not a directory server (inferred from traffic,
-    or declared). A public destination is high: Kerberos and LDAP have no business leaving."""
+    or declared), the destination inside the estate (beyond_estate). A public address no workload holds was high
+    here ("Kerberos and LDAP have no business leaving"); on lab .106 all 10 were a BitTorrent client's peers or cloud
+    servers reached on port 88, none a directory, so the port is no longer read as one there."""
     kind = DetectorKind.AUTH_TO_NON_DC
     data = inp.anomaly
     off = _no_directory_ports(kind, inp)
@@ -405,12 +408,12 @@ def detect_auth_to_non_dc(inp: DetectorInput) -> tuple[list[Detection], Detector
         return [], _status(kind, DetectorState.NO_DATA, "detector_no_directory_servers")
     found: dict[tuple[str, str, int], Obs] = {}
     for o in _directory_rows(inp):
-        if o.port is not None and not _is_server(o, data):
+        if o.port is not None and not _is_server(o, data) and not beyond_estate(o):
             found.setdefault((o.src_key, o.dst_key, o.port), o)
     out = []
     for (src, dst, port), o in sorted(found.items()):
         host = _dst_host(o, inp)
-        severity = Severity.HIGH if is_public(o.dst_ip) else Severity.MEDIUM
+        severity = Severity.MEDIUM
         out.append(Detection(
             detector=kind, fingerprint=f"authdst|{src}|{dst}|{port}", subject_key=src,
             severity=raise_severity(severity) if host.critical else severity, first_seen=o.first, last_seen=o.last,

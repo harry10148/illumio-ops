@@ -13,22 +13,23 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 - Network flow data sent to the PCE (NetFlow, IPFIX or sFlow through Flowlink) has a record for each direction of a
   connection, and the PCE keeps the destination port only: the reply half came back as a record of its own (state
-  `snapshot`, no decision) with the ends swapped and the host's own client port as the port. On lab .106 these came
-  from the gateway's NetFlow export to Flowlink, not from VENs: of the snapshot records without a decision (the
-  287 000 echoes among them), 463 000 had no VEN at either end, and 99.6% carried no process name. Read as stated, an internet address had opened the host's TeamViewer, WinRM or Global Catalog port:
-  on lab .106 these were most of the unmanaged report's admin-port findings and 586 000 of 1.7M stored records. Such a record is now an echo when a record the other way, overlapping it in
-  time, has a port that is more its host's service (days seen, against the host's busiest port). Echoes stay in the
-  store, flagged, and count in no connection, rollup, baseline, detection or new-connection log (which also fed the
-  SIEM new-connections feed). Records stored before the upgrade are judged after each traffic cycle, about 30 s of
-  each, whether the cycle read anything or not (lab .106: 37 days in 215 s of judging, 6 cycles, about an hour at
-  the default interval; reports read in that time still count the days not yet judged); rollups older than the flow
-  retention (35 days by default) keep what they had. Gap-filling from the PCE and the crosscheck tool leave echoes out
-  too. On lab .106, 14 days of detection went from 1 253 to 1 045, and the new-connection log from 534 000 lines to
+  `snapshot`, no decision) with the ends swapped and the host's own client port as the port. On lab .106 these came from
+  the gateway's NetFlow export to Flowlink, not from VENs: of the snapshot records without a decision (the 287 000
+  echoes among them), 463 000 had no VEN at either end, and 99.6% carried no process name. Read as stated, an internet
+  address had opened the host's TeamViewer, WinRM or Global Catalog port: on lab .106 these were most of the unmanaged
+  report's admin-port findings and 586 000 of 1.7M stored records. Such a record is now an echo when a record the other
+  way, overlapping it in time, has a port that is more its host's service (days seen, against the host's busiest port).
+  Echoes stay in the store, flagged, and count in no connection, rollup, baseline, detection or new-connection log
+  (which also fed the SIEM new-connections feed). Records stored before the upgrade are judged after each traffic cycle,
+  about 30 s of each, whether the cycle read anything or not (lab .106: 37 days in 215 s of judging, 6 cycles, about an
+  hour at the default interval; reports read in that time still count the days not yet judged); rollups older than the
+  flow retention (35 days by default) keep what they had. Gap-filling from the PCE and the crosscheck tool leave echoes
+  out too. On lab .106, 14 days of detection went from 1 253 to 1 045, and the new-connection log from 534 000 lines to
   326 000. Not every echo is told: when the far end's main service is another port (a web server mostly on 80, reached
-  on 443), the real record can be judged the echo instead (about 650 records under port 1024 on lab .106); and a
-  record written before the rest of the day showed it to be an echo (its mirror, or the other port's sightings) stays
-  a connection (0.4% of echoes). A cycle's write takes about twice as long as before: on lab .106's busiest cycle of
-  a day (48 600 records) 11.7 s instead of 4.9 s, the mean 1.7 s instead of 0.8 s.
+  on 443), the real record can be judged the echo instead (about 650 records under port 1024 on lab .106); and a record
+  written before the rest of the day showed it to be an echo (its mirror, or the other port's sightings) stays a
+  connection (0.4% of echoes). A cycle's write takes about twice as long as before: on lab .106's busiest cycle of a day
+  (48 600 records) 11.7 s instead of 4.9 s, the mean 1.7 s instead of 0.8 s.
 - Process names compare in any case: the PCE says `System`, the expected initiators of port 445 said `system`, and
   every SMB connection from the Windows kernel was an unexpected initiator.
 - Direction reversal no longer judges ICMP ("port 0") or protocols whose two ends use one port (mDNS, NetBIOS, NTP);
@@ -44,6 +45,12 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 - Findings in the unmanaged, lateral posture and rule-based reports name the hosts involved (chips in HTML, a column
   in XLSX), marked when they are the top of a ranking. An internet address on a managed host's admin port gets its
   own why and action.
+- New management connection, unexpected initiator and authentication to a non-directory host leave out a destination
+  at a public address no workload holds: the far end chooses that port, so it names no service there. On lab .106, 14
+  days: 36 such detections, 27 of them a BitTorrent client's peers (on 88, 2049, 3268, 5938, 5985 …), 7 two cloud
+  servers reached on port 88, 2 a laptop's SSH to its cloud VMs; 1 045 detections became 1 009, every other kind
+  unchanged. Authentication traffic to the internet was high; it is no longer judged (none of the 10 was one). A
+  public address the PCE knows as a workload (a gateway) is still judged.
 
 ## [6.17.3] - 2026-12-04
 

@@ -119,6 +119,23 @@ def test_new_admin_tuple_first_seen_in_window():
     assert dets[0].severity is Severity.HIGH and dets[0].critical_asset
 
 
+def _peer(o, ip="47.93.146.247"):
+    """The connection to a public address no workload holds (a peer-to-peer client's peer)."""
+    return replace(o, dst_key=f"ip:{ip}", dst_href=None, dst_ip=ip, dst_hostname=None)
+
+
+def test_new_admin_leaves_out_public_address_no_workload_holds():
+    """Lab .106: a BitTorrent client's peers listen on 2049, 5938, 5985 …; the port names no service there."""
+    peer = _peer(obs("/w/a", "/w/b", minutes_ago=10, port=5985))
+    assert detect_new_admin(inp([peer], first_seen={("/w/a", peer.dst_key, 5985, 6): peer.first}))[0] == []
+    gateway = replace(obs("/w/a", "/w/gw", minutes_ago=10, port=5985), dst_ip="114.35.37.162")  # a workload holds it
+    [d] = detect_new_admin(inp([gateway], first_seen={("/w/a", "/w/gw", 5985, 6): gateway.first}))[0]
+    assert d.fingerprint == "new|/w/a|/w/gw|5985|6"
+    private = replace(obs("/w/a", "/w/b", minutes_ago=10, port=22), dst_key="ip:10.0.9.9", dst_href=None,
+                      dst_ip="10.0.9.9")
+    assert len(detect_new_admin(inp([private], first_seen={("/w/a", "ip:10.0.9.9", 22, 6): private.first}))[0]) == 1
+
+
 def test_new_admin_accumulating_before_baseline_full():
     o = obs("/w/a", "/w/b", minutes_ago=10)
     seen = {("/w/a", "/w/b", 445, 6): o.first}
@@ -285,6 +302,14 @@ def test_unexpected_initiator_flags_powershell_smb():
     [d] = detect_unexpected_initiator(inp([obs("/w/a", "/w/b", proc="powershell.exe"),
                                            obs("/w/a", "/w/c", proc="system")]))[0]
     assert d.fingerprint == "proc|/w/a|powershell.exe|445|6" and d.severity is Severity.MEDIUM
+
+
+def test_unexpected_initiator_leaves_out_public_address_no_workload_holds():
+    peer = _peer(obs("/w/a", "/w/b", port=445, proc="qbittorrent.exe"))
+    dets, status = detect_unexpected_initiator(inp([peer]))
+    assert dets == [] and status.state is DetectorState.OK
+    gateway = replace(obs("/w/a", "/w/gw", port=445, proc="qbittorrent.exe"), dst_ip="114.35.37.162")
+    assert len(detect_unexpected_initiator(inp([gateway]))[0]) == 1
 
 
 def test_unexpected_initiator_unknown_process_not_evaluable():

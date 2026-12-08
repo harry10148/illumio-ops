@@ -353,10 +353,16 @@ def test_ldap_to_non_directory_server():
     assert d.severity is Severity.MEDIUM and d.summary["port"] == 389 and status.state is DetectorState.OK
 
 
-def test_kerberos_to_public_ip_is_high():
+def test_kerberos_port_at_public_address_no_workload_holds_is_left_out():
+    """Lab .106: all 10 were a BitTorrent client's peers or cloud servers reached on port 88, none a directory."""
     rows = [replace(obs("ip:10.9.9.9", "ip:123.56.53.50", port=88), dst_ip="123.56.53.50", dst_href=None)]
+    assert run(rows, data=dc_data(), detector=detect_auth_to_non_dc)[0] == []
+
+
+def test_kerberos_to_workload_on_public_address_is_judged():
+    rows = [replace(obs("/w/a", "/w/gw", port=88), dst_ip="114.35.37.162")]
     [d], _ = run(rows, data=dc_data(), detector=detect_auth_to_non_dc)
-    assert d.severity is Severity.HIGH
+    assert d.severity is Severity.MEDIUM and d.fingerprint == "authdst|/w/a|/w/gw|88"
 
 
 def test_traffic_to_declared_ip_is_not_flagged():
