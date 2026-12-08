@@ -3,6 +3,7 @@ managed hosts talk to, from the daily rollups — which could get a VEN, which u
 the internet."""
 from __future__ import annotations
 
+import ipaddress
 import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
@@ -43,6 +44,15 @@ _SIDES = ("SELECT src_key AS ep, 'in' AS dir, dst_key AS peer, port, proto, poli
           "UNION ALL "
           "SELECT dst_key, 'out', src_key, port, proto, policy_decision, connections, day "
           "FROM flow_rollup_daily WHERE day >= ? AND day <= ? AND dst_key LIKE 'ip:%' AND src_key NOT LIKE 'ip:%'")
+
+
+def _can_be_host(address: str) -> bool:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return True
+    return not (parsed.is_unspecified or parsed.is_multicast or parsed.is_loopback
+                or parsed == ipaddress.IPv4Address("255.255.255.255"))
 
 
 @dataclass
@@ -158,7 +168,8 @@ def build_unmanaged(inp: BuildInput) -> ReportDocument:
                            html_note=t("rpt_unm_all_in_xlsx", n=f"{len(ordered):,}"),
                            limit_note=t("rpt_limit_top", shown=f"{len(shown):,}", total=f"{len(ordered):,}")
                            if len(ordered) > len(shown) else None)
-    candidates = [e for e in ordered if not is_public(e.address) and e.peers >= CANDIDATE_MIN_PEERS]
+    candidates = [e for e in ordered if _can_be_host(e.address) and not is_public(e.address)
+                  and e.peers >= CANDIDATE_MIN_PEERS]
     cand_table = TableBlock(title=t("rpt_unm_tbl_candidates"), columns=columns,
                             rows=tuple(row(e) for e in candidates), total_rows=len(candidates),
                             host_keys=keys(candidates), host_section="connections",

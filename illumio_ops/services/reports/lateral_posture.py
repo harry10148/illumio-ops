@@ -252,17 +252,23 @@ class _Builder:
         title = self.t("rpt_lat_sec_pivots")
         if exposure is None:
             return None
-        pivots = sorted((h for h in exposure.get("hosts") or () if h.get("pivot_now")),
+        pivots = sorted((h for h in exposure.get("hosts") or () if h.get("pivot_now") or h.get("pivot_enforced")),
                         key=lambda h: (-h.get("reach_now", 0), h["key"]))
         rows = tuple((self.name(h["key"]), h.get("reach_now"),
-                      self.t("rpt_yes") if h.get("pivot_enforced") else self.t("rpt_no")) for h in pivots)
+                      self.t("rpt_yes") if h.get("pivot_now") and h.get("pivot_enforced")
+                      else self.t("rpt_no") if h.get("pivot_now") else self.t("rpt_lat_pivot_after_only"))
+                     for h in pivots)
         table = TableBlock(title=title, columns=(
             Column(key="host", label=self.t("rpt_col_host"), kind="host"),
             Column(key="now", label=self.t("rpt_col_reach_now"), kind="number"),
             Column(key="enforced", label=self.t("rpt_col_pivot_after_enforcement"))),
             rows=rows, total_rows=len(rows), empty_text=self.t("rpt_lat_pivots_none"),
             host_keys=self.keys(host=(h["key"] for h in pivots)), host_section="connections")
-        return Section(id="pivots", title=title, intro=self.t("rpt_lat_pivots_intro"), blocks=(table,))
+        # the table lists the pivots now and those once all are in Full: the intro says how many of each, so that
+        # its rows add up to the summary's two numbers
+        intro = self.t("rpt_lat_pivots_intro", now=sum(1 for h in pivots if h.get("pivot_now")),
+                       after=sum(1 for h in pivots if h.get("pivot_enforced")))
+        return Section(id="pivots", title=title, intro=intro, blocks=(table,))
 
     def detections_section(self, counts: Mapping[str, tuple[int, int]], rows: Sequence[Any], total: int) -> Section:
         title = self.t("rpt_lat_sec_detections")

@@ -79,6 +79,10 @@ LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
 # PCE takes away (6.6.0: such a report still reads from its title to its end). The first form is the full sentence.
 CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
     **{t: ((CONCLUSION_KPIS[t], CONCLUSION_KEYS[t]),) for t in CONCLUSION_KEYS},
+    ReportType.NEW_CONNECTIONS: (
+        (CONCLUSION_KPIS[ReportType.NEW_CONNECTIONS], CONCLUSION_KEYS[ReportType.NEW_CONNECTIONS]),
+        (("new", "admin", "unmanaged_source"), "rpt_conclusion_new_connections_no_critical"),
+    ),
     ReportType.RANSOMWARE: (
         (CONCLUSION_KPIS[ReportType.RANSOMWARE], CONCLUSION_KEYS[ReportType.RANSOMWARE]),
         (("rated_hosts", "unprotected"), "rpt_conclusion_ransomware_unsorted"),  # no kept traffic to sort by

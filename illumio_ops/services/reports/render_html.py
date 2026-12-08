@@ -570,6 +570,22 @@ def to_do(doc: ReportDocument) -> ToDo | None:
     return ToDo(top=top, more=more, nothing=not top and held is None, held=words)
 
 
+def actions_none(doc: ReportDocument) -> tuple[str, Section | None]:
+    """The no-findings sentence and, when it names one, the section it directs the reader to."""
+    if doc.report_type is ReportType.DETECTIONS:
+        kpis = {k.key: k.value for k in doc.kpis}
+        new, high = kpis.get("new_detections"), kpis.get("high_critical_detections")
+        if new is not None and high is not None:
+            if new == 0:
+                return tr(doc.lang, "rpt_det_actions_none"), None
+            section = next((s for s in doc.sections if s.id == "detection_list"), None)
+            if section is not None:
+                # the high sentence counts the high ones, the other one the lower ones (all of them, then)
+                key, n = ("rpt_det_actions_high", high) if high > 0 else ("rpt_det_actions_no_high", new)
+                return tr(doc.lang, key, n=f"{n:,}", section=section.title), section
+    return tr(doc.lang, "rpt_findings_none"), None
+
+
 def solves_titles(a: TopAction, lang: Language) -> list[str]:
     """The findings one thing to do addresses, by title; the last item counts the ones not named."""
     return [*a.titles, *([tr(lang, "rpt_actions_titles_more", n=a.titles_more)] if a.titles_more else [])]
@@ -589,7 +605,7 @@ def _action(n: int, a: TopAction, lang: Language) -> str:
             f"{focus}</div></li>")
 
 
-def _top_actions(todo: ToDo, lang: Language) -> str:
+def _top_actions(todo: ToDo, doc: ReportDocument, lang: Language) -> str:
     """The things to do first (the same ones the XLSX and the email name: to_do). A rule that was not evaluated is
     never said as "nothing to do": the block ends by saying so and pointing at that section."""
     parts = []
@@ -599,7 +615,12 @@ def _top_actions(todo: ToDo, lang: Language) -> str:
         if todo.more:
             parts.append(f'<p data-role="actions-more">{_esc(tr(lang, "rpt_actions_more", n=todo.more))}</p>')
     if todo.nothing:
-        parts.append(f'<p data-role="actions-none">{_esc(tr(lang, "rpt_findings_none"))}</p>')
+        sentence, section = actions_none(doc)
+        said = _esc(sentence)
+        if section is not None:
+            said = said.replace(_esc(section.title),
+                                f'<a href="#{_esc(section.id)}">{_esc(section.title)}</a>', 1)
+        parts.append(f'<p data-role="actions-none">{said}</p>')
     if todo.held:
         parts.append(f'<p data-role="actions-unevaluated"><a href="#{UNEVALUATED}">{_esc(todo.held)}</a></p>')
     return f'<section class="top-actions" data-role="top-actions">{"".join(parts)}</section>'
@@ -650,7 +671,7 @@ def _first_page(doc: ReportDocument) -> str:
         caveats = (f'<div class="caveats" data-role="caveats"><strong>{_esc(tr(lang, "rpt_caveats_title"))}</strong>'
                    + "".join(f"<p>{_esc(c)}</p>" for c in doc.caveats) + "</div>")
     todo = to_do(doc)
-    actions = "" if todo is None else _top_actions(todo, lang)
+    actions = "" if todo is None else _top_actions(todo, doc, lang)
     inner = caveats + _lead(doc) + actions
     return f'<section class="first-page" id="summary" data-shell="exec">{inner}</section>' if inner else ""
 
