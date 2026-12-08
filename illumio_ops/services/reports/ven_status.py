@@ -352,6 +352,7 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ven_status"), period_start=inp.start,
         period_end=inp.end, generated_at=now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(found),
+        findings_pending=((t("rpt_analysis_tamper"),) if tamper is None else ()),
         data_quality=(*quality, *(() if tamper is not None else (hint(lang, "rpt_hint_pending_ven_tamper"),))),
         sections=(Section(id="online", title=t("rpt_ven_sec_online"), intro=t("rpt_ven_online_intro"),
                           blocks=(online_table, compat_table)),

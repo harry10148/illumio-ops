@@ -198,8 +198,16 @@ def test_no_exposure_result_yet(ctx):
     doc = build_lateral_posture(_inp(ctx))
     assert {s.id for s in doc.sections} == {"detections", "initiators", "directory"}
     assert {k.key for k in doc.kpis} == {"new_detections"}
-    assert sum("not been computed" in q for q in doc.data_quality) == 1
+    assert sum("not been computed" in q for q in doc.data_quality) == 2
     assert not incomplete(doc)
+    assert doc.findings_pending == ("exposure analysis", "focus list")
+
+
+def test_missing_focus_analysis_is_named_when_exposure_exists(ctx):
+    _exposure(ctx)
+    doc = build_lateral_posture(_inp(ctx))
+    assert doc.findings_pending == ("focus list",)
+    assert any("The focus list has not been computed" in q for q in doc.data_quality)
 
 
 def test_stale_exposure_in_data_quality(ctx):

@@ -104,6 +104,28 @@ def test_detections_no_findings_uses_its_own_counts_in_every_renderer(new, high,
         assert 'href="#detection_list"' in html
 
 
+@pytest.mark.parametrize(("lang", "findings", "pending", "expected"), [
+    (Language.EN, (), ("exposure analysis",),
+     'No result this time from: exposure analysis (“Data notes” says why). So nothing is listed here, which does not mean there is nothing.'),
+    (Language.ZH_TW, (), ("暴露面分析", "竄改分析"),
+     "暴露面分析、竄改分析這次沒有結果（原因見〈資料註記〉），所以這裡沒有列出需要處理的項目，不代表沒有。"),
+    (Language.EN, (Finding(severity=Severity.HIGH, title="Open RDP", why="w", action="a"),),
+     ("exposure analysis",), "Not computed yet: exposure analysis. Once it is, there may be more."),
+])
+def test_pending_findings_are_said_in_every_renderer(lang, findings, pending, expected):
+    doc = make_doc(lang=lang, findings=findings, data_quality=("Analysis note.",)).model_copy(
+        update={"findings_pending": pending})
+    html = render_html(doc, tz=UTC)
+    email = render_email(doc, tz=UTC)
+    book = load_workbook(BytesIO(render_xlsx(doc, tz=UTC)), read_only=True)
+    summary_sheet = {Language.EN: "Summary", Language.ZH_TW: "摘要"}[lang]
+    summary = " ".join(str(cell.value) for row in book[summary_sheet].iter_rows() for cell in row if cell.value)
+    assert expected in re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html))
+    assert expected in email.text and expected in summary
+    if not findings:
+        assert 'href="#notes"' in html
+
+
 def test_builder_limit_note_is_shown():
     t = table([("a", 1)], total=5).model_copy(update={"limit_note": "Only the first 1 of 5 are listed"})
     out = render_html(make_doc(sections=(Section(id="s", title="S", blocks=(t,)),)), tz=UTC)

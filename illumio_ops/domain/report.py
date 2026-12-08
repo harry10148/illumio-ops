@@ -179,6 +179,9 @@ class ReportDocument(_Model):
     findings: tuple[Finding, ...]
     data_quality: tuple[str, ...]
     sections: tuple[Section, ...]
+    # Analyses needed to produce this report's findings but without a result when it was built. These are already
+    # translated short names, like the report's other display text.
+    findings_pending: tuple[str, ...] = ()
     gui_link: str | None = None
     export: RowsExport | None = None  # the JSON / CSV content, for types that make those formats
     conclusion: str = ""  # the one opening sentence (domain/conclusion.py), filled by the generator

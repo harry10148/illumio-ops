@@ -150,10 +150,12 @@ def test_not_computed_and_unsupported_say_so(tmp_path, ctx):
     doc = _build(ctx)
     assert doc.sections == () and [k.key for k in doc.kpis if k.value is None] == []
     assert sum("has not been computed" in q for q in doc.data_quality) == 1 and not incomplete(doc)
+    assert doc.findings_pending == ("ransomware analysis",)
     _result(ctx, {"unsupported": True})
     doc = _build(ctx)
     assert doc.sections == () and sum("gives no ransomware risk rating" in q for q in doc.data_quality) == 1
     assert not any("has not been computed" in q for q in doc.data_quality)
+    assert doc.findings_pending == ("ransomware analysis",)
 
 
 def test_without_kept_traffic_the_unprotected_services_are_one_list(ctx):

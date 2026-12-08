@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.18.1] - 2026-12-09
+
+### Fixed
+
+- A report's first page no longer says "nothing needs action" where it should not:
+  - the detections report counts its new detections, high or critical first, and points at the detection list;
+  - a report whose findings need an analysis that has no result yet (ransomware, lateral movement's exposure and
+    focus list, VEN status's tamper analysis) says so, and says that this does not mean there is nothing.
+  The HTML, the XLSX and the email say the same, and the email subject no longer says "nothing to act on" for either.
+- New connections: with no critical asset chosen, the report no longer shows "into critical assets: 0"; a data note
+  says why the number is missing. The note on what is left out no longer says ICMP is (it is counted).
+- Unmanaged endpoints: 0.0.0.0, multicast, loopback and 255.255.255.255 are no longer candidates for a VEN install.
+  A subnet's own broadcast address (such as 192.168.20.255) can still be listed: the inventory does not keep subnets.
+- Lateral posture: the pivot table also lists the hosts that become pivots only once all are in Full, and says how
+  many pivots there are now and after.
+
+### Changed
+
+- The notes 6.18.0 added on how traffic is counted are reworded for readers who do not know NetFlow. The caveat
+  shown while stored records are sorted again names it as a one-off background task (it read as a wait of that many
+  days) and says that numbers on one page may disagree until it finishes.
+
 ## [6.18.0] - 2026-12-09
 
 ### Fixed

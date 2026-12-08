@@ -125,6 +125,7 @@ def test_tamper_section_from_analysis(tmp_path):
     doc = _build(a)  # 6.6.0: not computed yet — no section, no number, one data note
     assert "tamper" not in {s.id for s in doc.sections} and "unexplained_tamper" not in _kpi(doc)
     assert sum("tamper analysis has not been computed" in q for q in doc.data_quality) == 1
+    assert doc.findings_pending == ("tamper analysis",)
     b = configured_ctx(tmp_path / "b")
     _inventory(b, [host("on")])
     with b.flows().connect() as conn:

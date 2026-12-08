@@ -3,7 +3,14 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from illumio_ops.domain.report import Column, Finding, Section, TableBlock, period_text
+from illumio_ops.domain.report import (
+    Column,
+    Finding,
+    ReportDocument,
+    Section,
+    TableBlock,
+    period_text,
+)
 from illumio_ops.domain.values import Severity
 from tests.services.reports.conftest import make_doc
 
@@ -49,6 +56,9 @@ def test_a_report_built_without_the_new_fields_is_as_before():
     assert t.host_keys == {} and t.host_section is None
     d = make_doc()
     assert d.caveats == () and d.gui_base is None
+    legacy = d.model_dump()
+    legacy.pop("findings_pending")
+    assert ReportDocument.model_validate(legacy).findings_pending == ()
 
 
 def test_caveats_hold_two_sentences_at_most():
