@@ -189,3 +189,36 @@ def test_a_gap_left_by_an_earlier_partial_cycle_is_resolved_once_covered(tmp_pat
     run_traffic_cycle(ctx, now=NOW + minutes(20))
     state, gaps = _state(ctx)
     assert gaps == [] and state.watermark == NOW + minutes(20)
+
+
+def _backlog(ctx):
+    return _count(ctx, "SELECT count(*) FROM echo_backlog")
+
+
+def test_a_cycle_judges_stored_days_for_echoes_after_its_own_writes(tmp_path, fake_traffic):
+    """Days stored before 6.18.0 sit in echo_backlog: each cycle judges some of them once its own writes are in."""
+    ctx = configured_ctx(tmp_path)
+    run_traffic_cycle(ctx, now=NOW)
+    with ctx.flows().connect() as conn:
+        conn.execute("INSERT INTO echo_backlog (day, step) VALUES ('2026-10-20', 1), ('2026-10-21', 2)")
+        conn.commit()
+    run_traffic_cycle(ctx, now=NOW + minutes(10))
+    assert _backlog(ctx) == 0
+
+
+def test_a_failing_echo_backlog_leaves_the_cycle_written_and_is_tried_again(tmp_path, fake_traffic, monkeypatch):
+    from illumio_ops.services.collect import traffic
+    ctx = configured_ctx(tmp_path)
+    fake_traffic.answer = lambda s, e, m: [raw_flow(i, e - minutes(5), e - minutes(1)) for i in range(3)] if e == NOW else []
+    with ctx.flows().connect() as conn:
+        conn.execute("INSERT INTO echo_backlog (day, step) VALUES ('2026-10-20', 1)")
+        conn.commit()
+    real = traffic.judge_echo_backlog
+    monkeypatch.setattr(traffic, "judge_echo_backlog", lambda conn: (_ for _ in ()).throw(RuntimeError("disk")))
+    result = run_traffic_cycle(ctx, now=NOW)
+    state, _ = _state(ctx)
+    assert result.rows == 3 and state.watermark == NOW and state.consecutive_failures == 0
+    assert _count(ctx) == 3 and _backlog(ctx) == 1
+    monkeypatch.setattr(traffic, "judge_echo_backlog", real)
+    run_traffic_cycle(ctx, now=NOW + minutes(10))
+    assert _backlog(ctx) == 0

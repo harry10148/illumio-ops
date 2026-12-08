@@ -39,8 +39,8 @@ from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.collect.windows import asked_end, harvest, slices
 from illumio_ops.services.context import AppContext
 from illumio_ops.store.flowdb import ingest_state
-from illumio_ops.store.flowdb.db import StaleGeneration, db_day, transaction
-from illumio_ops.store.flowdb.flows import refresh_rollups, upsert_flows
+from illumio_ops.store.flowdb.db import FlowDb, StaleGeneration, db_day, transaction
+from illumio_ops.store.flowdb.flows import judge_echo_backlog, refresh_rollups, upsert_flows
 
 SOURCE = IngestSource.TRAFFIC
 CATCH_UP_IS_LATE = timedelta(hours=1)
@@ -146,4 +146,18 @@ def run_traffic_cycle(ctx: AppContext, *, now: datetime | None = None) -> CycleR
             windows += w
             gaps += len(truncated)
             skipped += s
+    _judge_backlog(fdb, gen)
     return CycleResult(rows, windows, gaps, skipped)
+
+
+def _judge_backlog(fdb: FlowDb, gen: int) -> None:
+    """Days stored before 6.18.0 (or read back from an archive) have their echoes judged a little each cycle, after
+    the cycle's own writes committed (store.flowdb.flows.ECHO_BACKLOG_SECONDS); the rollups it marks are rebuilt by
+    the next cycle. A failure here leaves the cycle's data as written and is tried again next cycle."""
+    try:
+        with fdb.writing(gen) as conn:
+            judge_echo_backlog(conn)
+    except StaleGeneration:
+        raise
+    except Exception:  # noqa: BLE001 - the backlog is retried next cycle; the cycle itself succeeded
+        logger.exception("judging stored records for echoes failed; tried again next cycle")

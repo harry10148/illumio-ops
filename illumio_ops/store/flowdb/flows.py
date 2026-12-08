@@ -438,13 +438,9 @@ def _apply_echoes(conn: sqlite3.Connection, judged: Sequence[echo_store.Judged])
     return {j.conn_key for j in judged}
 
 
-_GONE_CHUNK = 6000  # 30 000 bound values: under SQLite's 32 766
-
-
 def _forget_echoes(conn: sqlite3.Connection, ids: Sequence[int]) -> None:
     """What records found to be echoes left behind when they were stored as connections: their baseline entry (when
-    no connection of theirs is left) and their line in the new-connection log (read once for all of them: the log
-    has no index to look a connection up by)."""
+    no connection of theirs is left) and their line in the new-connection log."""
     if not ids:
         return
     gone: set[tuple[str, str, int, int, str]] = set()
@@ -459,11 +455,8 @@ def _forget_echoes(conn: sqlite3.Connection, ids: Sequence[int]) -> None:
                             ).fetchone() is None:
                 conn.execute("DELETE FROM connection_baseline WHERE src_key = ? AND dst_key = ? AND port = ? "
                              "AND proto = ?", (r["src_key"], r["dst_key"], port, r["proto"]))
-    lines = sorted(gone)
-    for i in range(0, len(lines), _GONE_CHUNK):  # one read of the log per part (the IN list becomes a lookup table)
-        part = lines[i:i + _GONE_CHUNK]
-        conn.execute("DELETE FROM new_connection_log WHERE (src_key, dst_key, port, proto, first_seen) IN "
-                     f"(VALUES {', '.join(['(?, ?, ?, ?, ?)'] * len(part))})", [v for line in part for v in line])
+    conn.executemany("DELETE FROM new_connection_log WHERE src_key = ? AND dst_key = ? AND port = ? AND proto = ? "
+                     "AND first_seen = ?", sorted(gone))
 
 
 def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, origin: DataOrigin,
@@ -574,13 +567,21 @@ def rebuild_rollup(conn: sqlite3.Connection, day: str, *, at: datetime | None = 
 TODAY_ROLLUP_EVERY = timedelta(hours=1)
 # How long one collection may spend on days stored before echoes were judged (6.18.0's upgrade: lab's 35 days took
 # about a minute); the rest waits for the next.
-ECHO_BACKLOG_SECONDS = 20.0
+# The backlog runs after a traffic cycle has committed, holding the write lock (the other collectors wait for it, as
+# for a cycle) for at most about ECHO_BACKLOG_SECONDS. It works in parts, each its own transaction and resumed where
+# the last call stopped: a quarter of a day's ports, or address pairs until ECHO_PART_RECORDS records changed (lab
+# .106: 200 pairs of a busy day changed 33 600 records; the longest part took 2 s). The 37 days of the .106 store
+# took 215 s of judging, about 8 cycles at this budget.
+ECHO_BACKLOG_SECONDS = 30.0
+ECHO_PART_PAIRS = 200
+ECHO_PART_RECORDS = 4000
 
 
 def judge_echo_backlog(conn: sqlite3.Connection, *, seconds: float | None = ECHO_BACKLOG_SECONDS) -> list[str]:
     """Judge the records of the days in echo_backlog: first count every such day's ports (oldest first), then judge
-    each day's records (newest first, what reports read most). seconds=None: all of it. Returns the days whose
-    records changed; their rollups are marked to be rebuilt and their archives stale."""
+    each day's records (newest first, what reports read most), a part at a time and resumed where the last call
+    stopped. seconds=None: all of it. Returns the days whose records changed; their rollups are marked to be rebuilt
+    and their archives stale."""
     deadline = None if seconds is None else time.monotonic() + seconds
     changed: set[str] = set()
 
@@ -588,45 +589,63 @@ def judge_echo_backlog(conn: sqlite3.Connection, *, seconds: float | None = ECHO
         return deadline is not None and time.monotonic() >= deadline
 
     for day in echo_store.backlog(conn, 1, newest_first=False):
-        if spent():
-            return sorted(changed)
-        with transaction(conn):
-            echo_store.note_day(conn, day)
-            echo_store.ports_noted(conn, day)
+        for part in range(echo_store.parts_noted(conn, day), echo_store.DAY_SLICES + 1):
+            if spent():
+                return sorted(changed)
+            with transaction(conn):
+                echo_store.note_day(conn, day, part)
+                if part < echo_store.DAY_SLICES:
+                    echo_store.part_noted(conn, day, part)
+                else:
+                    echo_store.ports_noted(conn, day)
     for day in echo_store.backlog(conn, 2, newest_first=True):
-        if spent():
-            break
         start = datetime.fromisoformat(f"{day}T00:00:00+00:00")
         span = (db_time(start), db_time(start + timedelta(days=1) - timedelta(microseconds=1)))
+        left = echo_store.pairs_left(conn, day)
+        while left:
+            if spent():
+                return sorted(changed)
+            with transaction(conn):
+                judged: list[echo_store.Judged] = []
+                done = 0
+                while done < len(left) and done < ECHO_PART_PAIRS and len(judged) < ECHO_PART_RECORDS:
+                    judged += echo_store.judge(conn, {left[done]: span})
+                    done += 1
+                changed |= _apply_judged(conn, judged)
+                echo_store.judged_pairs(conn, day, left[done - 1])
+            left = left[done:]
+        if spent():
+            break
         with transaction(conn):
-            judged = echo_store.judge(conn, dict.fromkeys(echo_store.day_pairs(conn, day), span))
-            keys = sorted(_apply_echoes(conn, judged))
-            for conn_key in keys:
-                _merge_connection(conn, conn_key)
-            for conn_key in sorted({j.conn_key for j in judged if not j.echo}):  # a record no longer an echo
-                _update_baselines(conn, conn_key)                                # is a connection again
-            _forget_echoes(conn, [j.id for j in judged if j.echo])
-            days: set[str] = set()
-            for i in range(0, len(keys), 500):
-                chunk = keys[i:i + 500]
-                days |= {d for (d,) in conn.execute(
-                    f"SELECT DISTINCT substr(last_detected, 1, 10) FROM flows WHERE conn_key IN "
-                    f"({','.join('?' * len(chunk))})", chunk)}
-            archive.mark_stale(conn, "flows", days)
-            mark_rollup_days(conn, sorted(days))
             echo_store.judged_day(conn, day)
-        changed |= days
     return sorted(changed)
 
 
+def _apply_judged(conn: sqlite3.Connection, judged: list[echo_store.Judged]) -> set[str]:
+    """Apply what judging changed; the days whose records changed."""
+    keys = sorted(_apply_echoes(conn, judged))
+    for conn_key in keys:
+        _merge_connection(conn, conn_key)
+    for conn_key in sorted({j.conn_key for j in judged if not j.echo}):  # a record no longer an echo
+        _update_baselines(conn, conn_key)                                # is a connection again
+    _forget_echoes(conn, [j.id for j in judged if j.echo])
+    days: set[str] = set()
+    for i in range(0, len(keys), 500):
+        chunk = keys[i:i + 500]
+        days |= {d for (d,) in conn.execute(
+            f"SELECT DISTINCT substr(last_detected, 1, 10) FROM flows WHERE conn_key IN "
+            f"({','.join('?' * len(chunk))})", chunk)}
+    archive.mark_stale(conn, "flows", days)
+    mark_rollup_days(conn, sorted(days))
+    return days
+
+
 def refresh_rollups(conn: sqlite3.Connection, at: datetime, *, today_every: timedelta = TODAY_ROLLUP_EVERY,
-                    frozen_through: str | None = None, echo_seconds: float | None = ECHO_BACKLOG_SECONDS) -> list[str]:
+                    frozen_through: str | None = None) -> list[str]:
     """Rebuild the rollups that changed: a past day at once (a backfill, a late record, or the day that
     just closed), today only if its last rebuild is at least today_every old. Returns the days rebuilt.
     A day up to frozen_through (the raw-flow retention cutoff's day) that was built before is left as
-    it is: retention may have dropped some of its rows, so they no longer add up to its rollup.
-    Days whose echoes are not judged yet are judged first, for at most echo_seconds (None: all)."""
-    judge_echo_backlog(conn, seconds=echo_seconds)
+    it is: retention may have dropped some of its rows, so they no longer add up to its rollup."""
     today = db_day(at)
     due, frozen = [], []
     for day, built_at in conn.execute("SELECT day, built_at FROM rollup_state WHERE dirty = 1 ORDER BY day"):

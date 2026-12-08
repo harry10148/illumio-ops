@@ -17,9 +17,16 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   and 586 000 of 1.7M stored records. Such a record is now an echo when a record the other way, overlapping it in
   time, has a port that is more its host's service (days seen, against the host's busiest port). Echoes stay in the
   store, flagged, and count in no connection, rollup, baseline, detection or new-connection log (which also fed the
-  SIEM new-connections feed). Records stored before the upgrade are judged in the background at rollup refresh; rollups
-  older than the flow retention (35 days by default) keep what they had. Gap-filling from the PCE and the crosscheck
-  tool leave echoes out too. On lab .106, 14 days of detection went from 1 253 to 1 045.
+  SIEM new-connections feed). Records stored before the upgrade are judged after each traffic cycle, about 30 s of
+  each (lab .106: 37 days in 215 s of judging, about 8 cycles, so an hour and a half at the default interval;
+  reports read in that time still count the days not yet judged); rollups older than the flow
+  retention (35 days by default) keep what they had. Gap-filling from the PCE and the crosscheck tool leave echoes out
+  too. On lab .106, 14 days of detection went from 1 253 to 1 045, and the new-connection log from 534 000 lines to
+  326 000. Not every echo is told: when the far end's main service is another port (a web server mostly on 80, reached
+  on 443), the real record can be judged the echo instead (about 650 records under port 1024 on lab .106); and a
+  record written before the rest of the day showed it to be an echo (its mirror, or the other port's sightings) stays
+  a connection (0.4% of echoes). A cycle's write takes about twice as long as before: on lab .106's busiest cycle of
+  a day (48 600 records) 11.7 s instead of 4.9 s, the mean 1.7 s instead of 0.8 s.
 - Process names compare in any case: the PCE says `System`, the expected initiators of port 445 said `system`, and
   every SMB connection from the Windows kernel was an unexpected initiator.
 - Direction reversal no longer judges ICMP ("port 0") or protocols whose two ends use one port (mDNS, NetBIOS, NTP);

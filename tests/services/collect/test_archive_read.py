@@ -44,7 +44,9 @@ def test_rows_retention_dropped_come_back_from_the_archive(tmp_path):
         with res.ctx.flows().connect() as conn:
             cov = store_coverage(conn, IngestSource.TRAFFIC, (start, end), floor=start)
             rolled = conn.execute("SELECT count(DISTINCT day) FROM flow_rollup_daily").fetchone()[0]
-        assert cov.covers_any and rolled == 4  # the archived days are covered and rolled up like stored ones
+            unjudged = conn.execute("SELECT count(*) FROM echo_backlog").fetchone()[0]
+        assert cov.covers_any and rolled == 4
+        assert unjudged == 0  # read once for a report: its echoes are all judged before it is read  # the archived days are covered and rolled up like stored ones
         path = res.ctx.flows().path
     assert not path.exists()  # the throwaway store goes on exit
     assert _count(ctx) == 2  # and the install's store was not touched

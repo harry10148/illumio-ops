@@ -2,10 +2,12 @@
 two addresses. The writers (store.flowdb.flows) apply what is judged: the flag, the primary row, the rollups."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from illumio_ops.domain.echo import MIRROR_WINDOW, EchoRow, candidate, echoes, service_score
 from illumio_ops.store.flowdb.db import db_time
@@ -18,37 +20,56 @@ class Judged:
     echo: bool
 
 
+_DAYS_OF = "SELECT COUNT(*) FROM port_days p WHERE p.dst_ip = ? AND p.port = ? AND p.proto = ?"
+_RAISE_TOP = ("INSERT INTO port_tops (dst_ip, proto, top) VALUES (?, ?, ?) "
+              "ON CONFLICT(dst_ip, proto) DO UPDATE SET top = MAX(top, excluded.top)")
+
+
 def note_ports(conn: sqlite3.Connection, ports: Iterable[tuple[str, int | None, int, str]]) -> None:
     """(dst_ip, port, proto, day) of records written: a record without a port names none."""
-    conn.executemany("INSERT OR IGNORE INTO port_days (dst_ip, port, proto, day) VALUES (?, ?, ?, ?)",
-                     [p for p in ports if p[1] is not None])
+    rows = [p for p in ports if p[1] is not None]
+    conn.executemany("INSERT OR IGNORE INTO port_days (dst_ip, port, proto, day) VALUES (?, ?, ?, ?)", rows)
+    conn.executemany(_RAISE_TOP, [(ip, proto, conn.execute(_DAYS_OF, (ip, port, proto)).fetchone()[0])
+                                  for ip, port, proto in sorted({(p[0], p[1], p[2]) for p in rows})])
 
 
-def note_day(conn: sqlite3.Connection, day: str) -> None:
-    """Every destination port of one UTC day's records (a day stored before this was kept)."""
-    start = datetime.fromisoformat(f"{day}T00:00:00+00:00")
-    conn.execute("INSERT OR IGNORE INTO port_days (dst_ip, port, proto, day) SELECT DISTINCT dst_ip, port, proto, ? "
-                 "FROM flows WHERE last_detected >= ? AND last_detected < ? AND port IS NOT NULL",
-                 (day, db_time(start), db_time(start + timedelta(days=1))))
+DAY_SLICES = 4  # a day's ports are noted a quarter at a time (a busy day's at once took 3 s on lab .106)
+
+
+def note_day(conn: sqlite3.Connection, day: str, part: int) -> None:
+    """The destination ports of one UTC day's records (a day stored before this was kept), part `part` of
+    DAY_SLICES + 1: the day's slices, then its addresses' busiest ports."""
+    if part < DAY_SLICES:
+        start = datetime.fromisoformat(f"{day}T00:00:00+00:00") + timedelta(days=part / DAY_SLICES)
+        conn.execute("INSERT OR IGNORE INTO port_days (dst_ip, port, proto, day) SELECT DISTINCT dst_ip, port, proto, "
+                     "? FROM flows WHERE last_detected >= ? AND last_detected < ? AND port IS NOT NULL",
+                     (day, db_time(start), db_time(start + timedelta(days=1 / DAY_SLICES))))
+        return
+    conn.execute("INSERT INTO port_tops (dst_ip, proto, top) SELECT dst_ip, proto, MAX(n) FROM ("
+                 "SELECT d.dst_ip, d.proto, (SELECT COUNT(*) FROM port_days p WHERE p.dst_ip = d.dst_ip "
+                 "AND p.port = d.port AND p.proto = d.proto) AS n FROM port_days d WHERE d.day = ?) "
+                 "WHERE true GROUP BY dst_ip, proto ON CONFLICT(dst_ip, proto) DO UPDATE SET top = MAX(top, excluded.top)",
+                 (day,))
 
 
 def delete_port_days_before(conn: sqlite3.Connection, day: str) -> int:
-    return conn.execute("DELETE FROM port_days WHERE day < ?", (day,)).rowcount
+    """Drop the days retention no longer keeps, and count every address's busiest port again."""
+    n = conn.execute("DELETE FROM port_days WHERE day < ?", (day,)).rowcount
+    if n:
+        conn.execute("DELETE FROM port_tops")
+        conn.execute("INSERT INTO port_tops (dst_ip, proto, top) SELECT dst_ip, proto, MAX(n) FROM ("
+                     "SELECT dst_ip, proto, COUNT(*) AS n FROM port_days GROUP BY dst_ip, port, proto) "
+                     "GROUP BY dst_ip, proto")
+    return n
 
 
 def recurrence(conn: sqlite3.Connection) -> Callable[[str, int, int], int]:
-    """A port's service_score on an address (domain/echo.py), from the days the store has noted. Each address's
-    busiest port is read once per call (a gateway has thousands of ports)."""
-    tops: dict[tuple[str, int], int] = {}
-
+    """A port's service_score on an address (domain/echo.py), from the days the store has noted and its busiest
+    port's (port_tops)."""
     def score(ip: str, port: int, proto: int) -> int:
-        if (ip, proto) not in tops:
-            tops[(ip, proto)] = int(conn.execute(
-                "SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(*) AS n FROM port_days WHERE dst_ip = ? AND proto = ? "
-                "GROUP BY port)", (ip, proto)).fetchone()[0])
-        days = int(conn.execute("SELECT COUNT(*) FROM port_days WHERE dst_ip = ? AND port = ? AND proto = ?",
-                                (ip, port, proto)).fetchone()[0])
-        return service_score(days, tops[(ip, proto)])
+        top = conn.execute("SELECT top FROM port_tops WHERE dst_ip = ? AND proto = ?", (ip, proto)).fetchone()
+        days = int(conn.execute(_DAYS_OF, (ip, port, proto)).fetchone()[0])
+        return service_score(days, int(top[0]) if top else 0)
     return score
 
 
@@ -100,12 +121,37 @@ def day_pairs(conn: sqlite3.Connection, day: str) -> set[tuple[str, str, int]]:
 
 def enqueue(conn: sqlite3.Connection, days: Iterable[str]) -> None:
     """Days loaded without upsert_flows: judged again from step 1."""
-    conn.executemany("INSERT INTO echo_backlog (day, step) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET step = 1",
-                     [(d,) for d in sorted(set(days))])
+    conn.executemany("INSERT INTO echo_backlog (day, step) VALUES (?, 1) "
+                     "ON CONFLICT(day) DO UPDATE SET step = 1, after = ''", [(d,) for d in sorted(set(days))])
+
+
+def _after(conn: sqlite3.Connection, day: str) -> Any:
+    row = conn.execute("SELECT after FROM echo_backlog WHERE day = ?", (day,)).fetchone()
+    return json.loads(row[0]) if row and row[0] else None
+
+
+def parts_noted(conn: sqlite3.Connection, day: str) -> int:
+    """How many of the day's note_day parts are done."""
+    return int(_after(conn, day) or 0)
+
+
+def part_noted(conn: sqlite3.Connection, day: str, part: int) -> None:
+    conn.execute("UPDATE echo_backlog SET after = ? WHERE day = ?", (json.dumps(part + 1), day))
+
+
+def pairs_left(conn: sqlite3.Connection, day: str) -> list[tuple[str, str, int]]:
+    """The day's address pairs not judged yet, in order."""
+    after = _after(conn, day)
+    last = tuple(after) if after else None
+    return [p for p in sorted(day_pairs(conn, day)) if last is None or p > last]
+
+
+def judged_pairs(conn: sqlite3.Connection, day: str, last: tuple[str, str, int]) -> None:
+    conn.execute("UPDATE echo_backlog SET after = ? WHERE day = ?", (json.dumps(list(last)), day))
 
 
 def ports_noted(conn: sqlite3.Connection, day: str) -> None:
-    conn.execute("UPDATE echo_backlog SET step = 2 WHERE day = ?", (day,))
+    conn.execute("UPDATE echo_backlog SET step = 2, after = '' WHERE day = ?", (day,))
 
 
 def judged_day(conn: sqlite3.Connection, day: str) -> None:
