@@ -225,12 +225,14 @@ def accounting(conn: sqlite3.Connection, start: datetime, end: datetime) -> Acco
     # Each part counted on its own, so that they are seen to add up. A connection's record that is not its primary:
     # a VEN's is the other end's (a VEN record is primary before any ingested one, flows.connections), an ingested
     # one repeats a connection already counted.
+    # The window is the reports' own (domain/filter.to_sql: seen during the period, even if it began before or lasted
+    # past it), so that the counted part is the number of flows the reports show.
     r = conn.execute(
         "SELECT COUNT(*), COALESCE(SUM(is_primary = 1 AND echo = 0), 0), COALESCE(SUM(echo = 1 AND is_primary = 0), 0), "
         "COALESCE(SUM(is_primary = 0 AND echo = 0 AND ingest = 1), 0), "
         "COALESCE(SUM(is_primary = 0 AND echo = 0 AND ingest = 0), 0), "
         "COALESCE(SUM(is_primary = 1 AND echo = 0 AND ingest = 1), 0), COALESCE(SUM(client_type IS NULL), 0) "
-        "FROM flows WHERE last_detected >= ? AND last_detected < ?", (db_time(start), db_time(end))).fetchone()
+        "FROM flows WHERE last_detected >= ? AND first_detected <= ?", (db_time(start), db_time(end))).fetchone()
     records, counted, echoes_n, copies, other_end, counted_ingested, unsaid = (int(v) for v in r)
     return Accounting(records=records, counted=counted, other_end=other_end, copies=copies, echoes=echoes_n,
                       counted_ingested=counted_ingested, unsaid=unsaid,

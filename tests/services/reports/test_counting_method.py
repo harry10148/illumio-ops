@@ -252,3 +252,21 @@ def test_netflow_told_with_too_few_days_of_history_is_said(ctx):
 def test_a_store_of_ven_records_only_needs_no_history(ctx):
     _write(ctx, _connection()[:2])  # both VENs, no NetFlow
     assert not any("history" in c for c in _lines(ctx).caveats)
+
+
+def test_the_counted_records_are_the_flows_the_reports_show(ctx):
+    """A record that began in the period and lasted past its end is shown by the reports (domain/filter.to_sql), so it
+    is counted in the accounting too: the two numbers a reader sees side by side are the same."""
+    from illumio_ops.domain.filter import FilterSpec
+    from illumio_ops.services.flowsource import flow_totals
+    from illumio_ops.store.flowdb.echo import accounting
+
+    inside, across, after = (replace(flow(src=f"h{i}", dst="db", port=445), client_type="server", state="closed")
+                             for i in range(3))
+    across = replace(across, first_detected=END - timedelta(minutes=1), last_detected=END + timedelta(minutes=4))
+    after = replace(after, first_detected=END + timedelta(hours=1), last_detected=END + timedelta(hours=2))
+    _write(ctx, [inside, across, after])
+    shown = flow_totals(ctx, FilterSpec(start=START, end=END)).flows
+    with ctx.flows().connect() as conn:
+        counted = accounting(conn, START, END).counted
+    assert (shown, counted) == (2, 2)
