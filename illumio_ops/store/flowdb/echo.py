@@ -58,7 +58,7 @@ _ROWS = ("SELECT id, conn_key, src_ip, dst_ip, port, proto, state, policy_decisi
 
 def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[str, str]]) -> list[Judged]:
     """Re-judge the records of each address pair (a, b, proto) last seen within its (lo, hi) span: the records whose
-    flag changes. The records they are read against reach a day further on either side."""
+    flag changes. The records they are read against reach MIRROR_WINDOW further on either side."""
     days = recurrence(conn)
     out: list[Judged] = []
     for (a, b, proto), (lo, hi) in sorted(spans.items()):

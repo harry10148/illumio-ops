@@ -10,7 +10,7 @@ Global Catalog port: on lab 227 000 of the 260 000 records "from outside to a ma
 An echo is told from the record it mirrors by which end's port is a service, read as service_score: a service port
 is there on (nearly) every day its host is reached at all, the way that host's busiest port is; a client port turns
 up on some of them. A snapshot record without a decision is an echo when a record of the opposite direction between
-the same two addresses, within a day of it, has a port that scores higher than its own. When neither scores higher,
+the same two addresses, overlapping it in time, has a port that scores higher than its own. When neither scores higher,
 it is kept: unclear counts as reported (spec §6.5.7).
 
 Scored against the host's busiest port, not by days alone: a NAT gateway reused its client ports on 8 to 13 of 37
@@ -32,9 +32,11 @@ from datetime import datetime, timedelta
 SNAPSHOT = "snapshot"
 UNDECIDED = "unknown"
 PORT_PROTOCOLS = frozenset({6, 17})  # TCP, UDP
-# How far apart in time an echo and the record it mirrors may be: the PCE's daily records of a connection and its
-# two-minute samples overlap within the same day.
-MIRROR_WINDOW = timedelta(days=1)
+# How far apart in time an echo and the record it mirrors may be: an echo is sampled while the connection it mirrors
+# is open, so their times overlap; the margin is for clocks and the PCE's rounding. Kept this tight on purpose: the
+# looser it is, the easier a real connection could be passed off as an echo by one the other way at another time
+# (a day's window found 2% more echoes on lab .106, none of the five addresses' that the tight one missed).
+MIRROR_WINDOW = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)

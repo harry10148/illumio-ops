@@ -512,7 +512,7 @@ def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, ori
             paired += tup_pairs
         echo_store.note_ports(conn, ports)
         # A record written can be an echo, or the record an echo stored earlier mirrors: the pair is judged again
-        # from a day before what was written (domain/echo.MIRROR_WINDOW).
+        # from MIRROR_WINDOW before what was written (domain/echo.py).
         judged = echo_store.judge(conn, {k: (db_time(datetime.fromisoformat(lo) - MIRROR_WINDOW), hi)
                                          for k, (lo, hi) in spans.items()})
         keys |= _apply_echoes(conn, judged)

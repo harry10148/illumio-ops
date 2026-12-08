@@ -216,13 +216,13 @@ def parse_flow(raw: Mapping[str, Any], *, draft: bool = False) -> Flow | None:
                 draft=d, state=raw.get("state") if isinstance(raw.get("state"), str) else None)
 
 
-ECHO_WINDOW = timedelta(days=1)
+ECHO_WINDOW = timedelta(minutes=10)
 
 
 def without_echoes(flows: Iterable[Flow], recurrence: Callable[[str, int, int], int]) -> list[Flow]:
     """The records that are no echo, by the definition the store applies (its own code is not called: this is the
-    check of it): a sampled record (state snapshot) without a decision, between two addresses that within a day of it
-    have a record in the opposite direction on another port that is more its source's service than its own port is
+    check of it): a sampled record (state snapshot) without a decision, between two addresses that within ten minutes
+    of it have a record in the opposite direction on another port that is more its source's service than its own port is
     its destination's (TCP and UDP only). recurrence: that score, from the store's days per destination port."""
     flows = list(flows)
     ports: dict[tuple[str, str, int], dict[int, tuple[datetime, datetime]]] = {}
