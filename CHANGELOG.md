@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.18.0] - 2026-12-08
+
+### Fixed
+
+- The PCE returns, for a connection a VEN sampled while open (state `snapshot`, no decision), a second record with the
+  ends swapped and the host's own client port as the port. Read as stated, an internet address had opened the host's
+  TeamViewer, WinRM or Global Catalog port: on lab .106 these were most of the unmanaged report's admin-port findings
+  and 586 000 of 1.7M stored records. Such a record is now an echo when a record the other way, overlapping it in
+  time, has a port that is more its host's service (days seen, against the host's busiest port). Echoes stay in the
+  store, flagged, and count in no connection, rollup, baseline, detection or new-connection log (which also fed the
+  SIEM new-connections feed). Records stored before the upgrade are judged in the background at rollup refresh; rollups
+  older than the flow retention (35 days by default) keep what they had. Gap-filling from the PCE and the crosscheck
+  tool leave echoes out too. On lab .106, 14 days of detection went from 1 253 to 1 045.
+- Process names compare in any case: the PCE says `System`, the expected initiators of port 445 said `system`, and
+  every SMB connection from the Windows kernel was an unexpected initiator.
+- Direction reversal no longer judges ICMP ("port 0") or protocols whose two ends use one port (mDNS, NetBIOS, NTP);
+  new port on a known pair no longer judges ICMP. Half of the reversals on lab .106 were mDNS.
+
+### Changed
+
+- Detections report: each detection says what was seen, in the sentence the home page uses, beside its detector; a
+  new section says how each kind seen in the period is judged and when it is not.
+- Findings in the unmanaged, lateral posture and rule-based reports name the hosts involved (chips in HTML, a column
+  in XLSX), marked when they are the top of a ranking. An internet address on a managed host's admin port gets its
+  own why and action.
+
 ## [6.17.3] - 2026-12-04
 
 ### Changed
