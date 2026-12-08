@@ -41,6 +41,7 @@ from illumio_ops.services.context import AppContext
 from illumio_ops.services.coverage import store_coverage
 from illumio_ops.services.flowsource import LONG_RECORD_DAYS, longest_record_days
 from illumio_ops.services.ondemand import OnDemandFailed, OnDemandResult, pull_period
+from illumio_ops.services.reports import method
 from illumio_ops.services.reports.common import utc_days_note
 from illumio_ops.services.reports.deliver import deliver, gui_link
 from illumio_ops.services.reports.finish import finish
@@ -60,6 +61,7 @@ from illumio_ops.services.reports.render_html import fmt_time, render_html
 from illumio_ops.services.reports.render_xlsx import render_xlsx, safe
 from illumio_ops.settings.schema import PceSettings, Settings
 from illumio_ops.store import reports as store
+from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb.db import StaleGeneration
 
 ERROR_DETAIL_MAX = 500
@@ -198,7 +200,9 @@ def traffic_covered(ctx: AppContext, start: datetime, end: datetime, *, now: dat
     with ctx.flows().connect() as conn:
         cov = store_coverage(conn, IngestSource.TRAFFIC, (start, end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
-    return cov.covers_any and not cov.gaps
+        # a day not judged yet by the counting rules of the day after it (method.py) is no number to compare with
+        waiting = echo_store.unjudged_days(conn, start, end)
+    return cov.covers_any and not cov.gaps and not waiting
 
 
 def availability(ctx: AppContext) -> dict[ReportType, str | None]:
@@ -540,7 +544,9 @@ def run_queued(ctx: AppContext, *, now: datetime | None = None, lane: Lane | Non
         with ctx.db() as conn:
             store.record_kpis(conn, report_type=row.report_type, pce_target=row.pce_target,
                               match_json=history.match_key(row.params), period_start=row.period_start,
-                              period_end=row.period_end, kpis=kpis, at=datetime.now(UTC), complete=complete)
+                              period_end=row.period_end, kpis=kpis, at=datetime.now(UTC), complete=complete,
+                              counting=method.counting_of(ctx, row.period_start)
+                              if history.reads_traffic(ctx, params) else method.COUNTING)
     except Exception:  # noqa: BLE001 - the report is made: its numbers not being kept must not stop its email
         logger.error("report {}: its key numbers were not kept: {}", row.id, traceback.format_exc())
     if params.email:
@@ -621,6 +627,9 @@ def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Languag
         require_same_pce(conn, settings.pce)
         cov = store_coverage(conn, IngestSource.TRAFFIC, (start, end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
+        acc = echo_store.accounting(conn, start, end) if flows else None
+        ch = echo_store.counting_change(conn)
+        waiting = echo_store.unjudged_days(conn, method.previous_start(start, end), end) if ch is not None else 0
 
     def tr(key: str, **params: object) -> str:
         return translate(lang, key, {k: str(v) for k, v in params.items()})
@@ -628,15 +637,21 @@ def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Languag
     lines = []
     if settings.collection.mode is CollectionMode.ALERT and not ctx.ondemand:
         lines.append(tr("rpt_quality_alert_mode", days=settings.collection.retention.flow_days))
+    # How the records were counted: where each went, and when the rules changed if the period or the one before it
+    # began before that (a report made then said other numbers).
+    counting = (*(method.accounting_lines(acc, lang) if acc is not None else ()),
+                *((method.changed_note(ch, lang, tz),)
+                  if method.counted_before(ch, method.previous_start(start, end)) else ()))
+    rejudging = (tr("rpt_caveat_rejudging", version=ch.version, n=waiting),) if ch is not None and waiting else ()
     if not cov.gaps:
         lines.append(tr("rpt_quality_traffic_whole"))
-        return CoverageText(lines=tuple(lines), caveats=())
+        return CoverageText(lines=(*lines, *counting), caveats=rejudging)
     for a, b, reason in cov.gaps[:MAX_GAP_LINES]:
         lines.append(tr("rpt_quality_gap", start=fmt_time(a.isoformat(), tz), end=fmt_time(b.isoformat(), tz),
                         reason=tr(GAP_REASON_KEYS.get(reason, "rpt_gap_reason_ingest_failed"))))
     if len(cov.gaps) > MAX_GAP_LINES:
         lines.append(tr("rpt_quality_gaps_more", n=len(cov.gaps) - MAX_GAP_LINES))
-    return CoverageText(lines=tuple(lines), caveats=gap_caveats(cov.gaps, lang))
+    return CoverageText(lines=(*lines, *counting), caveats=(*gap_caveats(cov.gaps, lang), *rejudging)[:CAVEATS_MAX])
 
 
 def coverage_note(ctx: AppContext, start: datetime, end: datetime, lang: Language, *, now: datetime,

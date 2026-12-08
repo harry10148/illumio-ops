@@ -661,6 +661,9 @@ def judge_echo_backlog(conn: sqlite3.Connection, *, seconds: float | None = ECHO
             break
         with transaction(conn):
             echo_store.judged_day(conn, day)
+    if not spent():
+        with transaction(conn):
+            echo_store.settle(conn, datetime.now(UTC))
     return sorted(changed)
 
 

@@ -220,18 +220,19 @@ class KpiRecord:
     kpis: list[dict[str, Any]]
     recorded_at: datetime
     complete: bool | None  # the report read its whole period; None: not known
+    counting: str | None = None  # how its traffic was counted (reports/method.py COUNTING); None: before 6.18.0
 
 
 def record_kpis(conn: sqlite3.Connection, *, report_type: str, pce_target: str, match_json: str,
                 period_start: datetime, period_end: datetime, kpis: list[dict[str, Any]], at: datetime,
-                complete: bool | None, replace: bool = True) -> None:
+                complete: bool | None, replace: bool = True, counting: str | None = None) -> None:
     """One finished report's key numbers. A later report of the same period replaces them (replace False: only
     when there are none yet — filling in from the reports kept, at start-up)."""
     verb = "INSERT OR REPLACE" if replace else "INSERT OR IGNORE"
     conn.execute(f"{verb} INTO report_kpi_history (report_type, pce_target, match_json, period_start, period_end, "
-                 "kpis_json, recorded_at, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 "kpis_json, recorded_at, complete, counting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                  (report_type, pce_target, match_json, _t(period_start), _t(period_end),
-                  json.dumps(kpis, default=str), _t(at), None if complete is None else int(complete)))
+                  json.dumps(kpis, default=str), _t(at), None if complete is None else int(complete), counting))
     conn.commit()
 
 
@@ -239,9 +240,9 @@ def kpis_ending_at(conn: sqlite3.Connection, *, report_type: str, pce_target: st
                    period_end: datetime) -> list[KpiRecord]:
     """The key numbers recorded for periods ending at `period_end`, the longest period first."""
     return [KpiRecord(datetime.fromisoformat(r[0]), datetime.fromisoformat(r[1]), json.loads(r[2]),
-                      datetime.fromisoformat(r[3]), None if r[4] is None else bool(r[4]))
+                      datetime.fromisoformat(r[3]), None if r[4] is None else bool(r[4]), r[5])
             for r in conn.execute(
-                "SELECT period_start, period_end, kpis_json, recorded_at, complete FROM report_kpi_history "
+                "SELECT period_start, period_end, kpis_json, recorded_at, complete, counting FROM report_kpi_history "
                 "WHERE report_type = ? "
                 "AND pce_target = ? AND match_json = ? AND period_end = ? ORDER BY period_start",
                 (report_type, pce_target, match_json, _t(period_end)))]

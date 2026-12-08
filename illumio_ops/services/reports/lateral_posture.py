@@ -26,7 +26,7 @@ from illumio_ops.services.analysis.anomaly_inputs import directory_servers
 from illumio_ops.services.analysis.context import LateralContext, load_lateral_context
 from illumio_ops.services.analysis.lateral_defaults import Initiator, lateral_defaults
 from illumio_ops.services.collect.mode import collects
-from illumio_ops.services.reports import reads
+from illumio_ops.services.reports import method, reads
 from illumio_ops.services.reports.common import (
     DECISION_KEYS,
     detector_name,
@@ -461,7 +461,12 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
             conn, previous_period(inp.start, inp.end, inp.tz)[0], inp.start).values())
         rows, total = analysis.detections_first_seen_between(conn, inp.start, inp.end, limit=DETECTION_ROWS)
     prev_start, _ = previous_period(inp.start, inp.end, inp.tz)
-    if not traffic_covered(inp.ctx, prev_start, inp.start, now=inp.now):
+    # Detections and daily snapshots recorded before the counting rules changed keep the old count (method.py):
+    # nothing is compared with them.
+    ch = method.change(inp.ctx)
+    snaps = [s for s in snaps if not method.counted_before(
+        ch, datetime.fromisoformat(f"{s[0]}T00:00:00+00:00") + timedelta(days=1))]
+    if not traffic_covered(inp.ctx, prev_start, inp.start, now=inp.now) or method.counted_before(ch, prev_start):
         before_count: int | None = None
     else:
         before_count = before

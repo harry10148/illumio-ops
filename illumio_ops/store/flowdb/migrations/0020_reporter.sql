@@ -9,3 +9,13 @@ UPDATE flows SET ingest = 1 WHERE state = 'snapshot' AND policy_decision = 'unkn
 -- Every day's records are paired and judged again by these rules (store/flowdb/flows.py: judge_echo_backlog).
 INSERT INTO echo_backlog (day, step) SELECT DISTINCT substr(last_detected, 1, 10), 1 FROM flows WHERE true
     ON CONFLICT(day) DO UPDATE SET step = 1, after = '';
+-- When the counting rules changed for a store that held traffic already, and when the backlog had judged its every
+-- day by them: numbers recorded before that (detections, daily snapshots, reports' key numbers) were counted the
+-- old way, and a report compares nothing with them (services/reports/method.py).
+CREATE TABLE counting_change (
+    version    TEXT PRIMARY KEY,
+    changed_at TEXT NOT NULL,
+    settled_at TEXT
+) WITHOUT ROWID;
+INSERT INTO counting_change (version, changed_at)
+    SELECT '6.18.0', strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now') WHERE EXISTS (SELECT 1 FROM flows);

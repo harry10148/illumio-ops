@@ -51,6 +51,7 @@ TABLE_OWNERS: dict[str, str] = {
     "port_days": "illumio_ops.store.flowdb.echo",
     "port_tops": "illumio_ops.store.flowdb.echo",
     "echo_backlog": "illumio_ops.store.flowdb.echo",
+    "counting_change": "illumio_ops.store.flowdb.echo",
     "user_baseline": "illumio_ops.store.flowdb.flows",
     "account_source_baseline": "illumio_ops.store.flowdb.flows",
     "process_baseline": "illumio_ops.store.flowdb.flows",

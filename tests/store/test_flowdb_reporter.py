@@ -124,6 +124,7 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
         judge_echo_backlog(c, seconds=None)
         c.execute("ALTER TABLE flows DROP COLUMN ingest")
         c.execute("ALTER TABLE flows DROP COLUMN client_type")
+        c.execute("DROP TABLE counting_change")
         c.execute("PRAGMA user_version = 19")
         c.commit()
     with FlowDb(path).connect() as c:
@@ -132,6 +133,17 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
             (22, "snapshot", None, 1)]
         days = {(NOW - timedelta(days=d)).date().isoformat() for d in (0, 2)}
         assert {r[0] for r in c.execute("SELECT day FROM echo_backlog WHERE step = 1")} == days
+        from illumio_ops.store.flowdb.echo import counting_change
+        ch = counting_change(c)
+        assert ch is not None and ch.version == "6.18.0" and ch.settled_at is None
+        judge_echo_backlog(c, seconds=None)
+        assert counting_change(c).settled_at is not None  # every day judged: numbers from now on are the new count
+
+
+def test_a_new_store_went_through_no_change(tmp_path):
+    from illumio_ops.store.flowdb.echo import counting_change
+    with FlowDb(tmp_path / "flows.sqlite").connect() as c:
+        assert counting_change(c) is None
 
 
 @pytest.mark.parametrize("ven_first", [True, False])

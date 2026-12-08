@@ -4091,5 +4091,12 @@
   "rpt_det_limits_suppressed": "Cooldown and throttle suppression counts have no timestamps, so this report does not assign them to the period.",
   "alerts_group_expand": "Expand {n} alerts",
   "alerts_group_collapse": "Collapse {n} alerts",
-  "alerts_group_limit": "Showing the newest 100 of {n} alerts."
+  "alerts_group_limit": "Showing the newest 100 of {n} alerts.",
+  "rpt_quality_records": "Traffic records kept for this period: {records}. {counted} are counted as connections; {other_end} are the other end's VEN record of a connection; {copies} are a gateway's NetFlow copy of a connection a VEN reported (the VEN's record counts); {echoes} are the reply half NetFlow exports (echoes). The last three are not counted as connections again.",
+  "rpt_quality_records_ingested": "Of the {counted} counted, {n} were reported by NetFlow alone, with no VEN record: their direction is inferred from the ports at either end.",
+  "rpt_quality_records_unsaid": "{n} of the records were kept before 6.18.0, when who reported a record was not stored: whether NetFlow sent them is told by how they look (a snapshot with no decision and no process name).",
+  "rpt_quality_method_changed": "On {date}, the upgrade to {version} changed how traffic records are counted: a VEN's record always counts as reported, and NetFlow's copies and reply halves of a connection no longer count again. Reports, detections and daily snapshots made before then were counted the old way and run higher; this report compares nothing with them.",
+  "rpt_caveat_rejudging": "After the upgrade to {version}, {n} days of traffic records are still being judged by the new counting; until that is done this report's numbers may change, and a period still being judged is not compared with.",
+  "rpt_det_method_changed": "Some of this period's detections were made before {date}, when the upgrade to {version} changed the counting: until then NetFlow's reply halves and copies also counted as connections, so there were more such detections than after.",
+  "rpt_quality_previous_other_counting": "The previous period's report (made {at}) counted traffic records the way they were counted before {version}, which gives higher numbers: this report does not compare with it."
 }

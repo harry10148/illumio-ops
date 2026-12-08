@@ -164,3 +164,58 @@ def ports_noted(conn: sqlite3.Connection, day: str) -> None:
 
 def judged_day(conn: sqlite3.Connection, day: str) -> None:
     conn.execute("DELETE FROM echo_backlog WHERE day = ?", (day,))
+
+
+@dataclass(frozen=True)
+class CountingChange:
+    version: str
+    changed_at: datetime
+    settled_at: datetime | None  # None: days stored before are still being judged
+
+
+def counting_change(conn: sqlite3.Connection) -> CountingChange | None:
+    """The last change of the counting rules this store's traffic went through (None: it was counted by these rules
+    from its first record)."""
+    r = conn.execute("SELECT version, changed_at, settled_at FROM counting_change ORDER BY changed_at DESC "
+                     "LIMIT 1").fetchone()
+    if r is None:
+        return None
+    return CountingChange(r[0], datetime.fromisoformat(r[1]), datetime.fromisoformat(r[2]) if r[2] else None)
+
+
+def settle(conn: sqlite3.Connection, at: datetime) -> None:
+    """Every day stored before the change is judged: from `at` on, what is recorded is counted by the new rules."""
+    if conn.execute("SELECT 1 FROM echo_backlog LIMIT 1").fetchone() is None:
+        conn.execute("UPDATE counting_change SET settled_at = ? WHERE settled_at IS NULL", (db_time(at),))
+
+
+def unjudged_days(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
+    """How many UTC days of [start, end) still wait in the backlog."""
+    first, last = db_time(start)[:10], db_time(end - timedelta(microseconds=1))[:10]
+    return int(conn.execute("SELECT COUNT(*) FROM echo_backlog WHERE day >= ? AND day <= ?", (first, last)
+                            ).fetchone()[0])
+
+
+@dataclass(frozen=True)
+class Accounting:
+    """Where the records of a period went (last seen in it): every one is a connection (counted), the other end's
+    record of one, an ingested copy of one a VEN reported, or an echo."""
+    records: int
+    counted: int
+    other_end: int
+    copies: int
+    echoes: int
+    counted_ingested: int  # connections only flow ingest reported: their direction is told by their ports
+    unsaid: int  # records stored without who reported them (before 6.18.0): told by their look
+
+
+def accounting(conn: sqlite3.Connection, start: datetime, end: datetime) -> Accounting:
+    r = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(f.is_primary), 0), COALESCE(SUM(f.echo), 0), "
+        "COALESCE(SUM(f.is_primary = 0 AND f.echo = 0 AND f.ingest = 1 AND p.ingest = 0), 0), "
+        "COALESCE(SUM(f.is_primary = 1 AND f.ingest = 1), 0), COALESCE(SUM(f.client_type IS NULL), 0) "
+        "FROM flows f LEFT JOIN flows p ON f.is_primary = 0 AND p.conn_key = f.conn_key AND +p.is_primary = 1 "
+        "WHERE f.last_detected >= ? AND f.last_detected < ?", (db_time(start), db_time(end))).fetchone()
+    records, counted, echoes_n, copies, counted_ingested, unsaid = (int(v) for v in r)
+    return Accounting(records=records, counted=counted, other_end=records - counted - echoes_n - copies,
+                      copies=copies, echoes=echoes_n, counted_ingested=counted_ingested, unsaid=unsaid)
