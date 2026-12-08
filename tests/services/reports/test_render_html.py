@@ -1,7 +1,9 @@
 import re
 from datetime import UTC
+from io import BytesIO
 
 import pytest
+from openpyxl import load_workbook
 
 from illumio_ops.domain.report import (
     PRINT_ROW_CAP,
@@ -15,7 +17,9 @@ from illumio_ops.domain.report import (
 )
 from illumio_ops.domain.values import Language, ReportType, Severity
 from illumio_ops.services.reports.finish import finish
+from illumio_ops.services.reports.render_email import render_email
 from illumio_ops.services.reports.render_html import host_url, kpi_trend, render_html
+from illumio_ops.services.reports.render_xlsx import render_xlsx
 from illumio_ops.services.reports.svg import bar_svg
 from tests.services.reports.conftest import make_doc, table
 from tests.services.reports.dom import dom as _dom
@@ -74,6 +78,52 @@ def test_empty_table_says_why():
     doc = make_doc(sections=(Section(id="s", title="S", blocks=(table([]),)),))
     out = render_html(doc, tz=UTC)
     assert "Nothing here" in out and "<tr data-row" not in out
+
+
+@pytest.mark.parametrize(("new", "high", "expected"), [
+    (3, 1, "New detections this period that are high or critical: 1. Start with “New detections”."),
+    (3, 0, "No new detection this period is high or critical; the lower ones (3) are in “New detections”."),
+    (0, 0, "No new detections this period."),
+])
+def test_detections_no_findings_uses_its_own_counts_in_every_renderer(new, high, expected):
+    from illumio_ops.domain.report import Kpi
+
+    doc = make_doc(
+        report_type=ReportType.DETECTIONS,
+        kpis=(Kpi(key="new_detections", label="New detections", value=new, previous=None),
+              Kpi(key="high_critical_detections", label="High or critical", value=high, previous=None)),
+        sections=(Section(id="detection_list", title="New detections", blocks=()),),
+    )
+    html = render_html(doc, tz=UTC)
+    email = render_email(doc, tz=UTC)
+    book = load_workbook(BytesIO(render_xlsx(doc, tz=UTC)), read_only=True)
+    summary = " ".join(str(cell.value) for row in book["Summary"].iter_rows() for cell in row if cell.value)
+    assert expected in re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html))
+    assert expected in email.text and expected in summary
+    if high:
+        assert 'href="#detection_list"' in html
+
+
+@pytest.mark.parametrize(("lang", "findings", "pending", "expected"), [
+    (Language.EN, (), ("exposure analysis",),
+     'No result this time from: exposure analysis (“Data notes” says why). So nothing is listed here, which does not mean there is nothing.'),
+    (Language.ZH_TW, (), ("暴露面分析", "竄改分析"),
+     "暴露面分析、竄改分析這次沒有結果（原因見〈資料註記〉），所以這裡沒有列出需要處理的項目，不代表沒有。"),
+    (Language.EN, (Finding(severity=Severity.HIGH, title="Open RDP", why="w", action="a"),),
+     ("exposure analysis",), "Not computed yet: exposure analysis. Once it is, there may be more."),
+])
+def test_pending_findings_are_said_in_every_renderer(lang, findings, pending, expected):
+    doc = make_doc(lang=lang, findings=findings, data_quality=("Analysis note.",)).model_copy(
+        update={"findings_pending": pending})
+    html = render_html(doc, tz=UTC)
+    email = render_email(doc, tz=UTC)
+    book = load_workbook(BytesIO(render_xlsx(doc, tz=UTC)), read_only=True)
+    summary_sheet = {Language.EN: "Summary", Language.ZH_TW: "摘要"}[lang]
+    summary = " ".join(str(cell.value) for row in book[summary_sheet].iter_rows() for cell in row if cell.value)
+    assert expected in re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html))
+    assert expected in email.text and expected in summary
+    if not findings:
+        assert 'href="#notes"' in html
 
 
 def test_builder_limit_note_is_shown():

@@ -68,6 +68,16 @@ def test_ven_candidates_need_three_peers(ctx):
     assert table.host_keys == {"address": ("ip:10.5.5.5",)} and table.host_section == "connections"
 
 
+def test_ven_candidates_exclude_addresses_that_cannot_be_hosts(ctx):
+    invalid = ("0.0.0.0", "::", "224.0.0.1", "ff02::1", "127.0.0.1", "::1", "255.255.255.255")
+    rows = [("2026-10-21", f"ip:{address}", f"/orgs/1/workloads/peer-{i}", 443, "allowed", 1)
+            for address in (*invalid, "not-an-ip") for i in range(3)]
+    _rollup(ctx, rows)
+    candidates = _table(build_unmanaged(_inp(ctx)), "candidates")
+    assert [row[0] for row in candidates.rows] == ["10.5.5.5", "not-an-ip"]
+    assert candidates.total_rows == 2
+
+
 def test_admin_port_sources(ctx):
     rows = _table(build_unmanaged(_inp(ctx)), "admin").rows
     assert [r[0] for r in rows] == ["10.5.5.5"] and "445/TCP" in rows[0][2] and "3389/TCP" in rows[0][2]

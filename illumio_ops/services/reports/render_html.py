@@ -546,8 +546,9 @@ class ToDo:
     share, so none of them can say "nothing to do" where another says a rule was not evaluated."""
     top: tuple[TopAction, ...]  # the first things to do (domain/actions.py)
     more: int  # things to do beyond those
-    nothing: bool  # no finding and every rule evaluated (or a report without rules): only then "nothing to do"
+    nothing: bool  # no finding, every rule evaluated, and no finding analysis pending: only then "nothing to do"
     held: str  # the sentence saying rules were not evaluated, or did not run, and in which section; "" when all were
+    pending: tuple[str, ...]  # analysis names whose missing results may hide findings
 
 
 def to_do(doc: ReportDocument) -> ToDo | None:
@@ -567,7 +568,54 @@ def to_do(doc: ReportDocument) -> ToDo | None:
                  else tr(lang, "rpt_actions_not_run_why", why=said, section=section.title)
                  if said in {tr(lang, key) for key in NOT_RUN_REASONS}
                  else tr(lang, "rpt_actions_not_run", section=section.title))
-    return ToDo(top=top, more=more, nothing=not top and held is None, held=words)
+    return ToDo(top=top, more=more, nothing=not top and held is None and not doc.findings_pending, held=words,
+                pending=doc.findings_pending)
+
+
+def detection_counts(doc: ReportDocument) -> tuple[int, int] | None:
+    """(new, high or critical) detections of a detections report: it has no findings, its detections are what it
+    asks the reader to look at. None for any other report."""
+    if doc.report_type is not ReportType.DETECTIONS:
+        return None
+    kpis = {k.key: k.value for k in doc.kpis}
+    new, high = kpis.get("new_detections"), kpis.get("high_critical_detections")
+    return (int(new), int(high)) if isinstance(new, (int, float)) and isinstance(high, (int, float)) else None
+
+
+def status_words(doc: ReportDocument, todo: ToDo) -> str:
+    """The email subject's few words when the report has no findings: the first page's judgement (actions_none),
+    so that the subject cannot say "nothing to act on" where the report points at detections or a missing result."""
+    lang = doc.lang
+    if todo.held:
+        return tr(lang, "rpt_mail_status_held")
+    if todo.pending:
+        return tr(lang, "rpt_mail_status_pending")
+    counts = detection_counts(doc)
+    if counts is not None:
+        new, high = counts
+        return (tr(lang, "rpt_mail_status_det_high", n=f"{high:,}") if high
+                else tr(lang, "rpt_mail_status_det_low", n=f"{new:,}") if new
+                else tr(lang, "rpt_mail_status_det_none"))
+    return tr(lang, "rpt_mail_status_none")
+
+
+def actions_none(doc: ReportDocument) -> tuple[str, Section | None]:
+    """The no-findings sentence and, when it names one, the section it directs the reader to."""
+    if doc.findings_pending:
+        what = tr(doc.lang, "rpt_list_sep").join(doc.findings_pending)
+        notes = Section(id=NOTES, title=tr(doc.lang, "rpt_data_quality_title"))
+        return tr(doc.lang, "rpt_actions_pending", what=what, section=notes.title), notes
+    counts = detection_counts(doc)
+    if counts is not None:
+        new, high = counts
+        if new == 0:
+            return tr(doc.lang, "rpt_det_actions_none"), None
+        section = next((s for s in doc.sections if s.id == "detection_list"), None)
+        if section is not None:
+            # the high sentence counts the high ones, the other one the lower ones (all of them, then)
+            key, n = ("rpt_det_actions_high", high) if high > 0 else ("rpt_det_actions_no_high", new)
+            return tr(doc.lang, key, n=f"{n:,}", section=section.title), section
+    return tr(doc.lang, "rpt_findings_none"), None
 
 
 def solves_titles(a: TopAction, lang: Language) -> list[str]:
@@ -589,7 +637,7 @@ def _action(n: int, a: TopAction, lang: Language) -> str:
             f"{focus}</div></li>")
 
 
-def _top_actions(todo: ToDo, lang: Language) -> str:
+def _top_actions(todo: ToDo, doc: ReportDocument, lang: Language) -> str:
     """The things to do first (the same ones the XLSX and the email name: to_do). A rule that was not evaluated is
     never said as "nothing to do": the block ends by saying so and pointing at that section."""
     parts = []
@@ -599,7 +647,21 @@ def _top_actions(todo: ToDo, lang: Language) -> str:
         if todo.more:
             parts.append(f'<p data-role="actions-more">{_esc(tr(lang, "rpt_actions_more", n=todo.more))}</p>')
     if todo.nothing:
-        parts.append(f'<p data-role="actions-none">{_esc(tr(lang, "rpt_findings_none"))}</p>')
+        sentence, section = actions_none(doc)
+        said = _esc(sentence)
+        if section is not None:
+            said = said.replace(_esc(section.title),
+                                f'<a href="#{_esc(section.id)}">{_esc(section.title)}</a>', 1)
+        parts.append(f'<p data-role="actions-none">{said}</p>')
+    elif todo.pending and not doc.findings:
+        sentence, section = actions_none(doc)
+        said = _esc(sentence).replace(_esc(section.title),
+                                      f'<a href="#{_esc(section.id)}">{_esc(section.title)}</a>', 1) \
+            if section is not None else _esc(sentence)
+        parts.append(f'<p data-role="actions-pending">{said}</p>')
+    elif todo.pending:
+        what = tr(lang, "rpt_list_sep").join(todo.pending)
+        parts.append(f'<p data-role="actions-pending">{_esc(tr(lang, "rpt_actions_pending_more", what=what))}</p>')
     if todo.held:
         parts.append(f'<p data-role="actions-unevaluated"><a href="#{UNEVALUATED}">{_esc(todo.held)}</a></p>')
     return f'<section class="top-actions" data-role="top-actions">{"".join(parts)}</section>'
@@ -650,7 +712,7 @@ def _first_page(doc: ReportDocument) -> str:
         caveats = (f'<div class="caveats" data-role="caveats"><strong>{_esc(tr(lang, "rpt_caveats_title"))}</strong>'
                    + "".join(f"<p>{_esc(c)}</p>" for c in doc.caveats) + "</div>")
     todo = to_do(doc)
-    actions = "" if todo is None else _top_actions(todo, lang)
+    actions = "" if todo is None else _top_actions(todo, doc, lang)
     inner = caveats + _lead(doc) + actions
     return f'<section class="first-page" id="summary" data-shell="exec">{inner}</section>' if inner else ""
 

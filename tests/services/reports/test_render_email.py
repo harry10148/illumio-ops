@@ -190,3 +190,22 @@ def test_the_subject_never_says_nothing_to_act_on_when_rules_were_not_evaluated_
     assert "nothing to act on" not in held and "rules not evaluated" in held
     custom = render_email(make_doc(findings=(), report_type=ReportType.CUSTOM), tz=UTC).subject
     assert "nothing to act on" not in custom and "2026-10-26" in custom and ": " not in custom.split("2026-10-26", 1)[1][:3]
+
+
+@pytest.mark.parametrize(("new", "high", "said"), [
+    (157, 7, "high or critical new detections: 7"),
+    (3, 0, "new detections: 3, none high or critical"),
+    (0, 0, "no new detections"),
+])
+def test_a_detections_subject_says_its_detections_not_nothing_to_act_on(new, high, said):
+    doc = make_doc(findings=(), report_type=ReportType.DETECTIONS, kpis=(
+        Kpi(key="new_detections", label="New", value=new, previous=None),
+        Kpi(key="high_critical_detections", label="High", value=high, previous=None)))
+    subject = render_email(doc, tz=UTC).subject
+    assert said in subject and "nothing to act on" not in subject
+
+
+def test_a_subject_says_an_analysis_had_no_result_not_nothing_to_act_on():
+    doc = make_doc(findings=()).model_copy(update={"findings_pending": ("exposure analysis",)})
+    subject = render_email(doc, tz=UTC).subject
+    assert "an analysis has no result this time" in subject and "nothing to act on" not in subject

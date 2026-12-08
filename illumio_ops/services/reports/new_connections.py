@@ -182,7 +182,7 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
     b = _Builder(inp)
     lc = b.lc
     window = [db_time(inp.start), db_time(inp.end)]
-    kinds = KINDS
+    kinds = KINDS if lc.settings.critical_assets else tuple(k for k in KINDS if k != "critical")
     with reads.reading(inp.ctx) as conn:
         counted = count_new(inp.ctx, conn, lc, start=inp.start, end=inp.end, tz=inp.tz, now=inp.now, lang=inp.lang)
         now_counts, before = counted.now, counted.before
@@ -252,6 +252,8 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
         gone_blocks = (TextBlock(paragraphs=(b.t("rpt_new_disappeared_unknown"),)),)
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = [*cov.lines]
+    if not lc.settings.critical_assets:
+        quality.append(b.t("rpt_hint_unset_critical_assets_new"))
     if partial:
         quality.append(partial)
     if accumulating:

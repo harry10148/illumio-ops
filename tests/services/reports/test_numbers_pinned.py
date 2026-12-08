@@ -100,7 +100,7 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "new_detections": (0, None),
         },
         "new_connections": {
-            "new": (39, None), "admin": (13, None), "critical": (0, None), "unmanaged_source": (3, None),
+            "new": (39, None), "admin": (13, None), "unmanaged_source": (3, None),
         },
         "unmanaged_endpoints": {
             "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),

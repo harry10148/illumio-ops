@@ -22,9 +22,11 @@ from illumio_ops.services.mail_tokens import SEVERITY_BORDER, TOKENS
 from illumio_ops.services.reports.render_html import (
     BETTER_KEYS,
     LEAD_KPIS,
+    actions_none,
     fmt_number,
     kpi_trend,
     solves_titles,
+    status_words,
     to_do,
     tr,
 )
@@ -58,7 +60,7 @@ def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = N
         subject = tr(lang, "rpt_mail_subject_plain", title=doc.title, period=period)
     else:
         subject = tr(lang, "rpt_mail_subject", title=doc.title, period=period,
-                     status=tr(lang, "rpt_mail_status_none" if verdict.nothing else "rpt_mail_status_held"))
+                     status=status_words(doc, verdict))
     if doc.conclusion:  # the one sentence the report opens with; the subject is the one place it may be cut
         subject = f"{subject} — {doc.conclusion}"
         if len(subject) > SUBJECT_MAX:
@@ -118,8 +120,10 @@ def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = N
             parts.append(f"<h3>{_e(title)}</h3>" + "".join(items))
             if todo.more:
                 said.append(tr(lang, "rpt_mail_actions_more", n=todo.more))
-        if todo.nothing:
-            said.append(tr(lang, "rpt_findings_none"))
+        if todo.nothing or (todo.pending and not doc.findings):
+            said.append(actions_none(doc)[0])
+        elif todo.pending:
+            said.append(tr(lang, "rpt_actions_pending_more", what=tr(lang, "rpt_list_sep").join(todo.pending)))
         if todo.held:
             said.append(todo.held)
         lines += [*said, ""]

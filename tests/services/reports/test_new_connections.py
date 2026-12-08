@@ -68,6 +68,18 @@ def test_counts_and_previous_window(ctx):
     assert (k["unmanaged_source"].value, k["unmanaged_source"].previous) == (1, 0)
 
 
+def test_no_critical_asset_omits_kpi_and_conclusion_number(ctx):
+    from illumio_ops.domain.conclusion import conclusion
+    from illumio_ops.i18n import translate
+
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["lateral"].update(critical_assets=[]))
+    doc = build_new_connections(_inp(ctx))
+    assert "critical" not in {k.key for k in doc.kpis}
+    assert any("no “into critical assets” number" in line for line in doc.data_quality)
+    sentence = conclusion(doc, lambda key, params: translate(doc.lang, key, params))
+    assert "into critical assets" not in sentence and "unmanaged sources: 1" in sentence
+
+
 def test_admin_class_and_last_decision_in_rows(ctx):
     [table] = _tables(build_new_connections(_inp(ctx)), "all")
     rows = {(r[0], r[1], r[2]): r for r in table.rows}
@@ -171,6 +183,8 @@ def test_dynamic_ports_and_portless_left_out_and_counted(ctx):
     doc = build_new_connections(_inp(ctx))
     assert {x.key: x for x in doc.kpis}["new"].value == 4  # the two above are not counted
     assert any("2" in q and "49152" in q for q in doc.data_quality)
+    note = next(q for q in doc.data_quality if "49152" in q)
+    assert "with no port reported" in note and "such as ICMP" not in note
 
 
 def test_removed_workload_named_as_removed(ctx):

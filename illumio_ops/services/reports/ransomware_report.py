@@ -306,7 +306,7 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
         return ReportDocument(
             report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ransomware"), period_start=inp.start,
             period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=(),
-            data_quality=tuple(quality), sections=())
+            findings_pending=(t("rpt_analysis_ransomware"),), data_quality=tuple(quality), sections=())
     if computed_at:
         quality.append(t("rpt_quality_analysis_at", at=fmt_time(computed_at, inp.tz)))
     if run_error:

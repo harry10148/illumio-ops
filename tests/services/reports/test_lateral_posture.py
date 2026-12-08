@@ -116,6 +116,27 @@ def test_kpis_from_snapshots_and_previous(ctx):
     assert (k["cross_env"].value, k["cross_env"].previous) == (5, 5)
 
 
+def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
+    _exposure(ctx)
+    hosts = [
+        {"key": A, "reach_now": 5, "pivot_now": True, "pivot_enforced": True},
+        {"key": B, "reach_now": 3, "pivot_now": True, "pivot_enforced": False},
+        {"key": DB, "reach_now": 3, "pivot_now": False, "pivot_enforced": True},
+    ]
+    with ctx.flows().connect() as conn:
+        result = json.loads(analysis.read_result(conn, "exposure")["result_json"])
+        result["hosts"] = hosts
+        analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
+        conn.commit()
+    section = _section(build_lateral_posture(_inp(ctx)), "pivots")
+    table = next(block for block in section.blocks if isinstance(block, TableBlock))
+    assert [row[0] for row in table.rows] == ["app-01", "bak-01", "fin-db-01"]
+    assert [row[2] for row in table.rows] == ["Yes", "No", "Yes (only once all are in Full)"]
+    assert table.total_rows == len(table.rows) == 3
+    assert table.columns[2].label == "A pivot once all in Full"
+    assert "Pivots now: 2; pivots once all are in Full: 2" in section.intro  # the rows add up to both numbers
+
+
 def test_previous_none_without_snapshot(ctx):
     _exposure(ctx)
     _snapshot(ctx, "2026-10-26")
@@ -177,8 +198,16 @@ def test_no_exposure_result_yet(ctx):
     doc = build_lateral_posture(_inp(ctx))
     assert {s.id for s in doc.sections} == {"detections", "initiators", "directory"}
     assert {k.key for k in doc.kpis} == {"new_detections"}
-    assert sum("not been computed" in q for q in doc.data_quality) == 1
+    assert sum("not been computed" in q for q in doc.data_quality) == 2
     assert not incomplete(doc)
+    assert doc.findings_pending == ("exposure analysis", "focus list")
+
+
+def test_missing_focus_analysis_is_named_when_exposure_exists(ctx):
+    _exposure(ctx)
+    doc = build_lateral_posture(_inp(ctx))
+    assert doc.findings_pending == ("focus list",)
+    assert any("The focus list has not been computed" in q for q in doc.data_quality)
 
 
 def test_stale_exposure_in_data_quality(ctx):
