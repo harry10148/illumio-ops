@@ -89,6 +89,13 @@ def normalize_all(rows: list[dict[str, Any]]) -> tuple[list[FlowRecord], int]:
 @drops_stale
 def run_traffic_cycle(ctx: AppContext, *, now: datetime | None = None) -> CycleResult:
     gen = ctx.flows().generation  # noted before the settings it goes with (FlowDb.generation)
+    try:
+        return _collect(ctx, gen, now)
+    finally:  # whether the cycle read anything or not: judging stored days needs no PCE
+        _judge_backlog(ctx.flows(), gen)
+
+
+def _collect(ctx: AppContext, gen: int, now: datetime | None) -> CycleResult:
     settings = ctx.settings.current()  # one snapshot for the client and the binding check
     if not collects(settings, IngestSource.TRAFFIC):
         return CycleResult(0, 0, 0)
@@ -146,18 +153,18 @@ def run_traffic_cycle(ctx: AppContext, *, now: datetime | None = None) -> CycleR
             windows += w
             gaps += len(truncated)
             skipped += s
-    _judge_backlog(fdb, gen)
     return CycleResult(rows, windows, gaps, skipped)
 
 
 def _judge_backlog(fdb: FlowDb, gen: int) -> None:
-    """Days stored before 6.18.0 (or read back from an archive) have their echoes judged a little each cycle, after
-    the cycle's own writes committed (store.flowdb.flows.ECHO_BACKLOG_SECONDS); the rollups it marks are rebuilt by
-    the next cycle. A failure here leaves the cycle's data as written and is tried again next cycle."""
+    """Days stored before 6.18.0 have their echoes judged a little each cycle, after the cycle's own writes committed
+    (store.flowdb.flows.ECHO_BACKLOG_SECONDS); the rollups it marks are rebuilt by the next cycle. It runs after a
+    failed cycle too, and never raises: a failure here leaves the cycle's outcome as it was and is tried again next
+    cycle; a store a PCE switch replaced is judged by the next cycle on the new one."""
     try:
         with fdb.writing(gen) as conn:
             judge_echo_backlog(conn)
     except StaleGeneration:
-        raise
+        return
     except Exception:  # noqa: BLE001 - the backlog is retried next cycle; the cycle itself succeeded
         logger.exception("judging stored records for echoes failed; tried again next cycle")

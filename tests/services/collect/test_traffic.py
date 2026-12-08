@@ -222,3 +222,15 @@ def test_a_failing_echo_backlog_leaves_the_cycle_written_and_is_tried_again(tmp_
     monkeypatch.setattr(traffic, "judge_echo_backlog", real)
     run_traffic_cycle(ctx, now=NOW + minutes(10))
     assert _backlog(ctx) == 0
+
+
+def test_a_cycle_that_reads_nothing_still_judges_stored_days(tmp_path, fake_traffic):
+    """The backlog needs no PCE: a failing PCE, or one not configured, does not leave stored days unjudged."""
+    ctx = configured_ctx(tmp_path)
+    run_traffic_cycle(ctx, now=NOW)
+    with ctx.flows().connect() as conn:
+        conn.execute("INSERT INTO echo_backlog (day, step) VALUES ('2026-10-20', 1)")
+        conn.commit()
+    fake_traffic.answer = lambda s, e, m: (_ for _ in ()).throw(PceQueryError("timeout"))
+    result = run_traffic_cycle(ctx, now=NOW + minutes(10))
+    assert result.gaps == 1 and _backlog(ctx) == 0

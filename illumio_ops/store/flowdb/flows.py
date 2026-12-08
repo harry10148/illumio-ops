@@ -571,7 +571,7 @@ TODAY_ROLLUP_EVERY = timedelta(hours=1)
 # for a cycle) for at most about ECHO_BACKLOG_SECONDS. It works in parts, each its own transaction and resumed where
 # the last call stopped: a quarter of a day's ports, or address pairs until ECHO_PART_RECORDS records changed (lab
 # .106: 200 pairs of a busy day changed 33 600 records; the longest part took 2 s). The 37 days of the .106 store
-# took 215 s of judging, about 8 cycles at this budget.
+# took 215 s of judging: 6 cycles at this budget.
 ECHO_BACKLOG_SECONDS = 30.0
 ECHO_PART_PAIRS = 200
 ECHO_PART_RECORDS = 4000

@@ -18,8 +18,8 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   time, has a port that is more its host's service (days seen, against the host's busiest port). Echoes stay in the
   store, flagged, and count in no connection, rollup, baseline, detection or new-connection log (which also fed the
   SIEM new-connections feed). Records stored before the upgrade are judged after each traffic cycle, about 30 s of
-  each (lab .106: 37 days in 215 s of judging, about 8 cycles, so an hour and a half at the default interval;
-  reports read in that time still count the days not yet judged); rollups older than the flow
+  each, whether the cycle read anything or not (lab .106: 37 days in 215 s of judging, 6 cycles, about an hour at
+  the default interval; reports read in that time still count the days not yet judged); rollups older than the flow
   retention (35 days by default) keep what they had. Gap-filling from the PCE and the crosscheck tool leave echoes out
   too. On lab .106, 14 days of detection went from 1 253 to 1 045, and the new-connection log from 534 000 lines to
   326 000. Not every echo is told: when the far end's main service is another port (a web server mostly on 80, reached
