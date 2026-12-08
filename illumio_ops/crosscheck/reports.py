@@ -12,7 +12,7 @@ import gzip
 import json
 import time
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -294,6 +294,29 @@ def _weekly(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
     return Recomputed({"provisions": kpis.provisions_value(evs)}, note)
 
 
+def _recurrence(run: Run) -> Callable[[str, int, int], int]:
+    """How much a port is its address's service, read from the store's days per destination port as the store judged
+    its echoes: per mille of the days of the address's busiest port, then days. An unreadable store (an older one)
+    judges none: every record counts, as the PCE answers."""
+    try:
+        conn = open_ro(run.paths.flows_db)
+    except Exception:  # noqa: BLE001 - without the store nothing is an echo
+        return lambda ip, port, proto: 0
+    by_host: dict[tuple[str, int], dict[int, int]] = {}
+
+    def score(ip: str, port: int, proto: int) -> int:
+        if (ip, proto) not in by_host:
+            try:
+                by_host[(ip, proto)] = {int(p): int(n) for p, n in conn.execute(
+                    "SELECT port, COUNT(*) FROM port_days WHERE dst_ip = ? AND proto = ? GROUP BY port", (ip, proto))}
+            except Exception:  # noqa: BLE001 - a store from before 6.18.0 has no port_days
+                by_host[(ip, proto)] = {}
+        ports = by_host[(ip, proto)]
+        top, days = max(ports.values(), default=0), ports.get(port, 0)
+        return (1000 * days // top if top else 0) * 1000 + days
+    return score
+
+
 def _whole(f: Fetched, what: str) -> None:
     if f.capped:
         raise CannotCheck(f"{len(f.capped)} {what} windows were still at the PCE's limit after halving")
@@ -304,7 +327,7 @@ def _traffic(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
     f = fetch(run.pce, day_windows(r.start, r.end), decisions=decisions, draft=False, max_results=F_MAX_RESULTS,
               leftovers=leftovers)
     _whole(f, "traffic")
-    flows = list(f.flows.values())
+    flows = kpis.without_echoes(f.flows.values(), _recurrence(run))
     if kpis.long_records(flows):
         raise CannotCheck("the PCE answered with records longer than two days: it keeps traffic this old by the "
                          "week, which the report's store did not hold")
@@ -319,7 +342,7 @@ def _unmanaged(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
     f = fetch(run.pce, whole_days(first_day, last_day), decisions=frozenset(), draft=False,
               max_results=F_MAX_RESULTS, leftovers=leftovers)
     _whole(f, "traffic")
-    flows = list(f.flows.values())
+    flows = kpis.without_echoes(f.flows.values(), _recurrence(run))
     if kpis.long_records(flows):
         raise CannotCheck("the PCE answered with records longer than two days: it keeps traffic this old by the "
                          "week, which the daily rollups did not hold")
@@ -429,7 +452,7 @@ def _policy_usage(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
                           "the PCE does not recompute drafts (update_rules answered 404): the report gives none")
     _whole(f, "draft recompute")
     _daily(f)
-    hits = kpis.rule_hits(kpis.pair(f.flows.values()))
+    hits = kpis.rule_hits(kpis.pair(kpis.without_echoes(f.flows.values(), _recurrence(run))))
     sets = draft_rule_sets(run.pce)
     return Recomputed(kpis.policy_usage_values(sets, hits),
                       f"{f.describe(frozenset())}; the draft as it is now ({len(sets)} rule sets): a draft changed "
@@ -446,7 +469,7 @@ def _readiness(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
                           "the PCE does not recompute drafts (update_rules answered 404): the report gives none")
     _whole(f, "draft recompute")
     _daily(f)
-    p = kpis.predicted(kpis.pair(f.flows.values()))
+    p = kpis.predicted(kpis.pair(kpis.without_echoes(f.flows.values(), _recurrence(run))))
     return Recomputed({"predicted_blocked": p.value()},
                       f"{f.describe(decisions)}; {p.blocked_flows:,} connections into managed hosts the draft blocks, "
                       f"{p.undetermined_flows:,} without a draft decision; read per UTC day (the report asks one "

@@ -1,0 +1,99 @@
+"""Mirrored snapshot records ("echoes"): the same connection reported a second time with its ends swapped.
+
+The PCE returns, for a connection a VEN sampled while it was open (state `snapshot`, no policy decision), a second
+record whose source is the far end, whose destination is the host, and whose port is the host's own client port
+(lab 2026-12-08, the PCE's own answer: Fortigate → 139.138.105.82:443 came with 139.138.105.82 → Fortigate:14438,
+:14447, :14448 …, one every two minutes; mail → its DNS server :53/UDP with the server → mail on random UDP ports,
+5938 among them). Read as it stands, such a record says a public address opened the host's TeamViewer, WinRM or
+Global Catalog port: on lab 227 000 of the 260 000 records "from outside to a managed host" were these.
+
+An echo is told from the record it mirrors by which end's port is a service, read as service_score: a service port
+is there on (nearly) every day its host is reached at all, the way that host's busiest port is; a client port turns
+up on some of them. A snapshot record without a decision is an echo when a record of the opposite direction between
+the same two addresses, within a day of it, has a port that scores higher than its own. When neither scores higher,
+it is kept: unclear counts as reported (spec §6.5.7).
+
+Scored against the host's busiest port, not by days alone: a NAT gateway reused its client ports on 8 to 13 of 37
+days, more days than a web server it reached on two was ever seen on, so days alone judged 12 800 of its real
+connections to port 443 echoes (lab .106, 2026-12-08). Against its own busiest port (443, every day) a client port
+scores a quarter; the server's one port scores in full. Checked on the .106 store: the five addresses' 98 000
+echoes still found, the BitTorrent host's listening port kept, real connections judged echoes on ports under 1024
+down from 9 000 to 89. Only TCP and UDP: ICMP has no port (the PCE says 0 or 1).
+
+An echo is kept in the store and in the archive, flagged; it is no connection of its own, so it counts nowhere a
+connection counts (a two-sided connection's second record does not either).
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+SNAPSHOT = "snapshot"
+UNDECIDED = "unknown"
+PORT_PROTOCOLS = frozenset({6, 17})  # TCP, UDP
+# How far apart in time an echo and the record it mirrors may be: the PCE's daily records of a connection and its
+# two-minute samples overlap within the same day.
+MIRROR_WINDOW = timedelta(days=1)
+
+
+@dataclass(frozen=True)
+class EchoRow:
+    key: Hashable
+    src_ip: str
+    dst_ip: str
+    port: int | None
+    proto: int
+    state: str | None
+    decision: str
+    first: datetime
+    last: datetime
+
+
+def candidate(r: EchoRow) -> bool:
+    """Only a sampled record without a decision can be an echo: a record with a decision, or one of a connection
+    seen opening or closing, was judged with its direction known."""
+    return r.state == SNAPSHOT and r.decision == UNDECIDED and r.port is not None and r.proto in PORT_PROTOCOLS
+
+
+def service_score(days: int, top: int) -> int:
+    """How much a port is its host's service: its days against the days of the host's busiest port (per mille), then
+    its days (between two ports that score alike, the one seen on more days). days: on how many days the host was a
+    destination on the port; top: the most days any of its ports was."""
+    return (1000 * days // top if top else 0) * 1000 + days
+
+
+def echoes(rows: Sequence[EchoRow], recurrence: Callable[[str, int, int], int],
+           *, judge: Callable[[EchoRow], bool] = candidate) -> set[Hashable]:
+    """The keys of the echoes among `rows` (records between the same two addresses, both directions, one protocol
+    or several). recurrence(ip, port, proto): that port's service_score on `ip`."""
+    # Per direction, each port's days and time span, most recurring first: a candidate reads down the list only
+    # while a port recurs more than its own (a busy pair has thousands of client ports on one side).
+    spans: dict[tuple[str, str, int], dict[int, list[datetime]]] = {}
+    for r in rows:
+        if r.port is not None:
+            span = spans.setdefault((r.src_ip, r.dst_ip, r.proto), {}).setdefault(r.port, [r.first, r.last])
+            span[0], span[1] = min(span[0], r.first), max(span[1], r.last)
+    days = {(src, dst, proto, port): recurrence(dst, port, proto)
+            for (src, dst, proto), by_port in spans.items() for port in by_port}
+    ranked = {(src, dst, proto): sorted(((days[(src, dst, proto, port)], port, a, b)
+                                         for port, (a, b) in by_port.items()), key=lambda x: (-x[0], x[1]))
+              for (src, dst, proto), by_port in spans.items()}
+    out: set[Hashable] = set()
+    for r in rows:
+        if not judge(r):
+            continue
+        assert r.port is not None  # candidate() holds it
+        own = days[(r.src_ip, r.dst_ip, r.proto, r.port)]
+        for d, port, first, last in ranked.get((r.dst_ip, r.src_ip, r.proto), ()):
+            if d <= own:
+                break
+            if port != r.port and last >= r.first - MIRROR_WINDOW and first <= r.last + MIRROR_WINDOW:
+                out.add(r.key)
+                break
+    return out
+
+
+def pairs(tuples: Iterable[tuple[str, str, int]]) -> set[tuple[str, str, int]]:
+    """Each (src, dst, proto) as its unordered address pair: an echo and its mirror are read together."""
+    return {(min(a, b), max(a, b), proto) for a, b, proto in tuples}

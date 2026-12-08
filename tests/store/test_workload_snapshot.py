@@ -40,7 +40,7 @@ def test_a_snapshot_written_before_the_column_cannot_be_compared(tmp_path, monke
         old.commit()
     monkeypatch.setattr(storedb, "_migrations", original)
     with FlowDb(path).connect() as new:
-        assert new.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert new.execute("PRAGMA user_version").fetchone()[0] == 19
         assert [tuple(r) for r in new.execute("SELECT href, managed FROM workload_snapshot_daily")] == [("/w/a", None)]
         assert workloads.mode_counts_on(new, DAY) is None
 

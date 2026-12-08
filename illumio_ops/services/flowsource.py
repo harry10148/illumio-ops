@@ -20,6 +20,7 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict
 
 from illumio_ops.domain.detectors import Obs
+from illumio_ops.domain.echo import MIRROR_WINDOW, EchoRow, candidate, echoes
 from illumio_ops.domain.filter import (
     FilterSpec,
     FlowCondition,
@@ -66,6 +67,7 @@ from illumio_ops.services.coverage import (
     store_coverage,
 )
 from illumio_ops.settings.schema import PceSettings
+from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb import ingest_state, ip_lists, policy_objects
 from illumio_ops.store.flowdb.db import StaleGeneration, db_time
 from illumio_ops.store.flowdb.flows import INCREMENT_PRIMARY_JOIN
@@ -298,6 +300,34 @@ def _stored_records(conn: Any, tuples: set[tuple[str, str, int | None, int]]) ->
     return out
 
 
+def _echo_row(key: object, r: FlowRecord) -> EchoRow:
+    return EchoRow(key=key, src_ip=r.src_ip, dst_ip=r.dst_ip, port=r.port, proto=r.proto, state=r.state,
+                   decision=r.policy_decision, first=r.first_detected, last=r.last_detected)
+
+
+def _echo_keys(conn: Any, records: dict[str, FlowRecord]) -> set[str]:
+    """The record keys among `records` that are echoes, read against these records and the stored records of the
+    opposite direction within the mirror window, as the store judges its own."""
+    rows = {k: _echo_row(k, r) for k, r in records.items()}
+    candidates = {k for k, row in rows.items() if candidate(row)}
+    if not candidates:
+        return set()
+    read = list(rows.values())
+    for k in sorted(candidates):
+        r = records[k]
+        lo, hi = db_time(r.first_detected - MIRROR_WINDOW), db_time(r.last_detected + MIRROR_WINDOW)
+        read += [EchoRow(key=("stored", s["id"]), src_ip=s["src_ip"], dst_ip=s["dst_ip"], port=s["port"],
+                         proto=s["proto"], state=s["state"], decision=s["policy_decision"],
+                         first=datetime.fromisoformat(s["first_detected"]),
+                         last=datetime.fromisoformat(s["last_detected"]))
+                 for s in conn.execute("SELECT id, src_ip, dst_ip, port, proto, state, policy_decision, "
+                                       "first_detected, last_detected FROM flows WHERE src_ip = ? AND dst_ip = ? "
+                                       "AND proto = ? AND last_detected >= ? AND first_detected <= ?",
+                                       (r.dst_ip, r.src_ip, r.proto, lo, hi))]
+    found = echoes(read, echo_store.recurrence(conn), judge=lambda row: row.key in candidates)
+    return {k for k in candidates if k in found}
+
+
 def _live_rows(conn: Any, spec: FilterSpec, fetched: list[FlowRecord]) -> tuple[list[FlowRow], set[str]]:
     """Connections read live, built the way the store builds them: copies of one record are merged, the
     stored records of the same tuples join them (F7: a connection half stored, half only at the PCE is
@@ -311,6 +341,8 @@ def _live_rows(conn: Any, spec: FilterSpec, fetched: list[FlowRecord]) -> tuple[
     stored = _stored_records(conn, {(r.src_ip, r.dst_ip, r.port, r.proto) for r in merged.values()})
     for k, rec in stored.items():
         merged[k] = merge_sightings(rec, merged[k]) if k in merged else rec
+    gone = _echo_keys(conn, merged)  # an echo is no connection, read live or stored (domain/echo.py)
+    merged = {k: r for k, r in merged.items() if k not in gone}
     # A tuple where the PCE brought a record the store lacks, or more about a stored one, is paired anew as a
     # whole: a new record can take a stored record's partner, and the pair it leaves must be rebuilt too
     # (P3 final review #3). A tuple with nothing new is left to the store.

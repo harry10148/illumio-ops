@@ -344,3 +344,19 @@ def test_repairing_shrink_is_not_counted_again(collected):
     _put(collected, [inbound(T - minutes(35)), outbound(5)], T + minutes(10))
     _put(collected, [outbound(10)], T + minutes(20))
     assert _total(collected, T + minutes(20)) == 11
+
+
+def test_an_echo_read_live_is_no_connection(collected, fake_traffic):
+    """A gap filled from the PCE leaves out the PCE's mirrored snapshot record of a stored connection, as the store
+    does (domain/echo.py): db → s0 on s0's client port is the stored s0 → db:445 seen from the other end."""
+    def answer(s, e, m):
+        echo = raw_flow(0, e - minutes(2), e - minutes(1), port=51234)
+        echo["src"], echo["dst"] = echo["dst"], echo["src"]
+        echo.update(state="snapshot", policy_decision="unknown")
+        kept = raw_flow(8, e - minutes(2), e - minutes(1))
+        return [echo, kept]
+    fake_traffic.answer = answer
+    q = query_flows(collected, _spec(NOW - minutes(60), NOW + minutes(15)), limit=100,
+                    order="last_detected_desc", fill_gaps=True, now=NOW)
+    assert sorted((r.src_ip, r.port) for r in q.rows) == [("10.0.1.0", 445), ("10.0.1.1", 445), ("10.0.1.2", 445),
+                                                          ("10.0.1.8", 445)]

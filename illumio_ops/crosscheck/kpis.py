@@ -7,7 +7,7 @@ its one-line reason in REASONS and is reported as unchecked, never left out.
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -153,6 +153,7 @@ class Flow:
     last: datetime
     connections: int
     draft: Draft | None
+    state: str | None = None
 
     @property
     def identity(self) -> tuple[str, str, str, int | None, int, datetime]:
@@ -212,7 +213,34 @@ def parse_flow(raw: Mapping[str, Any], *, draft: bool = False) -> Flow | None:
                 port=port if isinstance(port, int) and not isinstance(port, bool) else None, proto=proto,
                 decision=decision.strip().lower(), first=first, last=last,
                 connections=conns if isinstance(conns, int) and not isinstance(conns, bool) and conns >= 0 else 0,
-                draft=d)
+                draft=d, state=raw.get("state") if isinstance(raw.get("state"), str) else None)
+
+
+ECHO_WINDOW = timedelta(days=1)
+
+
+def without_echoes(flows: Iterable[Flow], recurrence: Callable[[str, int, int], int]) -> list[Flow]:
+    """The records that are no echo, by the definition the store applies (its own code is not called: this is the
+    check of it): a sampled record (state snapshot) without a decision, between two addresses that within a day of it
+    have a record in the opposite direction on another port that is more its source's service than its own port is
+    its destination's (TCP and UDP only). recurrence: that score, from the store's days per destination port."""
+    flows = list(flows)
+    ports: dict[tuple[str, str, int], dict[int, tuple[datetime, datetime]]] = {}
+    for f in flows:
+        if f.port is not None:
+            k = (f.src_ip, f.dst_ip, f.proto)
+            a, b = ports.setdefault(k, {}).get(f.port, (f.first, f.last))
+            ports[k][f.port] = (min(a, f.first), max(b, f.last))
+    out = []
+    for f in flows:
+        if f.state == "snapshot" and f.decision == "unknown" and f.port is not None and f.proto in (6, 17):
+            own = recurrence(f.dst_ip, f.port, f.proto)
+            mirrors = ports.get((f.dst_ip, f.src_ip, f.proto), {})
+            if any(q != f.port and last >= f.first - ECHO_WINDOW and first <= f.last + ECHO_WINDOW
+                   and recurrence(f.src_ip, q, f.proto) > own for q, (first, last) in mirrors.items()):
+                continue
+        out.append(f)
+    return out
 
 
 def pair(flows: Iterable[Flow]) -> list[tuple[Flow, Flow | None]]:

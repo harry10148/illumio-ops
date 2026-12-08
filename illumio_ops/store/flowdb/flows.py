@@ -5,16 +5,20 @@ One PCE record is one row. When both ends of a connection report it (spec §6.6 
 rows share conn_key, exactly one is primary (the outbound one when present), and each row is
 completed with the other side's process / user; the primary also carries the larger byte counts.
 Counting connections means counting primary rows, so a two-sided connection counts once.
+An echo (domain/echo.py: a record mirroring another with its ends swapped) is never primary: a connection
+of echoes only has none, and counts nowhere.
 """
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from illumio_ops.domain.anomaly import is_public
+from illumio_ops.domain.echo import MIRROR_WINDOW
 from illumio_ops.domain.flows import FlowRecord, ranges_within, record_key
 from illumio_ops.domain.identity import account_key, endpoint_key
 from illumio_ops.domain.netaddr import outside
@@ -25,6 +29,7 @@ from illumio_ops.domain.values import (
     FlowDirection,
 )
 from illumio_ops.store.flowdb import archive
+from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb.db import db_day, db_time, transaction
 from illumio_ops.store.flowdb.labels import label_set_id
 
@@ -132,15 +137,16 @@ def _merge_connection(conn: sqlite3.Connection, conn_key: str) -> None:
     connection takes its bytes along (F10). Every other row shows its own count."""
     rows = conn.execute(
         "SELECT id, direction, initiator_process, initiator_user, service_process, service_user, "
-        "bytes_in, bytes_out, own_bytes_in, own_bytes_out FROM flows WHERE conn_key = ? ORDER BY id",
+        "bytes_in, bytes_out, own_bytes_in, own_bytes_out, echo FROM flows WHERE conn_key = ? ORDER BY id",
         (conn_key,)).fetchall()
     if not rows:
         return
     outs = [row for row in rows if row["direction"] == FlowDirection.OUTBOUND.value]
     ins = [row for row in rows if row["direction"] == FlowDirection.INBOUND.value]
-    primary = (outs or ins)[0]
+    live = [row for row in outs + ins if not row["echo"]]
+    primary = live[0] if live else None
     conn.execute("UPDATE flows SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE conn_key = ?",
-                 (primary["id"], conn_key))
+                 (primary["id"] if primary else None, conn_key))
     conn.execute("UPDATE flows SET initiator_process = ?, initiator_user = ? WHERE conn_key = ? AND direction = ?",
                  (_first([o["initiator_process"] for o in outs]), _first([o["initiator_user"] for o in outs]),
                   conn_key, FlowDirection.INBOUND.value))
@@ -152,7 +158,7 @@ def _merge_connection(conn: sqlite3.Connection, conn_key: str) -> None:
     known_out = [v[1] for v in own.values() if v[1] is not None]
     total = (max(known_in) if known_in else None, max(known_out) if known_out else None)
     for row in rows:
-        want = total if row["id"] == primary["id"] else own[row["id"]]
+        want = total if primary is not None and row["id"] == primary["id"] else own[row["id"]]
         if (row["bytes_in"], row["bytes_out"]) != want:
             conn.execute("UPDATE flows SET bytes_in = ?, bytes_out = ? WHERE id = ?", (*want, row["id"]))
 
@@ -426,6 +432,40 @@ def _write_activity(conn: sqlite3.Connection, activity: Activity, dest: DestActi
         [(*k, *v) for k, v in sorted(dest.items())])
 
 
+def _apply_echoes(conn: sqlite3.Connection, judged: Sequence[echo_store.Judged]) -> set[str]:
+    """Set the flags judged; the connections whose primary row is to be picked again."""
+    conn.executemany("UPDATE flows SET echo = ? WHERE id = ?", [(int(j.echo), j.id) for j in judged])
+    return {j.conn_key for j in judged}
+
+
+_GONE_CHUNK = 6000  # 30 000 bound values: under SQLite's 32 766
+
+
+def _forget_echoes(conn: sqlite3.Connection, ids: Sequence[int]) -> None:
+    """What records found to be echoes left behind when they were stored as connections: their baseline entry (when
+    no connection of theirs is left) and their line in the new-connection log (read once for all of them: the log
+    has no index to look a connection up by)."""
+    if not ids:
+        return
+    gone: set[tuple[str, str, int, int, str]] = set()
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        for r in conn.execute(f"SELECT src_ip, dst_ip, src_key, dst_key, port, proto, first_detected FROM flows "
+                              f"WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall():
+            port = r["port"] if r["port"] is not None else NO_PORT
+            gone.add((r["src_key"], r["dst_key"], port, r["proto"], r["first_detected"]))
+            if conn.execute("SELECT 1 FROM flows WHERE src_ip = ? AND dst_ip = ? AND port IS ? AND proto = ? "
+                            "AND is_primary = 1 LIMIT 1", (r["src_ip"], r["dst_ip"], r["port"], r["proto"])
+                            ).fetchone() is None:
+                conn.execute("DELETE FROM connection_baseline WHERE src_key = ? AND dst_key = ? AND port = ? "
+                             "AND proto = ?", (r["src_key"], r["dst_key"], port, r["proto"]))
+    lines = sorted(gone)
+    for i in range(0, len(lines), _GONE_CHUNK):  # one read of the log per part (the IN list becomes a lookup table)
+        part = lines[i:i + _GONE_CHUNK]
+        conn.execute("DELETE FROM new_connection_log WHERE (src_key, dst_key, port, proto, first_seen) IN "
+                     f"(VALUES {', '.join(['(?, ?, ?, ?, ?)'] * len(part))})", [v for line in part for v in line])
+
+
 def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, origin: DataOrigin,
                  now: datetime, increments: Increments = "none", log_new_connections: bool = False) -> UpsertStats:
     """Write a batch in one transaction (nested in the caller's, if any). The caller holds
@@ -440,6 +480,8 @@ def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, ori
     tuples: set[tuple[str, str, int | None, int]] = set()
     written: set[str] = set()
     before_last: dict[str, str | None] = {}
+    ports: list[tuple[str, int | None, int, str]] = []
+    spans: dict[tuple[str, str, int], tuple[str, str]] = {}
     with transaction(conn):
         for r in records:
             key = record_key(r)
@@ -459,11 +501,21 @@ def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, ori
                 _insert(conn, r, key, key, origin, stamp)
                 inserted += 1
             tuples.add((r.src_ip, r.dst_ip, r.port, r.proto))
+            ports.append((r.dst_ip, r.port, r.proto, db_day(r.last_detected)))
+            pair = (min(r.src_ip, r.dst_ip), max(r.src_ip, r.dst_ip), r.proto)
+            lo, hi = spans.get(pair, (db_time(r.first_detected), db_time(r.last_detected)))
+            spans[pair] = (min(lo, db_time(r.first_detected)), max(hi, db_time(r.last_detected)))
         keys: set[str] = set()
         for tup in sorted(tuples, key=str):
             tup_keys, tup_pairs = _repair_tuple(conn, tup, written)
             keys |= tup_keys
             paired += tup_pairs
+        echo_store.note_ports(conn, ports)
+        # A record written can be an echo, or the record an echo stored earlier mirrors: the pair is judged again
+        # from a day before what was written (domain/echo.MIRROR_WINDOW).
+        judged = echo_store.judge(conn, {k: (db_time(datetime.fromisoformat(lo) - MIRROR_WINDOW), hi)
+                                         for k, (lo, hi) in spans.items()})
+        keys |= _apply_echoes(conn, judged)
         ordered = sorted(keys)
         activity: Activity = {}
         dest: DestActivity = {}
@@ -475,6 +527,7 @@ def upsert_flows(conn: sqlite3.Connection, records: Sequence[FlowRecord], *, ori
             if increments == "cycle" and primary is not None:
                 _add_activity(activity, dest, primary, hour, grew)
         _write_activity(conn, activity, dest)
+        _forget_echoes(conn, [j.id for j in judged if j.echo])
         for i in range(0, len(ordered), 500):  # every row of a changed connection may have changed
             chunk = ordered[i:i + 500]
             days |= {d for (d,) in conn.execute(
@@ -519,14 +572,61 @@ def rebuild_rollup(conn: sqlite3.Connection, day: str, *, at: datetime | None = 
 
 
 TODAY_ROLLUP_EVERY = timedelta(hours=1)
+# How long one collection may spend on days stored before echoes were judged (6.18.0's upgrade: lab's 35 days took
+# about a minute); the rest waits for the next.
+ECHO_BACKLOG_SECONDS = 20.0
+
+
+def judge_echo_backlog(conn: sqlite3.Connection, *, seconds: float | None = ECHO_BACKLOG_SECONDS) -> list[str]:
+    """Judge the records of the days in echo_backlog: first count every such day's ports (oldest first), then judge
+    each day's records (newest first, what reports read most). seconds=None: all of it. Returns the days whose
+    records changed; their rollups are marked to be rebuilt and their archives stale."""
+    deadline = None if seconds is None else time.monotonic() + seconds
+    changed: set[str] = set()
+
+    def spent() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
+    for day in echo_store.backlog(conn, 1, newest_first=False):
+        if spent():
+            return sorted(changed)
+        with transaction(conn):
+            echo_store.note_day(conn, day)
+            echo_store.ports_noted(conn, day)
+    for day in echo_store.backlog(conn, 2, newest_first=True):
+        if spent():
+            break
+        start = datetime.fromisoformat(f"{day}T00:00:00+00:00")
+        span = (db_time(start), db_time(start + timedelta(days=1) - timedelta(microseconds=1)))
+        with transaction(conn):
+            judged = echo_store.judge(conn, dict.fromkeys(echo_store.day_pairs(conn, day), span))
+            keys = sorted(_apply_echoes(conn, judged))
+            for conn_key in keys:
+                _merge_connection(conn, conn_key)
+            for conn_key in sorted({j.conn_key for j in judged if not j.echo}):  # a record no longer an echo
+                _update_baselines(conn, conn_key)                                # is a connection again
+            _forget_echoes(conn, [j.id for j in judged if j.echo])
+            days: set[str] = set()
+            for i in range(0, len(keys), 500):
+                chunk = keys[i:i + 500]
+                days |= {d for (d,) in conn.execute(
+                    f"SELECT DISTINCT substr(last_detected, 1, 10) FROM flows WHERE conn_key IN "
+                    f"({','.join('?' * len(chunk))})", chunk)}
+            archive.mark_stale(conn, "flows", days)
+            mark_rollup_days(conn, sorted(days))
+            echo_store.judged_day(conn, day)
+        changed |= days
+    return sorted(changed)
 
 
 def refresh_rollups(conn: sqlite3.Connection, at: datetime, *, today_every: timedelta = TODAY_ROLLUP_EVERY,
-                    frozen_through: str | None = None) -> list[str]:
+                    frozen_through: str | None = None, echo_seconds: float | None = ECHO_BACKLOG_SECONDS) -> list[str]:
     """Rebuild the rollups that changed: a past day at once (a backfill, a late record, or the day that
     just closed), today only if its last rebuild is at least today_every old. Returns the days rebuilt.
     A day up to frozen_through (the raw-flow retention cutoff's day) that was built before is left as
-    it is: retention may have dropped some of its rows, so they no longer add up to its rollup."""
+    it is: retention may have dropped some of its rows, so they no longer add up to its rollup.
+    Days whose echoes are not judged yet are judged first, for at most echo_seconds (None: all)."""
+    judge_echo_backlog(conn, seconds=echo_seconds)
     today = db_day(at)
     due, frozen = [], []
     for day, built_at in conn.execute("SELECT day, built_at FROM rollup_state WHERE dirty = 1 ORDER BY day"):
@@ -666,3 +766,10 @@ def mark_rollup_days(conn: sqlite3.Connection, days: Sequence[str]) -> None:
     """These days' rollups are to be built (rows were loaded into them without upsert_flows)."""
     conn.executemany("INSERT INTO rollup_state (day, dirty) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET dirty = 1",
                      [(d,) for d in days])
+
+
+def mark_loaded_days(conn: sqlite3.Connection, days: Sequence[str]) -> None:
+    """Rows were loaded into these days without upsert_flows (an archive read back, a copied store): their echoes are
+    to be judged and their rollups built."""
+    echo_store.enqueue(conn, days)
+    mark_rollup_days(conn, days)

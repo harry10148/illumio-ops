@@ -18,6 +18,7 @@ from illumio_ops.store.flowdb import (
     workloads,
 )
 from illumio_ops.store.flowdb.db import FlowDb, StaleGeneration, db_day
+from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb.events import (
     count_live_events_before,
     delete_events_before,
@@ -69,6 +70,7 @@ def _run_retention(ctx: AppContext, *, now: datetime | None) -> dict[str, int]:
                 "flows": flows,
                 "events": delete_events_before(conn, event_cut, archived_days=event_days),
                 "rollups": delete_rollups_before(conn, rollup_day),
+                "port_days": echo_store.delete_port_days_before(conn, db_day(at - timedelta(days=r.flow_days))),
                 "snapshots": workloads.delete_snapshots_before(conn, rollup_day)
                 + ransomware.delete_snapshots_before(conn, rollup_day),
                 "baselines": delete_baselines_before(conn, at - timedelta(days=r.baseline_days)),

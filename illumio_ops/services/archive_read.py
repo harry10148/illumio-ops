@@ -212,13 +212,13 @@ def archive_period(ctx: AppContext, *, start: datetime, end: datetime, now: date
                         ingest_state.record_gap(conn, source, window[0], end, "truncated",
                                                 f"stopped at {ARCHIVE_MAX_ROWS} archived rows", at)
                     ingest_state.add_coverage(conn, source, window[0], window[1])
-                    if kind == "flows":
-                        flow_store.mark_rollup_days(conn, [day])
+                    if kind == "flows":  # stored before echoes were judged, perhaps: judged here
+                        flow_store.mark_loaded_days(conn, [day])
                 archived[kind].append(day)
         with fdb.writing(fdb.generation) as conn:
             if "flows" in kinds and max(start, edge["flows"]) < end:
                 flow_store.mark_rollup_days(conn, _days(max(start, edge["flows"]), end))
-            flow_store.refresh_rollups(conn, at, today_every=timedelta(0))
+            flow_store.refresh_rollups(conn, at, today_every=timedelta(0), echo_seconds=None)
             if "flows" in kinds:  # rows copied and loaded as they are: the baselines are built from them here
                 with transaction(conn):
                     flow_store.rebuild_baselines(conn)
