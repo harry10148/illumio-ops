@@ -618,10 +618,12 @@ def archive_caveat(res: archive_read.ArchiveResult, lang: Language) -> tuple[str
 
 
 def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Language, *, now: datetime,
-                  tz: tzinfo | None, flows: bool = False) -> CoverageText:
+                  tz: tzinfo | None, flows: bool = False, reads_log: bool = False) -> CoverageText:
     """What the report says about traffic in the period: the data-quality lines (whole period, or where it starts and
     every gap) and the one sentence for under the conclusion.
-    flows: the report reads the flows table (kept flow_days), not the rollups (rollup_days)."""
+    flows: the report reads the flows table (kept flow_days), not the rollups (rollup_days).
+    reads_log: a report reading the flows table also reads the new-connection log, kept longer and counted the old way
+    before the first day judged again (method.before_rejudged)."""
     settings = ctx.settings.current()
     fdb = ctx.flows()
     retention = settings.collection.retention
@@ -645,7 +647,8 @@ def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Languag
         lines.append(tr("rpt_quality_alert_mode", days=settings.collection.retention.flow_days))
     # How the records were counted: where each went, and when the rules changed if the period or the one before it
     # began before that (a report made then said other numbers).
-    old_days = method.old_days_lines(ch, lang) if ch is not None and not flows and method.before_rejudged(ch, start) \
+    old_days = method.old_days_lines(ch, lang) \
+        if ch is not None and (not flows or reads_log) and method.before_rejudged(ch, start) \
         else None
     counting = (*(method.accounting_lines(acc, lang, kept_from=kept if kept > start else None, tz=tz)
                   if acc is not None else ()),
