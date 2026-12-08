@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
-## [6.18.0] - 2026-12-08
+## [6.18.0] - 2026-12-09
 
 ### Fixed
 
@@ -64,8 +64,9 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   the other end's VEN record, NetFlow repeating a connection already counted, echoes; how many connections only
   NetFlow saw (their direction inferred from the ports); and how many records were kept before the reporter was
   stored. Each part is counted on its own and they add up to the records kept (the PCE's records once merged by
-  key); records in none of them would be said. The counts are of all records, not this report's filter; a period
-  reaching past the flow retention is counted from where the records start.
+  key); records in none of them would be said. The counts are of all records, not this report's filter, over the
+  reports' own window (the records seen during the period), so with no filter the counted part is the report's flow
+  count; a period reaching past the flow retention is counted from where the records start.
 - Echoes are told by the days of ports a store holds: with one day of lab traffic, 23 697 records counted and 1 131
   echoes for a day that, with three days or more before it, had 14 082 and 10 751 (13 926 and 10 910 with seven or
   fourteen). A report whose period has NetFlow records, from a store holding fewer than three days of ports (just
