@@ -199,7 +199,7 @@ def unjudged_days(conn: sqlite3.Connection, start: datetime, end: datetime) -> i
 @dataclass(frozen=True)
 class Accounting:
     """Where the records of a period went (last seen in it): every one is a connection (counted), the other end's
-    record of one, an ingested copy of one a VEN reported, or an echo."""
+    VEN record of one, flow ingest's repeat of one already counted, or an echo."""
     records: int
     counted: int
     other_end: int
@@ -210,12 +210,13 @@ class Accounting:
 
 
 def accounting(conn: sqlite3.Connection, start: datetime, end: datetime) -> Accounting:
+    # A connection's record that is not its primary: a VEN's is the other end's (a VEN record is primary before any
+    # ingested one, flows.connections), an ingested one repeats a connection already counted.
     r = conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(f.is_primary), 0), COALESCE(SUM(f.echo), 0), "
-        "COALESCE(SUM(f.is_primary = 0 AND f.echo = 0 AND f.ingest = 1 AND p.ingest = 0), 0), "
-        "COALESCE(SUM(f.is_primary = 1 AND f.ingest = 1), 0), COALESCE(SUM(f.client_type IS NULL), 0) "
-        "FROM flows f LEFT JOIN flows p ON f.is_primary = 0 AND p.conn_key = f.conn_key AND +p.is_primary = 1 "
-        "WHERE f.last_detected >= ? AND f.last_detected < ?", (db_time(start), db_time(end))).fetchone()
+        "SELECT COUNT(*), COALESCE(SUM(is_primary), 0), COALESCE(SUM(echo), 0), "
+        "COALESCE(SUM(is_primary = 0 AND echo = 0 AND ingest = 1), 0), "
+        "COALESCE(SUM(is_primary = 1 AND ingest = 1), 0), COALESCE(SUM(client_type IS NULL), 0) "
+        "FROM flows WHERE last_detected >= ? AND last_detected < ?", (db_time(start), db_time(end))).fetchone()
     records, counted, echoes_n, copies, counted_ingested, unsaid = (int(v) for v in r)
     return Accounting(records=records, counted=counted, other_end=records - counted - echoes_n - copies,
                       copies=copies, echoes=echoes_n, counted_ingested=counted_ingested, unsaid=unsaid)

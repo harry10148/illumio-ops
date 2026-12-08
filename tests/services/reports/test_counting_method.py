@@ -175,3 +175,15 @@ def test_the_counting_is_recorded_with_the_key_numbers(ctx):
     _change(ctx, START - timedelta(days=2), START - timedelta(days=1))
     assert method.counting_of(ctx, START) == method.COUNTING
     assert method.counting_of(ctx, START - timedelta(days=7)) is None  # began before the store was judged again
+
+
+def test_netflow_repeating_a_connection_only_it_saw_is_no_ven_record(ctx):
+    netflow = [replace(r, client_type="flowlink", state="snapshot", policy_decision="unknown", own_process=None)
+               for r in _connection()[2:3]]
+    again = replace(netflow[0], direction=FlowDirection.INBOUND,  # the same connection from the server's side
+                    first_detected=netflow[0].first_detected + timedelta(seconds=40),
+                    last_detected=netflow[0].last_detected + timedelta(seconds=40))
+    _write(ctx, [*netflow, again])
+    want = translate(Language.EN, "rpt_quality_records", {"records": "2", "counted": "1", "other_end": "0",
+                                                           "copies": "1", "echoes": "0"})
+    assert want in _lines(ctx).lines
