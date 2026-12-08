@@ -377,3 +377,20 @@ def test_admin_groups_with_one_label_gone_still_detect(tmp_path):
     notes = [q for q in build_lateral_posture(_inp(c)).data_quality if "admin group" in q.lower()]
     assert len(notes) == 1 and "role=NoSuchLabel" in notes[0] and "app=Finance" not in notes[0]
     assert "remaining" in notes[0] and "did not run" not in notes[0]
+
+
+def _focus_item(fp, account, sample):
+    return {"kind": "detection", "fingerprint": fp, "severity": "high", "title_key": "focus_title_account_fanout",
+            "why_key": "focus_why_detection",
+            "params": {"account": account, "host": account, "targets": 10, "sample_targets": sample}}
+
+
+def test_findings_that_read_the_same_are_one_naming_every_host():
+    from illumio_ops.services.reports.lateral_posture import _findings
+    items = [_focus_item("det|acct|it", "lab\\it_admin", ["ftp"]),
+             _focus_item("det|acct|it", "lab\\it_admin", ["dc", "ftp"]),
+             *(_focus_item(f"det|acct|u{i}", f"lab\\u{i}", []) for i in range(5))]
+    found = _findings({"items": items}, {}, Language.EN)
+    assert len(found) == 5  # the repeat takes no place of its own
+    assert len({f.title for f in found}) == 5
+    assert found[0].hosts == ("lab\\it_admin", "ftp", "dc")

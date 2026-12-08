@@ -80,7 +80,9 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
         if isinstance(value, str) and (value in hosts or value.startswith("ip:") or "workloads/" in value):
             return host_name(hosts, value, lang)
         return value
-    out = []
+    # Items that read the same (the same detection seen again, chains from one host to one target through different
+    # hosts) are one finding naming every host involved: the list in rank order, the first of them keeping its place.
+    merged: dict[tuple[str, str, str], tuple[Severity, list[str], str, str]] = {}
     for item in (focus or {}).get("items") or ():
         action = FINDING_KINDS.get(item.get("kind"))
         if action is None:
@@ -89,15 +91,21 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
         params = {k: shown(v) for k, v in raw.items() if not isinstance(v, (dict, list))}
         named = [shown(raw[k]) for k in ("host", "via", "target", "asset") if isinstance(raw.get(k), str) and raw[k]]
         named += [shown(v) for k in ("sample_targets", "sample_sources") for v in raw.get(k) or () if isinstance(v, str)]
-        involved = list(dict.fromkeys(str(n) for n in named))
-        code, short = FINDING_ACTIONS[item["kind"]]
-        out.append(Finding(severity=Severity(item.get("severity", "medium")),
-                           hosts=tuple(involved[:FINDING_HOSTS_MAX]),
-                           hosts_more=max(0, len(involved) - FINDING_HOSTS_MAX),
-                           title=tr(lang, item["title_key"], **params), why=tr(lang, item["why_key"], **params),
-                           action=tr(lang, action), action_code=code, action_short=tr(lang, short)))
-        if len(out) == 5:
-            break
+        title, why = tr(lang, item["title_key"], **params), tr(lang, item["why_key"], **params)
+        key = (item["kind"], title, why)
+        if key in merged:
+            merged[key][1].extend(str(n) for n in named)
+            continue
+        if len(merged) == 5:
+            continue  # still read on: a later item may read as one already listed
+        merged[key] = (Severity(item.get("severity", "medium")), [str(n) for n in named], title, why)
+    out = []
+    for (kind, _, _), (severity, named_all, title, why) in merged.items():
+        involved = list(dict.fromkeys(named_all))
+        code, short = FINDING_ACTIONS[kind]
+        out.append(Finding(severity=severity, hosts=tuple(involved[:FINDING_HOSTS_MAX]),
+                           hosts_more=max(0, len(involved) - FINDING_HOSTS_MAX), title=title, why=why,
+                           action=tr(lang, FINDING_KINDS[kind]), action_code=code, action_short=tr(lang, short)))
     return tuple(out)
 
 
