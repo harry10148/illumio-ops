@@ -17,7 +17,10 @@ NOW = datetime(2026, 10, 24, 7, 0, tzinfo=UTC)
 
 @pytest.fixture(scope="module")
 def recs():
-    return [normalize_flow(r) for r in json.loads(FIXTURE.read_text())]
+    # Record 1 is the gateway's NetFlow copy (flowlink) of what record 0's VEN reported: these tests pair two VENs'
+    # records of one connection, so it stands in for the other VEN's (the copy: test_flowdb_reporter.py).
+    out = [normalize_flow(r) for r in json.loads(FIXTURE.read_text())]
+    return [replace(r, client_type="server") if i == 1 else r for i, r in enumerate(out)]
 
 
 @pytest.fixture

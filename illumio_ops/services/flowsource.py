@@ -272,7 +272,7 @@ _RECORD_COLUMNS = ("record_key, direction, src_ip, dst_ip, src_href, dst_href, s
                    "initiator_process, initiator_user, service_process, service_user, windows_service, "
                    "policy_decision, first_detected, last_detected, num_connections, "
                    "own_bytes_in AS own_in, own_bytes_out AS own_out, "
-                   "state, transmission, network_href")
+                   "state, transmission, network_href, client_type")
 
 
 def _stored_records(conn: Any, tuples: set[tuple[str, str, int | None, int]]) -> dict[str, FlowRecord]:
@@ -296,35 +296,38 @@ def _stored_records(conn: Any, tuples: set[tuple[str, str, int | None, int]]) ->
             policy_decision=r["policy_decision"], first_detected=datetime.fromisoformat(r["first_detected"]),
             last_detected=datetime.fromisoformat(r["last_detected"]), num_connections=r["num_connections"],
             bytes_in=r["own_in"], bytes_out=r["own_out"], state=r["state"], transmission=r["transmission"],
-            network_href=r["network_href"])
+            network_href=r["network_href"], client_type=r["client_type"])
     return out
 
 
 def _echo_row(key: object, r: FlowRecord) -> EchoRow:
-    return EchoRow(key=key, src_ip=r.src_ip, dst_ip=r.dst_ip, port=r.port, proto=r.proto, state=r.state,
-                   decision=r.policy_decision, first=r.first_detected, last=r.last_detected)
+    return EchoRow(key=key, src_ip=r.src_ip, dst_ip=r.dst_ip, port=r.port, proto=r.proto, ingest=r.ingest,
+                   first=r.first_detected, last=r.last_detected)
 
 
 def _echo_keys(conn: Any, records: dict[str, FlowRecord]) -> set[str]:
-    """The record keys among `records` that are echoes, read against these records and the stored records of the
-    opposite direction within the mirror window, as the store judges its own."""
+    """The record keys among `records` that are echoes, read against these records and the stored records between
+    the same two addresses (either way: a VEN's record of the same port makes a candidate a copy) within the mirror
+    window, as the store judges its own."""
     rows = {k: _echo_row(k, r) for k, r in records.items()}
     candidates = {k for k, row in rows.items() if candidate(row)}
     if not candidates:
         return set()
-    read = list(rows.values())
+    stored: dict[int, EchoRow] = {}
     for k in sorted(candidates):
         r = records[k]
         lo, hi = db_time(r.first_detected - MIRROR_WINDOW), db_time(r.last_detected + MIRROR_WINDOW)
-        read += [EchoRow(key=("stored", s["id"]), src_ip=s["src_ip"], dst_ip=s["dst_ip"], port=s["port"],
-                         proto=s["proto"], state=s["state"], decision=s["policy_decision"],
-                         first=datetime.fromisoformat(s["first_detected"]),
-                         last=datetime.fromisoformat(s["last_detected"]))
-                 for s in conn.execute("SELECT id, src_ip, dst_ip, port, proto, state, policy_decision, "
-                                       "first_detected, last_detected FROM flows WHERE src_ip = ? AND dst_ip = ? "
-                                       "AND proto = ? AND last_detected >= ? AND first_detected <= ?",
-                                       (r.dst_ip, r.src_ip, r.proto, lo, hi))]
-    found = echoes(read, echo_store.recurrence(conn), judge=lambda row: row.key in candidates)
+        for s in conn.execute("SELECT id, record_key, src_ip, dst_ip, port, proto, ingest, first_detected, "
+                              "last_detected FROM flows WHERE ((src_ip = ? AND dst_ip = ?) OR (src_ip = ? AND dst_ip = ?)) "
+                              "AND proto = ? AND last_detected >= ? AND first_detected <= ?",
+                              (r.dst_ip, r.src_ip, r.src_ip, r.dst_ip, r.proto, lo, hi)):
+            if s["record_key"] not in records:  # one read live as well is there as read
+                stored[s["id"]] = EchoRow(key=("stored", s["id"]), src_ip=s["src_ip"], dst_ip=s["dst_ip"],
+                                          port=s["port"], proto=s["proto"], ingest=bool(s["ingest"]),
+                                          first=datetime.fromisoformat(s["first_detected"]),
+                                          last=datetime.fromisoformat(s["last_detected"]))
+    found = echoes([*rows.values(), *stored.values()], echo_store.recurrence(conn),
+                   judge=lambda row: row.key in candidates)
     return {k for k in candidates if k in found}
 
 
@@ -353,11 +356,11 @@ def _live_rows(conn: Any, spec: FilterSpec, fetched: list[FlowRecord]) -> tuple[
     ports = policy_objects.service_ports(conn, service_hrefs(residual))
     out: list[FlowRow] = []
     superseded: set[str] = set()
+    # Every stored record of a tuple paired anew is superseded, an ingested copy group_pairs leaves out included.
+    superseded |= {k for k, r in merged.items() if (r.src_ip, r.dst_ip, r.port, r.proto) in changed} & stored.keys()
     for primary, partner in group_pairs(list(merged.values())):
         if (primary.src_ip, primary.dst_ip, primary.port, primary.proto) not in changed:
             continue
-        keys = {record_key(primary)} | ({record_key(partner)} if partner is not None else set())
-        superseded |= keys & stored.keys()
         row = _row_from_pce(primary, partner)
         if matches(residual, row.model_dump(), ip_lists=nets, label_groups=groups, services=ports):
             out.append(row)

@@ -75,12 +75,12 @@ def recurrence(conn: sqlite3.Connection) -> Callable[[str, int, int], int]:
     def score(ip: str, port: int, proto: int) -> int:
         top = conn.execute("SELECT top FROM port_tops WHERE dst_ip = ? AND proto = ?", (ip, proto)).fetchone()
         days = int(conn.execute(_DAYS_OF, (ip, port, proto)).fetchone()[0])
-        return service_score(days, int(top[0]) if top else 0)
+        return service_score(days, int(top[0]) if top else 0, port)
     return score
 
 
-_ROWS = ("SELECT id, conn_key, src_ip, dst_ip, port, proto, state, policy_decision, first_detected, last_detected, "
-         "echo FROM flows WHERE src_ip = ? AND dst_ip = ? AND proto = ? AND last_detected >= ? AND first_detected <= ?")
+_ROWS = ("SELECT id, conn_key, src_ip, dst_ip, port, proto, ingest, first_detected, last_detected, echo "
+         "FROM flows WHERE src_ip = ? AND dst_ip = ? AND proto = ? AND last_detected >= ? AND first_detected <= ?")
 
 
 def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[str, str]]) -> list[Judged]:
@@ -94,11 +94,10 @@ def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[s
         if a != b:
             raw += conn.execute(_ROWS, (b, a, proto, *wide)).fetchall()
         rows = [EchoRow(key=r["id"], src_ip=r["src_ip"], dst_ip=r["dst_ip"], port=r["port"], proto=r["proto"],
-                        state=r["state"], decision=r["policy_decision"],
-                        first=datetime.fromisoformat(r["first_detected"]),
+                        ingest=bool(r["ingest"]), first=datetime.fromisoformat(r["first_detected"]),
                         last=datetime.fromisoformat(r["last_detected"])) for r in raw]
         if not any(candidate(r) for r in rows):
-            if any(r["echo"] for r in raw):  # a record judged before, no longer a candidate (its state moved on)
+            if any(r["echo"] for r in raw):  # a record judged before, no longer a candidate (its reporter now known)
                 out += [Judged(r["id"], r["conn_key"], False) for r in raw if r["echo"]]
             continue
         def in_span(r: EchoRow, lo: str = lo, hi: str = hi) -> bool:
@@ -119,10 +118,11 @@ def backlog(conn: sqlite3.Connection, step: int, *, newest_first: bool) -> list[
 
 
 def day_pairs(conn: sqlite3.Connection, day: str) -> set[tuple[str, str, int]]:
-    """The address pairs with a candidate record last seen on `day`."""
+    """The address pairs with an ingested record last seen on `day`: its echoes are judged, its copies of a VEN's
+    connections paired (store/flowdb/flows.py)."""
     start = datetime.fromisoformat(f"{day}T00:00:00+00:00")
     rows = conn.execute("SELECT DISTINCT src_ip, dst_ip, proto FROM flows WHERE last_detected >= ? AND last_detected < ? "
-                        "AND state = 'snapshot' AND policy_decision = 'unknown' AND port IS NOT NULL",
+                        "AND ingest = 1",
                         (db_time(start), db_time(start + timedelta(days=1))))
     return {(min(a, b), max(a, b), p) for a, b, p in rows}
 
