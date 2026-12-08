@@ -650,7 +650,7 @@ def coverage_text(ctx: AppContext, start: datetime, end: datetime, lang: Languag
     counting = (*(method.accounting_lines(acc, lang, kept_from=kept if kept > start else None, tz=tz)
                   if acc is not None else ()),
                 *((method.changed_note(ch, lang, tz),)
-                  if method.counted_before(ch, method.previous_start(start, end)) else ()),
+                  if ch is not None and method.counted_before(ch, method.previous_start(start, end)) else ()),
                 *((old_days[0],) if old_days else ()))
     rejudging = (*((old_days[1],) if old_days else ()), *((tr("rpt_caveat_rejudging", n=waiting),) if waiting else ()))
     # NetFlow's records in the period, told with too few days of ports: some echoes are still counted
