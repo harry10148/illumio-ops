@@ -63,3 +63,13 @@ def test_a_port_scores_against_its_hosts_busiest_port_then_by_days():
     assert service_score(2, 2) > service_score(10, 37)   # a server's one port over a gateway's reused client port
     assert service_score(37, 37) > service_score(1, 1)   # alike, the one seen on more days
     assert service_score(0, 0) == 0
+
+
+def test_the_mirror_is_a_record_of_its_own_not_a_ports_span():
+    # the server's port seen hours before and after, never while the candidate was: no mirror
+    rows = [_row("before", "10.0.0.5", "120.136.39.246", 53, at=T - timedelta(hours=5)),
+            _row("after", "10.0.0.5", "120.136.39.246", 53, at=T + timedelta(hours=5)),
+            _row("e1", "120.136.39.246", "10.0.0.5", 5938)]
+    assert echoes(rows, _days) == set()
+    rows.append(_row("during", "10.0.0.5", "120.136.39.246", 53, at=T + timedelta(minutes=5)))
+    assert echoes(rows, _days) == {"e1"}

@@ -25,6 +25,7 @@ connection counts (a two-sided connection's second record does not either).
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -65,32 +66,53 @@ def service_score(days: int, top: int) -> int:
     return (1000 * days // top if top else 0) * 1000 + days
 
 
+@dataclass(frozen=True)
+class _Sightings:
+    """One port's records in one direction, by first seen; reach[i]: the latest last seen among the first i + 1."""
+    firsts: tuple[datetime, ...]
+    reach: tuple[datetime, ...]
+
+    def overlap(self, lo: datetime, hi: datetime) -> bool:
+        """A record of these seen at some time within [lo, hi]."""
+        i = bisect_right(self.firsts, hi)
+        return i > 0 and self.reach[i - 1] >= lo
+
+
+def _sightings(spans: list[tuple[datetime, datetime]]) -> _Sightings:
+    spans.sort()
+    reach, latest = [], spans[0][1]
+    for _, last in spans:
+        latest = max(latest, last)
+        reach.append(latest)
+    return _Sightings(tuple(f for f, _ in spans), tuple(reach))
+
+
 def echoes(rows: Sequence[EchoRow], recurrence: Callable[[str, int, int], int],
            *, judge: Callable[[EchoRow], bool] = candidate) -> set[Hashable]:
     """The keys of the echoes among `rows` (records between the same two addresses, both directions, one protocol
-    or several). recurrence(ip, port, proto): that port's service_score on `ip`."""
-    # Per direction, each port's days and time span, most recurring first: a candidate reads down the list only
-    # while a port recurs more than its own (a busy pair has thousands of client ports on one side).
-    spans: dict[tuple[str, str, int], dict[int, list[datetime]]] = {}
+    or several). recurrence(ip, port, proto): that port's service_score on `ip`. Each mirror is a record of its own
+    (overlapping the candidate within MIRROR_WINDOW), never a port's span from its first record to its last."""
+    by_port: dict[tuple[str, str, int], dict[int, list[tuple[datetime, datetime]]]] = {}
     for r in rows:
         if r.port is not None:
-            span = spans.setdefault((r.src_ip, r.dst_ip, r.proto), {}).setdefault(r.port, [r.first, r.last])
-            span[0], span[1] = min(span[0], r.first), max(span[1], r.last)
+            by_port.setdefault((r.src_ip, r.dst_ip, r.proto), {}).setdefault(r.port, []).append((r.first, r.last))
     days = {(src, dst, proto, port): recurrence(dst, port, proto)
-            for (src, dst, proto), by_port in spans.items() for port in by_port}
-    ranked = {(src, dst, proto): sorted(((days[(src, dst, proto, port)], port, a, b)
-                                         for port, (a, b) in by_port.items()), key=lambda x: (-x[0], x[1]))
-              for (src, dst, proto), by_port in spans.items()}
+            for (src, dst, proto), ports in by_port.items() for port in ports}
+    # Per direction its ports, most a service first: a candidate reads down the list only while a port scores more
+    # than its own (a busy pair has thousands of client ports on one side).
+    ranked = {(src, dst, proto): sorted(((days[(src, dst, proto, port)], port, _sightings(spans))
+                                         for port, spans in ports.items()), key=lambda x: (-x[0], x[1]))
+              for (src, dst, proto), ports in by_port.items()}
     out: set[Hashable] = set()
     for r in rows:
         if not judge(r):
             continue
         assert r.port is not None  # candidate() holds it
         own = days[(r.src_ip, r.dst_ip, r.proto, r.port)]
-        for d, port, first, last in ranked.get((r.dst_ip, r.src_ip, r.proto), ()):
+        for d, port, seen in ranked.get((r.dst_ip, r.src_ip, r.proto), ()):
             if d <= own:
                 break
-            if port != r.port and last >= r.first - MIRROR_WINDOW and first <= r.last + MIRROR_WINDOW:
+            if port != r.port and seen.overlap(r.first - MIRROR_WINDOW, r.last + MIRROR_WINDOW):
                 out.add(r.key)
                 break
     return out

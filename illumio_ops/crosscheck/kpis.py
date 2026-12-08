@@ -225,19 +225,21 @@ def without_echoes(flows: Iterable[Flow], recurrence: Callable[[str, int, int], 
     of it have a record in the opposite direction on another port that is more its source's service than its own port is
     its destination's (TCP and UDP only). recurrence: that score, from the store's days per destination port."""
     flows = list(flows)
-    ports: dict[tuple[str, str, int], dict[int, tuple[datetime, datetime]]] = {}
+    seen: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
     for f in flows:
         if f.port is not None:
-            k = (f.src_ip, f.dst_ip, f.proto)
-            a, b = ports.setdefault(k, {}).get(f.port, (f.first, f.last))
-            ports[k][f.port] = (min(a, f.first), max(b, f.last))
+            seen.setdefault((f.src_ip, f.dst_ip, f.proto, f.port), []).append((f.first, f.last))
+    ports: dict[tuple[str, str, int], list[int]] = {}
+    for src, dst, proto, port in seen:
+        ports.setdefault((src, dst, proto), []).append(port)
     out = []
     for f in flows:
         if f.state == "snapshot" and f.decision == "unknown" and f.port is not None and f.proto in (6, 17):
             own = recurrence(f.dst_ip, f.port, f.proto)
-            mirrors = ports.get((f.dst_ip, f.src_ip, f.proto), {})
-            if any(q != f.port and last >= f.first - ECHO_WINDOW and first <= f.last + ECHO_WINDOW
-                   and recurrence(f.src_ip, q, f.proto) > own for q, (first, last) in mirrors.items()):
+            lo, hi = f.first - ECHO_WINDOW, f.last + ECHO_WINDOW
+            if any(q != f.port and recurrence(f.src_ip, q, f.proto) > own
+                   and any(first <= hi and last >= lo for first, last in seen[(f.dst_ip, f.src_ip, f.proto, q)])
+                   for q in ports.get((f.dst_ip, f.src_ip, f.proto), ())):
                 continue
         out.append(f)
     return out
