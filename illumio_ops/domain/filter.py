@@ -23,8 +23,8 @@ fields are partial matches.
 5.x parity (2026-11-06): either / either_exclude are one endpoint condition on either end (5.x any_* / ex_any_*);
 services are PCE services by href, their ports from the flow store, one set with the listed ports; Windows service
 names compare case-insensitively (ASCII, as SQLite's lower()); transmissions are the PCE's unicast / broadcast /
-multicast; exclude_processes leaves out a connection whose process at either end is one of them. An exclusion never
-leaves out a connection that lacks the value.
+multicast; exclude_processes leaves out a connection whose process at either end is one of them, case-insensitively
+(Windows reports its kernel as "System"). An exclusion never leaves out a connection that lacks the value.
 """
 from __future__ import annotations
 
@@ -505,8 +505,9 @@ def to_sql(spec: FilterSpec, *, table_alias: str = "f", wide: bool = False) -> t
     if spec.exclude_transmissions:
         clauses.append(_sql_in(f"lower({a}.transmission)", list(spec.exclude_transmissions), params, negate=True))
     if spec.exclude_processes:
-        clauses.append(_sql_in(f"{a}.initiator_process", spec.exclude_processes, params, negate=True))
-        clauses.append(_sql_in(f"{a}.service_process", spec.exclude_processes, params, negate=True))
+        low = [ascii_lower(x) for x in spec.exclude_processes]
+        clauses.append(_sql_in(f"lower({a}.initiator_process)", low, params, negate=True))
+        clauses.append(_sql_in(f"lower({a}.service_process)", low, params, negate=True))
     if spec.decisions:
         clauses.append(f"{a}.policy_decision IN ({','.join('?' * len(spec.decisions))})")
         params.extend(d.value for d in spec.decisions)
@@ -672,9 +673,10 @@ def matches(spec: FilterSpec, record: FlowRecord | Mapping[str, Any], *, ip_list
         return False
     if spec.exclude_transmissions and _in_ci(v.get("transmission"), spec.exclude_transmissions):
         return False
-    if spec.exclude_processes and (v.get("initiator_process") in spec.exclude_processes
-                                   or v.get("service_process") in spec.exclude_processes):
-        return False
+    if spec.exclude_processes:
+        low = {ascii_lower(x) for x in spec.exclude_processes}
+        if any(isinstance(v.get(c), str) and ascii_lower(v[c]) in low for c in ("initiator_process", "service_process")):
+            return False
     if spec.decisions and v.get("policy_decision") not in {d.value for d in spec.decisions}:
         return False
     for column in ("initiator_process", "initiator_user", "service_process", "service_user"):

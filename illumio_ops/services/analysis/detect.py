@@ -67,14 +67,16 @@ def _config(lc: LateralContext) -> DetectorConfig:
         chain_window=timedelta(minutes=d.chain_window_minutes), blocked_targets=d.blocked_targets,
         blocked_window=timedelta(minutes=d.blocked_window_minutes), blocked_surge_factor=d.blocked_surge_factor,
         exclude_system_accounts=d.exclude_system_accounts, precursor_window=timedelta(hours=d.precursor_hours),
-        expected={(e.port, e.proto): frozenset(e.processes) for e in lat.expected_initiators},
+        # Process names compare case-insensitively: Windows reports its kernel as "System" (lab 2026-12-08: the
+        # default list's "system" made every SMB connection from a Windows host to its DC unexpected).
+        expected={(e.port, e.proto): frozenset(p.lower() for p in e.processes) for e in lat.expected_initiators},
         admin_ports=lc.admin_ports, environment_label_key=lat.environment_label_key,
         admin_groups_configured=bool(live_groups), admin_groups_stale=bool(lat.admin_groups) and not live_groups,
         environment_labels_present=any(k == lat.environment_label_key for k, _ in lc.known_labels),
         peer_group_keys=lat.peer_group_keys, peer_min_group=d.peer_min_group, volume_surge_factor=d.volume_surge_factor,
         volume_min_connections=d.volume_min_connections, volume_min_bytes=d.volume_min_mb * 2**20,
         directory_min_connections=d.directory_min_connections, account_history=timedelta(days=d.account_history_days),
-        process_history=timedelta(days=d.process_history_days), suspicious_tools=frozenset(lat.suspicious_tools),
+        process_history=timedelta(days=d.process_history_days), suspicious_tools=frozenset(t.lower() for t in lat.suspicious_tools),
         directory_followup=timedelta(minutes=d.directory_followup_minutes), quiet=timedelta(days=d.quiet_days),
         quiet_min_connections=d.quiet_min_connections, staging_min_sources=d.staging_min_sources,
         staging_min_bytes=d.staging_min_mb * 2**20, off_hours_min_connections=d.off_hours_min_connections,

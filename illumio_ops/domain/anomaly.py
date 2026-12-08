@@ -292,7 +292,7 @@ def detect_suspicious_tool(inp: DetectorInput) -> tuple[list[Detection], Detecto
     found: dict[tuple[str, str], list[Obs]] = {}
     for o in covered:
         process = o.initiator_process or ""
-        if process not in cfg.suspicious_tools or not _internal(o, inp) or _judged_elsewhere(o, inp):
+        if process.lower() not in cfg.suspicious_tools or not _internal(o, inp) or _judged_elsewhere(o, inp):
             continue
         found.setdefault((o.src_key, process), []).append(o)
     out = []
@@ -335,7 +335,7 @@ def detect_new_process(inp: DetectorInput) -> tuple[list[Detection], DetectorSta
     found: dict[tuple[str, str], list[Obs]] = {}
     for o in covered:
         process = o.initiator_process or ""
-        if process in cfg.suspicious_tools:
+        if process.lower() in cfg.suspicious_tools:
             continue
         first, since = data.process_first.get((o.src_key, process)), data.process_since.get(o.src_key)
         if first is None or since is None or not lo < first <= hi or since > lo - cfg.process_history:
@@ -513,14 +513,20 @@ def _internal_end(key: str, ip: str, host: HostInfo) -> bool:
     return host.managed or not is_public(ip or (key[3:] if key.startswith("ip:") else ""))
 
 
+# ICMP and ICMPv6 have no port (the PCE says 0): a ping is no service, and who pings whom first says nothing
+# (lab .106: "mail connected to dev on port 0" was a reversal).
+NO_PORT_PROTOCOLS = frozenset({1, 58})
+
+
 def _pair_candidates(inp: DetectorInput) -> list[Obs]:
-    """Connections first seen in this window, on a service port (not management, not dynamic), between two
-    internal hosts: what F and G judge."""
+    """Connections first seen in this window, on a service port (not management, not dynamic, not ICMP), between
+    two internal hosts: what F and G judge."""
     cfg = inp.config
     lo, hi = inp.window
     out = []
     for o in _in_window(inp):
-        if o.port is None or o.port >= DYNAMIC_PORTS or cfg.admin_ports.matches(o.port, o.proto):
+        if (o.port is None or o.proto in NO_PORT_PROTOCOLS or o.port >= DYNAMIC_PORTS
+                or cfg.admin_ports.matches(o.port, o.proto)):
             continue
         first = inp.baseline_first_seen.get((o.src_key, o.dst_key, o.port, o.proto))
         if first is None or not lo < first <= hi:
@@ -540,16 +546,23 @@ def _ports_segment(hits: Sequence[Obs]) -> FlowSegment:
                        view=SegmentView.DETAIL, limit=200)
 
 
+# Protocols whose two ends send from and to the same port (mDNS, NetBIOS name and datagram, NTP peers): either end
+# starts a conversation, so who started one says nothing (lab .106: 52 of 114 reversals were mDNS between hosts).
+SAME_PORT_BOTH_ENDS = frozenset({(5353, 17), (137, 17), (138, 17), (123, 17)})
+
+
 def detect_direction_reversal(inp: DetectorInput) -> tuple[list[Detection], DetectorStatus]:
     """F: B starting a connection to A where A had always been the one to start them — A→B on some port before the
     window, B→A on none (blocked attempts count as having happened). Example: a database server connecting to its
-    application server."""
+    application server. Not on a protocol whose ends share one port (SAME_PORT_BOTH_ENDS)."""
     kind = DetectorKind.DIRECTION_REVERSAL
     data = inp.anomaly
     if not inp.baseline_full:
         return [], _accumulating(kind, inp)
     found: dict[tuple[str, str], list[Obs]] = {}
     for o in _pair_candidates(inp):
+        if (o.port, o.proto) in SAME_PORT_BOTH_ENDS:
+            continue
         if (o.dst_key, o.src_key) in data.pairs_before and (o.src_key, o.dst_key) not in data.pairs_before:
             found.setdefault((o.src_key, o.dst_key), []).append(o)
     out = []

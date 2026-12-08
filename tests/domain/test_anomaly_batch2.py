@@ -61,6 +61,22 @@ def test_reversal_skips_admin_dynamic_public_and_old_tuples():
     assert run(rows, first_seen=old, data=data, detector=detect_direction_reversal)[0] == []
 
 
+def test_reversal_not_on_a_protocol_whose_ends_share_a_port():
+    # mDNS: both ends send from and to 5353/UDP, so either one "starts" (lab .106: half the reversals)
+    data = AnomalyData(pairs_before=frozenset({("/w/app", "/w/db")}))
+    rows = [replace(obs("/w/db", "/w/app", port=5353), proto=17)]
+    assert run(rows, first_seen=new(rows), data=data, detector=detect_direction_reversal)[0] == []
+
+
+def test_reversal_and_new_pair_port_not_on_icmp():
+    # a ping has no port (the PCE says 0): lab .106 had "mail connected to dev on port 0"
+    data = AnomalyData(pairs_before=frozenset({("/w/app", "/w/db"), ("/w/db", "/w/app")}))
+    rows = [replace(obs("/w/db", "/w/app", port=0), proto=1)]
+    assert run(rows, first_seen=new(rows), data=AnomalyData(pairs_before=frozenset({("/w/app", "/w/db")})),
+               detector=detect_direction_reversal)[0] == []
+    assert run(rows, first_seen=new(rows), data=data, detector=detect_new_pair_port)[0] == []
+
+
 def test_reversal_accumulates_without_a_full_baseline():
     rows = [obs("/w/db", "/w/app", port=8080)]
     dets, status = run(rows, first_seen=new(rows), baseline_days=3.0,

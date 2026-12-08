@@ -118,7 +118,7 @@ class DetectorConfig:
     blocked_surge_factor: float
     exclude_system_accounts: bool
     precursor_window: timedelta
-    expected: Mapping[tuple[int, int | None], frozenset[str]]
+    expected: Mapping[tuple[int, int | None], frozenset[str]]  # process names lower-cased
     admin_ports: AdminPortSet
     environment_label_key: str
     admin_groups_configured: bool     # at least one admin-group selector names a label that exists
@@ -133,7 +133,7 @@ class DetectorConfig:
     directory_min_connections: int = 500
     account_history: timedelta = timedelta(days=7)
     process_history: timedelta = timedelta(days=7)
-    suspicious_tools: frozenset[str] = frozenset()
+    suspicious_tools: frozenset[str] = frozenset()  # lower-cased
     directory_followup: timedelta = timedelta(minutes=30)
     # The second batch (spec §6.5.8 第二批)
     quiet: timedelta = timedelta(days=7)
@@ -598,7 +598,7 @@ def detect_unexpected_initiator(inp: DetectorInput) -> tuple[list[Detection], De
             not_evaluable += 1
             continue
         judged += 1
-        if o.initiator_process not in expected:
+        if o.initiator_process.lower() not in expected:  # the lists are lower-cased (detect._config)
             found.setdefault((o.src_key, o.initiator_process, o.port, o.proto), o)
             targets.setdefault((o.src_key, o.initiator_process, o.port, o.proto), []).append(o)
     if not judged and not_evaluable:
