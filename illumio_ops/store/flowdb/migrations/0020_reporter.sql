@@ -19,6 +19,7 @@ CREATE TABLE counting_change (
     settled_at TEXT,
     from_day   TEXT
 ) WITHOUT ROWID;
+-- (no HAVING without GROUP BY: SQLite before 3.39 refuses it)
 INSERT INTO counting_change (version, changed_at, from_day)
-    SELECT '6.18.0', strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), MIN(substr(last_detected, 1, 10)) FROM flows
-    HAVING COUNT(*) > 0;
+    SELECT '6.18.0', strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), first_day
+    FROM (SELECT MIN(substr(last_detected, 1, 10)) AS first_day FROM flows) WHERE first_day IS NOT NULL;
