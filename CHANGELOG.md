@@ -11,10 +11,12 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 ### Fixed
 
-- The PCE returns, for a connection a VEN sampled while open (state `snapshot`, no decision), a second record with the
-  ends swapped and the host's own client port as the port. Read as stated, an internet address had opened the host's
-  TeamViewer, WinRM or Global Catalog port: on lab .106 these were most of the unmanaged report's admin-port findings
-  and 586 000 of 1.7M stored records. Such a record is now an echo when a record the other way, overlapping it in
+- Network flow data sent to the PCE (NetFlow, IPFIX or sFlow through Flowlink) has a record for each direction of a
+  connection, and the PCE keeps the destination port only: the reply half came back as a record of its own (state
+  `snapshot`, no decision) with the ends swapped and the host's own client port as the port. On lab .106 these came
+  from the gateway's NetFlow export to Flowlink, not from VENs: of the snapshot records without a decision (the
+  287 000 echoes among them), 463 000 had no VEN at either end, and 99.6% carried no process name. Read as stated, an internet address had opened the host's TeamViewer, WinRM or Global Catalog port:
+  on lab .106 these were most of the unmanaged report's admin-port findings and 586 000 of 1.7M stored records. Such a record is now an echo when a record the other way, overlapping it in
   time, has a port that is more its host's service (days seen, against the host's busiest port). Echoes stay in the
   store, flagged, and count in no connection, rollup, baseline, detection or new-connection log (which also fed the
   SIEM new-connections feed). Records stored before the upgrade are judged after each traffic cycle, about 30 s of

@@ -221,9 +221,10 @@ ECHO_WINDOW = timedelta(minutes=10)
 
 def without_echoes(flows: Iterable[Flow], recurrence: Callable[[str, int, int], int]) -> list[Flow]:
     """The records that are no echo, by the definition the store applies (its own code is not called: this is the
-    check of it): a sampled record (state snapshot) without a decision, between two addresses that within ten minutes
-    of it have a record in the opposite direction on another port that is more its source's service than its own port is
-    its destination's (TCP and UDP only). recurrence: that score, from the store's days per destination port."""
+    check of it): a snapshot record without a decision (as flow-ingested records are), between two addresses that
+    within ten minutes of it have a record in the opposite direction on another port that is more its source's service
+    than its own port is its destination's (TCP and UDP only). recurrence: that score, from the store's days per
+    destination port."""
     flows = list(flows)
     seen: dict[tuple[str, str, int, int], list[tuple[datetime, datetime]]] = {}
     for f in flows:

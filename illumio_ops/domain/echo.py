@@ -1,11 +1,18 @@
-"""Mirrored snapshot records ("echoes"): the same connection reported a second time with its ends swapped.
+"""Mirrored records ("echoes"): a connection's reply half, reported as a connection of its own with its ends swapped.
 
-The PCE returns, for a connection a VEN sampled while it was open (state `snapshot`, no policy decision), a second
-record whose source is the far end, whose destination is the host, and whose port is the host's own client port
-(lab 2026-12-08, the PCE's own answer: Fortigate → 139.138.105.82:443 came with 139.138.105.82 → Fortigate:14438,
-:14447, :14448 …, one every two minutes; mail → its DNS server :53/UDP with the server → mail on random UDP ports,
-5938 among them). Read as it stands, such a record says a public address opened the host's TeamViewer, WinRM or
-Global Catalog port: on lab 227 000 of the 260 000 records "from outside to a managed host" were these.
+Network flow data an exporter sends the PCE (NetFlow, IPFIX or sFlow through Flowlink, or the flow ingest API) has a
+record for each direction of a connection, and the PCE keeps a record's destination port only. The reply half of
+Fortigate → 139.138.105.82:443 (139.138.105.82:443 → Fortigate:14438) so becomes 139.138.105.82 → Fortigate:14438,
+:14447, :14448 …, one per client port the gateway used; mail → its DNS server :53/UDP comes with the server → mail
+on random UDP ports, 5938 among them. Read as it stands, such a record says a public address opened the host's
+TeamViewer, WinRM or Global Catalog port: on lab 227 000 of the 260 000 records "from outside to a managed host"
+were these. The PCE marks ingested flows' decision unknown (its documentation) and gave them state snapshot (lab).
+
+That these are ingested, not a VEN's (lab .106, 2026-12-08, 37 days): 463 000 snapshot records without a decision
+have no VEN at either end (the Fortigate and the internet, the Imperva, the ESXi host), which only flow ingest can
+report; 99.6% of such records carry no process name, where a VEN's mostly do; the gateway exports NetFlow to the
+lab's Flowlink host (UDP 2055), and every echo but 4 is between subnets or ends on the gateway, where it sees them.
+A VEN in idle mode also reports snapshot records without a decision; about 470 echoes were on idle hosts.
 
 An echo is told from the record it mirrors by which end's port is a service, read as service_score: a service port
 is there on (nearly) every day its host is reached at all, the way that host's busiest port is; a client port turns
@@ -33,10 +40,10 @@ from datetime import datetime, timedelta
 SNAPSHOT = "snapshot"
 UNDECIDED = "unknown"
 PORT_PROTOCOLS = frozenset({6, 17})  # TCP, UDP
-# How far apart in time an echo and the record it mirrors may be: an echo is sampled while the connection it mirrors
-# is open, so their times overlap; the margin is for clocks and the PCE's rounding. Kept this tight on purpose: the
-# looser it is, the easier a real connection could be passed off as an echo by one the other way at another time
-# (a day's window found 2% more echoes on lab .106, none of the five addresses' that the tight one missed).
+# How far apart in time an echo and the record it mirrors may be: the two halves of a connection are exported for the
+# same span, so their times overlap; the margin is for the exporter's and the collector's batching. Kept this tight on
+# purpose: the looser it is, the easier a real connection could be passed off as an echo by one the other way at
+# another time (a day's window found 2% more echoes on lab .106, none of the five addresses' that the tight one missed).
 MIRROR_WINDOW = timedelta(minutes=10)
 
 
@@ -54,8 +61,8 @@ class EchoRow:
 
 
 def candidate(r: EchoRow) -> bool:
-    """Only a sampled record without a decision can be an echo: a record with a decision, or one of a connection
-    seen opening or closing, was judged with its direction known."""
+    """Only a snapshot record without a decision can be an echo, as ingested flows are: a record with a decision, or
+    one of a connection seen opening or closing, is a VEN's, which knows the direction of what it reports."""
     return r.state == SNAPSHOT and r.decision == UNDECIDED and r.port is not None and r.proto in PORT_PROTOCOLS
 
 
