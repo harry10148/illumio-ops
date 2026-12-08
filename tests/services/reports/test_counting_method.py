@@ -187,3 +187,68 @@ def test_netflow_repeating_a_connection_only_it_saw_is_no_ven_record(ctx):
     want = translate(Language.EN, "rpt_quality_records", {"records": "2", "counted": "1", "other_end": "0",
                                                            "copies": "1", "echoes": "0"})
     assert want in _lines(ctx).lines
+
+
+def _change_from(ctx, from_day):
+    at = START - timedelta(days=60)
+    with ctx.flows().connect() as conn:
+        conn.execute("INSERT INTO counting_change (version, changed_at, settled_at, from_day) VALUES ('6.18.0', ?, ?, ?)",
+                     (at.isoformat(timespec="milliseconds"), (at + timedelta(hours=1)).isoformat(timespec="milliseconds"),
+                      from_day))
+        ingest_state.add_coverage(conn, IngestSource.TRAFFIC, START - timedelta(days=30), END)
+        conn.commit()
+
+
+def test_a_period_before_the_first_day_judged_again_is_said_to_be_the_old_count(ctx):
+    """Rollups and the new-connection log of days whose records were gone at the upgrade keep the old count."""
+    _write(ctx, _connection())
+    _change_from(ctx, "2026-10-17")
+    rollups = generate.coverage_text(ctx, START - timedelta(days=7), END, Language.EN, now=NOW, tz=UTC)
+    note = translate(Language.EN, "rpt_quality_old_days", {"version": "6.18.0", "date": "2026-10-17"})
+    assert note in rollups.lines
+    assert translate(Language.EN, "rpt_caveat_old_days", {"version": "6.18.0", "date": "2026-10-17"}) in rollups.caveats
+    assert note not in _lines(ctx).lines  # a period from the first day on
+    assert not generate.traffic_covered(ctx, START - timedelta(days=7), START, now=NOW)  # no previous period
+    assert generate.traffic_covered(ctx, START - timedelta(days=3), START, now=NOW)
+
+
+def test_a_record_in_none_of_the_parts_is_said(ctx):
+    _write(ctx, _connection())
+    with ctx.flows().connect() as conn:
+        conn.execute("UPDATE flows SET echo = 1 WHERE is_primary = 1")
+        conn.commit()
+    assert translate(Language.EN, "rpt_quality_records_unaccounted", {"n": "1"}) in _lines(ctx).lines
+
+
+def test_the_count_of_records_starts_where_the_kept_records_start(ctx):
+    _write(ctx, _connection())
+    long_ago = generate.coverage_text(ctx, NOW - timedelta(days=400), END, Language.EN, now=NOW, tz=UTC)
+    floor = ctx.traffic_floor(ctx.settings.current().collection.retention.flow_days, NOW)
+    assert translate(Language.EN, "rpt_quality_records_kept_from",
+                     {"since": floor.strftime("%Y-%m-%d %H:%M")}) in long_ago.lines
+
+
+def test_reports_made_from_traffic_records_compare_only_with_the_same_count(ctx):
+    from illumio_ops.domain.values import ReportType
+    from illumio_ops.services.reports import history
+    from illumio_ops.services.reports.registry import ReportParams
+    for t in (ReportType.RANSOMWARE, ReportType.DETECTIONS, ReportType.WEEKLY_OVERVIEW, ReportType.LATERAL_POSTURE):
+        assert history.reads_traffic(ctx, ReportParams(report_type=t)), t
+    for t in (ReportType.AUDIT, ReportType.POLICY_DIFF, ReportType.VEN_STATUS):
+        assert not history.reads_traffic(ctx, ReportParams(report_type=t)), t
+
+
+def test_netflow_told_with_too_few_days_of_history_is_said(ctx):
+    _write(ctx, _connection())  # one day of ports
+    cov = _lines(ctx)
+    assert translate(Language.EN, "rpt_caveat_short_history", {"n": "1"}) in cov.caveats
+    with ctx.flows().connect() as conn:
+        conn.executemany("INSERT OR IGNORE INTO port_days (dst_ip, port, proto, day) VALUES ('10.0.0.9', 80, 6, ?)",
+                         [("2026-10-01",), ("2026-10-02",), ("2026-10-03",)])
+        conn.commit()
+    assert not any("traffic history" in c for c in _lines(ctx).caveats)  # four days
+
+
+def test_a_store_of_ven_records_only_needs_no_history(ctx):
+    _write(ctx, _connection()[:2])  # both VENs, no NetFlow
+    assert not any("history" in c for c in _lines(ctx).caveats)

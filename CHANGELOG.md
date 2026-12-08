@@ -32,9 +32,13 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   000 of 1.7M stored records are echoes; 14 days of detection went from 1 253 (6.17) to 986, the new-connection log
   from 534 000 lines to 290 000. On lab traffic with a BitTorrent client (40 minutes, 45 000 records), 11 751 copies
   and 6 647 echoes; connections counted from an internet address to a private one went from 8 188 to 1 391, 1 016 of
-  them reported by the host's own VEN. Not every echo is told: with a few days of history, a connection only NetFlow
-  saw between two high ports can keep the reply's direction (about 130 of 22 500 such counted records over 7 lab days),
-  and a record written before the rest of the day showed it to be an echo stays a connection.
+  them reported by the host's own VEN. Not every echo is told: a connection only NetFlow saw, between two ports that
+  are equally a service of their hosts, keeps the direction it was reported in (on 7 lab days, 131 of the 22 482
+  counted records from an internet address to a private one were NetFlow-only between two ports above 1023, and
+  21 870 came from the host's own VEN), and a record written before the rest of the day showed it to be an echo stays
+  a connection. On 14 lab days (966 000
+  records) the counted records went from 657 545 to 474 761 and the connections in them from 42.8M to 33.2M, nearly
+  all of it NetFlow copies (186 663).
 - Process names compare in any case: the PCE says `System`, the expected initiators of port 445 said `system`, and
   every SMB connection from the Windows kernel was an unexpected initiator.
 - Direction reversal no longer judges ICMP ("port 0") or protocols whose two ends use one port (mDNS, NetBIOS, NTP);
@@ -59,7 +63,18 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 - Every report that reads traffic says, in its data notes, where the period's records went: counted as connections,
   the other end's VEN record, NetFlow repeating a connection already counted, echoes; how many connections only
   NetFlow saw (their direction inferred from the ports); and how many records were kept before the reporter was
-  stored. The parts add up to the records the PCE returned.
+  stored. Each part is counted on its own and they add up to the records kept (the PCE's records once merged by
+  key); records in none of them would be said. The counts are of all records, not this report's filter; a period
+  reaching past the flow retention is counted from where the records start.
+- Echoes are told by the days of ports a store holds: with one day of lab traffic, 23 697 records counted and 1 131
+  echoes for a day that, with three days or more before it, had 14 082 and 10 751 (13 926 and 10 910 with seven or
+  fourteen). A report whose period has NetFlow records, from a store holding fewer than three days of ports (just
+  installed or cleared, or a short on-demand pull), says its numbers may run higher.
+- A finished backfill has its days judged again with every day's history, as the days kept at an upgrade are, so a
+  store filled by a backfill counts as an upgraded one does (on 14 lab days judged day by day, again: 50 to 80
+  records a day of the first three changed, none after).
+- Days whose records were past the flow retention at the upgrade keep their old rollups and new-connection log: a
+  report reaching into them says that part is the old count, and no previous period starts there.
 - Numbers counted the old way are not compared with. The flow store records when the counting changed for the traffic
   it held and when it had judged all of it again; detections, daily lateral snapshots and the key numbers of reports
   made before then are no previous period, and the report says so and since when. While days are still being judged,

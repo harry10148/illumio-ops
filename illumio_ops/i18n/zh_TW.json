@@ -4092,11 +4092,17 @@
   "alerts_group_expand": "展開 {n} 則告警",
   "alerts_group_collapse": "收合 {n} 則告警",
   "alerts_group_limit": "顯示最新 100 則，共 {n} 則告警。",
-  "rpt_quality_records": "此期間收錄的 PCE 流量紀錄共 {records} 筆：{counted} 筆計為連線；{other_end} 筆是同一連線另一端 VEN 的紀錄；{copies} 筆是 NetFlow 對已計入連線的重複回報（有 VEN 紀錄時以 VEN 為準）；{echoes} 筆是 NetFlow 匯出的回應方向紀錄（回聲）。後三類不另計為連線。",
+  "rpt_quality_records": "此期間收錄的 PCE 流量紀錄共 {records} 筆（全部紀錄，不套用本報表的篩選條件；單位是紀錄，一筆紀錄可包含多次連線）：{counted} 筆計入連線；{other_end} 筆是同一連線另一端 VEN 的紀錄；{copies} 筆是 NetFlow 對已計入連線的重複回報（有 VEN 紀錄時以 VEN 為準）；{echoes} 筆是 NetFlow 匯出的回應方向紀錄（回聲）。後三類不另計為連線，四類加總等於收錄的筆數。",
   "rpt_quality_records_ingested": "計為連線的 {counted} 筆中，有 {n} 筆只有 NetFlow 回報、沒有 VEN 的紀錄，連線方向是依兩端的 port 推斷的。",
   "rpt_quality_records_unsaid": "其中 {n} 筆是升級到 6.18.0 之前收錄的，當時沒有保存 PCE 的回報來源，依紀錄特徵（snapshot、沒有判定、沒有程式名稱）判斷是否來自 NetFlow。",
-  "rpt_quality_method_changed": "{date} 升級到 {version} 時，流量紀錄的計算方式改變：VEN 的紀錄一律照實計入，NetFlow 對同一連線的重複回報與回應方向紀錄不再另計。此時間之前產生的報表、偵測與每日快照是用舊方式計算的，數字會比較多，本報表不拿它們來比較。",
-  "rpt_caveat_rejudging": "升級到 {version} 後，還有 {n} 天的流量紀錄正依新的計算方式重新判定；完成前本報表的數字可能變動，尚在重新判定的期間也不拿來跟本期比較。",
+  "rpt_quality_method_changed": "{date} 升級到 {version} 時，流量紀錄的計算方式改變：VEN 的紀錄一律照實計入，NetFlow 對同一連線的重複回報與回應方向紀錄不再另計。此時間之前產生的報表、偵測與每日快照是用舊方式計算的，數字會比較多，本報表不拿這些舊數字比較；流量的上一期數字是依新方式重新計算的。",
+  "rpt_caveat_rejudging": "還有 {n} 天的流量紀錄正在依完整的歷史重新判定（升級或回填之後會進行）；完成前本報表的數字可能變動，尚在判定的期間也不拿來跟本期比較。",
   "rpt_det_method_changed": "本期有部分偵測是在 {date}（升級到 {version}、計算方式改變）之前產生的；當時 NetFlow 的回應方向紀錄與重複回報也被當成連線，這些偵測會比之後多。",
-  "rpt_quality_previous_other_counting": "上一期的報表（{at} 產生）是用 {version} 之前的方式計算流量紀錄的，數字會比較多，本報表不拿它來比較。"
+  "rpt_quality_previous_other_counting": "上一期的報表（{at} 產生）是用 {version} 之前的方式計算流量紀錄的，數字會比較多，本報表不拿它來比較。",
+  "rpt_quality_records_unaccounted": "另有 {n} 筆紀錄無法歸入上述任何一類（不應發生），請回報給維護人員。",
+  "rpt_quality_records_kept_from": "{since} 之前的原始紀錄已超過保留期限，不在上述統計中。",
+  "rpt_quality_old_days": "{date} 之前的流量已超過原始紀錄的保留期限，無法依 {version} 的方式重新判定：本報表涵蓋的那段期間仍是舊算法的數字，會偏多，也不拿來當上一期比較。",
+  "rpt_caveat_old_days": "本期 {date} 之前的數字是舊算法算的（原始紀錄已不保留，無法重新判定），會偏多。",
+  "rpt_quality_short_history": "目前只有 {n} 天的流量歷史。NetFlow 的回應方向紀錄（回聲）要有約 {days} 天的歷史才分得出來：在那之前，主機的服務 port 和用戶端 port 看起來一樣，部分回聲仍會被計為連線，數字會偏多。剛安裝、清除資料後，以及只拉取短期間的報表都會遇到。",
+  "rpt_caveat_short_history": "流量歷史只有 {n} 天，NetFlow 的回聲還分不完整，本期的連線數可能偏多。"
 }

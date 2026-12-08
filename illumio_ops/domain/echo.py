@@ -76,6 +76,10 @@ def candidate(r: EchoRow) -> bool:
 # replies; its VEN's records now decide that one). Not ports under 1024 before the rest: scanners send from such
 # ports (lab: 139.162.124.188 from 594 and 899 to the gateway's 4500 and 10443), and so does an NFS client.
 EPHEMERAL_FLOOR = 32768
+# The days of ports a store needs before its echoes are told: until then a host's service ports and its client ports
+# look alike. Lab traffic, one day judged with the days before it: 1 day, 23 697 records counted, 1 131 echoes; 3 days,
+# 14 082 and 10 751; 7 and 14 days, 13 926 and 10 910.
+HISTORY_DAYS = 3
 
 
 def service_score(days: int, top: int, port: int) -> int:

@@ -160,3 +160,21 @@ def test_a_source_already_live_does_not_carry_backfill_past_another_sources_boun
     ensure_initial_backfill(ctx, now=NOW)
     run_events_cycle(ctx, now=NOW)
     assert _q(ctx, "SELECT origin FROM events") == [{"origin": DataOrigin.INGEST.value}]
+
+
+def test_a_finished_backfill_has_its_days_judged_again_with_the_whole_history(tmp_path, fake_traffic):
+    """Each day was judged as it was written, with the days before it only; afterwards every day is judged again with
+    all of them, as at an upgrade, so a store filled by a backfill counts as an upgraded one."""
+    from illumio_ops.store.flowdb.db import db_day
+    from illumio_ops.store.flowdb.flows import judge_echo_backlog
+    ctx = configured_ctx(tmp_path)
+    fake_traffic.answer = lambda s, e, m: [raw_flow(1, s + minutes(1), s + minutes(2))]
+    start, end = NOW - timedelta(days=3), NOW - timedelta(days=1)
+    run_backfill(ctx, start=start, end=end, now=NOW)
+    days = {db_day(start + timedelta(days=i)) for i in range(3)}  # every day the range touches
+    assert db_day(end) in days
+    assert {r["day"] for r in _q(ctx, "SELECT day FROM echo_backlog")} == days
+    with ctx.flows().connect() as conn:
+        judge_echo_backlog(conn, seconds=None)
+        conn.commit()
+    assert _q(ctx, "SELECT day FROM echo_backlog") == []

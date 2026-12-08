@@ -136,6 +136,7 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
         from illumio_ops.store.flowdb.echo import counting_change
         ch = counting_change(c)
         assert ch is not None and ch.version == "6.18.0" and ch.settled_at is None
+        assert ch.from_day == min(days)  # the days before it kept no records to judge again
         judge_echo_backlog(c, seconds=None)
         assert counting_change(c).settled_at is not None  # every day judged: numbers from now on are the new count
 

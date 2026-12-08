@@ -13,6 +13,7 @@ from illumio_ops.domain.values import Language
 from illumio_ops.i18n import translate
 from illumio_ops.services.context import AppContext
 from illumio_ops.store.flowdb import echo as echo_store
+from illumio_ops.store.flowdb.db import db_day
 from illumio_ops.store.flowdb.echo import Accounting, CountingChange
 
 # The counting of traffic records reports are made by now; a report's key numbers are recorded with it
@@ -37,13 +38,27 @@ def counting_of(ctx: AppContext, start: datetime) -> str | None:
     return None if counted_before(change(ctx), start) else COUNTING
 
 
+def before_rejudged(ch: CountingChange | None, start: datetime) -> bool:
+    """A period starting before the first day the store could judge again: what it holds of the days before (rollups,
+    the new-connection log) is the old count."""
+    return ch is not None and ch.from_day is not None and db_day(start) < ch.from_day
+
+
+def old_days_lines(ch: CountingChange, lang: Language) -> tuple[str, str]:
+    """The data note and the caveat of a period that reaches before ch.from_day."""
+    params = {"version": ch.version, "date": ch.from_day or ""}
+    return translate(lang, "rpt_quality_old_days", params), translate(lang, "rpt_caveat_old_days", params)
+
+
 def changed_note(ch: CountingChange, lang: Language, tz: tzinfo | None) -> str:
     when = (ch.settled_at or ch.changed_at).astimezone(tz).strftime("%Y-%m-%d %H:%M")
     return translate(lang, "rpt_quality_method_changed", {"version": ch.version, "date": when})
 
 
-def accounting_lines(acc: Accounting, lang: Language) -> tuple[str, ...]:
-    """Where the period's records went, so that its counts can be followed back to what the PCE gave."""
+def accounting_lines(acc: Accounting, lang: Language, *, kept_from: datetime | None = None,
+                     tz: tzinfo | None = None) -> tuple[str, ...]:
+    """Where the period's records went, each part counted on its own, so that its counts can be followed back to the
+    records kept. kept_from: the period starts before the records still kept, which start there."""
     if not acc.records:
         return ()
 
@@ -57,6 +72,11 @@ def accounting_lines(acc: Accounting, lang: Language) -> tuple[str, ...]:
                                {"counted": n(acc.counted), "n": n(acc.counted_ingested)}))
     if acc.unsaid:
         lines.append(translate(lang, "rpt_quality_records_unsaid", {"n": n(acc.unsaid)}))
+    if acc.unaccounted:
+        lines.append(translate(lang, "rpt_quality_records_unaccounted", {"n": n(acc.unaccounted)}))
+    if kept_from is not None:
+        lines.append(translate(lang, "rpt_quality_records_kept_from",
+                               {"since": kept_from.astimezone(tz).strftime("%Y-%m-%d %H:%M")}))
     return tuple(lines)
 
 

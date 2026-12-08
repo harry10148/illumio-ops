@@ -56,7 +56,9 @@ def reads_traffic(ctx: AppContext, params: ReportParams) -> bool:
     spec = specs().get(params.report_type)
     if spec is None:
         return False
-    return (params.report_type is ReportType.POLICY_USAGE or spec.own_traffic
+    # rule usage counts the same records; ransomware's exposure and the detections are made from them
+    return (params.report_type in (ReportType.POLICY_USAGE, ReportType.RANSOMWARE, ReportType.DETECTIONS)
+            or spec.own_traffic
             or (spec.needs_traffic and (spec.needs_traffic_for is None or spec.needs_traffic_for(ctx, params))))
 
 
