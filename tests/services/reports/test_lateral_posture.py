@@ -325,7 +325,7 @@ def test_findings_only_lateral_kinds_max_five(ctx):
         conn.commit()
     doc = build_lateral_posture(_inp(ctx))
     assert len(doc.findings) == 5
-    assert next(f.title for f in doc.findings) == "h1 is a pivot: many management-port paths go through it"
+    assert next(f.title for f in doc.findings) == "h1 is a pivot: some management-port paths have no other way than through it"
     assert all(f.action for f in doc.findings)
     # the five findings in order: pivot, pivot, detection, exposure asset, cross-environment
     assert [f.action_code for f in doc.findings] == ["lat_pivot_host", "lat_pivot_host", "lat_detection",
@@ -505,7 +505,7 @@ def test_exposure_the_focus_list_lacked_is_listed_with_its_actions(ctx):
     _focus(ctx, [], "missing")
     doc = build_lateral_posture(_inp(ctx))
     assert [f.action_code for f in doc.findings] == ["lat_exposure_asset", "lat_pivot_host", "lat_cross_env"]
-    assert doc.findings[1].title == "bak-01 is a pivot: many management-port paths go through it"
+    assert doc.findings[1].title == "bak-01 is a pivot: some management-port paths have no other way than through it"
     assert all(f.action and f.action_short for f in doc.findings)
     from illumio_ops.services.reports.render_html import to_do
     assert to_do(doc).top and not to_do(doc).nothing
@@ -535,7 +535,7 @@ def test_a_pivot_finding_names_the_host_its_table_row_does(ctx, monkeypatch):
                         lambda c, keys, lang, period=None: {k: "nas-01" for k in keys if k == gone})
     doc = build_lateral_posture(_inp(ctx))
     assert "nas-01" in [r[0] for r in _section(doc, "pivots").blocks[0].rows]
-    assert "nas-01 is a pivot: many management-port paths go through it" in [f.title for f in doc.findings]
+    assert "nas-01 is a pivot: some management-port paths have no other way than through it" in [f.title for f in doc.findings]
 
 
 def test_no_critical_asset_chosen_is_said_before_the_numbers(ctx, tmp_path):
