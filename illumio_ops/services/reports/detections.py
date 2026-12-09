@@ -167,7 +167,8 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     named = display_names(ctx, {str(r["subject_key"]) for r in detection_rows} | set(host_kinds), lang=lang)
 
     def shown(key: str) -> str:
-        return named.get(key) or host_name(lateral.hosts, key, lang)
+        return host_name(lateral.hosts, key, lang, lateral.address_hosts) if key.startswith("ip:") else \
+            named.get(key) or host_name(lateral.hosts, key, lang, lateral.address_hosts)
 
     detection_table_rows = tuple(
         (severity_name(lang, str(row["severity"])),

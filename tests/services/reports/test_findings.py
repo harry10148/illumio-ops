@@ -606,8 +606,10 @@ def test_b005_coverage_is_a_share_of_the_decided_flows(ctx):
            [flow(port=443, decision="unknown") for _ in range(6)])
     o = run(ctx)["B005"]
     assert o.params["coverage_pct"] == "25.0" and o.params["n_flows"] == 4  # 1 of 4, not 1 of 10
-    assert findings.as_findings([o], Language.EN)[0].what.startswith("Only 25.0% of 4 flows with a decision")
-    assert findings.as_findings([o], Language.ZH_TW)[0].what.startswith("4 筆有判定的流量中只有 25.0%")
+    assert findings.as_findings([o], Language.EN)[0].what.startswith(
+        "By flow records, only 25.0% of 4 flow records with a decision")
+    assert findings.as_findings([o], Language.ZH_TW)[0].what.startswith(
+        "依流量紀錄筆數計算，4 筆有判定的流量紀錄中只有 25.0%")
 
 
 def test_b005_does_not_fire_without_a_decided_flow(ctx):

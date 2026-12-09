@@ -2,6 +2,7 @@
 set, the host index (critical assets, admin groups) and how much baseline has accumulated."""
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -30,6 +31,7 @@ class LateralContext:
     settings: LateralSettings
     admin_ports: AdminPortSet
     hosts: Mapping[str, HostInfo]               # endpoint_key(href) -> host, current inventory only
+    address_hosts: Mapping[str, HostInfo]       # interface address -> its one current inventory host, if unique
     label_sets: Mapping[int, Mapping[str, str]]  # the inventory's label sets
     known_labels: frozenset[Selector]
     collected: bool                              # collection is on and the mode reads traffic
@@ -79,14 +81,24 @@ def load_lateral_context(ctx: AppContext, *, now: datetime) -> LateralContext:
     # A throwaway store (an on-demand pull, the archive read back) is filled once, with no collector and so no
     # watermark: its baseline is the stretch of coverage that reaches the end of what was loaded.
     reaches = watermark or (max(b for _, b in ranges) if ctx.ondemand and ranges else None)
-    hosts = {}
+    hosts: dict[str, HostInfo] = {}
+    hosts_by_address: dict[str, list[HostInfo]] = {}
     for w in inventory:
         host_labels = sets.get(w.label_set, {}) if w.label_set is not None else {}
-        hosts[endpoint_key(w.href, "")] = HostInfo(
+        host = HostInfo(
             key=endpoint_key(w.href, ""), href=w.href, hostname=w.hostname, managed=bool(w.managed),
             labels=host_labels, enforcement_mode=w.enforcement_mode, visibility_level=w.visibility_level,
             os_id=w.os_id, ven_href=w.ven_href, critical=selector_matches(host_labels, critical),
             admin_group=selector_matches(host_labels, admin))
+        hosts[host.key] = host
+        try:
+            addresses = json.loads(w.addresses_json) if w.addresses_json else []
+        except (TypeError, json.JSONDecodeError):
+            addresses = []
+        if isinstance(addresses, list):
+            for address in {a for a in addresses if isinstance(a, str) and a}:
+                hosts_by_address.setdefault(address, []).append(host)
+    address_hosts = {address: matches[0] for address, matches in hosts_by_address.items() if len(matches) == 1}
     stale: list[StaleSelector] = [("critical_assets", k, v) for k, v in stale_selectors(critical, known)]
     stale += [("admin_groups", k, v) for k, v in stale_selectors(admin, known)]
     required = settings.collection.retention.baseline_days
@@ -95,7 +107,8 @@ def load_lateral_context(ctx: AppContext, *, now: datetime) -> LateralContext:
         admin_ports=effective_admin_ports(
             LATERAL_PORTS_DEFAULT, pce_admin, extra=[(e.port, e.proto, e.category) for e in lat.extra_admin_ports],
             removed=[(e.port, e.proto) for e in lat.removed_admin_ports], include_pce=lat.include_pce_admin_services),
-        hosts=hosts, label_sets=sets, known_labels=known, collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC),
+        hosts=hosts, address_hosts=address_hosts, label_sets=sets, known_labels=known,
+        collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC),
         baseline_days=_baseline_days(ranges, reaches, required), baseline_required=required,
         baseline_backfilling=bool(initial) and not initial.get("finished"), stale=tuple(stale),  # same test as reread
         traffic_watermark=watermark, generation=gen)
