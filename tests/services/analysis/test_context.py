@@ -1,8 +1,10 @@
 """load_lateral_context: settings, inventory, labels and baseline age, read once for every analysis."""
+import json
 from datetime import timedelta
 
-from illumio_ops.domain.values import IngestSource
+from illumio_ops.domain.values import IngestSource, Language
 from illumio_ops.services.analysis.context import host_for, load_lateral_context
+from illumio_ops.services.reports.common import host_name
 from illumio_ops.store.flowdb import ingest_state, ransomware, workloads
 from illumio_ops.store.flowdb.labels import label_set_id
 from tests.services.collect.conftest import NOW, configured_ctx
@@ -106,3 +108,33 @@ def test_known_labels_come_from_current_inventory(tmp_path):
     lc = load_lateral_context(ctx, now=NOW)
     assert ("app", "Gone") not in lc.known_labels and ("role", "Jump") in lc.known_labels
     assert set(lc.stale) == {("critical_assets", "app", "Gone"), ("admin_groups", "role", "Nope")}
+
+
+def test_ip_host_name_uses_only_a_unique_current_inventory_address(tmp_path):
+    ctx = configured_ctx(tmp_path)
+    address = "192.168.20.30"
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [
+            _wl("/orgs/1/workloads/tp-pc", None, hostname="TP-PC", addresses_json=json.dumps([address])),
+            _wl("/orgs/1/workloads/second", None, hostname="SECOND", addresses_json="[]"),
+        ])
+        conn.commit()
+    lc = load_lateral_context(ctx, now=NOW)
+    assert host_name(lc.hosts, f"ip:{address}", Language.ZH_TW, lc.address_hosts) == f"{address}（現為 TP-PC）"
+    assert host_name(lc.hosts, f"ip:{address}", Language.EN, lc.address_hosts) == f"{address} (now TP-PC)"
+
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [
+            _wl("/orgs/1/workloads/tp-pc", None, hostname="TP-PC", addresses_json=json.dumps([address])),
+            _wl("/orgs/1/workloads/second", None, hostname="SECOND", addresses_json=json.dumps([address])),
+        ])
+        conn.commit()
+    duplicate = load_lateral_context(ctx, now=NOW)
+    assert host_name(duplicate.hosts, f"ip:{address}", Language.EN, duplicate.address_hosts) == address
+
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [_wl("/orgs/1/workloads/other", None, hostname="OTHER",
+                                               addresses_json="[]")])
+        conn.commit()
+    absent = load_lateral_context(ctx, now=NOW)
+    assert host_name(absent.hosts, f"ip:{address}", Language.EN, absent.address_hosts) == address

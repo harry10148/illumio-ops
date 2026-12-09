@@ -14,7 +14,10 @@ Stage 3b, Task 6: the weekly overview is a new type, with an entry of its own in
 setting got alerts for it (test_report_i18n._alerts_sample); no other type reads alerts, and no other entry changed.
 
 6.15.0 Task 2: the detections report records the two stored detections and detection-category alerts in the full
-sample; the bare sample has no stored detections or alerts."""
+sample; the bare sample has no stored detections or alerts.
+
+6.19.0: the weekly overview leads with its critical and high findings (critical_high_findings): the traffic rules'
+— the security risk report's number for the period, 12 and 11 — and the VENs', 1 and 0. No other entry changed."""
 import pytest
 
 from illumio_ops.domain.values import Language, ReportType
@@ -87,6 +90,7 @@ PINNED: dict[str, dict[str, Numbers]] = {
         },
         "custom": {},
         "weekly_overview": {
+            "critical_high_findings": (13, None),
             "new_alerts": (4, 1), "vens_not_online": (1, None), "pb_connections": (1, None),
             "critical_high_alerts": (3, 0), "new_connections": (39, None), "provisions": (1, None),
         },
@@ -152,6 +156,7 @@ PINNED: dict[str, dict[str, Numbers]] = {
         },
         "custom": {},
         "weekly_overview": {
+            "critical_high_findings": (11, None),
             "new_alerts": (0, None), "vens_not_online": (1, None), "pb_connections": (1, None),
             "critical_high_alerts": (0, None), "new_connections": (39, None), "provisions": (1, None),
         },
@@ -163,9 +168,10 @@ PINNED: dict[str, dict[str, Numbers]] = {
 }
 
 
-def _numbers(ctx) -> tuple[dict[str, Numbers], dict[str, int]]:
+def _numbers(ctx) -> tuple[dict[str, Numbers], dict[str, int], dict[str, str | None]]:
     out: dict[str, Numbers] = {}
     counts: dict[str, int] = {}
+    notes: dict[str, str | None] = {}  # the findings number's note, by type
     for rt in rich.GENERATED:
         cond = rich.APP_DB if specs()[rt].requires_app else None
         custom_id = rich._custom(ctx) if rt is ReportType.CUSTOM else None
@@ -174,7 +180,8 @@ def _numbers(ctx) -> tuple[dict[str, Numbers], dict[str, int]]:
             end=rich.END, lang=Language.EN, tz=rich.UTC, now=rich.NOW, pce_label="pce")))
         out[rt.value] = {k.key: (k.value, k.previous) for k in doc.kpis}
         counts[rt.value] = len(doc.kpis)
-    return out, counts
+        notes[rt.value] = next((k.note for k in doc.kpis if k.key == "critical_high_findings"), None)
+    return out, counts, notes
 
 
 @pytest.fixture(scope="module")
@@ -197,7 +204,7 @@ def _typed(numbers: Numbers) -> dict[str, tuple[str, str]]:
 @pytest.mark.parametrize("install", ["full", "bare"])
 @pytest.mark.parametrize("rt", [t.value for t in rich.GENERATED])
 def test_key_numbers_are_what_they_were(built, install, rt):
-    numbers, counts = built[install]
+    numbers, counts, _ = built[install]
     assert _typed(numbers[rt]) == _typed(PINNED[install][rt])
     assert counts[rt] == len(PINNED[install][rt]), "a key number is listed twice"
 
@@ -205,3 +212,17 @@ def test_key_numbers_are_what_they_were(built, install, rt):
 @pytest.mark.parametrize("install", ["full", "bare"])
 def test_every_generated_type_is_pinned_and_no_other(install):
     assert set(PINNED[install]) == {t.value for t in rich.GENERATED}
+
+
+@pytest.mark.parametrize("install", ["full", "bare"])
+def test_the_weekly_findings_number_says_the_security_risk_reports_part(built, install):
+    """The weekly overview's first number counts the traffic rules' critical and high findings — the security risk
+    report's number for the same period and filter, the two run the same rules — and the VENs'. Its note says which
+    part is which, so two reports of one period never give one count two values without saying why."""
+    numbers, _, notes = built[install]
+    weekly, risk = numbers["weekly_overview"]["critical_high_findings"][0], numbers["security_risk"][
+        "critical_high_findings"][0]
+    assert isinstance(weekly, int) and isinstance(risk, int)
+    vens = weekly - risk
+    assert vens >= 0
+    assert notes["weekly_overview"] == f"Traffic rules: {risk} (the same rules as the security risk report); VEN status: {vens}."

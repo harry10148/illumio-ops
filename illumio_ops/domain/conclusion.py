@@ -47,7 +47,8 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.POLICY_DIFF: ("total", "rule_sets", "rules", "objects", "high"),
     ReportType.POLICY_RESOLVER: ("rules", "rulesets", "rows", "not_expanded", "no_address"),
     ReportType.CUSTOM: ("sections", "period"),
-    ReportType.WEEKLY_OVERVIEW: ("new_alerts", "vens_not_online", "pb_connections", "provisions"),
+    ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "new_alerts", "vens_not_online", "pb_connections",
+                                 "provisions"),
     ReportType.DETECTIONS: ("new_detections", "high_critical_detections", "detection_alerts", "failed_deliveries",
                             "known_alerts"),
 }
@@ -56,7 +57,7 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
 # the ones the report has to the front; a missing one is filled from the numbers after. policy_resolver and custom
 # have no row of numbers on a first page.
 LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
-    ReportType.WEEKLY_OVERVIEW: ("new_alerts", "vens_not_online", "pb_connections"),
+    ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "vens_not_online", "pb_connections"),
     ReportType.DETECTIONS: ("new_detections", "high_critical_detections", "detection_alerts"),
     ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "pb_flows"),
     ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "new_detections"),
@@ -108,10 +109,12 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
     ),
     ReportType.WEEKLY_OVERVIEW: (
         (CONCLUSION_KPIS[ReportType.WEEKLY_OVERVIEW], CONCLUSION_KEYS[ReportType.WEEKLY_OVERVIEW]),
+        # no event at all in the period: no count of provisions (as the audit report gives none)
+        (("critical_high_findings", "new_alerts", "vens_not_online", "pb_connections"),
+         "rpt_conclusion_weekly_overview_no_events"),
         # the period's traffic could not be had from the PCE (or the period holds no flow): no traffic number
         (("new_alerts", "vens_not_online", "provisions"), "rpt_conclusion_weekly_overview_no_flows"),
-        # no event at all in the period: no count of provisions (as the audit report gives none)
-        (("new_alerts", "vens_not_online", "pb_connections"), "rpt_conclusion_weekly_overview_no_events"),
+        # (the findings are counted whenever there are flows, so the forms without them have no traffic number)
         (("new_alerts", "vens_not_online"), "rpt_conclusion_weekly_overview_alerts_vens"),
     ),
     ReportType.DETECTIONS: (

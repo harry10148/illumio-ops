@@ -277,3 +277,15 @@ def test_sync_state_and_tamper_pattern_read_as_words(ctx):
         assert {r[0]: r[2] for r in _table(doc, "sync").rows}["busy"] == syncing
         pattern = {r[0]: r[4] for r in _table(doc, "tamper").rows}
         assert (pattern["on"], pattern["busy"]) == (sporadic, "periodic")
+
+
+@pytest.mark.parametrize(("statuses", "title"), [
+    (("yellow",), "1 Idle hosts have compatibility check warnings"),
+    (("red",), "1 Idle hosts did not pass the compatibility check"),
+    (("yellow", "red"), "2 Idle hosts have compatibility check warnings or failures"),
+])
+def test_the_compatibility_finding_says_warning_or_failure_as_the_table_does(ctx, statuses, title):
+    """6.19.0 reader test (.106): "did not pass" over "warning: 1, failed: 0" read as a contradiction."""
+    _inventory(ctx, [host(f"i{n}", mode="idle", compat=(s, ("ipv4_forwarding_enabled",), NOW.isoformat()))
+                     for n, s in enumerate(statuses)])
+    assert next(f.title for f in _build(ctx).findings if f.action_code == "ven_compat") == title

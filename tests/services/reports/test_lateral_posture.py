@@ -137,6 +137,30 @@ def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
     assert "Pivots now: 2; pivots once all are in Full: 2" in section.intro  # the rows add up to both numbers
 
 
+def test_pivot_ip_row_shows_unique_inventory_workload_without_changing_its_key(ctx):
+    address = "192.168.20.30"
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href=A, hostname="TP-PC", name=None, managed=1, enforcement_mode="selective", visibility_level=None,
+            os_id=None, ven_version=None, ven_href=None, label_set=None, online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x", addresses_json=json.dumps([address]))])
+        conn.commit()
+    _exposure(ctx)
+    with ctx.flows().connect() as conn:
+        result = json.loads(analysis.read_result(conn, "exposure")["result_json"])
+        result["hosts"][0].update(pivot_now=True, pivot_enforced=True)
+        result["hosts"].append({"key": f"ip:{address}", "reach_now": 4, "reach_enforced": 2,
+                                "pivot_now": True, "pivot_enforced": False})
+        analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
+        conn.commit()
+    table = next(b for b in _section(build_lateral_posture(_inp(ctx)), "pivots").blocks if isinstance(b, TableBlock))
+    by_name = {r[0]: r for r in table.rows}
+    assert "TP-PC" in by_name
+    shown = f"{address} (now TP-PC)"
+    assert shown in by_name
+    assert table.host_keys["host"][table.rows.index(by_name[shown])] == f"ip:{address}"
+
+
 def test_previous_none_without_snapshot(ctx):
     _exposure(ctx)
     _snapshot(ctx, "2026-10-26")
@@ -486,3 +510,16 @@ def test_a_pivot_finding_names_the_host_its_table_row_does(ctx, monkeypatch):
     doc = build_lateral_posture(_inp(ctx))
     assert "nas-01" in [r[0] for r in _section(doc, "pivots").blocks[0].rows]
     assert "nas-01 is a pivot: many management-port paths go through it" in [f.title for f in doc.findings]
+
+
+def test_no_critical_asset_chosen_is_said_before_the_numbers(ctx, tmp_path):
+    """6.19.0 reader test (.106): the setting gap was only in the data notes, so "no asset reachable" was read into a
+    report that cannot say it. It is now among the caveats; with assets chosen it is not."""
+    _exposure(ctx)
+    said = "No critical asset is chosen yet: this report cannot say whether important servers can be reached from " \
+           "other hosts; how to choose them is in the data notes."
+    assert said not in build_lateral_posture(_inp(ctx)).caveats
+    bare = configured_ctx(tmp_path / "bare")
+    _hosts(bare)
+    _exposure(bare)
+    assert said in build_lateral_posture(_inp(bare)).caveats

@@ -217,7 +217,7 @@ def test_the_chapters_in_reading_order(ctx):
                                             "findings"]
     page = dom(render_html(doc, tz=UTC))
     assert [n.attrs["id"] for n in page.find_attr("class", "chapter")] == [
-        "coverage", "uncovered", "enforcement", "pb", "monitor_only", "findings", "how", "notes"]
+        "coverage", "uncovered", "enforcement", "pb", "monitor_only", "findings", "how", "terms", "notes"]
     assert not {"ransomware", "lateral", "users", "ports"} & {s.id for s in doc.sections}
 
 
@@ -307,7 +307,7 @@ def test_coverage_table_is_the_three_decisions_and_says_how_many_flows_have_none
     assert ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see “Traffic that "
             "can only be watched”.") in words
     # both directions over decided flows: 3 of 4 into managed hosts, 2 of 3 out of them (with the undecided: 60%, 50%)
-    assert "Of flows with a decision into managed hosts, 75.0% are allowed by a rule" in words and "66.7%" in words
+    assert "By connections with a decision into managed hosts, 75.0% are allowed by a rule" in words and "66.7%" in words
 
 
 def test_no_note_about_undecided_flows_when_there_are_none(ctx):
@@ -706,3 +706,11 @@ def test_every_host_in_selective_is_no_host_in_full(ctx):
     _write(ctx, [flow(port=443, conns=3)])
     _, share = _compared(_build(ctx))
     assert share.value == 0.0 and share.note.startswith("2 more in Selective")
+
+
+def test_a_part_short_of_full_marks_never_reads_as_full_marks():
+    """6.19.0 reader test (.106): 98.9% of the lateral part's 15 points printed "15 of 15" beside 83,524 management
+    connections not blocked."""
+    from illumio_ops.services.reports.security_risk import points
+    assert [points("lateral", s) for s in (0.989, 1.0, 0.9975, 0.0)] == ["14.8", "15", "14.96", "0"]
+    assert points("enforcement", 0.475) == "19"
