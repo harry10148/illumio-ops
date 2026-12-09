@@ -10,7 +10,7 @@ from datetime import UTC
 import pytest
 
 from illumio_ops.domain.report import Column, Finding, Kpi, Section, TableBlock
-from illumio_ops.domain.values import Language, Severity
+from illumio_ops.domain.values import Language, ReportType, Severity
 from illumio_ops.i18n import translate
 from illumio_ops.services.reports.render_html import render_html
 from tests.services.reports.conftest import make_doc, table
@@ -138,8 +138,11 @@ def test_a_short_report_prints_on_one_page(context, tmp_path):
     """Nothing starts a page of its own: the cover, the first page's sentence, the contents, two sections and the
     closing part of a short report are one printed page (the shell gave the cover, the contents and every section
     a page each)."""
-    doc = make_doc(kpis=(), sections=(Section(id="a", title="First", blocks=(table([("QZROWA", 1)]),)),
-                                      Section(id="b", title="Second", blocks=(table([("QZROWB", 2)]),))),
+    # a type whose page explains no words (glossary.GLOSSARY_TYPES, 6.19.0): this is about page breaks, and the four
+    # types that explain theirs are not short
+    doc = make_doc(report_type=ReportType.NEW_CONNECTIONS, kpis=(),
+                   sections=(Section(id="a", title="First", blocks=(table([("QZROWA", 1)]),)),
+                             Section(id="b", title="Second", blocks=(table([("QZROWB", 2)]),))),
                    data_quality=("QZNOTE the whole period was collected.",))
     page = _page(context, render_html(doc, tz=UTC), width=PAPER_W, media="print")
     assert page.evaluate("document.querySelector('.sheet').getBoundingClientRect().height") < PAPER_H - 100  # it fits

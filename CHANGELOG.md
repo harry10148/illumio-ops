@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.0] - 2026-12-09
+
+Readability for a reader who has never used Illumio, first in the four most-read reports (weekly overview, traffic,
+security risk, lateral posture). A reader test on 6.18.4's reports read none of the four right in 30 seconds.
+
+### Added
+
+- A "Terms" section after "how to read this report" explains, in one sentence each, the words of a 28-word glossary
+  that the page uses (VEN, PCE, port, Potentially Blocked, Full, Selective, Deny Rule, Provision, pivot host, lateral
+  movement, …), and any word those sentences use. Words are read from the rendered page.
+- A box above the first page's numbers explains the words the first page hangs on, when it uses them.
+- Each lead number has a line saying what it counts.
+
+### Changed
+
+- The weekly overview leads with its critical and high findings, not the alerts sent: "0 alerts" beside a critical
+  finding read as "all is well". The number's note splits it into the traffic rules' (the rules the security risk
+  report runs) and the VENs'. "Alerts" is now "alerts sent".
+- "No previous period to compare with" stands under the lead numbers, not in the data notes.
+- "Move the destination hosts to Full" now says to confirm the needed connections with the service owners and write
+  allow rules first, then switch in batches, because a connection no rule allows is blocked once switched.
+- Shares say what they are shares of: the Allowed share and the security score's measures are of connections; policy
+  coverage (B005) and its 30% threshold are of flow records.
+- Cross-environment management "connections" were counted as host pairs and are now called host pairs.
+- An address that is now one Workload's reads "192.168.20.30 (now TP-PC)", so flows from before its VEN was installed
+  no longer look like a second machine.
+- Lateral posture says before its numbers when no critical asset is chosen.
+
+### Fixed
+
+- The VEN compatibility finding said "did not pass" over "warning: 1, failed: 0"; its title now matches the counts.
+- An empty weekly "lost this period" table beside "1 VEN out of contact" now says when those VENs went quiet.
+- A security score part short of full marks printed as full marks (98.9% of 15 as "15 of 15").
+- Two sentences read as incidents found ("lateral movement starts with exactly this", "ransomware spreads through
+  these ports"); they now say the connections take checking.
+
 ## [6.18.4] - 2026-12-09
 
 ### Fixed
