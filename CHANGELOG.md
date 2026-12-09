@@ -20,6 +20,14 @@ sentence checked against the data, and a reader with no Illumio background readi
   the internet out of the findings only.
 - The graph's numbers stored before 6.19.4 (pivots, critical assets reached), counted another way, are neither shown
   nor compared: the lateral report's first page said 8 pivots from a snapshot made before 6.19.3, its table 5.
+- The lateral report's key numbers say so when the period's last day and the latest analysis, which its sections
+  and findings show, differ (.106: 12 cross-environment pairs on the first page, 13 in the table and the finding,
+  a pair first seen in the analysis two days after the period); its daily chart leaves out days counted another
+  way.
+- L006 and the reach ranking say how many of their hosts are earlier records of a host now known by another key
+  (a Workload the PCE removed when the host was paired again, an address recorded before it was managed): on .106
+  ca was in the graph under six Workload records and its address. They are counted, not merged: that they are one
+  machine is not something the data says.
 - L006 says not blocked, not allowed: its reach counts Potentially Blocked and unknown connections too.
 - An account is no longer listed among the hosts a finding involves.
 - B005 does not say its two shares differ when both are the same; a share that is there prints as "less than
