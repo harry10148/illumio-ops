@@ -217,11 +217,13 @@ def test_previous_none_without_snapshot(ctx):
     assert k["pivots"].previous is None and k["assets_reachable"].previous is None
 
 
-def test_without_a_previous_the_latest_analysis_needs_no_note(ctx):
+def test_without_a_previous_the_numbers_still_say_when_they_are_of(ctx):
+    """6.19.5 preview, .106: 5 pivots under a period of 12-02 to 12-08, from the analysis of 12-10."""
     _exposure(ctx)
     doc = build_lateral_posture(_inp(ctx))
     k = {x.key: x for x in doc.kpis}
-    assert k["pivots"].value == 1 and k["pivots"].note is None and k["pivots"].previous is None
+    assert k["pivots"].value == 1 and k["pivots"].previous is None
+    assert k["assets_reachable"].note.startswith("The latest analysis (") and k["pivots"].note is None  # once
 
 
 def test_no_critical_assets_says_so(tmp_path):

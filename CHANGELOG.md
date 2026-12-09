@@ -15,9 +15,9 @@ What a reader with no Illumio background still misread in the 6.19.4 zh_TW repor
 ### Fixed
 
 - The lateral report's key numbers are the latest analysis whenever there is one, as its sections and findings are;
-  the stored snapshots give only the previous number, compared when counted alike, with the day it is of. 6.19.4
-  showed the period's last snapshot (12 cross-environment pairs) above a table and a finding of 13, with a note
-  between them that the reader read past.
+  the stored snapshots give only the previous number, compared when counted alike, with the day it is of; the
+  numbers say the analysis's time, once. 6.19.4 showed the period's last snapshot (12 cross-environment pairs)
+  above a table and a finding of 13, with a note between them that the reader read past.
 - The pivots section says how many of its hosts are earlier records, as the reach ranking does; L006 says "host
   records" when some are earlier records, not "hosts".
 - L001 and L006 name the Deny Rule as the way to block in Selective: they said only "remove the rule" or "wait for
@@ -36,7 +36,8 @@ What a reader with no Illumio background still misread in the 6.19.4 zh_TW repor
   hosts" is "destination is a managed host"; one record per connection says a record holds many connections; the
   highest rate is an estimate and a lower bound; new connections are new against the baseline; tampering is a
   firewall change the PCE recorded as tampering; L007 is "reaching", not "accessing"; L008 is a path, not an
-  attack; a focus host is first in the ranking, not a sign it was attacked; policy provisions are draft changes
+  attack; a focus host is the one its finding's details show the most of, not "first in the ranking" (read as the
+  most at risk); Potentially Blocked got through in the period, not "today"; policy provisions are draft changes
   made live; reach is over paths, not direct connections; Full estimates keep the rules unchanged; the
   cross-environment reason gives no direction; a VEN not reporting hides what that host reports, not what the
   other end records; the findings may be older than the period, so they can outnumber its new high detections.

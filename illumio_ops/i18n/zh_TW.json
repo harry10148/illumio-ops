@@ -1349,7 +1349,7 @@
   "rpt_rule_b002_name": "勒索軟體常利用的高風險遠端存取 port 上有流量",
   "rpt_rule_b002_how": "偵測次要遠端存取 port（TeamViewer 5938、VNC 5900、NetBIOS 137-139）上的 Allowed 流量。勒索軟體操作者與 APT 組織在入侵後，常用這些 port 維持 C2 與遠端控制。",
   "rpt_rule_b003_name": "勒索軟體常利用的中風險 port 上有沒有規則涵蓋的流量",
-  "rpt_rule_b003_how": "統計中風險 port（SSH 22、NFS 2049、FTP 20/21、Telnet 23、HTTP 80、mDNS、LLMNR、SSDP、WS-Discovery）上的 Potentially Blocked 流量。沒有任何規則涵蓋它們：今天能通過，只是因為連線中裝了 VEN 的那一端還不是 Full（目的端沒有 VEN 時是來源端）。",
+  "rpt_rule_b003_how": "統計中風險 port（SSH 22、NFS 2049、FTP 20/21、Telnet 23、HTTP 80、mDNS、LLMNR、SSDP、WS-Discovery）上的 Potentially Blocked 流量。沒有任何規則涵蓋它們：本期能通過，只是因為連線中裝了 VEN 的那一端還不是 Full（目的端沒有 VEN 時是來源端）。",
   "rpt_rule_b004_name": "非受管來源活動量高",
   "rpt_rule_b004_how": "統計來自沒有納入 PCE 的主機、有判定的流量；PCE 沒有回報判定的流量不算。非受管主機沒有 VEN，就沒有任何微分段強制：它們在零信任邊界之外，是不受控的攻擊面。",
   "rpt_rule_b005_name": "政策覆蓋率不足",
@@ -1454,7 +1454,7 @@
   "rpt_rule_error": "此規則無法評估（{error}）；其他規則照常執行。",
   "rpt_rules_sec_unevaluated": "沒有評估的規則",
   "rpt_rules_tbl_unevaluated": "無法評估的規則",
-  "rpt_act_focus": "{finding}：先從 {top} 看起（它在這項發現的排行最前面，不代表它已被入侵）。",
+  "rpt_act_focus": "{finding}：先從 {top} 看起（這項發現的明細裡，它涉及的量最多）。",
   "rpt_act_enforce": "由管理 Illumio 的人列出這些 Potentially Blocked 連線，從下面最嚴重的發現涉及的開始，請服務擁有者確認哪些是需要的；需要的補上允許規則，再把裝了 VEN 的那一端主機分批推進到 Full（目的端沒有 VEN 時是來源端），每批切換後請服務擁有者確認服務正常：沒有規則允許的連線，切換後就會被擋下。Selective 只擋 Deny Rule 指定的連線。",
   "rpt_act_cross_env_rules": "確認哪些跨環境連線是需要的；其餘的若有規則允許就移除或收斂該規則，沒有規則允許的就擋下。",
   "rpt_act_narrow_rules": "只讓需要的來源連到這些 port：收斂允許它們的規則，沒有規則允許的就擋下。",
@@ -1528,7 +1528,7 @@
   "rpt_sec_maturity_none": "分數的各項都還沒有資料（沒有受管主機、沒有流量、沒有勒索資料）。",
   "rpt_sec_no_hosts": "清冊中沒有符合此報表的受管主機。",
   "rpt_sec_sec_coverage": "政策覆蓋",
-  "rpt_sec_coverage_intro": "Allowed：有規則允許。Potentially Blocked：沒有規則允許、連線中裝了 VEN 的那一端還不是 Full，所以今天能通過；那一端切到 Full 之後就會被擋下。Blocked：已經被擋下。",
+  "rpt_sec_coverage_intro": "Allowed：有規則允許。Potentially Blocked：沒有規則允許、連線中裝了 VEN 的那一端還不是 Full，所以本期能通過；那一端切到 Full 之後就會被擋下。Blocked：已經被擋下。",
   "rpt_sec_see_lateral": "橫向移動的偵測與可觸及範圍見〈{report}〉報表。",
   "rpt_sec_tbl_coverage": "各判定的流量",
   "rpt_col_share_flows": "占紀錄筆數比例",
@@ -4265,5 +4265,6 @@
   "rpt_lat_dir_more": "比上期多 {pct}%",
   "rpt_lat_dir_less": "比上期少 {pct}%",
   "rpt_lat_dir_same": "和上期相同",
-  "rpt_lat_dir_under_one": "和上期相差不到 1%"
+  "rpt_lat_dir_under_one": "和上期相差不到 1%",
+  "rpt_lat_kpi_latest": "這是最近一次分析（{at}）的結果，和報表其他段落一致，不是本期最後一天的數字。"
 }

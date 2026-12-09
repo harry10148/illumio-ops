@@ -217,6 +217,8 @@ class _Builder:
                     said = self.t("rpt_lat_kpi_latest_vs", at=at, day=before[0])
                 elif previous is not None and previous.get(metric_key) is not None:
                     said = self.t("rpt_lat_kpi_prev_recounted", at=at, version=GRAPH_COUNTED)
+                else:  # when the number is of, or it reads as the period's (6.19.5 preview, .106)
+                    said = self.t("rpt_lat_kpi_latest", at=at)
             else:
                 value = stored_metric(None if last is None else last[1], metric_key)
             if value is None:

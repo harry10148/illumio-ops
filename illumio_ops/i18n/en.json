@@ -1349,7 +1349,7 @@
   "rpt_rule_b002_name": "Traffic on High-Risk Remote-Access Ports Ransomware Often Uses",
   "rpt_rule_b002_how": "Detects allowed flows on secondary remote-access ports (TeamViewer 5938, VNC 5900, NetBIOS 137-139). Ransomware operators and APT groups use these for C2 persistence and remote control after initial compromise.",
   "rpt_rule_b003_name": "Uncovered Traffic on Medium-Risk Ports Ransomware Often Uses",
-  "rpt_rule_b003_how": "Counts Potentially Blocked flows on medium-risk ports (SSH 22, NFS 2049, FTP 20/21, Telnet 23, HTTP 80, mDNS, LLMNR, SSDP, WS-Discovery). No rule covers them: they pass today only because the end of the connection that has a VEN is not in Full enforcement (the source, when the destination has no VEN).",
+  "rpt_rule_b003_how": "Counts Potentially Blocked flows on medium-risk ports (SSH 22, NFS 2049, FTP 20/21, Telnet 23, HTTP 80, mDNS, LLMNR, SSDP, WS-Discovery). No rule covers them: they got through in the period only because the end of the connection that has a VEN is not in Full enforcement (the source, when the destination has no VEN).",
   "rpt_rule_b004_name": "Unmanaged Source High Activity",
   "rpt_rule_b004_how": "Counts the flows with a decision from hosts not enrolled in the PCE; a flow the PCE reported no decision for is not counted. Unmanaged hosts have no VEN and therefore no micro-segmentation enforcement — they are outside the zero-trust boundary and represent uncontrolled attack surface.",
   "rpt_rule_b005_name": "Low Policy Coverage",
@@ -1454,7 +1454,7 @@
   "rpt_rule_error": "This rule could not be evaluated ({error}); the other rules ran.",
   "rpt_rules_sec_unevaluated": "Rules not evaluated",
   "rpt_rules_tbl_unevaluated": "Rules that were not evaluated",
-  "rpt_act_focus": "{finding}: start with {top}, first in this finding's ranking (not a sign it was attacked).",
+  "rpt_act_focus": "{finding}: start with {top}, the one this finding's details show the most of.",
   "rpt_act_enforce": "The people who manage Illumio list these Potentially Blocked connections, starting with those of the most serious finding below, and ask the service owners which are needed; write allow rules for those, then move the hosts at the VEN end to Full in batches (the source host, when the destination has no VEN), with the service owners confirming their services work after each batch: a connection no rule allows is blocked once they are switched. Selective blocks only the connections a Deny Rule names.",
   "rpt_act_cross_env_rules": "Confirm which connections between environments are needed; for the others, remove or narrow the rules that allow them, and block the ones no rule allows.",
   "rpt_act_narrow_rules": "Let only the sources that need them reach these ports: narrow the rules that allow them, and block what no rule allows.",
@@ -1528,7 +1528,7 @@
   "rpt_sec_maturity_none": "No part of the score has data yet (no managed hosts, no traffic, no ransomware data).",
   "rpt_sec_no_hosts": "No managed host in the inventory matches this report.",
   "rpt_sec_sec_coverage": "Policy coverage",
-  "rpt_sec_coverage_intro": "Allowed: an allow rule covers the flow. Potentially Blocked: no rule allows it and the end of the connection that has a VEN is not in Full enforcement, so it passes today; it is blocked once that end is in Full. Blocked: dropped by enforcement.",
+  "rpt_sec_coverage_intro": "Allowed: an allow rule covers the flow. Potentially Blocked: no rule allows it and the end of the connection that has a VEN is not in Full enforcement, so it got through in the period; it is blocked once that end is in Full. Blocked: dropped by enforcement.",
   "rpt_sec_see_lateral": "Lateral-movement detections and what can be reached are in the “{report}” report.",
   "rpt_sec_tbl_coverage": "Flows by decision",
   "rpt_col_share_flows": "Share of flow records",
@@ -4265,5 +4265,6 @@
   "rpt_lat_dir_more": "{pct}% more than the previous period",
   "rpt_lat_dir_less": "{pct}% fewer than the previous period",
   "rpt_lat_dir_same": "Same as the previous period",
-  "rpt_lat_dir_under_one": "Within 1% of the previous period"
+  "rpt_lat_dir_under_one": "Within 1% of the previous period",
+  "rpt_lat_kpi_latest": "The latest analysis ({at}), as in the rest of the report, not the period's last day."
 }
