@@ -565,3 +565,19 @@ def test_lateral_findings_name_a_removed_host_as_the_period_named_it():
     assert finding.hosts[1] == "47.93.146.247"
     [without] = _findings(focus, {}, Language.EN, None)
     assert without.hosts[0].startswith("Removed workload")
+
+
+def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(ctx):
+    """6.19.2, .135: the first page said it before the numbers and again under the things to do."""
+    from illumio_ops.services.reports.render_html import to_do
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["collection"].update(mode="lightweight"))
+    item = {"kind": "pivot_host", "fingerprint": "f", "severity": "high", "critical_asset": False,
+            "confidence": "high", "title_key": "focus_title_pivot_host", "why_key": "focus_why_pivot",
+            "params": {"host": "ip:10.0.0.9"}, "action": {"target": "host"}, "score": 1,
+            "first_seen": NOW.isoformat(), "new_this_week": True, "weeks_persisting": 0}
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "focus", params={}, result={"items": [item]}, at=NOW)
+        conn.commit()
+    doc = build_lateral_posture(_inp(ctx))
+    assert doc.findings and doc.caveats[0].startswith("This install runs in lightweight mode")
+    assert doc.findings_off == () and not to_do(doc).off

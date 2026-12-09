@@ -368,10 +368,12 @@ def _l008(r: _Run) -> RuleOutcome | None:
     apps = r.conn.execute(
         f"SELECT dst_app, SUM(flows) n FROM {_AGG} WHERE {cond} GROUP BY dst_app ORDER BY n DESC LIMIT {TOP}",
         pp).fetchall()
-    # most of it going to hosts with no app label is not a "who": the focus stays empty
+    # most of it going to hosts with no app label is not a "who": the focus stays empty. An app label named alone read
+    # as a host ("the most is infra": 6.19.2 reader test, .135)
     return RuleOutcome("L008", Severity.HIGH, "rpt_rule_l008_desc", "rpt_rule_l008_rec", {
         "n_flows": n, "threshold": r.t.pb_lateral,
-        "top_apps": ", ".join(f"{a or '—'} ({n_:,})" for a, n_ in apps)}, focus=str(apps[0][0] or "") if apps else "")
+        "top_apps": ", ".join(f"{a or '—'} ({n_:,})" for a, n_ in apps)},
+        focus=tr(r.lang, "rpt_focus_dst_app", app=apps[0][0]) if apps and apps[0][0] else "")
 
 
 def _l009(r: _Run) -> RuleOutcome | None:

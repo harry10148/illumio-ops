@@ -1807,7 +1807,7 @@
   "rpt_rdy_no_apps": "本期間沒有任何 app 有連入流量或受管主機。",
   "rpt_rdy_factor_policy": "有規則允許",
   "rpt_rdy_factor_ringfence": "來自同一 app",
-  "rpt_rdy_factor_enforcement": "主機在 Full（Selective 算半台）",
+  "rpt_rdy_factor_enforcement": "強制模式得分（Full 算一台、Selective 算半台）",
   "rpt_rdy_factor_staged": "不是 Potentially Blocked",
   "rpt_rdy_factor_remote": "遠端管理有規則",
   "rpt_rdy_advice_policy": "替沒有規則的連入流量寫規則。",
@@ -1892,7 +1892,7 @@
   "rpt_rdy_finding_title": "{total} 個 app 中有 {n} 個是 D 或 F 級",
   "rpt_rdy_finding_why": "D 或 F 級的 app 分數低於 55；各 app 扣分最多的一項寫在「說明」，各因子的意思見「這份報表怎麼算」。",
   "rpt_rdy_finding_action": "照「先做什麼」處理：裡面列出最接近的幾個 app，以及要先替哪些連線寫規則。",
-  "rpt_sec_maturity_note": "等級 {grade}：扣最多的是「{part}」（{weight} 分只拿到 {got} 分）；這項補滿約可到 {fixed} 分。算法見「分段成熟度怎麼算」。",
+  "rpt_sec_maturity_note": "等級 {grade}：扣最多的是「{part}」（{weight} 分只拿到 {got} 分）；其他項不變時，這項補滿約可到 {fixed} 分。算法見「分段成熟度怎麼算」。",
   "rpt_sec_maturity_full": "等級 {grade}：沒有扣分的項目。",
   "rpt_sec_no_previous_parts": "上期最後一天沒有勒索防護的快照，兩期計分的項目不同，所以不比較。",
   "rpt_sec_sec_how": "分段成熟度怎麼算",
@@ -1903,7 +1903,7 @@
   "rpt_sec_col_this_period": "本期",
   "rpt_sec_part_got": "{weight} 分中拿到 {got} 分",
   "rpt_sec_part_no_data": "沒有資料，不計",
-  "rpt_sec_part_enforcement": "主機在 Full（Selective 算半台）",
+  "rpt_sec_part_enforcement": "強制模式得分（Full 算一台、Selective 算半台）",
   "rpt_sec_part_policy": "有規則允許",
   "rpt_sec_part_lateral": "沒擋的管理 port 連線少",
   "rpt_sec_part_managed": "來源是受管主機",
@@ -4249,5 +4249,6 @@
   "rpt_det_no_kinds_set_aside": "列入的偵測中沒有這些種類：{kinds}（規則更新前產生的偵測不列入）。",
   "rpt_ports_more": "，另 {n} 個 port（{flows} 筆）",
   "rpt_rule_l002_why_seen": "其中 {protocols} 能被用來冒充主機名稱並取得帳號的雜湊，不需要任何認證。",
-  "rpt_rule_l002_why_announce": "這些協定會向區網宣告有哪些裝置與服務，別人不用掃描就能列出可以下手的設備。"
+  "rpt_rule_l002_why_announce": "這些協定會向區網宣告有哪些裝置與服務，別人不用掃描就能列出可以下手的設備。",
+  "rpt_focus_dst_app": "目的端 app 標籤為 {app} 的主機"
 }

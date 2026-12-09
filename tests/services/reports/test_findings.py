@@ -347,7 +347,11 @@ def test_l007_unmanaged_to_critical(ctx):
 
 def test_l008_pb_lateral(ctx):
     _write(ctx, [flow(port=22, decision="potentially_blocked") for _ in range(2)])
-    assert run(ctx, pb_lateral=2)["L008"].severity is Severity.HIGH
+    o = run(ctx, pb_lateral=2)["L008"]
+    assert o.severity is Severity.HIGH
+    # the most is an app label's hosts, said so ("the most is infra" read as a host: 6.19.2 reader test, .135)
+    assert findings.as_findings([o], Language.EN)[0].action_focus == (
+        "Potentially Blocked Flows on Lateral Ports: the destination app DB has the most.")
 
 
 def test_l009_exfil_bytes(ctx):

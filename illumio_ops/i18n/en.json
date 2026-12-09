@@ -1807,7 +1807,7 @@
   "rpt_rdy_no_apps": "No app has traffic into its hosts or managed hosts in this period.",
   "rpt_rdy_factor_policy": "Allowed by a rule",
   "rpt_rdy_factor_ringfence": "From the app itself",
-  "rpt_rdy_factor_enforcement": "Hosts in Full (Selective counts half)",
+  "rpt_rdy_factor_enforcement": "Enforcement score (a host in Full counts one, in Selective half)",
   "rpt_rdy_factor_staged": "Not Potentially Blocked",
   "rpt_rdy_factor_remote": "Remote access with a rule",
   "rpt_rdy_advice_policy": "Write allow rules for the traffic into the app that has none.",
@@ -1892,7 +1892,7 @@
   "rpt_rdy_finding_title": "{n} of {total} apps are graded D or F",
   "rpt_rdy_finding_why": "Apps graded D or F score under 55; the factor each loses the most points on is under “Why”, and the factors are explained under “How this report is worked out”.",
   "rpt_rdy_finding_action": "Follow “What to do first”: it lists, for the closest apps, the connections to write rules for.",
-  "rpt_sec_maturity_note": "Grade {grade}: the most is lost on “{part}” ({got} of its {weight} points). With it at full marks: about {fixed} points. How it is worked out: “How the maturity score is worked out”.",
+  "rpt_sec_maturity_note": "Grade {grade}: the most is lost on “{part}” ({got} of its {weight} points). With it at full marks and the rest as they are: about {fixed} points. How it is worked out: “How the maturity score is worked out”.",
   "rpt_sec_maturity_full": "Grade {grade}: nothing loses points.",
   "rpt_sec_no_previous_parts": "The last day of the previous period has no snapshot of ransomware protection, so the two scores rest on different parts and are not compared.",
   "rpt_sec_sec_how": "How the maturity score is worked out",
@@ -1903,7 +1903,7 @@
   "rpt_sec_col_this_period": "This period",
   "rpt_sec_part_got": "{got} of {weight} points",
   "rpt_sec_part_no_data": "No data: not counted",
-  "rpt_sec_part_enforcement": "Hosts in Full (Selective counts half)",
+  "rpt_sec_part_enforcement": "Enforcement score (a host in Full counts one, in Selective half)",
   "rpt_sec_part_policy": "Allowed by a rule",
   "rpt_sec_part_lateral": "Few unblocked management-port connections",
   "rpt_sec_part_managed": "From managed sources",
@@ -4249,5 +4249,6 @@
   "rpt_det_no_kinds_set_aside": "None counted for these kinds: {kinds} (detections made before the rules changed are left out).",
   "rpt_ports_more": ", {n} more port(s) ({flows})",
   "rpt_rule_l002_why_seen": "{protocols} among them can be used to impersonate host names and capture account hashes, without any authentication.",
-  "rpt_rule_l002_why_announce": "These protocols announce the devices and services on the local network, so anyone there can list what to target without scanning."
+  "rpt_rule_l002_why_announce": "These protocols announce the devices and services on the local network, so anyone there can list what to target without scanning.",
+  "rpt_focus_dst_app": "the destination app {app}"
 }

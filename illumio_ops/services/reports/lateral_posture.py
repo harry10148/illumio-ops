@@ -565,6 +565,8 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         quality.append(set_aside_note)
     if focus_row is None:
         quality.append(hint(inp.lang, "rpt_hint_pending_focus", what=b.t("rpt_analysis_focus")))
+    found = _findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
+                      b.lc.address_hosts, b.named)
     pending = tuple(b.t(key) for key, row in (("rpt_analysis_exposure", exposure_row),
                                                ("rpt_analysis_focus", focus_row)) if row is None)
     return ReportDocument(
@@ -573,11 +575,12 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count,
                     sum(h for _, h in counts.values()),
                     method.set_aside_kpi_note(ch, set_aside, sum(n for n, _ in counts.values()), inp.lang, inp.tz)),
-        findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
-                           b.lc.address_hosts, b.named),
+        findings=found,
         findings_pending=pending, data_quality=tuple(quality),
         findings_note=b.findings_note(counts),
-        findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
+        # a lightweight install's missing detections are said before the numbers (caveats below); under the things
+        # to do only when there is none, as why there is none: after some, the first page said it twice (6.19.2, .135)
+        findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode and not found else (),
         # no critical asset chosen: the reader would take "no asset reachable" from a report that cannot say it
         # (6.19.0 reader test, .106) — said before the numbers, after what the coverage asks first
         # a lightweight install never runs the detectors: said before the numbers, since "no detections" read as

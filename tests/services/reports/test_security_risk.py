@@ -265,7 +265,7 @@ def test_how_maturity_is_scored_with_this_periods_points(ctx):
     assert doc.sections[0].id == "how"
     parts, grades = _tables(doc, "how")
     assert len(parts.rows) == 5 and {r[3] for r in parts.rows} == {"40", "25", "15", "10"}
-    enforced = next(r for r in parts.rows if r[0] == "Hosts in Full (Selective counts half)")
+    enforced = next(r for r in parts.rows if r[0] == "Enforcement score (a host in Full counts one, in Selective half)")
     assert enforced[4].startswith("20 of 40")  # half the hosts enforced: 20 of its 40 points
     assert [r[0] for r in grades.rows] == ["A", "B", "C", "D", "F"]
 
