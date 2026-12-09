@@ -18,7 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from illumio_ops.domain.deny import DenyProposal, proposal_filter
-from illumio_ops.domain.exposure import EdgeIn, ExposureResult, stored_pivots
+from illumio_ops.domain.exposure import EdgeIn, ExposureResult, stored_metric
 from illumio_ops.domain.filter import FilterSpec, PortProto
 from illumio_ops.domain.focus import DETECTION_TITLE_KEYS
 from illumio_ops.domain.lateral import GRAPH_CLASSES
@@ -208,17 +208,15 @@ def _surface(result: ExposureResult, *, critical_set: bool, snaps: list[tuple[st
     """snaps: the stored daily snapshots before the result's own day, oldest first (empty for a pulled result)."""
     prev = snaps[-1][1] if snaps else {}
 
-    def before(key: str) -> int | None:
-        v = prev.get(key)
-        return int(v) if isinstance(v, int | float) else None
+    def before(key: str) -> int | None:  # a graph number counted another way is not compared (stored_metric)
+        return stored_metric(prev, key)
 
     reach = sum(1 for a in result.assets if a.sources_now)
     residual = sum(1 for a in result.assets if a.sources_enforced)
     return SurfaceNumbers(
         reachable_critical=reach if critical_set else None,
         reachable_critical_prev=before("assets_reachable_now") if critical_set else None,
-        # a snapshot that counted pivots the way before 6.19.3 is not compared (domain.exposure.stored_pivots)
-        hubs=sum(h.pivot_now for h in result.hosts), hubs_prev=stored_pivots(prev),
+        hubs=sum(h.pivot_now for h in result.hosts), hubs_prev=before("pivots_now"),
         residual_after_enforce=residual if critical_set else None,
         residual_after_enforce_prev=before("assets_reachable_enforced") if critical_set else None,
         cross_env=result.cross_env_total, cross_env_prev=before("cross_env_edges"),

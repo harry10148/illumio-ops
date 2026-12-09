@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from illumio_ops.domain.exposure import PIVOTS_COUNTED, stored_pivots
+from illumio_ops.domain.exposure import GRAPH_COUNTED, GRAPH_METRICS, stored_metric
 from illumio_ops.domain.focus import exposure_items
 from illumio_ops.domain.lateral import HostInfo
 from illumio_ops.domain.report import (
@@ -193,19 +193,21 @@ class _Builder:
                        "cross_env_edges": exposure.get("cross_env_total")}
             note = self.t("rpt_lat_kpi_from_current")
 
+        recount = {"pivots_now": lambda: sum(1 for h in (exposure or {}).get("hosts") or () if h.get("pivot_now")),
+                   "assets_reachable_now": lambda: sum(1 for a in (exposure or {}).get("assets") or ()
+                                                       if a.get("sources_now"))}
+
         def metric(key: str, metric_key: str, label_key: str) -> tuple[Kpi, ...]:
             """Nothing when the number is not there (6.6.0): an exposure not computed yet, or — for the reachable
             assets — no critical asset chosen. The data notes say which (quality)."""
             value = None if current is None else current.get(metric_key)
-            prev = None if previous is None else previous.get(metric_key)
+            prev = stored_metric(previous, metric_key)  # a graph number counted another way: not compared
             said = note
-            if metric_key == "pivots_now":  # counted before 6.19.3: neither shown nor compared (stored_pivots)
-                prev = stored_pivots(previous)
-                if note is None and current is not None:  # the period's last snapshot
-                    value = stored_pivots(current)
-                    if value is None and exposure is not None:
-                        value = sum(1 for h in exposure.get("hosts") or () if h.get("pivot_now"))
-                        said = self.t("rpt_lat_kpi_pivots_recounted", version=PIVOTS_COUNTED)
+            if metric_key in GRAPH_METRICS and note is None and current is not None:  # the period's last snapshot
+                value = stored_metric(current, metric_key)
+                if value is None and exposure is not None and current.get(metric_key) is not None:
+                    value = recount[metric_key]()  # counted another way then: the latest analysis, said so
+                    said = self.t("rpt_lat_kpi_recounted", version=GRAPH_COUNTED)
             if value is None:
                 return ()
             return (Kpi(key=key, label=self.t(label_key), value=value, previous=prev, better="lower", note=said),)

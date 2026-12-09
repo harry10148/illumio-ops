@@ -358,7 +358,7 @@ def test_surface_numbers_with_previous(ctx):
         day = (NOW - timedelta(days=1)).strftime("%Y-%m-%d")
         analysis.write_lateral_snapshot(conn, day, {"assets_reachable_now": 5, "pivots_now": 3,
                                                     "assets_reachable_enforced": 2, "cross_env_edges": 4,
-                                                    "pivots_counted": "6.19.3"})
+                                                    "graph_counted": "6.19.4"})
         conn.commit()
     s = lateral_view.view(ctx, now=NOW).surface
     assert s is not None
@@ -368,7 +368,7 @@ def test_surface_numbers_with_previous(ctx):
     assert (s.cross_env, s.cross_env_prev) == (0, 4)
 
 
-def test_surface_does_not_compare_pivots_counted_before_6193(ctx):
+def test_surface_does_not_compare_graph_numbers_counted_another_way(ctx):
     """A snapshot that counted every articulation point read as "3 fewer pivots" next to one that counts hosts a path
     goes through (6.19.3 acceptance)."""
     _critical(ctx)
@@ -379,6 +379,7 @@ def test_surface_does_not_compare_pivots_counted_before_6193(ctx):
         conn.commit()
     s = lateral_view.view(ctx, now=NOW).surface
     assert s is not None and (s.hubs, s.hubs_prev) == (1, None) and s.cross_env_prev == 4
+    assert s.reachable_critical_prev is None  # counted with the internet in it (6.19.4)
 
 
 def test_surface_without_previous_day(ctx):

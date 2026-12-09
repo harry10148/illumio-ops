@@ -89,7 +89,7 @@ def test_snapshot_written_for_today(tmp_path):
                                        (NOW.date().isoformat(),)).fetchone()[0])
         stored = json.loads(analysis.read_result(conn, "exposure")["result_json"])
     assert snap["nodes"] == 2 and snap["edges_now"] == 1 and snap["assets_reachable_now"] == 0
-    assert snap["pivots_counted"] == "6.19.3"  # a report compares pivots counted alike (domain.exposure.stored_pivots)
+    assert snap["graph_counted"] == "6.19.4"  # compared only with numbers counted alike (domain.exposure.stored_metric)
     assert stored["nodes"] == 2 and stored["hops"] == 3
 
 

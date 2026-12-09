@@ -4251,9 +4251,9 @@
   "rpt_rule_l002_why_announce": "These protocols announce the devices and services on the local network, so anyone there can list what to target without scanning.",
   "rpt_focus_dst_app": "the destination app {app}",
   "rpt_local_account": "local account {user} on {host}",
-  "rpt_lat_kpi_pivots_recounted": "Pivots are counted differently since {version} (only hosts a path goes through): the number stored for the period's last day was counted the old way, so this is the latest analysis, the state now; it is not compared with a previous number counted the old way.",
   "rpt_col_last_seen_so_far": "Last seen (up to the report)",
   "rpt_col_occurrences_so_far": "Times (up to the report)",
   "rpt_wk_alert_hosts_hostless": "None of this period's alerts is about one host (system alerts, for one), so there is no host ranking.",
-  "rpt_rule_b005_desc_same": "By flow records, only {coverage_pct}% of {n_flows} flow records with a decision are covered by an allow rule (threshold {threshold}%); by connections it is {coverage_conn_pct}% too."
+  "rpt_rule_b005_desc_same": "By flow records, only {coverage_pct}% of {n_flows} flow records with a decision are covered by an allow rule (threshold {threshold}%); by connections it is {coverage_conn_pct}% too.",
+  "rpt_lat_kpi_recounted": "This number is counted differently since {version} (addresses on the internet left out; pivots only hosts a path goes through): the number stored for the period's last day was counted the old way, so this is the latest analysis, the state now; it is not compared with a previous number counted the old way."
 }
