@@ -171,3 +171,35 @@ def test_a_detection_stored_before_ends_has_none(conn):
                                dedup=DEDUP, late=False, at=later)
     [row] = analysis.detections_since(conn, NOW - timedelta(days=1), limit=10)
     assert row["ends_json"] is None  # what the earlier pass saw is unknown: the ends stay unknown, not partial
+
+
+def test_detections_the_old_rules_made_are_left_out_until_a_run_finds_them_again(conn):
+    """6.19.3: a detection made before the counting changed (6.18.0) and not found since is not what the rules
+    find now (lab .106: 44 high or critical such detections in a week, a replay by the new rules made 1). Every read
+    that ranks, counts or lists detections leaves it out; detections_set_aside counts it for the report to say so."""
+    from illumio_ops.store.flowdb.db import db_time
+    analysis.upsert_detections(conn, [_det(), _det("fanout|w2")], dedup=DEDUP, late=False, at=NOW)
+    changed = NOW + timedelta(hours=1)
+    conn.execute("INSERT INTO counting_change (version, changed_at) VALUES ('6.18.0', ?)", (db_time(changed),))
+    start, end = NOW - timedelta(days=1), NOW + timedelta(days=1)
+    assert analysis.detection_counts(conn, start, end) == {}
+    assert analysis.detections_first_seen_between(conn, start, end, limit=10) == ([], 0)
+    assert analysis.detections_ranked(conn, start, limit=10) == ([], 0)
+    assert analysis.detections_set_aside(conn, start, end) == 2
+    # a run after the change finds w1 again: the rules now made it too
+    analysis.upsert_detections(conn, [_det(seen=NOW + timedelta(minutes=30))], dedup=DEDUP, late=False,
+                               at=changed + timedelta(hours=1))
+    # and one it makes new counts from the start
+    analysis.upsert_detections(conn, [_det("fanout|w3", seen=changed + timedelta(minutes=30))], dedup=DEDUP,
+                               late=False, at=changed + timedelta(hours=1))
+    assert analysis.detection_counts(conn, start, end) == {"fanout": (2, 0)}
+    assert analysis.detections_first_seen_between(conn, start, end, limit=10)[1] == 2
+    assert analysis.detections_ranked(conn, start, limit=10)[1] == 2
+    assert analysis.detections_set_aside(conn, start, end) == 1
+
+
+def test_a_store_counted_by_these_rules_from_the_start_sets_no_detection_aside(conn):
+    analysis.upsert_detections(conn, [_det()], dedup=DEDUP, late=False, at=NOW)
+    start, end = NOW - timedelta(days=1), NOW + timedelta(days=1)
+    assert analysis.detection_counts(conn, start, end) == {"fanout": (1, 0)}
+    assert analysis.detections_set_aside(conn, start, end) == 0

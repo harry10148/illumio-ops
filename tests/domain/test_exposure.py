@@ -15,6 +15,7 @@ from illumio_ops.domain.exposure import (
     cross_env,
     edge_state,
     paths_to,
+    pivots,
     reach_counts,
     suggest_cuts,
 )
@@ -219,3 +220,19 @@ def test_host_cut_counts_what_its_deny_rule_leaves():
     g = build_graph(edges, enforced=False)
     [node] = [c for c in suggest_cuts(g, "fin", 3, top=10) if c.kind == "node"]
     assert node.src == "bak" and node.before == 4 and node.after == 2  # bak itself and x
+
+
+def test_a_pivot_is_a_host_a_path_goes_through():
+    """6.19.2 reader test (.106): ftp was a pivot once all are in Full, reaching no host. A host only reached splits
+    the undirected graph but no path goes through it; one only reaching hosts neither."""
+    reached = build_graph([e("a", "ftp"), e("b", "ftp")], enforced=False)
+    assert articulation_points(reached) == frozenset({"ftp"}) and pivots(reached) == frozenset()
+    reaching = build_graph([e("jump", "a"), e("jump", "b")], enforced=False)
+    assert articulation_points(reaching) == frozenset({"jump"}) and pivots(reaching) == frozenset()
+    through = build_graph([e("a", "v"), e("v", "b")], enforced=False)
+    assert pivots(through) == frozenset({"v"})
+    # in from one side and out to the same: still a pivot, b's way in (b -> v -> c) has no other way
+    side = build_graph([e("a", "v"), e("v", "c"), e("c", "a"), e("b", "v")], enforced=False)
+    assert pivots(side) == frozenset({"v"})
+    chain = build_graph([e(f"n{i:05d}", f"n{i + 1:05d}") for i in range(10_000)], enforced=False)
+    assert len(pivots(chain)) == 9_999

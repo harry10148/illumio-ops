@@ -16,9 +16,12 @@ from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb.db import db_day
 from illumio_ops.store.flowdb.echo import Accounting, CountingChange
 
-# The counting of traffic records reports are made by now; a report's key numbers are recorded with it
-# (report_kpi_history.counting). Change it when the counting changes again.
-COUNTING = "6.18.0"
+# The counting reports' key numbers are made by now; a report's key numbers are recorded with it
+# (report_kpi_history.counting), and a report compares only with numbers counted alike. Change it when the counting
+# changes again. 6.18.0: who reported a record decides its echoes and copies. 6.19.3: the findings that read a port as
+# a service keep to the estate, and the old rules' detections are left out (store/flowdb/analysis.CURRENT): a count
+# made before would read as an improvement it is not.
+COUNTING = "6.19.3"
 
 
 def change(ctx: AppContext) -> CountingChange | None:
@@ -55,6 +58,29 @@ def changed_note(ch: CountingChange, lang: Language, tz: tzinfo | None) -> str:
     it runs). Not "the upgrade": on .106 the two were 1 h 46 min apart, and the sentence named the later one so."""
     when = (ch.settled_at or ch.changed_at).astimezone(tz).strftime("%Y-%m-%d %H:%M")
     return translate(lang, "rpt_quality_method_changed", {"version": ch.version, "date": when})
+
+
+def _when(at: datetime, tz: tzinfo | None) -> str:
+    return at.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+
+
+def set_aside_note(ch: CountingChange | None, n: int, lang: Language, tz: tzinfo | None) -> str | None:
+    """The data note on the detections of a period the reads left out (store/flowdb/analysis.CURRENT): made by the
+    rules before ch, not found again since. From the upgrade (changed_at), not from when the traffic kept was judged
+    again: the detectors run by the new rules from the upgrade on."""
+    if not n or ch is None:
+        return None
+    return translate(lang, "rpt_det_set_aside", {"n": f"{n:,}", "version": ch.version, "date": _when(ch.changed_at, tz)})
+
+
+def set_aside_kpi_note(ch: CountingChange | None, n: int, counted: int, lang: Language,
+                       tz: tzinfo | None) -> str | None:
+    """Beside a detection count: that the count leaves n out (none counted: that all were, so the 0 is not read as
+    "nothing found")."""
+    if not n or ch is None:
+        return None
+    key = "rpt_kpi_set_aside_some" if counted else "rpt_kpi_set_aside_all"
+    return translate(lang, key, {"n": f"{n:,}", "date": _when(ch.changed_at, tz)})
 
 
 def accounting_lines(acc: Accounting, lang: Language, *, kept_from: datetime | None = None,

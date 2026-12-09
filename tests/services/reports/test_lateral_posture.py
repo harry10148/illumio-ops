@@ -325,7 +325,7 @@ def test_findings_only_lateral_kinds_max_five(ctx):
         conn.commit()
     doc = build_lateral_posture(_inp(ctx))
     assert len(doc.findings) == 5
-    assert next(f.title for f in doc.findings) == "h1 is a pivot: many management-port paths go through it"
+    assert next(f.title for f in doc.findings) == "h1 is a pivot: some management-port paths have no other way than through it"
     assert all(f.action for f in doc.findings)
     # the five findings in order: pivot, pivot, detection, exposure asset, cross-environment
     assert [f.action_code for f in doc.findings] == ["lat_pivot_host", "lat_pivot_host", "lat_detection",
@@ -505,7 +505,7 @@ def test_exposure_the_focus_list_lacked_is_listed_with_its_actions(ctx):
     _focus(ctx, [], "missing")
     doc = build_lateral_posture(_inp(ctx))
     assert [f.action_code for f in doc.findings] == ["lat_exposure_asset", "lat_pivot_host", "lat_cross_env"]
-    assert doc.findings[1].title == "bak-01 is a pivot: many management-port paths go through it"
+    assert doc.findings[1].title == "bak-01 is a pivot: some management-port paths have no other way than through it"
     assert all(f.action and f.action_short for f in doc.findings)
     from illumio_ops.services.reports.render_html import to_do
     assert to_do(doc).top and not to_do(doc).nothing
@@ -535,7 +535,7 @@ def test_a_pivot_finding_names_the_host_its_table_row_does(ctx, monkeypatch):
                         lambda c, keys, lang, period=None: {k: "nas-01" for k in keys if k == gone})
     doc = build_lateral_posture(_inp(ctx))
     assert "nas-01" in [r[0] for r in _section(doc, "pivots").blocks[0].rows]
-    assert "nas-01 is a pivot: many management-port paths go through it" in [f.title for f in doc.findings]
+    assert "nas-01 is a pivot: some management-port paths have no other way than through it" in [f.title for f in doc.findings]
 
 
 def test_no_critical_asset_chosen_is_said_before_the_numbers(ctx, tmp_path):
@@ -565,3 +565,19 @@ def test_lateral_findings_name_a_removed_host_as_the_period_named_it():
     assert finding.hosts[1] == "47.93.146.247"
     [without] = _findings(focus, {}, Language.EN, None)
     assert without.hosts[0].startswith("Removed workload")
+
+
+def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(ctx):
+    """6.19.2, .135: the first page said it before the numbers and again under the things to do."""
+    from illumio_ops.services.reports.render_html import to_do
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["collection"].update(mode="lightweight"))
+    item = {"kind": "pivot_host", "fingerprint": "f", "severity": "high", "critical_asset": False,
+            "confidence": "high", "title_key": "focus_title_pivot_host", "why_key": "focus_why_pivot",
+            "params": {"host": "ip:10.0.0.9"}, "action": {"target": "host"}, "score": 1,
+            "first_seen": NOW.isoformat(), "new_this_week": True, "weeks_persisting": 0}
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "focus", params={}, result={"items": [item]}, at=NOW)
+        conn.commit()
+    doc = build_lateral_posture(_inp(ctx))
+    assert doc.findings and doc.caveats[0].startswith("This install runs in lightweight mode")
+    assert doc.findings_off == () and not to_do(doc).off

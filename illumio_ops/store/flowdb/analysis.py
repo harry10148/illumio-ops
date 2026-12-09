@@ -160,13 +160,31 @@ def max_detection_update(conn: sqlite3.Connection) -> tuple[str, int]:
     return (str(row["updated_at"]), int(row["id"])) if row is not None else ("", 0)
 
 
+# A detection stays as it was made. One the rules before the counting last changed made (6.18.0: a gateway's copies
+# and echoes of a connection counted as connections of their own, the port at a public address read as a service)
+# and no run since has found again is not what the rules find now: on lab .106, of the 44 high or critical
+# detections first seen 2026-12-02..12-08 a replay by the 6.18.0 rules made 1. The reads that rank, count or list
+# detections for a report or a page leave such a detection out (a run stamps updated_at only when it finds one, and
+# never before created_at); detections_set_aside counts what they left out, for the report to say so.
+CURRENT = "updated_at >= COALESCE((SELECT MAX(changed_at) FROM counting_change), '')"
+
+
+def detections_set_aside(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
+    """How many detections first seen in [start, end) the reads leave out: made by the rules before the counting
+    changed and not found again since."""
+    return int(conn.execute(f"SELECT COUNT(*) FROM detections WHERE first_seen >= ? AND first_seen < ? "
+                            f"AND NOT {CURRENT}", (db_time(start), db_time(end))).fetchone()[0])
+
+
 def detections_ranked(conn: sqlite3.Connection, since: datetime, *, limit: int) -> tuple[list[sqlite3.Row], int]:
     """(the `limit` most important detections seen since `since` — severity, then a critical asset, then
     the newest — and how many there are in all)."""
     rank = " ".join(f"WHEN '{s.value}' THEN {i}" for i, s in enumerate(SEVERITY_ORDER))
-    rows = conn.execute(f"SELECT * FROM detections WHERE last_seen >= ? ORDER BY CASE severity {rank} ELSE -1 END DESC, "
-                        "critical_asset DESC, last_seen DESC, id DESC LIMIT ?", (db_time(since), limit)).fetchall()
-    total = conn.execute("SELECT COUNT(*) FROM detections WHERE last_seen >= ?", (db_time(since),)).fetchone()[0]
+    rows = conn.execute(f"SELECT * FROM detections WHERE last_seen >= ? AND {CURRENT} ORDER BY CASE severity {rank} "
+                        "ELSE -1 END DESC, critical_asset DESC, last_seen DESC, id DESC LIMIT ?",
+                        (db_time(since), limit)).fetchall()
+    total = conn.execute(f"SELECT COUNT(*) FROM detections WHERE last_seen >= ? AND {CURRENT}",
+                         (db_time(since),)).fetchone()[0]
     return rows, int(total)
 
 
@@ -176,10 +194,10 @@ def detections_first_seen_between(conn: sqlite3.Connection, start: datetime, end
     many there are in all)."""
     rank = " ".join(f"WHEN '{s.value}' THEN {i}" for i, s in enumerate(SEVERITY_ORDER))
     window = (db_time(start), db_time(end))
-    rows = conn.execute(f"SELECT * FROM detections WHERE first_seen >= ? AND first_seen < ? ORDER BY CASE severity "
-                        f"{rank} ELSE -1 END DESC, critical_asset DESC, first_seen DESC, id DESC LIMIT ?",
+    rows = conn.execute(f"SELECT * FROM detections WHERE first_seen >= ? AND first_seen < ? AND {CURRENT} ORDER BY "
+                        f"CASE severity {rank} ELSE -1 END DESC, critical_asset DESC, first_seen DESC, id DESC LIMIT ?",
                         (*window, limit)).fetchall()
-    total = conn.execute("SELECT COUNT(*) FROM detections WHERE first_seen >= ? AND first_seen < ?",
+    total = conn.execute(f"SELECT COUNT(*) FROM detections WHERE first_seen >= ? AND first_seen < ? AND {CURRENT}",
                          window).fetchone()[0]
     return rows, int(total)
 
@@ -188,7 +206,7 @@ def detection_counts(conn: sqlite3.Connection, start: datetime, end: datetime) -
     """detector -> (detections first seen in [start, end), how many of them high or critical)."""
     return {r[0]: (r[1], r[2]) for r in conn.execute(
         "SELECT detector, COUNT(*), SUM(severity IN ('high', 'critical')) FROM detections "
-        "WHERE first_seen >= ? AND first_seen < ? GROUP BY detector", (db_time(start), db_time(end)))}
+        f"WHERE first_seen >= ? AND first_seen < ? AND {CURRENT} GROUP BY detector", (db_time(start), db_time(end)))}
 
 
 def lateral_snapshots(conn: sqlite3.Connection, first_day: str, last_day: str) -> list[tuple[str, dict[str, Any]]]:

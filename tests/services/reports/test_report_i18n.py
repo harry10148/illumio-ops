@@ -232,7 +232,7 @@ def _rule_flows(c):
     flows = [flow(port=445, src_env="Dev", dst_env="Prod"), flow(port=5900), flow(port=22, decision="potentially_blocked"),
              flow(port=1433, unmanaged_src=True), flow(port=443, unmanaged_src=True),
              flow(src="jump", dst="t1", port=22), flow(src="jump", dst="t2", port=22),
-             flow(dst="t1", port=443, user="CORP\\alice"), flow(dst="t2", port=443, user="CORP\\alice"),
+             flow(dst="t1", port=636, user="CORP\\alice"), flow(dst="t2", port=636, user="CORP\\alice"),
              flow(port=23, decision="blocked"), flow(port=137, proto=17), flow(port=1433, src_app="A", src_env="Prod"), flow(port=1433),
              flow(port=389, src_app="A"), flow(port=389, src_app="B"), flow(port=443, unmanaged_dst=True, bytes_=2 * 1024 * 1024),
              *(flow(dst=f"p{i}", port=443, bytes_=1000) for i in range(20)),

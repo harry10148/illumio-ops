@@ -30,7 +30,7 @@ _n = iter(range(1, 1_000_000))
 
 
 def flow(*, src=None, dst="db", port=445, proto=6, decision="allowed", src_env="Dev", dst_env="Dev", src_app="Web",
-         dst_app="DB", user=None, unmanaged_src=False, unmanaged_dst=False, bytes_=None, conns=1):
+         dst_app="DB", user=None, unmanaged_src=False, unmanaged_dst=False, bytes_=None, conns=1, dst_ip=None):
     i = next(_n)
     first = datetime(2026, 10, 22, 3, tzinfo=UTC) + timedelta(seconds=i)
     raw = raw_flow(i, first, first + timedelta(minutes=5), port=port, user=user)
@@ -44,7 +44,7 @@ def flow(*, src=None, dst="db", port=445, proto=6, decision="allowed", src_env="
         raw["src"]["workload"].update(href=f"/orgs/1/workloads/{src_name}", hostname=src_name,
                                       labels=[{"key": "env", "value": src_env}, {"key": "app", "value": src_app}])
     if unmanaged_dst:
-        raw["dst"] = {"ip": f"203.0.113.{i % 250}"}
+        raw["dst"] = {"ip": dst_ip or f"203.0.113.{i % 250}"}
     else:
         raw["dst"]["workload"].update(href=f"/orgs/1/workloads/{dst}", hostname=dst,
                                       labels=[{"key": "env", "value": dst_env}, {"key": "app", "value": dst_app}])
@@ -84,7 +84,8 @@ def moved_sample():
 MOVED_PORT_GAPS = ("Uncovered connections by port / protocol", ["service", "n"],
                    (("8080/TCP", 9), ("3306/TCP", 5), ("53/UDP", 1)))
 MOVED_USERS_SAID = ("38.5% of the flows this report covers carry the initiating user and 23.1% the initiating "
-                    "process; these rankings cover only those.")
+                    "process; these rankings cover only those. Users are ranked by account name: local accounts of the "
+                    "same name on different hosts (root, SYSTEM) share one row.")
 MOVED_USERS = ("Users by distinct destinations", ["user", "n"], (("corp\\alice", 3), ("corp\\bob", 2)))
 MOVED_PROCESSES = ("Processes by connections", ["process", "n"], (("sshd", 10), ("System", 3)))
 
@@ -294,8 +295,32 @@ def test_b006_fanout_on_management_ports(ctx):
 
 
 def test_b007_user_destinations(ctx):
-    _write(ctx, [flow(dst=f"t{i}", port=443, user="CORP\\alice") for i in range(3)])
+    _write(ctx, [flow(dst=f"t{i}", port=22, user="CORP\\alice") for i in range(3)])
     assert run(ctx, user_destination=2)["B007"].severity is Severity.HIGH
+
+
+def test_b007_counts_an_account_on_the_ports_it_signs_in_over(ctx):
+    """Lab .106, 2026-12-02..12-08: on every port, _mdnsresponder's mDNS and a Mac root's AirPlay and SSDP were an
+    account reaching many hosts, with HR records and rotated credentials to follow up."""
+    _write(ctx, [*(flow(src="mac", dst=f"t{i}", port=5353, proto=17, user="_mdnsresponder") for i in range(3)),
+                 *(flow(src="mac", dst=f"t{i}", port=443, user="CORP\\alice") for i in range(3))])
+    assert "B007" not in run(ctx, user_destination=2)
+
+
+def test_b007_counts_a_local_account_per_host(ctx):
+    """Two hosts' root are two accounts; a domain account is one wherever it connects from."""
+    _write(ctx, [*(flow(src="h1", dst=f"t{i}", port=22, user="root") for i in range(2)),
+                 *(flow(src="h2", dst=f"u{i}", port=22, user="root") for i in range(2)),
+                 *(flow(src="h1", dst=f"v{i}", port=22, user="NT AUTHORITY\\SYSTEM") for i in range(2)),
+                 *(flow(src="h2", dst=f"w{i}", port=22, user="NT AUTHORITY\\SYSTEM") for i in range(2))])
+    assert "B007" not in run(ctx, user_destination=2)
+    _write(ctx, [flow(src="h3", dst=f"x{i}", port=22, user="CORP\\bob") for i in range(2)] +
+           [flow(src="h4", dst=f"y{i}", port=22, user="corp\\BOB") for i in range(2)] +
+           [flow(src="h1", dst="t9", port=22, user="root")])
+    o = run(ctx, user_destination=2)["B007"]
+    assert o.params["top_users"].startswith("corp\\bob (4), local account root on h1 (")  # h1: not in the inventory
+    assert o.params["top_users"].endswith(") (3)")
+    assert findings.as_findings([o], Language.EN)[0].action_focus.endswith(": corp\\bob has the most.")
 
 
 def test_b008_byte_outliers_need_byte_data(ctx):
@@ -347,7 +372,11 @@ def test_l007_unmanaged_to_critical(ctx):
 
 def test_l008_pb_lateral(ctx):
     _write(ctx, [flow(port=22, decision="potentially_blocked") for _ in range(2)])
-    assert run(ctx, pb_lateral=2)["L008"].severity is Severity.HIGH
+    o = run(ctx, pb_lateral=2)["L008"]
+    assert o.severity is Severity.HIGH
+    # the most is an app label's hosts, said so ("the most is infra" read as a host: 6.19.2 reader test, .135)
+    assert findings.as_findings([o], Language.EN)[0].action_focus == (
+        "Potentially Blocked Flows on Lateral Ports: the destination app DB has the most.")
 
 
 def test_l009_exfil_bytes(ctx):
@@ -507,7 +536,7 @@ def _all_rule_flows():
     return [flow(port=445, src_env="Dev", dst_env="Prod"), flow(port=5900), flow(port=22, decision="potentially_blocked"),
             flow(port=1433, unmanaged_src=True), flow(port=443, unmanaged_src=True),
             flow(src="jump", dst="t1", port=22), flow(src="jump", dst="t2", port=22),
-            flow(dst="t1", port=443, user="CORP\\alice"), flow(dst="t2", port=443, user="CORP\\alice"),
+            flow(dst="t1", port=22, user="CORP\\alice"), flow(dst="t2", port=22, user="CORP\\alice"),
             flow(port=23, decision="blocked"), flow(port=137, proto=17), flow(port=1433, src_app="A", src_env="Prod"),
             flow(port=1433), flow(port=389, src_app="A"), flow(port=389, src_app="B"),
             flow(port=443, unmanaged_dst=True, bytes_=2 * 1024 * 1024),
@@ -716,7 +745,7 @@ def test_b005_does_not_fire_without_a_decided_flow(ctx):
 def test_rules_about_what_happened_read_flows_without_a_decision_too(ctx):
     """B007 (one account, many destinations), B008 (byte outliers), B009 (across environments) and L001 (cleartext
     protocols) ask whether something happened, not what the policy decided: unchanged."""
-    _write(ctx, [flow(dst=f"t{i}", port=8443, user="CORP\\alice", decision="unknown") for i in range(3)] +
+    _write(ctx, [flow(dst=f"t{i}", port=22, user="CORP\\alice", decision="unknown") for i in range(3)] +
            [flow(port=23, decision="unknown")] +
            [flow(port=9000, src_env="Dev", dst_env="Prod", decision="unknown") for _ in range(3)] +
            [flow(dst=f"q{i}", port=8443, bytes_=1000, decision="unknown") for i in range(20)] +
@@ -736,3 +765,60 @@ def test_a_multicast_address_is_said_to_be_no_host(ctx):
     assert host_name({}, "ip:10.0.0.5", Language.EN) == "10.0.0.5"
     assert display_names(ctx, {"ip:239.255.255.250", "ip:10.0.0.5"}, lang=Language.EN) == {
         "ip:239.255.255.250": said, "ip:10.0.0.5": "10.0.0.5"}
+
+
+# ── 6.19.3: the rules that read a port as a service, or count the hosts a host could move on to, keep to
+# destinations inside the estate (a public address no workload holds: the far end picks the port) ─────────────────
+
+def _to(public, i=0, **kw):
+    return flow(unmanaged_dst=True, dst_ip=f"47.93.146.{i + 1}", **kw) if public else flow(dst=f"t{i}", **kw)
+
+
+_PORT_READ = {
+    "B001": lambda p: [_to(p, port=445)],
+    "B002": lambda p: [_to(p, port=5938)],
+    "B003": lambda p: [_to(p, port=22, decision="potentially_blocked")],
+    "B006": lambda p: [_to(p, i, src="jump", port=22) for i in range(3)],
+    "B007": lambda p: [_to(p, i, port=22, user="CORP\\alice") for i in range(3)],
+    "L001": lambda p: [_to(p, port=23)],
+    "L002": lambda p: [_to(p, port=5353, proto=17)],
+    "L003": lambda p: [_to(p, port=3306, src_app=a) for a in ("A", "B", "C")],
+    "L005": lambda p: [_to(p, port=88, src_app=a) for a in ("A", "B", "C")],
+    "L007": lambda p: [_to(p, port=3306, unmanaged_src=True)],
+    "L008": lambda p: [_to(p, port=22, decision="potentially_blocked")],
+}
+
+
+@pytest.mark.parametrize("rule", sorted(_PORT_READ))
+def test_a_rule_reading_ports_or_counting_reachable_hosts_leaves_the_internet_out(tmp_path, rule):
+    """Lab .106, 2026-12-02..12-08: B007 said one account reached 111,954 hosts, nearly all a BitTorrent client's
+    peers; port 88 to a cloud server read as sign-in traffic. The same flows to hosts inside the estate fire."""
+    fired = {}
+    for public in (False, True):
+        ctx = configured_ctx(tmp_path / str(public))
+        _write(ctx, _PORT_READ[rule](public))
+        fired[public] = rule in run(ctx, **_ALL_FIRE)
+    assert fired == {False: True, True: False}
+
+
+def test_a_port_list_cut_at_its_top_says_what_it_left_out(ctx):
+    """6.19.2 reader test, .106: "these 305 flows' ports" listed five ports adding up to 304."""
+    _write(ctx, [*(flow(dst=f"t{i}", port=port) for i, port in enumerate((445, 445, 3389, 135, 5985, 5986))),
+                 flow(dst="t9", port=3389, proto=17)])
+    o = run(ctx)["B001"]
+    assert o.params["named_ports"].endswith(", 1 more port(s) (1)")
+
+
+@pytest.mark.parametrize(("ports", "why"), [
+    ([(1900, 17)], ("These protocols announce the devices and services on the local network, so anyone there can "
+                    "list what to target without scanning.")),
+    ([(1900, 17), (5353, 17), (137, 17)], ("Among them, NetBIOS, mDNS can be used to impersonate host names and "
+                                           "capture account hashes, without any authentication.")),
+])
+def test_why_discovery_traffic_matters_names_only_the_protocols_seen(ctx, ports, why):
+    """6.19.2 reader test, .135: only SSDP (1900/UDP) was seen, the finding explained NetBIOS, LLMNR and mDNS."""
+    _write(ctx, [flow(dst=f"t{i}", port=port, proto=proto) for i, (port, proto) in enumerate(ports)])
+    outcomes = list(run(ctx, discovery_protocol=1).values())
+    finding = next(f for f in findings.as_findings(outcomes, Language.EN) if f.title == tr(
+        Language.EN, BY_ID["L002"].name_key))
+    assert finding.why == why

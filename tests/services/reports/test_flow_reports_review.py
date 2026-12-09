@@ -150,7 +150,7 @@ def test_any_protocol_admin_port_in_rules(ctx):
 
 # 11: a domain account in two spellings is one user
 def test_b007_folds_domain_account_case(ctx):
-    _write(ctx, [flow(dst="t1", port=443, user="CORP\\Alice"), flow(dst="t2", port=443, user="corp\\alice")])
+    _write(ctx, [flow(dst="t1", port=22, user="CORP\\Alice"), flow(dst="t2", port=22, user="corp\\alice")])
     t = ctx.settings.current().reports.rule_thresholds.model_copy(update={"user_destination": 1})
     got = {o.rule_id: o for o in findings.run_rules(ctx, SPEC, t, Language.EN, now=NOW)}
     assert got["B007"].params["n_users"] == 1
