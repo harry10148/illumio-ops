@@ -34,7 +34,7 @@ from illumio_ops.domain.report import (
     TextBlock,
     period_text,
 )
-from illumio_ops.domain.values import Language, ReportType, Severity
+from illumio_ops.domain.values import SEVERITY_ORDER, Language, ReportType, Severity
 from illumio_ops.i18n import translate
 from illumio_ops.services.reports import glossary
 from illumio_ops.services.reports.common import host_url
@@ -113,7 +113,7 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
 .lead-better { font-size: var(--fs-mini); color: var(--text-3); }
 .lead-notes { font-size: var(--fs-body); color: var(--text-3); margin: 0 0 var(--space-6); overflow-wrap: anywhere; }
 .lead-notes p { margin: 2px 0; }
-.lead-notes .lead-compared { color: var(--text-2); font-weight: 600; }
+.verdict p { margin: 0 0 6px; color: var(--text-1); font-weight: 600; }
 .findings-note { font-size: var(--fs-body); color: var(--text-3); margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
 @media screen and (max-width: 820px) {
   .lead-kpis { grid-auto-flow: row; grid-auto-rows: 1fr; }
@@ -605,17 +605,43 @@ def compared(doc: ReportDocument) -> str:
     return said
 
 
+def worst_finding(doc: ReportDocument) -> str:
+    """One sentence naming the most serious critical or high finding and where most of it is, or "". The 6.19.1
+    reader test (three runs) read the traffic report's first page as totals with nothing to start from, though it
+    counted five such findings: the count said how many, not which. Only the four types the glossary is for."""
+    if doc.report_type not in glossary.GLOSSARY_TYPES:
+        return ""
+    serious = [f for f in doc.findings if f.severity in (Severity.CRITICAL, Severity.HIGH)]
+    if not serious:
+        return ""
+    worst = max(serious, key=lambda f: SEVERITY_ORDER.index(f.severity))  # the first of the most severe
+    what = worst.action_focus or worst.title
+    if not what.endswith(("。", ".", "！", "!", "？", "?")):  # a title is no sentence: close it as one
+        what += "。" if doc.lang is Language.ZH_TW else "."
+    return tr(doc.lang, "rpt_worst_finding", severity=tr(doc.lang, "severity_" + worst.severity.value), what=what)
+
+
+def _verdict(doc: ReportDocument) -> str:
+    """Under the cover's sentence, before anything else: what got worse or better since the previous period, and
+    the most serious finding. The 6.19.1 reader test read "maturity 47, unchanged" as "risk unchanged" in all three
+    runs: the sentence saying four numbers got worse came after the glossary and the numbers."""
+    lines = [(role, s) for role, s in (("compared", compared(doc)), ("worst-finding", worst_finding(doc))) if s]
+    if not lines:
+        return ""
+    return ('<div class="verdict" data-role="verdict">'
+            + "".join(f'<p data-role="{role}">{_esc(s)}</p>' for role, s in lines) + "</div>")
+
+
 def _lead(doc: ReportDocument) -> str:
     """The lead numbers in one row, and under it the notes of those that have one, each led by its number's name.
     Nothing when the report has no key number."""
     lang, lead = doc.lang, doc.kpis[:LEAD_KPIS]
     if not lead:
         return ""
-    # "No previous period to compare with" stands beside the numbers it is about (6.19.0, E1), not in the data notes
+    # "No previous period to compare with" stands beside the numbers it is about (6.19.0, E1), not in the data notes;
+    # what got worse or better is above them (_verdict)
     none = _no_previous(doc)
-    trend = compared(doc)
-    notes = (f'<p class="lead-compared" data-role="compared">{_esc(trend)}</p>' if trend else "") + (
-        f'<p data-role="no-previous">{_esc(none)}</p>' if none else "") + "".join(
+    notes = (f'<p data-role="no-previous">{_esc(none)}</p>' if none else "") + "".join(
         f"<p>{_esc(tr(lang, 'rpt_kpi_note_line', name=k.label, note=k.note))}</p>" for k in lead if k.note)
     return (f'<div class="lead-kpis" data-role="lead-kpis" data-count="{len(lead)}">'
             + "".join(_lead_kpi(k, lang, doc.report_type) for k in lead) + "</div>"
@@ -836,7 +862,9 @@ def _first_page(doc: ReportDocument) -> str:
         ids = glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE)
         box = _terms([i for i in ids if glossary.name(i, lang) not in in_cells], lang,
                      title=tr(lang, "rpt_gl_box_title"))
-    inner = caveats + box + lead + actions
+    # the judgement first, then what to read the numbers with, the numbers, what to do; the words last (the 6.19.1
+    # reader test: the glossary between the sentence and the numbers kept the two apart)
+    inner = _verdict(doc) + caveats + lead + actions + box
     return f'<section class="first-page" id="summary" data-shell="exec">{inner}</section>' if inner else ""
 
 

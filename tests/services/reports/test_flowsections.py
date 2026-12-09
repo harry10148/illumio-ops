@@ -232,7 +232,7 @@ def test_every_flow_decided_no_chapter_and_no_sentence(tmp_path):
 
 def test_the_two_kinds_add_up_to_the_undecided_flows_and_their_shares_are_of_everything_seen(sample):
     totals, (section,) = _monitor(sample)
-    assert section.id == "monitor_only" and section.title == "Traffic that can only be watched"
+    assert section.id == "monitor_only" and section.title == "Traffic with no decision reported"
     assert "reported no decision" in section.intro
     kinds = next(iter(_tables(section).values()))
     assert [c.key for c in kinds.columns] == ["kind", "means", "flows", "connections", "share_flows",

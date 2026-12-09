@@ -292,7 +292,7 @@ def test_shares_and_counts_rest_on_the_decided_flows(ctx):
     assert kpi["unmanaged_connections"].value == 4 and kpi["admin_open_connections"].value == 2
     assert kpi["unmanaged_connections"].label == "Connections with a decision from unmanaged sources"
     assert kpi["unmanaged_connections"].note == kpi["admin_open_connections"].note == (
-        "Counts only connections with a decision; the ones without are in “Traffic that can only be watched”.")
+        "Counts only connections with a decision; the ones without are in “Traffic with no decision reported”.")
     assert (kpi["pb_flows"].value, kpi["blocked_flows"].value) == (1, 0)
 
 
@@ -304,8 +304,8 @@ def test_coverage_table_is_the_three_decisions_and_says_how_many_flows_have_none
     assert [r[1] for r in table.rows] == [3, 1, 0] and [r[2] for r in table.rows] == ["75.0%", "25.0%", "0.0%"]
     assert sum(float(r[2].rstrip("%")) for r in table.rows) == 100.0
     words = _texts(doc, "coverage")
-    assert ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see “Traffic that "
-            "can only be watched”.") in words
+    assert ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see “Traffic with no "
+            "decision reported”.") in words
     # both directions over decided flows: 3 of 4 into managed hosts, 2 of 3 out of them (with the undecided: 60%, 50%)
     assert "By connections with a decision into managed hosts, 75.0% are allowed by a rule" in words and "66.7%" in words
 
@@ -313,7 +313,7 @@ def test_coverage_table_is_the_three_decisions_and_says_how_many_flows_have_none
 def test_no_note_about_undecided_flows_when_there_are_none(ctx):
     _write(ctx, [flow(port=443, unmanaged_src=True), flow(port=8080, decision="potentially_blocked")])
     doc = _build(ctx)
-    assert "can only be watched" not in _texts(doc, "coverage")
+    assert "no decision reported" not in _texts(doc, "coverage")
     assert {k.key: k for k in doc.kpis}["unmanaged_connections"].note is None
 
 

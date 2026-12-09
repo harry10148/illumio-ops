@@ -413,7 +413,7 @@ def undecided_caveat(lang: Language, saw: Seen, *, chapter: bool = True, elsewhe
 
 def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec], saw: Seen, *,
                          hosts: Mapping[str, HostInfo]) -> tuple[Section, ...]:
-    """The chapter "Traffic that can only be watched": the flows the PCE reported no decision for — how many of
+    """The chapter "Traffic with no decision reported": the flows the PCE reported no decision for — how many of
     each kind, each kind's busiest sources and destinations, and the hosts with a VEN that appear in them.
     `spec`: the report's flows (several: the rows any of them matches); `saw`: their totals, read by the builder.
     `hosts`: the current inventory. A host's mode is the inventory's, today's, and the column says so: the mode

@@ -127,6 +127,13 @@ def _b001(r: _Run) -> RuleOutcome | None:
     params = {"n_total": total, "n_allowed": allowed, "n_pb": pb, "n_cross_env": cross,
               "named_ports": r.ports_text(base, pp), "top_destinations": top}
     if cross:
+        # the advice is about the cross-environment flows: their ports and destinations, not those of all of them
+        # (it named the whole batch's, which did not add up to its count: 6.19.1 reader test, .106)
+        crossing = f"{base} AND {CROSS_ENV}"
+        params["cross_ports"] = r.ports_text(crossing, pp)
+        params["cross_destinations"] = ", ".join(f"{r.names(str(k))} ({n:,})" for k, n in r.conn.execute(
+            f"SELECT dst_key, SUM(flows) n FROM {_AGG} WHERE {crossing} GROUP BY dst_key ORDER BY n DESC LIMIT {TOP}",
+            pp))  # not r.top: these hosts are among the finding's already
         rec = "rpt_rule_b001_rec_critical_cross_env" if cross_allowed else "rpt_rule_b001_rec_pb_cross_env"
         return RuleOutcome("B001", Severity.CRITICAL, "rpt_rule_b001_desc", rec, params, focus=first)
     if allowed:

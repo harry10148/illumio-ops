@@ -215,7 +215,7 @@ def test_undecided_flows_are_counted_under_the_table_and_days_are_drawn(ctx):
     doc = _build(ctx)
     sec = _section(doc, "decisions")
     words = " ".join(p for blk in sec.blocks if isinstance(blk, TextBlock) for p in blk.paragraphs)
-    assert "Flows without one: 1 (connections: 2); see “Traffic that can only be watched”." in words
+    assert "Flows without one: 1 (connections: 2); see “Traffic with no decision reported”." in words
     named = [r[0] for r in _table(doc, "decisions").rows]
     assert named[0] == "Allowed (a rule allows it)" and "Unknown" not in named and len(named) == 3
     bars = next(blk for blk in sec.blocks if isinstance(blk, BarBlock))
@@ -248,7 +248,7 @@ def test_decision_table_is_the_three_decisions_with_their_share_of_the_decided_f
     assert sum(float(r[4].rstrip("%")) for r in table.rows) == 100.0
     words = " ".join(p for b in _section(doc, "decisions").blocks if isinstance(b, TextBlock) for p in b.paragraphs)
     assert words == ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see "
-                     "“Traffic that can only be watched”.")
+                     "“Traffic with no decision reported”.")
     kpis = {k.key: k.value for k in doc.kpis}
     assert kpis["flows"] == 6 and kpis["connections"] == 100  # what was seen keeps the flows without a decision
 
@@ -267,7 +267,7 @@ def test_zh_decided_note(ctx):
     _write(ctx, decided_and_not())
     doc = _build(ctx, lang=Language.ZH_TW)
     words = " ".join(p for b in _section(doc, "decisions").blocks if isinstance(b, TextBlock) for p in b.paragraphs)
-    assert words == "比例只算有判定的流量；沒有判定的 2 筆（60 次連線）見〈只能監看的流量〉。"
+    assert words == "比例只算有判定的流量；沒有判定的 2 筆（60 次連線）見〈沒有回報判定的流量〉。"
 
 
 # ── stage 3b: the flows without a decision have their chapter, and the first page says how many there are ────

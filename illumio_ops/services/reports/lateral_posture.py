@@ -173,7 +173,7 @@ class _Builder:
 
     # ── key metrics ──────────────────────────────────────────────────────────
     def kpis(self, exposure: Mapping[str, Any] | None, snaps: Sequence[tuple[str, dict[str, Any]]],
-             detections_now: int, detections_before: int | None) -> tuple[Kpi, ...]:
+             detections_now: int, detections_before: int | None, detections_high: int = 0) -> tuple[Kpi, ...]:
         inp = self.inp
         last_day = db_day(inp.end - timedelta(microseconds=1))
         prev_day = db_day(inp.start - timedelta(microseconds=1))
@@ -199,8 +199,12 @@ class _Builder:
             *(metric("assets_reachable", "assets_reachable_now", "rpt_lat_kpi_assets_reachable")
               if self.critical_set else ()),
             *metric("pivots", "pivots_now", "rpt_lat_kpi_pivots"),
+            # how many are high or critical, and that each is a signal to check: "388 new detections" alone read
+            # as 388 intrusions (6.19.1 reader test, .106 zh and en)
             *((Kpi(key="new_detections", label=self.t("rpt_lat_kpi_new_detections"), value=detections_now,
-                   previous=detections_before, better="lower"),) if not self.detections_need_mode else ()),
+                   previous=detections_before, better="lower",
+                   note=self.t("rpt_lat_kpi_detections_note", high=f"{detections_high:,}") if detections_now
+                   else None),) if not self.detections_need_mode else ()),
             *metric("cross_env", "cross_env_edges", "rpt_lat_kpi_cross_env"),
         )
 
@@ -551,7 +555,8 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     return ReportDocument(
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
-        kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count),
+        kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count,
+                    sum(h for _, h in counts.values())),
         findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
                            b.lc.address_hosts, b.named),
         findings_pending=pending, data_quality=tuple(quality),

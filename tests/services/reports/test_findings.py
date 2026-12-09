@@ -97,8 +97,8 @@ def as_moved(table):
 # What the first page says of undecided_sample()'s flows: 5 of 9 flows, 69 of 109 connections.
 UNDECIDED_EN = ("Flows without a decision: 55.6% of the flows this report covers (63.3% by connections). The shares by "
                 "decision (Allowed, Potentially Blocked, Blocked) count only the flows with a decision; the rest are in "
-                "“Traffic that can only be watched”.")
-UNDECIDED_ZH = "本報表涵蓋的流量中有 55.6%（依連線數是 63.3%）沒有判定；各判定（Allowed、Potentially Blocked、Blocked）的比例只算有判定的，其餘見〈只能監看的流量〉。"
+                "“Traffic with no decision reported”.")
+UNDECIDED_ZH = "本報表涵蓋的流量中有 55.6%（依連線數是 63.3%）沒有判定；各判定（Allowed、Potentially Blocked、Blocked）的比例只算有判定的，其餘見〈沒有回報判定的流量〉。"
 
 
 def covered(ctx):
@@ -219,6 +219,18 @@ def test_l006_names_removed_host_from_exposure_window(ctx):
         conn.commit()
     o = run(ctx)["L006"]
     assert "macbook (removed; was 192.168.20.103) (9)" in o.params["top_hosts"]
+
+
+def test_b001_cross_env_advice_names_the_cross_env_flows(ctx):
+    """The advice on cross-environment flows names their ports and destinations, not the whole batch's: it listed
+    all 305 flows' ports after "these 30 cross-environment flows" (6.19.1 reader test, .106)."""
+    _write(ctx, [flow(port=445, dst="prod-db", src_env="Dev", dst_env="Prod", decision="potentially_blocked"),
+                 *(flow(port=3389, dst="dev-app", decision="potentially_blocked") for _ in range(3))])
+    o = run(ctx)["B001"]
+    assert o.rec_key == "rpt_rule_b001_rec_pb_cross_env" and o.params["n_cross_env"] == 1
+    assert "445" in o.params["cross_ports"] and "3389" not in o.params["cross_ports"]
+    assert "prod-db" in o.params["cross_destinations"] and "dev-app" not in o.params["cross_destinations"]
+    assert "3389" in o.params["named_ports"]  # the description still gives the whole batch's
 
 
 def test_b001_cross_env_without_ip_heuristic(ctx):
@@ -559,9 +571,9 @@ def test_focus_is_the_first_row_not_cut_out_of_the_joined_text(ctx):
     assert o.params["top_destinations"].startswith("db, primary (2), ") and o.focus == "db, primary"
     assert o.params["top_destinations"].split(", ")[0] == "db"  # what cutting the text would have given
     (f,) = [f for f in findings.as_findings([o], Language.EN) if f.action_code]
-    assert f.action_focus == "Traffic on Ports Ransomware Often Uses — Contextual Analysis: db, primary has the most."
+    assert f.action_focus == "Unblocked Connections on Ports Ransomware Often Uses (a Path It Could Spread On, Not an Attack Seen): db, primary has the most."
     zh = findings.as_findings([o], Language.ZH_TW)[0]
-    assert zh.action_focus == "勒索軟體常利用的 port 上有流量（情境分析）：最多的是 db, primary。"
+    assert zh.action_focus == "勒索軟體常利用的 port 上有沒被擋的連線（可擴散的路徑，不代表已遭攻擊）：最多的是 db, primary。"
 
 
 def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):

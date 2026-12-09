@@ -209,3 +209,30 @@ def test_the_first_page_says_what_got_worse_and_what_better():
     assert zh == ("和上期比，變差的：Potentially Blocked connections比上期多 20；其他比得出來的數字沒有變好。"
                   "沒有上期數字可比的：Critical and high findings。")
     assert compared(_doc([first], ReportType.TRAFFIC)) == ""  # nothing compared at all: no sentence
+
+
+def test_the_first_page_opens_with_the_judgement_and_the_most_serious_finding():
+    """6.19.2: the 6.19.1 reader test read "maturity 47, unchanged" as "risk unchanged" and the traffic report as
+    totals with nothing to start from, in all three runs. The first page opens with what got worse and the most
+    serious finding, then the numbers and what to do; the words explained come last."""
+    from illumio_ops.domain.report import Finding
+    from illumio_ops.domain.values import Severity
+    from illumio_ops.services.reports.render_email import render_email
+    from illumio_ops.services.reports.render_html import render_html, worst_finding
+    kpis = [Kpi(key="critical_high_findings", label="Critical and high findings", value=3, previous=None,
+                better="lower"),
+            Kpi(key="pb_connections", label="Potentially Blocked connections", value=30, previous=10, better="lower")]
+    findings = (Finding(severity=Severity.HIGH, title="High one", why="w", action="a"),
+                Finding(severity=Severity.CRITICAL, title="Critical one", why="w", action="a", action_code="enforce",
+                        action_short="Move hosts to Full.", action_focus="Critical one: dc has the most."),
+                Finding(severity=Severity.CRITICAL, title="Second critical", why="w", action="a"))
+    doc = _doc(kpis, ReportType.WEEKLY_OVERVIEW).model_copy(update={"findings": findings})
+    assert worst_finding(doc) == "The most serious finding (Critical): Critical one: dc has the most."
+    html = render_html(doc, tz=UTC)
+    at = [html.index(role) for role in ('data-role="verdict"', 'data-role="lead-kpis"', 'data-role="terms-box"')]
+    assert at == sorted(at)
+    verdict = html[at[0]:at[1]]
+    assert "Potentially Blocked connections up 20" in verdict and "Critical one: dc has the most." in verdict
+    assert "The most serious finding (Critical)" in render_email(doc, tz=UTC).text
+    medium = doc.model_copy(update={"findings": (Finding(severity=Severity.MEDIUM, title="m", why="w", action="a"),)})
+    assert worst_finding(medium) == "" and worst_finding(doc.model_copy(update={"report_type": ReportType.AUDIT})) == ""

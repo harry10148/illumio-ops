@@ -489,8 +489,10 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
             note=pb_note),
         Kpi(key="critical_high_alerts", label=t("rpt_wk_kpi_critical_high_alerts"), value=alerts.critical_high,
             previous=alerts_before.critical_high if alerts_before else None, better="lower", note=partial),
+        # more new connections is change, not risk: the management ones among them are what to check (the 6.19.1
+        # reader test read "new connections up 281,147" as the week getting worse while those fell 365 to 69)
         Kpi(key="new_connections", label=t("rpt_new_kpi_new"), value=new_now["new"], previous=new_before["new"],
-            better="lower", note=new_note),
+            better="neutral", note=new_note),
         Kpi(key="provisions", label=t("rpt_aud_kpi_provisions"), value=provisions, previous=provisions_before,
             better="neutral", note=None if provisions is not None else t("rpt_aud_no_events")))
 

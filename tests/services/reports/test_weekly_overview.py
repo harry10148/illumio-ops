@@ -158,6 +158,8 @@ def test_new_connection_numbers_are_the_new_connections_reports(full):
         _kpi(new, "new").value, _kpi(new, "new").previous)
     rows = _table(doc, "new_connections").rows
     assert [r[1] for r in rows] == [_kpi(new, "new").value, _kpi(new, "admin").value]
+    # more new connections is change, not the week getting worse (6.19.1 reader test): no direction
+    assert _kpi(doc, "new_connections").better == "neutral"
 
 
 def test_provisions_are_the_audit_reports(full):
