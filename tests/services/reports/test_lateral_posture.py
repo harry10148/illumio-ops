@@ -227,23 +227,39 @@ def test_detections_section_counts_and_lists(ctx):
 
 
 def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ctx):
+    from illumio_ops.domain.conclusion import conclusion
     from illumio_ops.domain.report import TextBlock
+    from illumio_ops.i18n import translate
+    from illumio_ops.services.reports.render_html import to_do
 
     ctx.settings.update(ctx.settings.current().revision,
                         lambda d: d["collection"].update(mode="lightweight"))
     throwaway = replace(ctx, ondemand=True)
     doc = build_lateral_posture(_inp(throwaway, install=ctx))
-    need_mode = "Detections need the traffic of every collection cycle: switch to alert or full mode."
+    need_mode = "This install runs in lightweight mode and keeps no traffic between collections, so this report has no lateral movement detections. To have them, switch to alert or full mode on the Data collection page."
     sec = _section(doc, "detections")
-    assert any(isinstance(block, TextBlock) and need_mode in block.paragraphs for block in sec.blocks)
-    assert next(k for k in doc.kpis if k.key == "new_detections").note == need_mode
+    short = "Lightweight mode runs no detector, so there is nothing here; see “Data notes” for why."
+    assert any(isinstance(block, TextBlock) and short in block.paragraphs for block in sec.blocks)
+    assert not any(k.key == "new_detections" for k in doc.kpis)
+    assert any(need_mode == line for line in doc.data_quality)
+    assert "lateral movement detections" in doc.findings_pending
+    assert to_do(doc).nothing is False and to_do(doc).pending
+    assert not any(isinstance(block, TableBlock) for block in sec.blocks)
+    directory = _section(doc, "directory")
+    assert not any(isinstance(block, TableBlock) and block.title == "Directory detections" for block in directory.blocks)
+    # the exposure is measured, the detections are not: the sentence leaves the detections out (no 0)
+    # nothing measured: the sentence names what is missing in words (not "new_detections") and where to read why
+    assert conclusion(doc, lambda key, params: translate(doc.lang, key, params)) == (
+        "Lateral movement posture: exposure analysis, focus list, lateral movement detections could not be computed "
+        "this time; see “Data notes” for why.")
 
     ctx.settings.update(ctx.settings.current().revision,
                         lambda d: d["collection"].update(mode="alert"))
     _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
     alert_doc = build_lateral_posture(_inp(ctx))
     alert_sec = _section(alert_doc, "detections")
-    assert not any(isinstance(block, TextBlock) and need_mode in block.paragraphs for block in alert_sec.blocks)
+    assert not any(isinstance(block, TextBlock) and short in block.paragraphs for block in alert_sec.blocks)
+    assert need_mode not in alert_doc.data_quality
     assert next(k for k in alert_doc.kpis if k.key == "new_detections").note is None
 
 

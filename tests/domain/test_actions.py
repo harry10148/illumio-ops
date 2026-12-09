@@ -35,7 +35,7 @@ def test_the_registered_codes():
         "unused_rules", "pending_policy", "pending_other", "risky_change", "review_events", "change_records",
         "watch_events", "failed_then_change", "lat_detection", "lat_exposure_asset", "lat_pivot_host", "lat_cross_env",
         "new_connections", "ven_offline", "ven_tamper", "ven_sync", "ven_compat", "rw_priority", "rw_unsorted",
-        "rw_safe")
+        "rw_safe", "rw_idle")
     assert len(set(ACTION_ORDER)) == len(ACTION_ORDER)
     assert (TOP_ACTIONS, ACTION_TITLES_MAX, ACTION_FOCUS_MAX) == (3, 4, 2)
 

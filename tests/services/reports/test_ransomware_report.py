@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 
 from illumio_ops.domain.report import BarBlock, TableBlock, TextBlock
-from illumio_ops.domain.values import Language, ReportType
+from illumio_ops.domain.values import Language, ReportType, Severity
 from illumio_ops.services.analysis.ransomware import HostRansomware
 from illumio_ops.services.reports import ransomware_report
 from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
@@ -317,3 +317,52 @@ def test_services_that_take_nothing_off_a_score_are_left_to_the_xlsx(ctx):
     assert len(table.rows) == 1 and table.html_rows == 0
     html = render_html(doc, tz=UTC)
     assert "None of the 1 services" in html and 'data-role="xlsx-only"' in html
+
+
+def test_a_port_nothing_runs_on_and_nobody_reached_is_not_in_use_not_unknown(ctx):
+    """.106 2026-12-09: 1,016 of 1,122 unprotected services were the PCE's "inactive" with no source in the whole
+    watched period, and the report said nobody could tell whether they were used. Known: not in use. Only a
+    service without traffic data (sources None) or without a port status stays "cannot tell"."""
+    idle = svc("SMB", 445, status="inactive", traffic="unknown", sources=0)
+    idle_rdp = svc("RDP", 3389, status="inactive", traffic="unknown", sources=0)
+    no_status = svc("WinRM", 5985, status=None, traffic="unknown", sources=0)
+    _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("p", "SSH", 22)], "safe_to_block": [],
+                  "suspicious": [],
+                  "hosts": [hostrow("busy", services=[svc("SSH", 22)]),
+                            hostrow("quiet", services=[idle, idle_rdp]),
+                            hostrow("odd", services=[no_status])]})
+    doc = _build(ctx)
+    by_code = {f.action_code: f for f in doc.findings}
+    assert by_code["rw_idle"].title == "2 unprotected ransomware-risk service(s) are not in use"
+    assert by_code["rw_idle"].severity is Severity.LOW
+    assert "1" in by_code["rw_unsorted"].title  # only the one with no port status cannot be told
+    assert [r[0] for r in _tables(doc, "idle")[0].rows] == ["RDP", "SMB"]  # same severity and hosts: by name
+    explained = {r[0]: r[-1] for r in _tables(doc, "hosts")[0].rows}
+    assert "nothing runs on the ports" in explained["quiet"] and "no traffic kept" not in explained["quiet"]
+    assert "no traffic kept" in explained["odd"]
+    assert explained["busy"].startswith("1 ransomware-risk service(s) unprotected (SSH)")
+    terms = [r[0] for r in _tables(doc, "how")[0].rows]
+    assert "Unprotected but not in use" in terms
+
+
+def test_a_host_with_some_idle_services_names_the_ones_in_use(ctx):
+    """.106: a host with 70 unprotected services, 2 of them in use, was sent to "Fix first" for all 70."""
+    services = [svc("SSH", 22), *(svc(f"S{i}", 1000 + i, status="inactive", traffic="unknown", sources=0)
+                                   for i in range(3))]
+    _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("mixed", "SSH", 22)],
+                  "safe_to_block": [], "suspicious": [], "hosts": [hostrow("mixed", services=services)]})
+    text = _tables(_build(ctx), "hosts")[0].rows[0][-1]
+    assert text == ("4 ransomware-risk service(s) unprotected, 3 of them not in use (see “Unprotected but not in "
+                    "use”); find the others (SSH) for this host in “Fix first”, “Safe to block now” and “Suspicious”.")
+
+
+def test_all_services_idle_on_a_full_install_is_not_the_lightweight_one_list(ctx):
+    """With every unprotected service idle there are no lists to fill, but traffic was kept: the report may not
+    say it was not (the one list is for an install that keeps none)."""
+    _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
+                  "hosts": [hostrow("quiet", services=[svc("SMB", 445, status="inactive", traffic="unknown",
+                                                           sources=0)])]})
+    doc = _build(ctx)
+    assert "unprotected" not in {s.id for s in doc.sections} and "idle" in {s.id for s in doc.sections}
+    assert [f.action_code for f in doc.findings] == ["rw_idle"]
+    assert "keeps no traffic" not in " ".join(doc.data_quality)

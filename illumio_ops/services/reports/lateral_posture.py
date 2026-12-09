@@ -169,9 +169,8 @@ class _Builder:
             *(metric("assets_reachable", "assets_reachable_now", "rpt_lat_kpi_assets_reachable")
               if self.critical_set else ()),
             *metric("pivots", "pivots_now", "rpt_lat_kpi_pivots"),
-            Kpi(key="new_detections", label=self.t("rpt_lat_kpi_new_detections"), value=detections_now,
-                previous=detections_before, better="lower",
-                note=self.t("lat_detections_need_mode") if self.detections_need_mode else None),
+            *((Kpi(key="new_detections", label=self.t("rpt_lat_kpi_new_detections"), value=detections_now,
+                   previous=detections_before, better="lower"),) if not self.detections_need_mode else ()),
             *metric("cross_env", "cross_env_edges", "rpt_lat_kpi_cross_env"),
         )
 
@@ -272,6 +271,10 @@ class _Builder:
 
     def detections_section(self, counts: Mapping[str, tuple[int, int]], rows: Sequence[Any], total: int) -> Section:
         title = self.t("rpt_lat_sec_detections")
+        if self.detections_need_mode:
+            note = self.t("rpt_det_none_lightweight", section=self.t("rpt_data_quality_title"))  # why: data notes
+            return Section(id="detections", title=title, intro=self.t("rpt_lat_detections_intro"),
+                           blocks=(TextBlock(paragraphs=(note,)),))
         by = sorted(counts.items(), key=lambda kv: (-kv[1][0], kv[0]))
         count_table = TableBlock(title=self.t("rpt_lat_tbl_by_detector"), columns=(
             Column(key="detector", label=self.t("rpt_col_detector")),
@@ -296,9 +299,8 @@ class _Builder:
             total_rows=total, empty_text=self.t("rpt_lat_detections_none"),
             host_keys=self.keys(subject=(r["subject_key"] for r in rows)), host_section="connections",
             limit_note=self.t("rpt_limit_top", shown=len(rows), total=total) if total > len(rows) else None)
-        blocks = ((TextBlock(paragraphs=(self.t("lat_detections_need_mode"),)),) if self.detections_need_mode else ())
         return Section(id="detections", title=title, intro=self.t("rpt_lat_detections_intro"),
-                       blocks=(*blocks, count_table, detail))
+                       blocks=(count_table, detail))
 
     def cross_env_section(self, exposure: Mapping[str, Any] | None) -> Section | None:
         title = self.t("rpt_lat_sec_cross_env")
@@ -385,7 +387,9 @@ class _Builder:
             limit_note=self.t("rpt_lat_dir_sources_top", n=DIRECTORY_SOURCES)
             if len(source_rows) == DIRECTORY_SOURCES else None)
         intro = self.t("rpt_lat_directory_intro", ports=", ".join(port_text(p, q) for p, q in ds.ports))
-        return Section(id="directory", title=title, intro=intro, blocks=(server_table, det_table, source_table))
+        detector_tables = () if self.detections_need_mode else (det_table,)
+        return Section(id="directory", title=title, intro=intro,
+                       blocks=(server_table, *detector_tables, source_table))
 
     def initiators_section(self) -> Section:
         """Who initiates management-port connections in the period (spec §6.5.7): the rankings the lateral
@@ -488,10 +492,14 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     focus = json.loads(focus_row["result_json"]) if focus_row is not None else None
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = list(b.quality(exposure_row, cov.lines))
+    if b.detections_need_mode:
+        quality.append(b.t("rpt_hint_needs_collection", what=b.t("rpt_what_lateral_detections")))
     if focus_row is None:
         quality.append(hint(inp.lang, "rpt_hint_pending_focus", what=b.t("rpt_analysis_focus")))
     pending = tuple(b.t(key) for key, row in (("rpt_analysis_exposure", exposure_row),
                                                ("rpt_analysis_focus", focus_row)) if row is None)
+    if b.detections_need_mode:
+        pending = (*pending, b.t("rpt_what_lateral_detections"))
     return ReportDocument(
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,

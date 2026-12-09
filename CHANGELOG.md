@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.18.2] - 2026-12-09
+
+### Fixed
+
+- Ransomware: an unprotected service whose port nothing runs on (the PCE's "inactive") and that nobody reached in the
+  whole period watched was counted as "cannot tell whether anyone uses it", though both were known. On the test PCE
+  that was 1,016 of 1,122 unprotected services. They now have their own list, "Unprotected but not in use", with a
+  low finding (no risk today, exposed as soon as something starts on the port). A host's explanation counts them
+  apart and names the services in use (it sent the reader to "Fix first" for all 70 of a host's services, 69 of them
+  idle); the host profile says the same. Only
+  a service without traffic data, or without a port status from the PCE, is still "cannot tell".
+- Lightweight mode runs no detector. The detections report no longer lists "no detection first seen this period"
+  there: its detection sections say why there are none, and its first page and email say the result is missing
+  instead of "nothing to act on". Its alert and delivery numbers, which are measured, stay. The lateral posture
+  report leaves its new-detections number out (it showed 0) and says why in its data notes.
+- A report's first sentence, when its numbers could not be computed, named them by their internal keys (such as
+  `assets_reachable`) with an empty reason "(—)". It now names what is missing in words and points to the data
+  notes.
+
+### Changed
+
+- The note on the 6.18.0 counting change gave the time the stored traffic finished being sorted again as the time of
+  the upgrade (on the test install 1 h 46 min apart). It now says from when traffic is counted the new way.
+- English: the lateral posture sentence says "pivot hosts", as its numbers do (it said "hub hosts").
+
 ## [6.18.1] - 2026-12-09
 
 ### Fixed

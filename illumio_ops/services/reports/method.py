@@ -51,6 +51,8 @@ def old_days_lines(ch: CountingChange, lang: Language) -> tuple[str, str]:
 
 
 def changed_note(ch: CountingChange, lang: Language, tz: tzinfo | None) -> str:
+    """From when the traffic kept is all counted the new way: when its re-sorting finished (the upgrade itself while
+    it runs). Not "the upgrade": on .106 the two were 1 h 46 min apart, and the sentence named the later one so."""
     when = (ch.settled_at or ch.changed_at).astimezone(tz).strftime("%Y-%m-%d %H:%M")
     return translate(lang, "rpt_quality_method_changed", {"version": ch.version, "date": when})
 
