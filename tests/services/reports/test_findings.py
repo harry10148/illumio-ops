@@ -810,10 +810,10 @@ def test_a_port_list_cut_at_its_top_says_what_it_left_out(ctx):
 
 
 @pytest.mark.parametrize(("ports", "why"), [
-    ([(1900, 17)], "These protocols announce the devices and services on the local network, so anyone there can list "
-                   "what to target without scanning."),
-    ([(1900, 17), (5353, 17), (137, 17)], "NetBIOS, mDNS among them can be used to impersonate host names and capture "
-                                          "account hashes, without any authentication."),
+    ([(1900, 17)], ("These protocols announce the devices and services on the local network, so anyone there can "
+                    "list what to target without scanning.")),
+    ([(1900, 17), (5353, 17), (137, 17)], ("Among them, NetBIOS, mDNS can be used to impersonate host names and "
+                                           "capture account hashes, without any authentication.")),
 ])
 def test_why_discovery_traffic_matters_names_only_the_protocols_seen(ctx, ports, why):
     """6.19.2 reader test, .135: only SSDP (1900/UDP) was seen, the finding explained NetBIOS, LLMNR and mDNS."""

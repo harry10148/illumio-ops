@@ -277,6 +277,7 @@ def test_the_counted_records_are_the_flows_the_reports_show(ctx):
 def _old_rules_detection(ctx, *, changed):
     """One high detection first seen in the period, made by the rules before a change at `changed`."""
     import json as _json
+
     from illumio_ops.store.flowdb import analysis
     from illumio_ops.store.flowdb.analysis import DetectionWrite
     with ctx.flows().connect() as conn:

@@ -285,7 +285,7 @@ def build_detections(inp: BuildInput) -> ReportDocument:
 
     total_detections = sum(n for n, _ in kind_counts.values())
     high_critical = sum(high for _, high in kind_counts.values())
-    kpis = (
+    kpis: tuple[Kpi, ...] = (
         Kpi(key="new_detections", label=tr(lang, "rpt_det_kpi_new"), value=total_detections, previous=None),
         Kpi(key="high_critical_detections", label=tr(lang, "rpt_det_kpi_high_critical"), value=high_critical,
             previous=None),
