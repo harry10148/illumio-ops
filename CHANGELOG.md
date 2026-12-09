@@ -15,7 +15,8 @@ were not.
 ### Changed
 
 - The first page of the four reports opens with what got worse, better or stayed the same since the previous period,
-  and with the most serious finding and where most of it is; the email says both under its numbers. When nothing
+  and with the most serious finding and where most of it is — the lead finding of the first thing to do, so the two
+  name the same hosts; the email says both under its numbers. When nothing
   got better or worse and most numbers have no previous value, that is said first, so "unchanged" no longer reads as
   the week unchanged. The words explained come after the things to do.
 - The first page names the rules that could not be evaluated (at most three) and says that is not "checked, found

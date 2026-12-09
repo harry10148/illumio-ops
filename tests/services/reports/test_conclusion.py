@@ -238,5 +238,14 @@ def test_the_first_page_opens_with_the_judgement_and_the_most_serious_finding():
     verdict = html[at[0]:at[1]]
     assert "Potentially Blocked connections up 20" in verdict and "Critical one: dc has the most." in verdict
     assert "The most serious finding (Critical)" in render_email(doc, tz=UTC).text
+    # several high findings: the one named is the lead of the first thing to do, not the first in the list — the
+    # .135 preview named "nagios" above a first action on other hosts (6.19.2)
+    highs = (Finding(severity=Severity.HIGH, title="Accounts", why="w", action="a", action_code="accounts",
+                     action_short="Ask owners.", action_focus="Accounts: nagios has the most."),
+             *(Finding(severity=Severity.HIGH, title=f"Gap {i}", why="w", action="a", action_code="enforce",
+                       action_short="Move hosts to Full.", action_focus=f"Gap {i}: infra has the most.")
+               for i in (1, 2)))
+    assert worst_finding(doc.model_copy(update={"findings": highs})) == (
+        "The most serious finding (High): Gap 1: infra has the most.")
     medium = doc.model_copy(update={"findings": (Finding(severity=Severity.MEDIUM, title="m", why="w", action="a"),)})
     assert worst_finding(medium) == "" and worst_finding(doc.model_copy(update={"report_type": ReportType.AUDIT})) == ""

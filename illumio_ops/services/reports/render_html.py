@@ -34,7 +34,7 @@ from illumio_ops.domain.report import (
     TextBlock,
     period_text,
 )
-from illumio_ops.domain.values import SEVERITY_ORDER, Language, ReportType, Severity
+from illumio_ops.domain.values import Language, ReportType, Severity
 from illumio_ops.i18n import translate
 from illumio_ops.services.reports import glossary
 from illumio_ops.services.reports.common import host_url
@@ -609,10 +609,12 @@ def worst_finding(doc: ReportDocument) -> str:
     counted five such findings: the count said how many, not which. Only the four types the glossary is for."""
     if doc.report_type not in glossary.GLOSSARY_TYPES:
         return ""
-    serious = [f for f in doc.findings if f.severity in (Severity.CRITICAL, Severity.HIGH)]
-    if not serious:
+    # the lead finding of the first thing to do: the first of the most severe findings named another host than the
+    # first thing to do when several were high (6.19.2 preview reader test, .135: "nagios" above an action on infra)
+    top, _ = top_actions(doc.findings)
+    if not top or top[0].severity not in (Severity.CRITICAL, Severity.HIGH):
         return ""
-    worst = max(serious, key=lambda f: SEVERITY_ORDER.index(f.severity))  # the first of the most severe
+    worst = doc.findings[top[0].findings[0]]
     what = worst.action_focus or worst.title
     if not what.endswith(("。", ".", "！", "!", "？", "?")):  # a title is no sentence: close it as one
         what += "。" if doc.lang is Language.ZH_TW else "."
