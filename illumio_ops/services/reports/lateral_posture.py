@@ -234,7 +234,9 @@ class _Builder:
             # one note, under the first of the numbers it names: under each it was said three times, and under the
             # first alone it read as about that one (6.19.5 preview and review)
             sep = "、" if self.lang is Language.ZH_TW else ", "
-            parts = [self.t("rpt_lat_kpi_latest", names=sep.join(k.label for k in graph), at=at)]
+            # the first number's name leads the line its note is printed on ("<name>: <note>"): the others named
+            parts = [self.t("rpt_lat_kpi_latest_with", names=sep.join(k.label for k in graph[1:]), at=at)
+                     if len(graph) > 1 else self.t("rpt_lat_kpi_latest", at=at)]
             if not of_period:
                 parts.append(self.t("rpt_lat_kpi_not_of_period"))
             else:

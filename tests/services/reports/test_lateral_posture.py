@@ -224,7 +224,8 @@ def test_without_a_previous_the_numbers_still_say_when_they_are_of(ctx):
     k = {x.key: x for x in doc.kpis}
     assert k["pivots"].value == 1 and k["pivots"].previous is None
     note = k["assets_reachable"].note  # once, naming the numbers it is about (one under the first read as its own)
-    assert note.startswith("Critical assets reachable") and "Pivot hosts" in note and "the latest analysis (" in note
+    # printed after the first number's name ("Critical assets reachable: like Pivot hosts, …"): the others named
+    assert note.startswith("like Pivot hosts, Cross-environment") and "the latest analysis (" in note
     assert k["pivots"].note is None
 
 

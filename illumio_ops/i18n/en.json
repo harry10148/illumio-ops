@@ -4265,8 +4265,9 @@
   "rpt_lat_dir_less": "{pct}% fewer than the previous period",
   "rpt_lat_dir_same": "Same as the previous period",
   "rpt_lat_dir_under_one": "Within 1% of the previous period",
-  "rpt_lat_kpi_latest": "{names}: the latest analysis ({at}), as in the rest of the report, not the period's last day.",
+  "rpt_lat_kpi_latest": "the latest analysis ({at}), as in the rest of the report, not the period's last day.",
   "rpt_lat_kpi_not_of_period": "The analysis was made more than a period after the period ended: the numbers are the state now, not the period's, so they are not compared with the previous period.",
   "rpt_lat_kpi_prev_day": "The previous numbers compared were stored for {day} (UTC).",
-  "rpt_hosts_told_apart": "Different hosts with the same name are told apart by their address or the last six characters of their PCE id, in brackets after the name."
+  "rpt_hosts_told_apart": "Different hosts with the same name are told apart by their address or the last six characters of their PCE id, in brackets after the name.",
+  "rpt_lat_kpi_latest_with": "like {names}, the latest analysis ({at}), as in the rest of the report, not the period's last day."
 }

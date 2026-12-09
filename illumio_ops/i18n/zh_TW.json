@@ -4265,8 +4265,9 @@
   "rpt_lat_dir_less": "比上期少 {pct}%",
   "rpt_lat_dir_same": "和上期相同",
   "rpt_lat_dir_under_one": "和上期相差不到 1%",
-  "rpt_lat_kpi_latest": "{names}是最近一次分析（{at}）的結果，和報表其他段落一致，不是本期最後一天的數字。",
+  "rpt_lat_kpi_latest": "最近一次分析（{at}）的結果，和報表其他段落一致，不是本期最後一天的數字。",
   "rpt_lat_kpi_not_of_period": "這次分析比本期結束晚了一個期間以上：數字是現在的狀態，不代表本期，所以不和上期比較。",
   "rpt_lat_kpi_prev_day": "比較的上期數字是 {day}（UTC）存下的。",
-  "rpt_hosts_told_apart": "名稱相同的不同主機，名稱後面括號內是它的位址或 PCE 編號末六碼，用來區分。"
+  "rpt_hosts_told_apart": "名稱相同的不同主機，名稱後面括號內是它的位址或 PCE 編號末六碼，用來區分。",
+  "rpt_lat_kpi_latest_with": "和{names}一樣，是最近一次分析（{at}）的結果，和報表其他段落一致，不是本期最後一天的數字。"
 }
