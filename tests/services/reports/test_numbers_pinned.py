@@ -21,7 +21,11 @@ sample; the bare sample has no stored detections or alerts.
 
 6.19.1: the traffic report leads with the same critical and high findings (12 and 11, the security risk report's)
 and counts its Potentially Blocked connections (1 in both samples: the one Potentially Blocked flow carries one
-connection). No other entry changed."""
+connection). No other entry changed.
+
+6.19.3: B007 (one account reaching many hosts) counts management, database and identity ports only, so the samples'
+two flows that name a user moved from 443/TCP to 636/TCP (LDAPS) for B007 to still fire. They are two more new
+connections on management ports: new_connections' admin is 15 in both samples, not 13. No other entry changed."""
 import pytest
 
 from illumio_ops.domain.values import Language, ReportType
@@ -39,7 +43,7 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "cross_env": (3, None),
         },
         "new_connections": {
-            "new": (39, None), "admin": (13, None), "critical": (0, None), "unmanaged_source": (3, None),
+            "new": (39, None), "admin": (15, None), "critical": (0, None), "unmanaged_source": (3, None),
         },
         "unmanaged_endpoints": {
             "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),
@@ -109,7 +113,7 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "new_detections": (0, None),
         },
         "new_connections": {
-            "new": (39, None), "admin": (13, None), "unmanaged_source": (3, None),
+            "new": (39, None), "admin": (15, None), "unmanaged_source": (3, None),
         },
         "unmanaged_endpoints": {
             "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),

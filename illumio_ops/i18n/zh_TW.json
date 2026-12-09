@@ -4250,6 +4250,6 @@
   "rpt_ports_more": "，另 {n} 個 port（{flows} 筆）",
   "rpt_rule_l002_why_seen": "其中 {protocols} 能被用來冒充主機名稱並取得帳號的雜湊，不需要任何認證。",
   "rpt_rule_l002_why_announce": "這些協定會向區網宣告有哪些裝置與服務，別人不用掃描就能列出可以下手的設備。",
-  "rpt_focus_dst_app": "目的端 app 標籤為 {app} 的主機",
+  "rpt_focus_dst_app": "目的端 app Label 為 {app} 的主機",
   "rpt_local_account": "{host} 上的本機帳號 {user}"
 }
