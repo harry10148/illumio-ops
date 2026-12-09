@@ -15,8 +15,8 @@ from typing import Any
 # ── appendix A: every KPI, and why the ones not recomputed are not ───────────
 
 KPI_KEYS: dict[str, tuple[str, ...]] = {
-    "weekly_overview": ("new_alerts", "vens_not_online", "pb_connections", "critical_high_alerts", "new_connections",
-                        "provisions"),
+    "weekly_overview": ("critical_high_findings", "new_alerts", "vens_not_online", "pb_connections",
+                        "critical_high_alerts", "new_connections", "provisions"),
     "lateral_posture": ("assets_reachable", "pivots", "new_detections", "cross_env"),
     "new_connections": ("new", "admin", "critical", "unmanaged_source"),
     "unmanaged_endpoints": ("total", "private", "admin_sources", "public"),
@@ -78,6 +78,7 @@ REASONS: dict[tuple[str, str], str] = {
     ("traffic", "connections"): _PAIR,
     ("security_risk", "maturity"): _OWN,
     ("security_risk", "critical_high_findings"): _NO + "this system's rule engine",
+    ("weekly_overview", "critical_high_findings"): _NO + "this system's rule engine",
     ("security_risk", "enforced_hosts_pct"): _NOW,
     ("security_risk", "ransomware_protected_pct"): _NOW,
     ("security_risk", "allowed_pct"): _PAIR,

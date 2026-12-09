@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -41,7 +42,7 @@ from illumio_ops.domain.report import (
     TableBlock,
     TextBlock,
 )
-from illumio_ops.domain.values import SEVERITY_ORDER, ReportType
+from illumio_ops.domain.values import SEVERITY_ORDER, ReportType, Severity
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.collect.guard import normalize_target, require_same_pce
 from illumio_ops.services.context import AppContext
@@ -360,8 +361,10 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     new_blocks: tuple[Block, ...]
     rule_findings: tuple[Finding, ...] = ()
     caveats: tuple[str, ...] = ()
+    rules_not_run: str | None  # why the traffic rules did not run (their findings cannot be counted); None: they ran
     if isinstance(traffic, NoTraffic):
         no_flows = t("rpt_wk_no_flows", reason=traffic.reason)
+        rules_not_run = no_flows
         flow_blocks = new_blocks = (TextBlock(paragraphs=(no_flows,)),)
         pb: int | None = None
         pb_before: int | None = None
@@ -421,6 +424,7 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                           None if new.prev_known else no_previous("rpt_wk_new_no_previous")) if x)),
                       see("rpt_title_new_connections"))
         rule_findings = findings.as_findings(traffic.outcomes, lang)
+        rules_not_run = None if totals.flows else t("rpt_no_flows")
         rules_section = findings.unevaluated_section(
             traffic.outcomes, lang, title=t("rpt_rules_sec_unevaluated"), intro=t("rpt_trf_findings_intro"),
             table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(totals.flows))
@@ -453,7 +457,23 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                 users_table, see("rpt_title_audit", "rpt_title_policy_diff")))
 
     # ── key numbers ─────────────────────────────────────────────────────────
+    # The VENs' findings are the VEN status report's, word for word; the tables they send the reader to are in that
+    # report, so each says so here.
+    in_report = t("rpt_wk_tables_in_report", report=t("rpt_title_ven_status"))
+    of_vens = [f.model_copy(update={"action": f"{f.action} {in_report}"}) for f in ven_findings(fleet, lang)]
+    # the rules' findings and the VENs', the most severe first (the rules' before the VENs' of the same severity)
+    found = sorted((*rule_findings, *of_vens), key=lambda f: -SEVERITY_ORDER.index(f.severity))
+
+    def severe(fs: Sequence[Finding]) -> int:
+        return sum(1 for f in fs if f.severity in (Severity.CRITICAL, Severity.HIGH))
+    # The first number (6.19.0; it was the alerts sent, 0 beside a critical finding read as "all is well"): the
+    # report's own critical and high findings — the traffic rules' (the security risk report's number for the same
+    # period) and the VENs'. Not a 0 when the rules did not run: their findings are then not known.
     kpis = (
+        Kpi(key="critical_high_findings", label=t("rpt_sec_kpi_critical_high"),
+            value=severe(found) if rules_not_run is None else None, previous=None, better="lower",
+            note=t("rpt_wk_kpi_findings_note", rules=f"{severe(rule_findings):,}", vens=f"{severe(of_vens):,}")
+            if rules_not_run is None else rules_not_run),
         Kpi(key="new_alerts", label=t("rpt_wk_kpi_new_alerts"), value=alerts.total,
             previous=alerts_before.total if alerts_before else None, better="lower", note=partial),
         Kpi(key="vens_not_online", label=t("rpt_wk_kpi_vens_not_online"), value=not_online, previous=None,
@@ -475,12 +495,6 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         t("rpt_ven_quality_inventory", at=fmt_time(latest, inp.tz)) if latest else t("rpt_ven_quality_no_inventory"),
         t("rpt_aud_quality_gaps", n=len(events.coverage.gaps)) if events.coverage.gaps else t("rpt_aud_quality_whole"),
         *((partial,) if partial else ()), *((hosts_partial,) if hosts_partial else ()))
-    # The VENs' findings are the VEN status report's, word for word; the tables they send the reader to are in that
-    # report, so each says so here.
-    in_report = t("rpt_wk_tables_in_report", report=t("rpt_title_ven_status"))
-    of_vens = [f.model_copy(update={"action": f"{f.action} {in_report}"}) for f in ven_findings(fleet, lang)]
-    # the rules' findings and the VENs', the most severe first (the rules' before the VENs' of the same severity)
-    found = sorted((*rule_findings, *of_vens), key=lambda f: -SEVERITY_ORDER.index(f.severity))
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_weekly_overview"), period_start=inp.start,
         period_end=inp.end, generated_at=now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(found),

@@ -3906,11 +3906,11 @@
   "fleet_open_unmanaged": "清冊裡沒有符合的受管主機。把它當成非受管位址開啟：",
   "rpt_title_weekly_overview": "每週總覽",
   "gui_reports_desc_weekly_overview": "一頁看完這段期間：告警、VEN 狀態、各判定的流量、新出現的連線、政策 Provision，以及最該先做的事。每一章指向有明細的專題報表。",
-  "rpt_conclusion_weekly_overview": "本期告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台；Potentially Blocked 的連線 {pb_connections} 次；政策 Provision {provisions} 次。",
-  "rpt_conclusion_weekly_overview_no_flows": "本期告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台；政策 Provision {provisions} 次。",
-  "rpt_conclusion_weekly_overview_no_events": "本期告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台；Potentially Blocked 的連線 {pb_connections} 次。",
-  "rpt_conclusion_weekly_overview_alerts_vens": "本期告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台。",
-  "rpt_wk_kpi_new_alerts": "本期告警",
+  "rpt_conclusion_weekly_overview": "嚴重與高風險發現 {critical_high_findings} 項；本期送出的告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台；Potentially Blocked 的連線 {pb_connections} 次；政策 Provision {provisions} 次。",
+  "rpt_conclusion_weekly_overview_no_flows": "本期送出的告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台；政策 Provision {provisions} 次。",
+  "rpt_conclusion_weekly_overview_no_events": "嚴重與高風險發現 {critical_high_findings} 項；本期送出的告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台；Potentially Blocked 的連線 {pb_connections} 次。",
+  "rpt_conclusion_weekly_overview_alerts_vens": "本期送出的告警 {new_alerts} 則；失聯的 VEN {vens_not_online} 台。",
+  "rpt_wk_kpi_new_alerts": "本期送出的告警",
   "rpt_wk_kpi_vens_not_online": "失聯的 VEN",
   "rpt_wk_kpi_pb_connections": "Potentially Blocked 的連線",
   "rpt_wk_kpi_critical_high_alerts": "嚴重與高風險告警",
@@ -4146,5 +4146,6 @@
   "rpt_rw_explain_open_partial": "{n} 個勒索風險服務未防護（{names}）。近 30 天的流量沒有收集完整（有缺口或才剛開始），不知道是否有人使用，所以不在任何清單：先確認哪些必須對外開放，其餘加上防護。",
   "rpt_rw_explain_open_port_unknown": "{n} 個勒索風險服務未防護（{names}）。近 30 天沒有人連，但 PCE 沒有回報 port 上是否有程式在執行，所以不在任何清單：先確認哪些必須對外開放，其餘加上防護。",
   "rpt_rw_explain_open_unsorted_mixed": "{n} 個勒索風險服務未防護（{names}）。有的缺近 30 天的流量，有的 PCE 沒有回報 port 上是否有程式在執行，所以不在任何清單：先確認哪些必須對外開放，其餘加上防護。",
-  "rpt_caveat_long_records": "這段期間的流量在 PCE 上已按週彙整（最長一筆跨 {n} 天），整筆計入，所以流量數字會包含期間以外的流量，也可能比之前產生的同期間報表大；明細在報表最後的「資料註記」。"
+  "rpt_caveat_long_records": "這段期間的流量在 PCE 上已按週彙整（最長一筆跨 {n} 天），整筆計入，所以流量數字會包含期間以外的流量，也可能比之前產生的同期間報表大；明細在報表最後的「資料註記」。",
+  "rpt_wk_kpi_findings_note": "流量規則 {rules} 項（與同期間「安全風險」報表的數字相同）、VEN 狀態 {vens} 項。"
 }

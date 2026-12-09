@@ -89,8 +89,10 @@ def test_the_five_chapters_come_in_order_and_none_is_folded_away(full):
 
 def test_the_key_numbers_are_the_six_in_order_with_the_lead_three_first(full):
     doc = finish(_build(full))
-    assert [k.key for k in doc.kpis] == ["new_alerts", "vens_not_online", "pb_connections", "critical_high_alerts",
-                                         "new_connections", "provisions"]
+    # 6.19.0: the critical and high findings lead, not the alerts sent (0 beside a critical finding read as "all is
+    # well"); the alerts sent follow the lead three
+    assert [k.key for k in doc.kpis] == ["critical_high_findings", "vens_not_online", "pb_connections", "new_alerts",
+                                         "critical_high_alerts", "new_connections", "provisions"]
     assert {k.key: k.better for k in doc.kpis}["provisions"] == "neutral"
 
 
@@ -325,7 +327,7 @@ def test_when_the_pce_cannot_give_the_traffic_the_report_is_still_made(tmp_path,
     assert values["pb_connections"] is None and values["new_connections"] is None
     assert values["new_alerts"] == 1 and values["vens_not_online"] == 1 and values["provisions"] == 1
     # the second sentence form: no traffic number, and no "could not be computed"
-    assert row.conclusion == "Alerts this period: 1; VENs out of contact: 1; policy provisions: 1."
+    assert row.conclusion == "Alerts sent this period: 1; VENs out of contact: 1; policy provisions: 1."
     page = dom(_html(ctx, row))
     text = page.text()
     assert "The traffic of this period could not be had from the PCE: the query to the PCE failed" in text
@@ -349,10 +351,15 @@ def test_the_failed_pull_as_a_document(tmp_path, pce):
     assert [s.id for s in doc.sections] == ["alerts", "vens", "flows", "new_connections", "policy", "findings"]
     for sid in ("flows", "new_connections"):
         assert [type(b) for b in _section(doc, sid).blocks] == [TextBlock]
-    for key in ("pb_connections", "new_connections"):
+    # the critical and high findings too (6.19.0): the rules did not run, so their count is not known — never 0
+    for key in ("pb_connections", "new_connections", "critical_high_findings"):
         assert _kpi(doc, key).value is None and "could not be had from the PCE" in _kpi(doc, key).note
     assert any("could not be had from the PCE" in line for line in doc.data_quality)
     assert [f.action_code for f in doc.findings] == ["ven_offline"]  # the VENs' finding stands
+    from illumio_ops.domain.conclusion import conclusion
+    from illumio_ops.i18n import translate
+    said = conclusion(doc, lambda key, params: translate(Language.EN, key, params))
+    assert said.startswith("Alerts sent this period: ")  # the sentence without the traffic numbers
     todo = to_do(doc)
     assert todo.nothing is False and todo.top and "so the rules were not evaluated. See “Rules not evaluated”" in todo.held
     assert "could not be had from the PCE, so the rules were not evaluated" in render_email(doc, tz=UTC).text

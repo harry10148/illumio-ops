@@ -128,7 +128,7 @@ def test_every_appendix_kpi_is_recomputed_or_has_a_reason():
     assert set(kpis.KPI_KEYS) == set(reports.ORDER)
     total = sum(len(v) for v in kpis.KPI_KEYS.values())
     recomputed = sum(len(v) for v in kpis.RECOMPUTED.values())
-    assert (total, recomputed) == (93, 19)
+    assert (total, recomputed) == (94, 19)  # 6.19.0: the weekly overview's critical and high findings
     for t, keys in kpis.KPI_KEYS.items():
         for k in keys:
             assert (k in kpis.RECOMPUTED.get(t, ())) != ((t, k) in kpis.REASONS), (t, k)
