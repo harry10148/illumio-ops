@@ -72,8 +72,10 @@ BY_ID = {t.id: t for t in TERMS}
 # The types whose pages explain their words (6.19.0: the four most read first; the rest after the reader test).
 GLOSSARY_TYPES = frozenset({ReportType.WEEKLY_OVERVIEW, ReportType.TRAFFIC, ReportType.SECURITY_RISK,
                             ReportType.LATERAL_POSTURE})
-# The words the first page's box explains when the first page uses them: those its sentences hang on.
-FIRST_PAGE = ("ven", "port", "potentially_blocked", "full", "selective", "deny_rule", "provision", "pivot_host")
+# The words the first page's box explains when the first page uses them: those its sentences hang on (the cover
+# names the PCE on every report; the 6.19.0 baseline reader test stopped at it and at lateral movement).
+FIRST_PAGE = ("ven", "pce", "port", "potentially_blocked", "full", "selective", "deny_rule", "provision", "lateral",
+              "pivot_host")
 
 _LATIN = re.compile(r"[A-Za-z]")
 

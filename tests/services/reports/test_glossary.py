@@ -43,9 +43,9 @@ def test_a_meaning_brings_the_words_it_uses(lang):
     # Potentially Blocked is explained by Full; Selective by Deny Rule
     assert glossary.explained(["potentially_blocked", "selective"], lang) == [
         "potentially_blocked", "full", "selective", "deny_rule"]
-    # within a list, only that list's words come along (the VEN's meaning uses the PCE, not on the first page's list)
-    assert "pce" in glossary.explained(["ven"], lang)
-    assert glossary.explained(["ven"], lang, within=glossary.FIRST_PAGE) == ["ven"]
+    # within a list, only that list's words come along (the VEN's meaning uses the PCE)
+    assert glossary.explained(["ven"], lang) == ["ven", "pce"]
+    assert glossary.explained(["ven"], lang, within=("ven", "port")) == ["ven"]
 
 
 def _page(ctx, report_type, lang):
@@ -115,7 +115,7 @@ def test_no_previous_period_is_said_beside_the_numbers_not_in_the_data_notes():
     from tests.services.reports.dom import dom
     k = Kpi(key="pivots", label="Pivot hosts", value=4, previous=None, better="lower")
     doc = finish(make_doc(kpis=(k,)))
-    said = "This report has no previous period to compare with: the key numbers are this period's only."
+    said = "The key numbers have no previous period to compare with: they are this period's only."
     assert said in doc.data_quality, "finish.py no longer adds the note this test is about"
     page = dom(render_html(doc, tz=rich.UTC))
     assert page.one("data-role", "no-previous").text() == said

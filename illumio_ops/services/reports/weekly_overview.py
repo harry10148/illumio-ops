@@ -315,13 +315,20 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     # Out of contact now, with the last heartbeat inside the period: the hosts that went quiet during it.
     lost = [w for w in fleet.offline() if w.last_heartbeat_at
             and inp.start <= datetime.fromisoformat(w.last_heartbeat_at) < inp.end]
+    # None of them: say where the ones out of contact now went quiet, so "1 out of contact" above and an empty table
+    # here do not read as a contradiction (6.19.0 reader test)
+    after = sum(1 for w in fleet.offline() if w.last_heartbeat_at
+                and datetime.fromisoformat(w.last_heartbeat_at) >= inp.end)
+    before = len(fleet.offline()) - after
+    lost_none = (t("rpt_wk_lost_none_now") if not fleet.offline()
+                 else t("rpt_wk_lost_none", n=f"{len(fleet.offline()):,}", before=f"{before:,}", after=f"{after:,}"))
     lost_table = TableBlock(
         title=t("rpt_wk_tbl_lost"),
         columns=(Column(key="host", label=t("rpt_col_host"), kind="host"),
                  Column(key="heartbeat", label=t("rpt_ven_col_heartbeat"), kind="time"),
                  Column(key="bucket", label=t("rpt_ven_col_bucket"))),
         rows=tuple((fleet.name[w.href], w.last_heartbeat_at, t(_BUCKET_KEYS[fleet.buckets[w.href]])) for w in lost),
-        total_rows=len(lost), empty_text=t("rpt_wk_lost_none"),
+        total_rows=len(lost), empty_text=lost_none,
         host_keys=host_keys(host=(w.href for w in lost)), host_section="status")
     # The modes of the previous period's last day, from that day's snapshot: only for a period that ends now (the
     # inventory is today's), as the security risk report compares them.

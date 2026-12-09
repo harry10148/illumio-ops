@@ -192,7 +192,11 @@ def ven_findings(fleet: Fleet, lang: Language) -> list[Finding]:
     not_passed = compat_counts["warn"] + compat_counts["fail"]
     if not_passed:
         found.append(Finding(
-            severity=Severity.MEDIUM, title=t("rpt_ven_find_compat_title", n=f"{not_passed:,}"),
+            # the title says which results there are: a warning is not a failure (6.19.0 reader test)
+            severity=Severity.MEDIUM,
+            title=t("rpt_ven_find_compat_title_warn", n=f"{not_passed:,}") if not compat_counts["fail"]
+            else t("rpt_ven_find_compat_title", n=f"{not_passed:,}") if not compat_counts["warn"]
+            else t("rpt_ven_find_compat_title_mixed", n=f"{not_passed:,}"),
             what=t("rpt_ven_find_compat_what", warn=compat_counts["warn"], fail=compat_counts["fail"]),
             why=t("rpt_ven_find_compat_why"), action=t("rpt_ven_find_compat_action"), action_code="ven_compat",
             action_short=t("rpt_act_ven_compat")))

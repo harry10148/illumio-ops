@@ -244,6 +244,20 @@ def test_only_a_ven_whose_last_heartbeat_is_in_the_period_is_listed_as_lost_in_i
     assert _kpi(doc, "vens_not_online").value == 2  # both are out of contact now
 
 
+def test_an_empty_lost_table_says_when_the_vens_out_of_contact_went_quiet(tmp_path):
+    """6.19.0 reader test (.106): "1 out of contact" above and "none lost in this period" here read as a
+    contradiction; the VEN had gone quiet after the period ended. The empty table says before or after."""
+    ctx = configured_ctx(tmp_path)
+    _inventory(ctx, [host("late", online=0, hb=timedelta(minutes=30)), host("old", online=0, hb=timedelta(days=20)),
+                     host("fine")])
+    assert _table(_build(ctx), "vens", 1).empty_text == (
+        "The 2 VENs out of contact now had their last heartbeat outside this period: 1 before it began, 1 after it "
+        "ended.")
+    ctx2 = configured_ctx(tmp_path / "none")
+    _inventory(ctx2, [host("fine")])
+    assert _table(_build(ctx2), "vens", 1).empty_text == "No VEN is out of contact now."
+
+
 def test_modes_are_compared_with_the_snapshot_of_the_previous_periods_last_day(tmp_path):
     ctx = configured_ctx(tmp_path)
     _inventory(ctx, [host("a", mode="full"), host("b", mode="visibility_only")])

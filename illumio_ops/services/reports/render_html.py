@@ -773,10 +773,12 @@ def _first_page(doc: ReportDocument) -> str:
     actions = "" if todo is None else _top_actions(todo, doc, lang)
     lead = _lead(doc)
     # The words the first page's sentences hang on, explained above the numbers — those it uses, and those their
-    # meanings use (glossary.FIRST_PAGE). The cover's sentence is of the first page.
+    # meanings use (glossary.FIRST_PAGE). The cover — its title, its sentence, the PCE it names — is of the first
+    # page.
     box = ""
     if doc.report_type in glossary.GLOSSARY_TYPES:
-        said = glossary.page_text(caveats + lead + actions) + "\n" + doc.conclusion
+        said = "\n".join((glossary.page_text(caveats + lead + actions), doc.title, doc.conclusion,
+                           tr(lang, "rpt_cover_pce")))
         box = _terms(glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE), lang,
                      title=tr(lang, "rpt_gl_box_title"))
     inner = caveats + box + lead + actions
