@@ -40,9 +40,9 @@ def test_a_word_is_found_whole_and_the_longest_form_wins(text, lang, ids):
 
 @pytest.mark.parametrize("lang", list(Language))
 def test_a_meaning_brings_the_words_it_uses(lang):
-    # Potentially Blocked is explained by Full; Selective by Deny Rule
+    # Potentially Blocked is explained by the VEN (whose meaning uses the PCE) and Full; Selective by Deny Rule
     assert glossary.explained(["potentially_blocked", "selective"], lang) == [
-        "potentially_blocked", "full", "selective", "deny_rule"]
+        "ven", "pce", "potentially_blocked", "full", "selective", "deny_rule"]
     # within a list, only that list's words come along (the VEN's meaning uses the PCE)
     assert glossary.explained(["ven"], lang) == ["ven", "pce"]
     assert glossary.explained(["ven"], lang, within=("ven", "port")) == ["ven"]
@@ -91,8 +91,12 @@ def test_the_terms_listed_are_those_the_page_uses(ctx, report_type, lang):
     first = first.split('<nav class="toc"', 1)[0].split('<section class="other-kpis"', 1)[0]
     in_box = [names[n] for n in _listed(box)]
     assert in_box and set(in_box) <= set(glossary.FIRST_PAGE)
-    assert in_box == glossary.explained(glossary.found(glossary.page_text(first), lang), lang,
-                                        within=glossary.FIRST_PAGE)
+    import re
+    lead_names = set(re.findall(r'data-role="kpi-label">(.*?)</div><div class="lead-meaning"', page))
+    assert not set(_listed(box)) & lead_names, "a lead number's cell says what it counts: the box does not again"
+    assert in_box == [i for i in glossary.explained(glossary.found(glossary.page_text(first), lang), lang,
+                                                    within=glossary.FIRST_PAGE)
+                      if glossary.name(i, lang) not in lead_names]
 
 
 @pytest.mark.parametrize("lang", list(Language))

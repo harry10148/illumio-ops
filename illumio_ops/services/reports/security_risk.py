@@ -120,6 +120,7 @@ def _score(*, hosts: int, full: int, selective: int, flows: FlowTotals, rw: tupl
     return maturity(MaturityInputs(
         hosts_managed=hosts, hosts_full=full, hosts_selective=selective, connections=flows.connections,
         allowed_connections=by["allowed"].connections if "allowed" in by else 0,
+        blocked_connections=by["blocked"].connections if "blocked" in by else 0,
         undecided_connections=flows.connections - flows.decided_connections,
         admin_open_connections=flows.admin_open_connections,
         unmanaged_source_connections=flows.from_unmanaged_connections,

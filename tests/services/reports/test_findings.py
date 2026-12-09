@@ -190,6 +190,16 @@ def test_b005_low_policy_coverage(ctx):
     assert o.severity is Severity.MEDIUM and o.params["coverage_pct"] == "25.0"
 
 
+def test_b005_says_the_share_by_connections_too(ctx):
+    """6.19.1: the report's other numbers are by connections and one record can hold many, so the finding gives
+    both shares (.106: 0.2% of the records, 16.9% of the connections, and a reader saw a contradiction)."""
+    _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)] + [flow(port=443, conns=9)])
+    o = run(ctx)["B005"]
+    assert o.params["coverage_pct"] == "25.0" and o.params["coverage_conn_pct"] == "75.0"
+    for lang in Language:
+        assert "75.0%" in tr(lang, o.desc_key, **o.params)
+
+
 def test_b006_fanout_on_management_ports(ctx):
     _write(ctx, [flow(src="jump", dst=f"t{i}", port=22) for i in range(4)])
     o = run(ctx, lateral_outbound_dst=3)["B006"]
@@ -475,9 +485,9 @@ def test_focus_is_the_first_row_not_cut_out_of_the_joined_text(ctx):
     assert o.params["top_destinations"].startswith("db, primary (2), ") and o.focus == "db, primary"
     assert o.params["top_destinations"].split(", ")[0] == "db"  # what cutting the text would have given
     (f,) = [f for f in findings.as_findings([o], Language.EN) if f.action_code]
-    assert f.action_focus == "Ransomware Risk Port — Contextual Analysis: db, primary has the most."
+    assert f.action_focus == "Traffic on Ports Ransomware Often Uses — Contextual Analysis: db, primary has the most."
     zh = findings.as_findings([o], Language.ZH_TW)[0]
-    assert zh.action_focus == "勒索軟體風險 port（情境分析）：最多的是 db, primary。"
+    assert zh.action_focus == "勒索軟體常利用的 port 上有流量（情境分析）：最多的是 db, primary。"
 
 
 def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):

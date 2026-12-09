@@ -89,7 +89,7 @@ def test_findings_from_rules(ctx):
     _write(ctx, [flow(port=5900)])
     doc = _build(ctx)
     first = doc.findings[0]
-    assert first.title == "Ransomware Risk Port (High)" and "1 allowed flows" in first.what
+    assert first.title == "Traffic on High-Risk Remote-Access Ports Ransomware Often Uses" and "1 allowed flows" in first.what
     assert first.why == "Among these ports, TeamViewer and VNC let someone operate a host remotely."
     assert first.action_code == "narrow_rules" and first.action_short
     # a rule that fired is a finding, never a row of the closing section
@@ -173,7 +173,7 @@ def test_lookback_reaches_the_ondemand_limit(ctx):
 def test_zh_tw_builds(ctx):
     _write(ctx, [flow(port=5900)])
     doc = _build(ctx, lang=Language.ZH_TW)
-    assert doc.title and doc.findings[0].title == "勒索軟體高風險遠端存取 port"
+    assert doc.title and doc.findings[0].title == "勒索軟體常利用的高風險遠端存取 port 上有流量"
 
 
 def test_protocol_distribution(ctx):

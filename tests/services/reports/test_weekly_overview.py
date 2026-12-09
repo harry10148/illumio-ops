@@ -251,8 +251,8 @@ def test_an_empty_lost_table_says_when_the_vens_out_of_contact_went_quiet(tmp_pa
     _inventory(ctx, [host("late", online=0, hb=timedelta(minutes=30)), host("old", online=0, hb=timedelta(days=20)),
                      host("fine")])
     assert _table(_build(ctx), "vens", 1).empty_text == (
-        "The 2 VENs out of contact now had their last heartbeat outside this period: 1 before it began, 1 after it "
-        "ended.")
+        "No VEN went out of contact in this period. The 2 out of contact now had their last heartbeat outside it: "
+        "1 before it began, 1 after it ended.")
     ctx2 = configured_ctx(tmp_path / "none")
     _inventory(ctx2, [host("fine")])
     assert _table(_build(ctx2), "vens", 1).empty_text == "No VEN is out of contact now."
@@ -341,7 +341,7 @@ def test_when_the_pce_cannot_give_the_traffic_the_report_is_still_made(tmp_path,
     assert values["pb_connections"] is None and values["new_connections"] is None
     assert values["new_alerts"] == 1 and values["vens_not_online"] == 1 and values["provisions"] == 1
     # the second sentence form: no traffic number, and no "could not be computed"
-    assert row.conclusion == "Alerts sent this period: 1; VENs out of contact: 1; policy provisions: 1."
+    assert row.conclusion == "Alerts sent this period: 1; VENs out of contact now: 1; policy provisions: 1."
     page = dom(_html(ctx, row))
     text = page.text()
     assert "The traffic of this period could not be had from the PCE: the query to the PCE failed" in text

@@ -162,8 +162,13 @@ def _b005(r: _Run) -> RuleOutcome | None:
     pct = 100 * r.sum("decision = 'allowed'", []) / total
     if pct >= r.t.min_policy_coverage_pct:
         return None
+    # the share by connections too: the report's other numbers are by connections, and one record can hold many,
+    # so the two differ a lot (.106: 0.2% of the records, 16.9% of the connections) and a reader saw a contradiction
+    connections = r.sum(DECIDED, [], column="connections")
+    conn_pct = 100 * r.sum("decision = 'allowed'", [], column="connections") / connections if connections else 0.0
     return RuleOutcome("B005", Severity.MEDIUM, "rpt_rule_b005_desc", "rpt_rule_b005_rec", {
-        "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n_flows": total})
+        "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n_flows": total,
+        "coverage_conn_pct": f"{conn_pct:.1f}"})
 
 
 def _fanout(r: _Run, cond: str, params: list[Any], key: str, limit: int) -> list[tuple[str, int]]:

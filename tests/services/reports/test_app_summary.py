@@ -130,10 +130,10 @@ def test_the_enforced_share_of_an_apps_hosts_is_not_compared_with_the_previous_p
 def test_findings_only_this_app(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="Other", port=5900), flow(src_app="Web", dst_app="Finance", port=443)])
     doc = _build(ctx, _app("Finance"))
-    assert not any("Ransomware Risk Port" in f.title for f in doc.findings)
+    assert not any("Ransomware Often Uses" in f.title for f in doc.findings)
     _write(ctx, [flow(src_app="Finance", dst_app="Other", port=5900)])
     doc = _build(ctx, _app("Finance"))
-    assert any("Ransomware Risk Port" in f.title for f in doc.findings)
+    assert any("Ransomware Often Uses" in f.title for f in doc.findings)
     assert all(f.what and f.why and f.action_code and f.action_short for f in doc.findings)
     # a rule that fired is a finding, never a row of the closing section
     assert not any(r[0] == "B002" for s in doc.sections if s.id == "findings" for r in s.blocks[0].rows)

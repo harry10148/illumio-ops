@@ -71,3 +71,14 @@ def test_no_decided_connection_leaves_the_three_parts_out():
     m = maturity(_inputs(connections=100, undecided_connections=100, allowed_connections=0, hosts_full=5))
     assert m.parts["policy"] is None and m.parts["lateral"] is None and m.parts["managed"] is None
     assert m.score == pytest.approx(100 * (40 * 0.5 + 10 * 1.0) / 50)  # enforcement and ransomware only
+
+
+def test_blocking_what_is_not_needed_costs_no_points():
+    """6.19.1: the policy part is the share a rule allows of the decided connections that were not blocked. Before,
+    a blocked connection counted against it: a host in Full blocking what it should scored worse than one letting it
+    through, and the reader test asked why the score wants every connection allowed."""
+    open_ = maturity(_inputs(connections=100, allowed_connections=40))
+    blocked = maturity(_inputs(connections=100, allowed_connections=40, blocked_connections=60))
+    assert open_.parts["policy"] == pytest.approx(0.4) and blocked.parts["policy"] == pytest.approx(1.0)
+    everything_blocked = maturity(_inputs(connections=100, allowed_connections=0, blocked_connections=100))
+    assert everything_blocked.parts["policy"] is None  # nothing passes: nothing a rule should allow

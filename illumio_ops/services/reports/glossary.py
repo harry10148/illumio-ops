@@ -63,6 +63,8 @@ TERMS: tuple[Term, ...] = (
          ("account fan-?outs?",), case=False),
     Term("pivot_chain", "rpt_gl_pivot_chain", "rpt_gl_pivot_chain_def", ("跳板鏈",), ("pivot chains?",),
          case=False),
+    Term("directory_server", "rpt_gl_directory_server", "rpt_gl_directory_server_def", ("目錄伺服器",),
+         ("directory servers?",), case=False),
     Term("alert", "rpt_gl_alert", "rpt_gl_alert_def", ("告警",), ("alerts?",), case=False),
     Term("detection", "rpt_gl_detection", "rpt_gl_detection_def", ("偵測",), ("detections?",), case=False),
     Term("finding", "rpt_gl_finding", "rpt_gl_finding_def", ("發現",), ("findings?",), case=False),
@@ -73,9 +75,11 @@ BY_ID = {t.id: t for t in TERMS}
 GLOSSARY_TYPES = frozenset({ReportType.WEEKLY_OVERVIEW, ReportType.TRAFFIC, ReportType.SECURITY_RISK,
                             ReportType.LATERAL_POSTURE})
 # The words the first page's box explains when the first page uses them: those its sentences hang on (the cover
-# names the PCE on every report; the 6.19.0 baseline reader test stopped at it and at lateral movement).
+# names the PCE on every report; the 6.19.0 baseline reader test stopped at it and at lateral movement). A word a
+# lead number is named by is left to that number's cell, which says what it counts (render_html._first_page).
+# Alerts and findings: the weekly overview leads with both, and readers took one for the other (6.19.0 reader test).
 FIRST_PAGE = ("ven", "pce", "port", "potentially_blocked", "full", "selective", "deny_rule", "provision", "lateral",
-              "pivot_host")
+              "pivot_host", "alert", "finding")
 
 _LATIN = re.compile(r"[A-Za-z]")
 

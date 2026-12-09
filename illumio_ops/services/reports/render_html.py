@@ -779,7 +779,11 @@ def _first_page(doc: ReportDocument) -> str:
     if doc.report_type in glossary.GLOSSARY_TYPES:
         said = "\n".join((glossary.page_text(caveats + lead + actions), doc.title, doc.conclusion,
                            tr(lang, "rpt_cover_pce")))
-        box = _terms(glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE), lang,
+        # a lead number whose cell carries its meaning is not explained again in the box, in other words (the
+        # pivot hosts of the lateral report were, 6.19.0 on .106)
+        in_cells = {k.label for k in doc.kpis[:LEAD_KPIS] if (doc.report_type, k.key) in _MEANING_KEYS}
+        ids = glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE)
+        box = _terms([i for i in ids if glossary.name(i, lang) not in in_cells], lang,
                      title=tr(lang, "rpt_gl_box_title"))
     inner = caveats + box + lead + actions
     return f'<section class="first-page" id="summary" data-shell="exec">{inner}</section>' if inner else ""

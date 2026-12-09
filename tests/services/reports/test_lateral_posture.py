@@ -246,7 +246,7 @@ def test_detections_section_counts_and_lists(ctx):
                summary={"target": "game", "port": 88, "decision": "allowed"})
     sec = _section(build_lateral_posture(_inp(ctx)), "detections")
     by_detector, detail = [b for b in sec.blocks if isinstance(b, TableBlock)]
-    assert {r[0]: r[1] for r in by_detector.rows} == {"Fan-out": 1, "Authentication to a non-directory host": 1}
+    assert {r[0]: r[1] for r in by_detector.rows} == {"Fan-out": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
     assert detail.total_rows == 2 and detail.rows[0][1] == "Fan-out"  # high first
 
 
