@@ -447,8 +447,8 @@ def test_finding_params_name_hosts_not_their_href(ctx):
         analysis.write_result(conn, "focus", params={}, result={"items": items}, at=NOW)
         conn.commit()
     named, removed = build_lateral_posture(_inp(ctx)).findings
-    assert named.title.startswith("app-01 reached fin-db-01 through bak-01;")
-    assert removed.title.startswith("app-01 reached Removed workload …556666 through bak-01;")
+    assert named.title.startswith("app-01 connected to bak-01, and bak-01 on to fin-db-01;")
+    assert removed.title.startswith("app-01 connected to bak-01, and bak-01 on to Removed workload …556666;")
     assert all("/orgs/" not in f.title + f.why for f in (named, removed))
 
 

@@ -36,8 +36,9 @@ def test_lateral_exposure_counts_host_pairs_in_every_count_label():
         "rpt_conclusion_lateral_posture_no_detections",
         "rpt_conclusion_lateral_posture_no_assets_no_detections",
     )
-    assert all("host pair" in EN[key] for key in keys)
-    assert all("主機對" in ZH[key] for key in keys)
+    # counted by direction, A→B and B→A two: "host pairs" read as each two hosts once (6.19.3 acceptance)
+    assert all("source→destination" in EN[key] for key in keys)
+    assert all("來源→目的" in ZH[key] for key in keys)
     counted_keys = {  # the sentences that give the count (the number's and the section's names do not)
         "focus_title_cross_env_edges",
         "lat_cross_env_more",

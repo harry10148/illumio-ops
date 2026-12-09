@@ -149,7 +149,7 @@ def test_lateral_posture_lightweight_computes_exposure(tmp_path, pce):
     assert "not computed" not in html.lower()
     # the exposure was measured, the detections were not (no detector runs in lightweight mode): the first
     # sentence gives the numbers it has and no "new detections: 0"
-    assert "Pivot hosts: " in html and "cross-environment management host pairs: " in html
+    assert "Pivot hosts: " in html and "cross-environment management connections: " in html
     assert "new detections this period" not in html and "could not be computed" not in html
     assert not any(k["key"] == "new_detections" for k in row.kpis)
 

@@ -253,6 +253,13 @@ def test_decision_table_is_the_three_decisions_with_their_share_of_the_decided_f
     assert kpis["flows"] == 6 and kpis["connections"] == 100  # what was seen keeps the flows without a decision
 
 
+def test_a_share_that_is_there_is_never_printed_as_none(ctx):
+    """6.19.3 acceptance, .106: 2 blocked records (64 connections) of 640,000 read "0.0%", that is none blocked."""
+    _write(ctx, [flow(port=443, conns=2000), flow(port=443, decision="blocked", conns=1)])
+    rows = {r[0]: r for r in _table(_build(ctx), "decisions").rows}
+    assert rows["Blocked"][4] == "less than 0.1%" and rows["Allowed (a rule allows it)"][4] == "more than 99.9%"
+
+
 def test_a_period_with_no_decided_flow_has_an_empty_decision_table_that_says_why(ctx):
     _write(ctx, [flow(port=443, decision="unknown", conns=5), flow(port=22, decision="unknown", conns=5)])
     doc = _build(ctx)
