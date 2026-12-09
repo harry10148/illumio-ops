@@ -217,7 +217,7 @@ def test_the_chapters_in_reading_order(ctx):
                                             "findings"]
     page = dom(render_html(doc, tz=UTC))
     assert [n.attrs["id"] for n in page.find_attr("class", "chapter")] == [
-        "coverage", "uncovered", "enforcement", "pb", "monitor_only", "findings", "how", "notes"]
+        "coverage", "uncovered", "enforcement", "pb", "monitor_only", "findings", "how", "terms", "notes"]
     assert not {"ransomware", "lateral", "users", "ports"} & {s.id for s in doc.sections}
 
 

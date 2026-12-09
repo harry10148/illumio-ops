@@ -17,7 +17,7 @@ setting got alerts for it (test_report_i18n._alerts_sample); no other type reads
 sample; the bare sample has no stored detections or alerts.
 
 6.19.0: the weekly overview leads with its critical and high findings (critical_high_findings): the traffic rules'
-— the security risk report's own number for the period, 12 and 11 — and the VENs', 1 and 0. No other entry changed."""
+— the security risk report's number for the period, 12 and 11 — and the VENs', 1 and 0. No other entry changed."""
 import pytest
 
 from illumio_ops.domain.values import Language, ReportType
@@ -217,12 +217,12 @@ def test_every_generated_type_is_pinned_and_no_other(install):
 @pytest.mark.parametrize("install", ["full", "bare"])
 def test_the_weekly_findings_number_says_the_security_risk_reports_part(built, install):
     """The weekly overview's first number counts the traffic rules' critical and high findings — the security risk
-    report's number for the same period, as its note says — and the VENs'. Two reports of one period never give one
-    count two values under one name without saying why."""
+    report's number for the same period and filter, the two run the same rules — and the VENs'. Its note says which
+    part is which, so two reports of one period never give one count two values without saying why."""
     numbers, _, notes = built[install]
     weekly, risk = numbers["weekly_overview"]["critical_high_findings"][0], numbers["security_risk"][
         "critical_high_findings"][0]
     assert isinstance(weekly, int) and isinstance(risk, int)
     vens = weekly - risk
-    assert notes["weekly_overview"] == (f"Traffic rules: {risk} (the security risk report's number for the same "
-                                        f"period); VEN status: {vens}.")
+    assert vens >= 0
+    assert notes["weekly_overview"] == f"Traffic rules: {risk} (the same rules as the security risk report); VEN status: {vens}."

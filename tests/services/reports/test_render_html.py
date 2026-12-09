@@ -386,15 +386,17 @@ def test_the_page_runs_from_the_conclusion_to_how_to_read_it():
     out = _body(render_html(doc, tz=UTC))
     marks = ['data-role="conclusion"', 'data-role="caveats"', 'data-role="lead-kpis"', 'data-role="top-actions"',
              'data-role="findings"', 'data-role="other-kpis"', 'data-shell="toc"', 'id="hosts"', 'id="ports"',
-             'id="findings"', 'data-role="how-part"', 'id="how"', 'id="notes"', 'id="nothing"']
+             'id="findings"', 'data-role="how-part"', 'id="how"', 'id="terms"', 'id="notes"', 'id="nothing"']
     places = [out.index(m) for m in marks]
     assert places == sorted(places), list(zip(marks, places, strict=True))
     page = _dom(out)
     chapters = [(c.attrs["id"], c.text_of("class", "chapter-index")) for c in page.find_attr("data-shell", "detail")]
-    assert chapters == [("hosts", "S01"), ("ports", "S02"), ("findings", "S03"), ("how", "S04"), ("notes", "S05"),
-                        ("nothing", "S06")]
+    # the words the page uses are explained after how to read it (6.19.0), before the data notes
+    assert chapters == [("hosts", "S01"), ("ports", "S02"), ("findings", "S03"), ("how", "S04"), ("terms", "S05"),
+                        ("notes", "S06"), ("nothing", "S07")]
     toc = page.one("data-shell", "toc")
-    assert [a.attrs["href"] for a in toc.find("a")] == ["#hosts", "#ports", "#findings", "#how", "#notes", "#nothing"]
+    assert [a.attrs["href"] for a in toc.find("a")] == ["#hosts", "#ports", "#findings", "#how", "#terms", "#notes",
+                                                        "#nothing"]
     assert [li.text() for li in toc.find("li")][3:5] == ["How to read this report", "04How the score is made"]
     assert page.one("data-role", "how-part").text() == "How to read this report"
 

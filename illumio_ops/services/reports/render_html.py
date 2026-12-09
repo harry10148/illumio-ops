@@ -36,6 +36,7 @@ from illumio_ops.domain.report import (
 )
 from illumio_ops.domain.values import Language, ReportType, Severity
 from illumio_ops.i18n import translate
+from illumio_ops.services.reports import glossary
 from illumio_ops.services.reports.common import host_url
 from illumio_ops.services.reports.finish import NOT_RUN_REASONS, NOTHING, UNEVALUATED
 from illumio_ops.services.reports.sheets import sheet_names
@@ -49,7 +50,7 @@ WIDE_COLUMNS = 9  # report_shell.css: tables this wide get a landscape print pag
 LEAD_KPIS = 3  # the numbers the first page leads with (finish() puts the type's lead numbers first)
 # Section ids with a fixed place: the rules that were not evaluated close the ordinary sections; `how`, the data
 # notes and the sections that hold nothing are the closing part, in that order.
-HOW, NOTES = "how", "notes"
+HOW, NOTES, TERMS = "how", "notes", "terms"
 BETTER_KEYS = {"higher": "rpt_kpi_better_higher", "lower": "rpt_kpi_better_lower"}  # neutral: nothing is said
 _SLOT = "\ufffc"  # stands in a translated sentence for markup put in after escaping
 _CSS = """
@@ -142,6 +143,16 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
    a table that only fits that way (it marks it) draws its share bars half as long. */
 .report-table--tight .share-bar { width: 36px; }
 .notes-list li { margin: 0 0 4px; }
+/* 6.19.0: the meaning of the words a reader new to Illumio meets — the first page's box, the closing part's list */
+.terms-box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 0 0 var(--space-6);
+  font-size: var(--fs-ui); overflow-wrap: anywhere; break-inside: avoid; }
+.terms-box strong { display: block; margin-bottom: 4px; }
+.terms { margin: 0; display: grid; grid-template-columns: minmax(7em, max-content) minmax(0, 1fr);
+  gap: 4px 14px; overflow-wrap: anywhere; }
+.terms dt { font-weight: 600; }
+.terms dd { margin: 0; }
+.terms > div { display: contents; }
+.terms > div > :is(dt, dd) { break-inside: avoid; }
 
 /* stage 3a print */
 @media print {
@@ -729,8 +740,29 @@ def _first_page(doc: ReportDocument) -> str:
                    + "".join(f"<p>{_esc(c)}</p>" for c in doc.caveats) + "</div>")
     todo = to_do(doc)
     actions = "" if todo is None else _top_actions(todo, doc, lang)
-    inner = caveats + _lead(doc) + actions
+    lead = _lead(doc)
+    # The words the first page's sentences hang on, explained above the numbers — those it uses, and those their
+    # meanings use (glossary.FIRST_PAGE). The cover's sentence is of the first page.
+    box = ""
+    if doc.report_type in glossary.GLOSSARY_TYPES:
+        said = glossary.page_text(caveats + lead + actions) + "\n" + doc.conclusion
+        box = _terms(glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE), lang,
+                     title=tr(lang, "rpt_gl_box_title"))
+    inner = caveats + box + lead + actions
     return f'<section class="first-page" id="summary" data-shell="exec">{inner}</section>' if inner else ""
+
+
+def _terms(ids: list[str], lang: Language, *, title: str | None = None) -> str:
+    """The words and their meanings, in the glossary's order: the first page's box (with its title), or the body of
+    the closing part's section. Nothing for no word."""
+    if not ids:
+        return ""
+    rows = "".join(f"<div><dt>{_esc(glossary.name(i, lang))}</dt><dd>{_esc(glossary.meaning(i, lang))}</dd></div>"
+                   for i in ids)
+    terms = f'<dl class="terms" data-role="terms">{rows}</dl>'
+    if title is None:
+        return terms
+    return f'<div class="terms-box" data-role="terms-box"><strong>{_esc(title)}</strong>{terms}</div>'
 
 
 def _other_kpis(doc: ReportDocument) -> str:
@@ -787,6 +819,26 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
              f'<dl class="cover-meta">{meta_html}</dl></header>')
     ordinary, part = _ordered(doc)
     part_title = tr(lang, "rpt_part_how")
+    bodies: dict[int, str] = {}
+    for i, sec in enumerate([*ordinary, *part]):
+        if sec.id == NOTES:
+            bodies[id(sec)] = ('<ul class="notes-list">' + "".join(f"<li>{_esc(q)}</li>" for q in doc.data_quality)
+                               + "</ul>")
+        else:  # the tables of the closing part explain the report: paper prints them whole
+            bodies[id(sec)] = _section_body(sec, names, tz, lang, base=doc.gui_base, print_cap=i < len(ordinary))
+    first_page, cards, others = (_first_page(doc), "" if doc.report_type is ReportType.CUSTOM else _cards(doc),
+                                 _other_kpis(doc))
+    if doc.report_type in glossary.GLOSSARY_TYPES and part:  # with how to read the report: none without it
+        # The words the whole page uses — every sentence, title, header and cell a reader sees — explained in the
+        # closing part, after how to read the report (glossary.py).
+        seen = glossary.page_text("\n".join([cover, first_page, cards, others, *bodies.values()])
+                                  + "\n" + "\n".join(s.title for s in [*ordinary, *part]))
+        listed = _terms(glossary.explained(glossary.found(seen, lang), lang), lang)
+        if listed:
+            terms = Section(id=TERMS, title=tr(lang, "rpt_gl_title"))
+            bodies[id(terms)] = f'<p class="section-intro">{_esc(tr(lang, "rpt_gl_intro"))}</p>{listed}'
+            at = next((n + 1 for n, s in enumerate(part) if s.id == HOW), 0)
+            part = [*part[:at], terms, *part[at:]]
     toc_items, chapters = [], []
     for i, sec in enumerate([*ordinary, *part]):
         in_part = i >= len(ordinary)
@@ -796,10 +848,7 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
         toc_items.append(
             f'<li data-tone="neutral"><a href="#{_esc(sec.id)}"><span class="toc-num">{i + 1:02d}</span>'
             f'<span class="toc-label">{_esc(sec.title)}</span><span class="toc-dot"></span></a></li>')
-        if sec.id == NOTES:
-            inner = '<ul class="notes-list">' + "".join(f"<li>{_esc(q)}</li>" for q in doc.data_quality) + "</ul>"
-        else:  # the tables of the closing part explain the report: paper prints them whole
-            inner = _section_body(sec, names, tz, lang, base=doc.gui_base, print_cap=not in_part)
+        inner = bodies[id(sec)]
         chapters.append(
             f'<section class="chapter" id="{_esc(sec.id)}" data-shell="detail" data-tone="neutral">'
             f'<div class="chapter-head"><span class="chapter-index">S{i + 1:02d}</span>'
@@ -809,13 +858,12 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
            # a report without sections (nothing computed) has no table of contents to head
            + (f'<h2>{_esc(tr(lang, "rpt_toc_title"))}</h2><ol>{"".join(toc_items)}</ol>' if toc_items else "")
            + "</nav>")
-    cards = "" if doc.report_type is ReportType.CUSTOM else _cards(doc)
     lang_attr = "zh-TW" if lang is Language.ZH_TW else "en"
     return ("<!DOCTYPE html>\n"
             f'<html lang="{lang_attr}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{_esc(doc.title)}</title><style>\n{asset('report_shell.css')}\n{EXTRA_CSS}</style></head>"
             f'<body data-report-title="{_esc(doc.title)}"><div class="sheet"><div class="doc">'
-            f'{cover}{_first_page(doc)}{cards}{_other_kpis(doc)}{toc}'
+            f'{cover}{first_page}{cards}{others}{toc}'
             f'<div class="chapters">{"".join(chapters)}</div></div></div>'
             f"<script>\n{asset('report_table.js')}</script></body></html>")
