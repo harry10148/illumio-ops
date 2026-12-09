@@ -1296,6 +1296,8 @@
   "gui_reports_when_monthly": "Day {day} of every month at {time}",
   "gui_reports_when_weekly": "Every {day} at {time}",
   "rpt_host_removed": "Removed workload …{id}",
+  "rpt_host_removed_then_address": "{hostname} (removed; then {address})",
+  "rpt_host_removed_address": "{address} (removed workload)",
   "rpt_host_unmanaged": "Unmanaged Workload …{id}",
   "rpt_host_container": "Container workload …{id}",
   "rpt_new_older_than_baseline": "The baseline keeps only connections seen in the last {days} days, so connections that first appeared earlier in this period and then stopped are not counted.",

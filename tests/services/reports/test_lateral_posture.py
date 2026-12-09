@@ -526,7 +526,8 @@ def test_a_pivot_finding_names_the_host_its_table_row_does(ctx, monkeypatch):
         conn.commit()
     _focus(ctx, [], "missing")
     from illumio_ops.services import hosts as hosts_service
-    monkeypatch.setattr(hosts_service, "display_names", lambda c, keys, lang: {k: "nas-01" for k in keys if k == gone})
+    monkeypatch.setattr(hosts_service, "display_names",
+                        lambda c, keys, lang, period=None: {k: "nas-01" for k in keys if k == gone})
     doc = build_lateral_posture(_inp(ctx))
     assert "nas-01" in [r[0] for r in _section(doc, "pivots").blocks[0].rows]
     assert "nas-01 is a pivot: many management-port paths go through it" in [f.title for f in doc.findings]

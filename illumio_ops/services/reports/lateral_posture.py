@@ -134,6 +134,7 @@ class _Builder:
     def __init__(self, inp: BuildInput) -> None:
         self.inp, self.lang = inp, inp.lang
         self._named: dict[str, str] = {}
+        self.named: dict[str, str] = {}
         self.lc: LateralContext = load_lateral_context(inp.ctx, now=inp.now)
         self.critical_set = bool(self.lc.settings.critical_assets)
         # On-demand pulls build against a throwaway traffic store, but detection availability belongs to the
@@ -145,6 +146,8 @@ class _Builder:
         return tr(self.lang, msg, **params)
 
     def name(self, key: str) -> str:
+        if key in self.named:
+            return self.named[key]
         host = self.lc.hosts.get(key)
         if (host is not None and host.hostname) or key.startswith("ip:"):
             return host_name(self.lc.hosts, key, self.lang, self.lc.address_hosts)
@@ -523,6 +526,25 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         before_count = before
     exposure = json.loads(exposure_row["result_json"]) if exposure_row is not None else None
     focus = json.loads(focus_row["result_json"]) if focus_row is not None else None
+
+    def collect_hrefs(value: Any, into: set[str]) -> None:
+        if isinstance(value, str):
+            if value.startswith("/orgs/") and "/workloads/" in value:
+                into.add(value)
+        elif isinstance(value, Mapping):
+            for child in value.values():
+                collect_hrefs(child, into)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                collect_hrefs(child, into)
+
+    hrefs: set[str] = set()
+    collect_hrefs(exposure, hrefs)
+    collect_hrefs(focus, hrefs)
+    hrefs.update(str(r["subject_key"]) for r in rows
+                 if str(r["subject_key"]).startswith(("/orgs/", "ip:")))
+    from illumio_ops.services.hosts import display_names
+    b.named = display_names(inp.ctx, hrefs, lang=inp.lang, period=(inp.start, inp.end))
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:
