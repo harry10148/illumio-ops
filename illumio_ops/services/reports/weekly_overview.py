@@ -481,14 +481,16 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
             value=severe(found) if rules_not_run is None else None, previous=None, better="lower",
             note=t("rpt_wk_kpi_findings_note", rules=f"{severe(rule_findings):,}", vens=f"{severe(of_vens):,}")
             if rules_not_run is None else rules_not_run),
+        # how many alerts went out is how loud the rules were, not how safe the network is: 0 -> 3 system alerts read
+        # as "riskier than last week", 620 fewer as "better" (6.19.2 reader test, .135 and .106)
         Kpi(key="new_alerts", label=t("rpt_wk_kpi_new_alerts"), value=alerts.total,
-            previous=alerts_before.total if alerts_before else None, better="lower", note=partial),
+            previous=alerts_before.total if alerts_before else None, better="neutral", note=partial),
         Kpi(key="vens_not_online", label=t("rpt_wk_kpi_vens_not_online"), value=not_online, previous=None,
             better="lower", note=t("rpt_wk_vens_now_only")),
         Kpi(key="pb_connections", label=t("rpt_wk_kpi_pb_connections"), value=pb, previous=pb_before, better="lower",
             note=pb_note),
         Kpi(key="critical_high_alerts", label=t("rpt_wk_kpi_critical_high_alerts"), value=alerts.critical_high,
-            previous=alerts_before.critical_high if alerts_before else None, better="lower", note=partial),
+            previous=alerts_before.critical_high if alerts_before else None, better="neutral", note=partial),
         # more new connections is change, not risk: the management ones among them are what to check (the 6.19.1
         # reader test read "new connections up 281,147" as the week getting worse while those fell 365 to 69)
         Kpi(key="new_connections", label=t("rpt_new_kpi_new"), value=new_now["new"], previous=new_before["new"],

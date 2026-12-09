@@ -582,3 +582,13 @@ def test_only_a_registered_reason_changes_what_the_first_page_says_of_rules_that
         assert to_do(doc).held == f"{translate(Language.EN, key, {})} See “Rules not evaluated”."
     plain = make_doc(sections=findings.unevaluated_section([], Language.EN, **same))
     assert to_do(plain).held == "No traffic in this period matches this report, so the rules were not evaluated; see “Rules not evaluated”."
+
+
+def test_how_many_alerts_went_out_is_not_said_to_make_the_week_better_or_worse(full):
+    """6.19.2 reader test: 0 -> 3 system alerts read as "riskier than last week" (.135), 620 fewer as "better" (.106).
+    The alert counts keep their previous value in the table; the first page's comparison leaves them out."""
+    from illumio_ops.services.reports.render_html import compared
+    doc = _build(full)
+    assert {_kpi(doc, key).better for key in ("new_alerts", "critical_high_alerts")} == {"neutral"}
+    said = compared(doc)
+    assert all(_kpi(doc, key).label not in said for key in ("new_alerts", "critical_high_alerts"))
