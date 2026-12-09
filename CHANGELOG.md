@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.18.4] - 2026-12-09
+
+### Fixed
+
+- Lateral posture report in lightweight mode (6.18.3): a pivot host the inventory lacks was named by what the flows
+  called it in the pivots table ("hq-nas-01") but as "Removed workload …57dc8d" in its finding. The finding now names
+  the host as its table row does.
+
 ## [6.18.3] - 2026-12-09
 
 ### Fixed

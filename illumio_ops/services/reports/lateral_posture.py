@@ -5,7 +5,7 @@ nothing is recomputed here."""
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -76,14 +76,19 @@ def _snapshot_on_or_before(snaps: Sequence[tuple[str, dict[str, Any]]], day: str
 
 
 def _with_exposure(focus: Mapping[str, Any] | None, exposure: Mapping[str, Any] | None,
-                   baseline_full: bool) -> dict[str, Any] | None:
+                   baseline_full: bool, name: Callable[[str], str]) -> dict[str, Any] | None:
     """The focus list, plus the report's own pivots, critical assets reached and cross-environment connections when
     the list was made without an exposure (lightweight mode computes one for the report only): the report then lists
-    them as findings, as the focus list would have, instead of "nothing to act on" beside them (.135, 2026-12-09)."""
+    them as findings, as the focus list would have, instead of "nothing to act on" beside them (.135, 2026-12-09).
+    `name`: how the report's tables name a host (a workload the inventory lacks by what the flows called it), so that
+    a finding names the host its table row does."""
     if exposure is None or ((focus or {}).get("sources_status") or {}).get("exposure") == "ok":
         return dict(focus) if focus is not None else None
+    keys = {str(h["key"]) for h in exposure.get("hosts") or () if h.get("pivot_now")}
+    keys |= {str(a["key"]) for a in exposure.get("assets") or () if a.get("sources_now")}
     added = [{"kind": i.kind.value, "severity": i.severity.value, "title_key": i.title_key, "why_key": i.why_key,
-              "params": dict(i.params)} for i in exposure_items(exposure, names={}, baseline_full=baseline_full)]
+              "params": dict(i.params)}
+             for i in exposure_items(exposure, names={k: name(k) for k in keys}, baseline_full=baseline_full)]
     return {**(focus or {}), "items": [*((focus or {}).get("items") or ()), *added]}
 
 
@@ -515,7 +520,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count),
-        findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full()), b.lc.hosts, inp.lang),
+        findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang),
         findings_pending=pending, data_quality=tuple(quality),
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
         caveats=cov.caveats,
