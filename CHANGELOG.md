@@ -39,6 +39,9 @@ were not.
   over the analysis's window, not only the report period.
 - 6.19.1 doubled the lateral report's time on a large store (30 s to 62 s on .106) by looking up every host outside
   the inventory; the lookup is back to the hosts 6.19.0 looked up.
+- The glossary said a Blocked connection is one whose destination enforces policy with no rule allowing it; it is
+  also one a Deny Rule blocks (Selective enforces those) or a host in Full blocks going out (Illumio Visualization
+  and Security Policy guides).
 - B003 said a connection passes because its destination is not in Full; it is the end of the connection that has a
   VEN (the source, when the destination has none).
 - The lateral directory section said it counted allowed and unknown connections only; it leaves out blocked ones

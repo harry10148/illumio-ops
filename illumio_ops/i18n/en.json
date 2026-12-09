@@ -4177,7 +4177,7 @@
   "rpt_gl_allowed": "Allowed",
   "rpt_gl_allowed_def": "A connection a rule in effect (provisioned) allows.",
   "rpt_gl_blocked": "Blocked",
-  "rpt_gl_blocked_def": "A connection that was blocked: the destination host enforces policy and no rule allows it.",
+  "rpt_gl_blocked_def": "A connection already blocked: a host in Full with no rule allowing it (Full blocks connections going out too), or a Deny Rule (Selective enforces Deny Rules too).",
   "rpt_gl_full": "Full",
   "rpt_gl_full_def": "Enforcement mode in which every connection no rule allows is blocked.",
   "rpt_gl_selective": "Selective",

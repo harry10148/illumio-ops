@@ -4177,7 +4177,7 @@
   "rpt_gl_allowed": "Allowed",
   "rpt_gl_allowed_def": "有已生效（已 Provision）的規則允許的連線。",
   "rpt_gl_blocked": "Blocked",
-  "rpt_gl_blocked_def": "已經被擋下的連線：目的端主機在強制模式，且沒有規則允許它。",
+  "rpt_gl_blocked_def": "已經被擋下的連線：主機在 Full 且沒有規則允許它（Full 連往外的連線也會擋），或被 Deny Rule 擋下（Selective 也會執行 Deny Rule）。",
   "rpt_gl_full": "Full",
   "rpt_gl_full_def": "強制模式：沒有規則允許的連線一律擋下。",
   "rpt_gl_selective": "Selective",
