@@ -4223,5 +4223,6 @@
   "rpt_kpi_meaning_lat_cross_env": "Host pairs with management-port connections between environments (such as development and production).",
   "rpt_ven_find_compat_title_warn": "{n} Idle hosts have compatibility check warnings",
   "rpt_ven_find_compat_title_mixed": "{n} Idle hosts have compatibility check warnings or failures",
-  "rpt_wk_lost_none_now": "No VEN is out of contact now."
+  "rpt_wk_lost_none_now": "No VEN is out of contact now.",
+  "rpt_lat_caveat_no_assets": "No critical asset is chosen yet: this report cannot say whether important servers can be reached from other hosts; how to choose them is in the data notes."
 }

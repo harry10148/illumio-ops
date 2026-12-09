@@ -12,6 +12,7 @@ from typing import Any
 from illumio_ops.domain.focus import exposure_items
 from illumio_ops.domain.lateral import HostInfo
 from illumio_ops.domain.report import (
+    CAVEATS_MAX,
     FINDING_HOSTS_MAX,
     BarBlock,
     Column,
@@ -525,7 +526,9 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
                            b.lc.address_hosts),
         findings_pending=pending, data_quality=tuple(quality),
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
-        caveats=cov.caveats,
+        # no critical asset chosen: the reader would take "no asset reachable" from a report that cannot say it
+        # (6.19.0 reader test, .106) — said before the numbers, after what the coverage asks first
+        caveats=(*cov.caveats, *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
             b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),
             b.pivots_section(exposure), b.detections_section(counts, rows, total), b.cross_env_section(exposure),

@@ -510,3 +510,16 @@ def test_a_pivot_finding_names_the_host_its_table_row_does(ctx, monkeypatch):
     doc = build_lateral_posture(_inp(ctx))
     assert "nas-01" in [r[0] for r in _section(doc, "pivots").blocks[0].rows]
     assert "nas-01 is a pivot: many management-port paths go through it" in [f.title for f in doc.findings]
+
+
+def test_no_critical_asset_chosen_is_said_before_the_numbers(ctx, tmp_path):
+    """6.19.0 reader test (.106): the setting gap was only in the data notes, so "no asset reachable" was read into a
+    report that cannot say it. It is now among the caveats; with assets chosen it is not."""
+    _exposure(ctx)
+    said = "No critical asset is chosen yet: this report cannot say whether important servers can be reached from " \
+           "other hosts; how to choose them is in the data notes."
+    assert said not in build_lateral_posture(_inp(ctx)).caveats
+    bare = configured_ctx(tmp_path / "bare")
+    _hosts(bare)
+    _exposure(bare)
+    assert said in build_lateral_posture(_inp(bare)).caveats

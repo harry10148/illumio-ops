@@ -4223,5 +4223,6 @@
   "rpt_kpi_meaning_lat_cross_env": "不同環境（例如開發與正式）之間有管理 port 連線的主機對數。",
   "rpt_ven_find_compat_title_warn": "{n} 台 Idle 主機的相容性檢查有警告",
   "rpt_ven_find_compat_title_mixed": "{n} 台 Idle 主機的相容性檢查有警告或未通過",
-  "rpt_wk_lost_none_now": "現在沒有失聯的 VEN。"
+  "rpt_wk_lost_none_now": "現在沒有失聯的 VEN。",
+  "rpt_lat_caveat_no_assets": "還沒有選定重要資產：本報表看不出重要伺服器能不能被其他主機連到；選定方式見資料註記。"
 }
