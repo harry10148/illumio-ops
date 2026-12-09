@@ -154,6 +154,19 @@ def paths_to(g: Graph, target: str, hops: int) -> dict[str, tuple[str, ...]]:
     return {g.nodes[s]: tuple(g.nodes[i] for i in _path(nxt, s, t)) for s in nxt}
 
 
+def pivots(g: Graph) -> frozenset[str]:
+    """The pivots: hosts a movement passes through, whose loss cuts such a path in two — an articulation point of the
+    undirected graph that a connection reaches and that reaches a host. Its neighbours lie on two sides or more
+    without it, so some way in and some way out are on different sides: that path has no other way. A host only
+    reached (a file server everyone connects to) also splits the undirected graph, but no path goes through it:
+    counted, the report said a path through ftp would be cut, ftp reaching no host (6.19.2 reader test, .106;
+    hq-nas-01 on .135)."""
+    rev = g.rev
+    return frozenset(name for name in articulation_points(g)
+                     if any(u != g.index[name] for u in rev[g.index[name]])
+                     and any(w != g.index[name] for w in g.out[g.index[name]]))
+
+
 def articulation_points(g: Graph) -> frozenset[str]:
     """Hosts whose removal splits the (undirected) graph — the pivots; iterative Tarjan."""
     n = len(g.nodes)
@@ -339,7 +352,7 @@ def compute_exposure(edges: Sequence[EdgeIn], hosts: Mapping[str, HostInfo], foo
     enf = build_graph(edges, enforced=True)
     reach_now = dict(zip(now.nodes, reach_counts(now, hops), strict=True))
     reach_enf = dict(zip(enf.nodes, reach_counts(enf, hops), strict=True))
-    pivots_now, pivots_enf = articulation_points(now), articulation_points(enf)
+    pivots_now, pivots_enf = pivots(now), pivots(enf)
     host_rows = sorted(
         (HostExposure(key=n, reach_now=reach_now[n], reach_enforced=reach_enf.get(n, 0), pivot_now=n in pivots_now,
                       pivot_enforced=n in pivots_enf) for n in now.nodes),
