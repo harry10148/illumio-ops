@@ -16,10 +16,16 @@ from illumio_ops.domain.findings_rules import (
     RuleOutcome,
 )
 from illumio_ops.domain.flows import normalize_flow
+from illumio_ops.domain.lateral import HostInfo
 from illumio_ops.domain.values import DataOrigin, IngestSource, Language, Severity
 from illumio_ops.i18n import dictionary
 from illumio_ops.services.reports import findings
-from illumio_ops.services.reports.common import host_name, tr, traced_host_names
+from illumio_ops.services.reports.common import (
+    earlier_record,
+    host_name,
+    tr,
+    traced_host_names,
+)
 from illumio_ops.store.flowdb import analysis, ingest_state, labels, workloads
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.collect.conftest import configured_ctx, raw_flow
@@ -220,6 +226,40 @@ def test_l006_names_removed_host_from_exposure_window(ctx):
         conn.commit()
     o = run(ctx)["L006"]
     assert "macbook (removed; was 192.168.20.103) (9)" in o.params["top_hosts"]
+
+
+def test_l006_says_how_many_are_earlier_records_of_a_host(ctx):
+    """6.19.3 acceptance, .106: "39 hosts" counted ca under five earlier Workload records and its address beside
+    the ca the inventory holds; the finding says how many such records it counts, and that one machine may be
+    counted twice. It does not merge them: that they are one machine is not known."""
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href="/orgs/1/workloads/ca-new", hostname="ca", name=None, managed=1, enforcement_mode="selective",
+            visibility_level=None, os_id=None, ven_version=None, ven_href=None,
+            label_set=labels.label_set_id(conn, (("app", "CA"), ("env", "Prod"))), online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x")])
+        analysis.write_result(conn, "exposure", params={}, at=NOW, result={"hosts": [
+            {"key": "/orgs/1/workloads/ca-old", "reach_now": 9}, {"key": "/orgs/1/workloads/ca-new", "reach_now": 8},
+            {"key": "/orgs/1/workloads/x", "reach_now": 1}]})
+        conn.commit()
+    record = flow(src="ca-old", port=22)
+    object.__setattr__(record, "src_hostname", "ca")
+    object.__setattr__(record, "src_ip", "172.16.15.101")
+    _write(ctx, [record])
+    o = run(ctx)["L006"]
+    assert (o.desc_key, o.params["n_hosts"], o.params["n_earlier"]) == ("rpt_rule_l006_desc_earlier", 2, 1)
+    assert "其中 1 筆是較早的紀錄" in tr(Language.ZH_TW, o.desc_key, **o.params)
+
+
+def test_an_address_a_managed_host_holds_now_is_an_earlier_record():
+    def host(name):
+        return HostInfo(key="/orgs/1/workloads/ca", href="/orgs/1/workloads/ca", hostname=name, managed=True,
+                        labels={}, enforcement_mode=None, visibility_level=None, os_id=None, ven_href=None,
+                        critical=False, admin_group=False)
+    assert earlier_record("ip:172.16.15.101", set(), {"172.16.15.101": host("ca")})
+    assert not earlier_record("ip:172.16.15.102", set(), {"172.16.15.101": host("ca")})
+    assert not earlier_record("/orgs/1/workloads/ca", set(), {"172.16.15.101": host("ca")})
+    assert earlier_record("/orgs/1/workloads/ca-old", {"/orgs/1/workloads/ca-old"}, {})
 
 
 def test_b001_cross_env_advice_names_the_cross_env_flows(ctx):

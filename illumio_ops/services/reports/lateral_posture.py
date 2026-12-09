@@ -34,6 +34,7 @@ from illumio_ops.services.reports.common import (
     DECISION_KEYS,
     analysis_window,
     detector_name,
+    earlier_record,
     host_key,
     host_keys,
     host_name,
@@ -51,6 +52,7 @@ from illumio_ops.services.reports.generate import (
 )
 from illumio_ops.services.reports.hints import hint
 from illumio_ops.services.reports.registry import BuildInput
+from illumio_ops.services.reports.render_html import fmt_time
 from illumio_ops.services.reports.visibility import visibility_sections
 from illumio_ops.store.flowdb import analysis
 from illumio_ops.store.flowdb.db import db_day
@@ -73,11 +75,11 @@ DIRECTORY_DETECTORS = ("auth_to_non_dc", "new_dc_client", "directory_surge")
 EDGE_STATE_KEYS = {k: DECISION_KEYS[k] for k in ("allowed", "potentially_blocked", "unknown")}
 
 
-def _snapshot_on_or_before(snaps: Sequence[tuple[str, dict[str, Any]]], day: str) -> dict[str, Any] | None:
+def _snapshot_on_or_before(snaps: Sequence[tuple[str, dict[str, Any]]], day: str) -> tuple[str, dict[str, Any]] | None:
     found = None
     for d, metrics in snaps:
         if d <= day:
-            found = metrics
+            found = (d, metrics)
     return found
 
 
@@ -145,6 +147,7 @@ class _Builder:
     def __init__(self, inp: BuildInput) -> None:
         self.inp, self.lang = inp, inp.lang
         self._named: dict[str, str] = {}
+        self.earlier: set[str] = set()  # removed Workloads whose name a managed host holds now (earlier_record)
         self.named: dict[str, str] = {}
         self.lc: LateralContext = load_lateral_context(inp.ctx, now=inp.now)
         self.critical_set = bool(self.lc.settings.critical_assets)
@@ -184,8 +187,9 @@ class _Builder:
         inp = self.inp
         last_day = db_day(inp.end - timedelta(microseconds=1))
         prev_day = db_day(inp.start - timedelta(microseconds=1))
-        current = _snapshot_on_or_before([s for s in snaps if s[0] >= db_day(inp.start)], last_day)
-        previous = _snapshot_on_or_before(snaps, prev_day)
+        last = _snapshot_on_or_before([s for s in snaps if s[0] >= db_day(inp.start)], last_day)
+        current = None if last is None else last[1]
+        previous = (_snapshot_on_or_before(snaps, prev_day) or (None, None))[1]
         note = None
         if current is None and exposure is not None:
             current = {"assets_reachable_now": sum(1 for a in exposure.get("assets") or () if a.get("sources_now")),
@@ -193,9 +197,11 @@ class _Builder:
                        "cross_env_edges": exposure.get("cross_env_total")}
             note = self.t("rpt_lat_kpi_from_current")
 
-        recount = {"pivots_now": lambda: sum(1 for h in (exposure or {}).get("hosts") or () if h.get("pivot_now")),
+        recount: dict[str, Callable[[], int | None]] = {
+                   "pivots_now": lambda: sum(1 for h in (exposure or {}).get("hosts") or () if h.get("pivot_now")),
                    "assets_reachable_now": lambda: sum(1 for a in (exposure or {}).get("assets") or ()
-                                                       if a.get("sources_now"))}
+                                                       if a.get("sources_now")),
+                   "cross_env_edges": lambda: (exposure or {}).get("cross_env_total")}
 
         def metric(key: str, metric_key: str, label_key: str) -> tuple[Kpi, ...]:
             """Nothing when the number is not there (6.6.0): an exposure not computed yet, or — for the reachable
@@ -210,6 +216,14 @@ class _Builder:
                     said = self.t("rpt_lat_kpi_recounted", version=GRAPH_COUNTED)
             if value is None:
                 return ()
+            # the period's last day and the latest analysis, which the sections and findings show, differ: both
+            # said (6.19.3 acceptance, .106: 12 cross-environment pairs on the first page, 13 in its table and
+            # finding — a pair first seen in the analysis two days after the period)
+            latest = recount[metric_key]() if exposure is not None and said is None and last is not None else None
+            if latest is not None and latest != value:
+                said = self.t("rpt_lat_kpi_as_of", day=last[0] if last else "", value=f"{value:,}",
+                              at=fmt_time(str(exposure.get("computed_at") or ""), inp.tz) if exposure else "",
+                              latest=f"{latest:,}")
             return (Kpi(key=key, label=self.t(label_key), value=value, previous=prev, better="lower", note=said),)
 
         return (
@@ -247,10 +261,13 @@ class _Builder:
             Column(key="now", label=self.t("rpt_col_now"), kind="number"),
             Column(key="enforced", label=self.t("rpt_col_enforced"), kind="number")),
             rows=rows, total_rows=len(rows), empty_text="")
-        in_period = [(d, m) for d, m in snaps if db_day(self.inp.start) <= d]
+        # a day counted another way (the internet in it, before 6.19.4) is a gap, not a bar beside this graph's
+        in_period = [(d, stored_metric(m, "edges_now")) for d, m in snaps if db_day(self.inp.start) <= d]
+        counted = any(v is not None for _, v in in_period)
         trend = BarBlock(title=self.t("rpt_lat_trend_edges"),
-                         points=tuple((d[5:], m.get("edges_now")) for d, m in in_period),
-                         empty_text=self.t("rpt_lat_trend_none"))
+                         points=tuple((d[5:], v) for d, v in in_period) if counted else (),
+                         empty_text=self.t("rpt_lat_trend_recounted", version=GRAPH_COUNTED) if in_period
+                         else self.t("rpt_lat_trend_none"))
         intro = self.t("rpt_lat_exposure_intro", hops=exposure.get("hops"),
                        days=(datetime.fromisoformat(exposure["observation_to"])
                              - datetime.fromisoformat(exposure["observation_from"])).days)
@@ -258,6 +275,8 @@ class _Builder:
         # notes, pages after the table, and could not tell why the two columns differ)
         if exposure.get("unknown_edges"):
             intro += " " + self.t("rpt_lat_unknown_edges", n=exposure["unknown_edges"])
+        if counted and any(v is None for _, v in in_period):
+            intro += " " + self.t("rpt_lat_trend_gaps", version=GRAPH_COUNTED)
         return Section(id="exposure", title=title, intro=intro, blocks=(table, trend))
 
     def assets_section(self, exposure: Mapping[str, Any] | None) -> Section | None:
@@ -301,8 +320,12 @@ class _Builder:
             rows=rows, total_rows=len(shown), empty_text=self.t("rpt_lat_reach_none"),
             host_keys=self.keys(host=(h["key"] for h in shown[:REACH_ROWS])), host_section="connections",
             limit_note=self.t("rpt_limit_top", shown=len(rows), total=len(shown)) if len(shown) > len(rows) else None)
-        return Section(id="reach", title=title, intro=self.t("rpt_lat_reach_intro", hops=exposure.get("hops")),
-                       blocks=(table,))
+        intro = self.t("rpt_lat_reach_intro", hops=exposure.get("hops"))
+        # rows that are earlier records of a host now known by another key: the same machine may be listed twice
+        # (6.19.3 acceptance, .106: "ca (earlier record …)" five times beside ca)
+        if n := sum(1 for h in shown if earlier_record(str(h["key"]), self.earlier, self.lc.address_hosts)):
+            intro += " " + self.t("rpt_lat_reach_earlier", n=n, total=len(shown))
+        return Section(id="reach", title=title, intro=intro, blocks=(table,))
 
     def pivots_section(self, exposure: Mapping[str, Any] | None) -> Section | None:
         title = self.t("rpt_lat_sec_pivots")
@@ -570,7 +593,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     # "now <host>" note). The exposure graph reads further back than the period, so a host it names that the
     # period does not is named from the graph's window.
     b.named = traced_host_names(inp.ctx, hrefs, inp.start, inp.end, inp.lang,
-                                 fallback=analysis_window(exposure_row))
+                                 fallback=analysis_window(exposure_row), earlier=b.earlier)
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:

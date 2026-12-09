@@ -59,6 +59,7 @@ from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
     analysis_window,
+    earlier_record,
     host_name,
     port_text,
     severity_name,
@@ -95,8 +96,10 @@ INSIDE = "dst_outside = 0"
 
 class _Run:
     def __init__(self, conn: sqlite3.Connection, t: ReportRuleThresholds, lang: Language, admin: set[tuple[int, int | None]],
-                 names: Callable[[str], str], exposure: dict[str, Any] | None) -> None:
+                 names: Callable[[str], str], exposure: dict[str, Any] | None,
+                 earlier: Callable[[str], bool] = lambda key: False) -> None:
         self.conn, self.t, self.lang, self.admin, self.names, self.exposure = conn, t, lang, admin, names, exposure
+        self.earlier = earlier  # an earlier record of a host now known by another key (common.earlier_record)
         self.hosts: list[str] = []  # the hosts the current rule's rankings named (RuleOutcome.hosts)
         self.hosts_top = False
 
@@ -361,8 +364,12 @@ def _l006(r: _Run) -> RuleOutcome | None:
     if not hosts:
         return None
     hosts.sort(key=lambda h: -int(h.get("reach_now") or 0))
-    return RuleOutcome("L006", Severity.HIGH, "rpt_rule_l006_desc", "rpt_rule_l006_rec", {
-        "n_hosts": len(hosts), "threshold": r.t.blast_radius,
+    # how many are earlier records of a host now known by another key: one machine may be counted twice, and the
+    # reader is told so, not left to count "39 hosts" as 39 machines (6.19.3 acceptance, .106)
+    earlier = sum(1 for h in hosts if r.earlier(str(h["key"])))
+    return RuleOutcome("L006", Severity.HIGH, "rpt_rule_l006_desc_earlier" if earlier else "rpt_rule_l006_desc",
+                       "rpt_rule_l006_rec", {
+        "n_hosts": len(hosts), "threshold": r.t.blast_radius, "n_earlier": earlier,
         "top_hosts": ", ".join(f"{r.names(h['key'])} ({h['reach_now']})" for h in hosts[:TOP])},
         focus=r.names(hosts[0]["key"]))
 
@@ -454,9 +461,10 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
         # names that the period does not is named from the graph's window (.106 6.19.1: "removed workload …80103b")
         named_keys |= workload_hrefs(exposure) if exposure is not None else set()
         bounds = tuple(spec) if isinstance(spec, Sequence) else (spec,)
+        replaced: set[str] = set()
         removed = (traced_host_names(ctx, named_keys, min(w.start for w in bounds), max(w.end for w in bounds),
                                       lang, periods=tuple((w.start, w.end) for w in bounds),
-                                      fallback=analysis_window(row)) if bounds else {})
+                                      fallback=analysis_window(row), earlier=replaced) if bounds else {})
 
         def names(key: str) -> str:
             return host_name(lc.hosts, key, lang, lc.address_hosts, removed)
@@ -464,7 +472,8 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
         if scoped and exposure is not None:
             present = {k for (k,) in conn.execute(f"SELECT src_key FROM {_AGG} UNION SELECT dst_key FROM {_AGG}")}
             exposure = {**exposure, "hosts": [h for h in exposure.get("hosts") or () if h.get("key") in present]}
-        run = _Run(conn, thresholds, lang, admin, names, exposure)
+        run = _Run(conn, thresholds, lang, admin, names, exposure,
+                   lambda key: earlier_record(key, replaced, lc.address_hosts))
         for rule_id, rule in RULE_FUNCTIONS.items():
             run.hosts, run.hosts_top = [], False
             try:

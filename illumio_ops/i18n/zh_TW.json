@@ -4255,5 +4255,10 @@
   "rpt_col_occurrences_so_far": "次數（至產生報表時）",
   "rpt_wk_alert_hosts_hostless": "本期的告警都沒有對應到單一主機（例如系統告警），所以沒有主機排行。",
   "rpt_rule_b005_desc_same": "依流量紀錄筆數計算，{n_flows} 筆有判定的流量紀錄中只有 {coverage_pct}% 有規則允許（門檻 {threshold}%）；依連線次數計算也是 {coverage_conn_pct}%。",
-  "rpt_lat_kpi_recounted": "這個數字的算法在 {version} 改了（不含網際網路上的位址；樞紐只算有路徑經過的主機）：本期最後一天存下的是舊算法的數字，這裡是最近一次分析的結果，也就是現在的狀態；也不和舊算法的上期數字比較。"
+  "rpt_lat_kpi_recounted": "這個數字的算法在 {version} 改了（不含網際網路上的位址；樞紐只算有路徑經過的主機）：本期最後一天存下的是舊算法的數字，這裡是最近一次分析的結果，也就是現在的狀態；也不和舊算法的上期數字比較。",
+  "rpt_lat_kpi_as_of": "本期最後一天（{day}，UTC）存下的是 {value}；報表其他段落與發現用的是最近一次分析（{at}）的結果：{latest}。",
+  "rpt_lat_trend_recounted": "本期的每日數字是 {version} 之前的算法存下的（含連往網際網路的連線），和上面的數字算法不同，不列出。",
+  "rpt_lat_trend_gaps": "每日圖表中 {version} 之前存下的日子算法不同（含連往網際網路的連線），留空不列。",
+  "rpt_rule_l006_desc_earlier": "有 {n_hosts} 台主機可經由沒被擋下的管理 port 連線觸及至少 {threshold} 台其他主機；其中 {n_earlier} 筆是較早的紀錄（PCE 已移除、現在有同名受管主機的 Workload，或當時未受管、現在屬於受管主機的位址），可能和現在的主機是同一台機器，所以台數與可觸及數可能重複計算。主要主機（可觸及數）：{top_hosts}。",
+  "rpt_lat_reach_earlier": "{total} 列中有 {n} 列是較早的紀錄（名稱標「舊紀錄」或「現為」）：它們可能和現在的主機是同一台機器，所以同一台機器可能出現不只一列，可觸及數也可能重複計算。"
 }

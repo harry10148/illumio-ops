@@ -4255,5 +4255,10 @@
   "rpt_col_occurrences_so_far": "Times (up to the report)",
   "rpt_wk_alert_hosts_hostless": "None of this period's alerts is about one host (system alerts, for one), so there is no host ranking.",
   "rpt_rule_b005_desc_same": "By flow records, only {coverage_pct}% of {n_flows} flow records with a decision are covered by an allow rule (threshold {threshold}%); by connections it is {coverage_conn_pct}% too.",
-  "rpt_lat_kpi_recounted": "This number is counted differently since {version} (addresses on the internet left out; pivots only hosts a path goes through): the number stored for the period's last day was counted the old way, so this is the latest analysis, the state now; it is not compared with a previous number counted the old way."
+  "rpt_lat_kpi_recounted": "This number is counted differently since {version} (addresses on the internet left out; pivots only hosts a path goes through): the number stored for the period's last day was counted the old way, so this is the latest analysis, the state now; it is not compared with a previous number counted the old way.",
+  "rpt_lat_kpi_as_of": "The period's last day ({day}, UTC) stored {value}; the other sections and the findings use the latest analysis ({at}): {latest}.",
+  "rpt_lat_trend_recounted": "This period's daily numbers were stored before {version}, counted another way (connections to the internet in them), so they are not shown.",
+  "rpt_lat_trend_gaps": "In the daily chart, days stored before {version} were counted another way (connections to the internet in them) and are left blank.",
+  "rpt_rule_l006_desc_earlier": "{n_hosts} hosts can reach at least {threshold} other hosts over management-port connections that are not blocked; {n_earlier} of them are earlier records (a workload the PCE removed whose name a managed host has now, or an address recorded before a managed host had it), possibly the same machine as a host now, so the count and the reach may count one machine twice. Top hosts (reach): {top_hosts}.",
+  "rpt_lat_reach_earlier": "{n} of the {total} rows are earlier records (named “earlier record” or “now”): possibly the same machine as a host now, so one machine may be on more than one row and the reach may count it twice."
 }

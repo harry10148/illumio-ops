@@ -128,7 +128,32 @@ def test_graph_numbers_counted_another_way_are_neither_shown_nor_compared(ctx):
     assert (k["pivots"].value, k["pivots"].previous) == (1, None)
     assert k["pivots"].note.startswith("This number is counted differently since 6.19.4")
     assert k["assets_reachable"].previous is None  # the graph's other numbers alike
-    assert (k["cross_env"].value, k["cross_env"].previous, k["cross_env"].note) == (5, 5, None)
+    assert (k["cross_env"].value, k["cross_env"].previous) == (5, 5)  # does not depend on the graph's counting
+    assert k["cross_env"].note.startswith("The period's last day (2026-10-26, UTC) stored 5;")  # the analysis: 3
+
+
+def test_the_period_end_and_the_latest_analysis_are_both_said_when_they_differ(ctx):
+    """6.19.3 acceptance, .106: 12 cross-environment pairs on the first page from the period's last snapshot, 13 in
+    the table and the finding from the latest analysis two days later."""
+    _exposure(ctx)  # 1 pivot, 3 cross-environment pairs now
+    _snapshot(ctx, "2026-10-26", pivots_now=1, cross_env_edges=2)
+    zh = {x.key: x for x in build_lateral_posture(_inp(ctx, lang=Language.ZH_TW)).kpis}
+    assert zh["cross_env"].value == 2 and "存下的是 2；" in zh["cross_env"].note and zh["cross_env"].note.endswith("：3。")
+    assert zh["pivots"].note is None  # the same both ways: nothing to say
+
+
+def test_the_daily_chart_leaves_out_days_counted_another_way(ctx):
+    _exposure(ctx)
+    _snapshot(ctx, "2026-10-21", edges_now=40, graph_counted="6.19.3")  # the internet in it
+    _snapshot(ctx, "2026-10-26", edges_now=2)
+    section = _section(build_lateral_posture(_inp(ctx)), "exposure")
+    [bars] = [x for x in section.blocks if isinstance(x, BarBlock)]
+    assert bars.points == (("10-21", None), ("10-26", 2))
+    assert "days stored before 6.19.4 were counted another way" in section.intro
+    _snapshot(ctx, "2026-10-26", edges_now=2, graph_counted=None)
+    section = _section(build_lateral_posture(_inp(ctx)), "exposure")
+    [bars] = [x for x in section.blocks if isinstance(x, BarBlock)]
+    assert bars.points == () and bars.empty_text.startswith("This period's daily numbers were stored before 6.19.4")
 
 
 def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
@@ -595,6 +620,27 @@ def test_lateral_findings_name_a_removed_host_as_the_period_named_it():
     assert finding.hosts[1] == "47.93.146.247"
     [without] = _findings(focus, {}, Language.EN, None)
     assert without.hosts[0].startswith("Removed workload")
+
+
+def test_the_reach_ranking_says_how_many_rows_are_earlier_records(ctx):
+    """6.19.3 acceptance, .106: ca five times as "ca (earlier record …)" and once as its address beside ca; the
+    section says how many rows are such records, and that one machine may be on more than one row."""
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href=A, hostname="app-01", name=None, managed=1, enforcement_mode="selective", visibility_level=None,
+            os_id=None, ven_version=None, ven_href=None, label_set=None, online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x", addresses_json='["10.0.0.5"]')])
+        conn.commit()
+    _exposure(ctx)
+    with ctx.flows().connect() as conn:
+        result = json.loads(analysis.read_result(conn, "exposure")["result_json"])
+        result["hosts"].append({"key": "ip:10.0.0.5", "reach_now": 1, "reach_enforced": 0, "pivot_now": False})
+        analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
+        conn.commit()
+    section = _section(build_lateral_posture(_inp(ctx)), "reach")
+    assert "1 of the 3 rows are earlier records" in section.intro
+    _exposure(ctx)  # no such row: nothing said
+    assert "earlier record" not in _section(build_lateral_posture(_inp(ctx)), "reach").intro
 
 
 def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(ctx):
