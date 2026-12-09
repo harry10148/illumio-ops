@@ -19,7 +19,7 @@ from illumio_ops.domain.flows import normalize_flow
 from illumio_ops.domain.values import DataOrigin, IngestSource, Language, Severity
 from illumio_ops.i18n import dictionary
 from illumio_ops.services.reports import findings
-from illumio_ops.services.reports.common import tr
+from illumio_ops.services.reports.common import host_name, removed_host_names, tr
 from illumio_ops.store.flowdb import analysis, ingest_state, labels, workloads
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.collect.conftest import configured_ctx, raw_flow
@@ -142,9 +142,30 @@ def _write(ctx, flows):
         upsert_flows(conn, flows, origin=DataOrigin.INGEST, now=NOW)
 
 
-def run(ctx, **thresholds):
+def run(ctx, *, lang=Language.EN, **thresholds):
     t = ctx.settings.current().reports.rule_thresholds.model_copy(update=thresholds)
-    return {o.rule_id: o for o in findings.run_rules(ctx, SPEC, t, Language.EN, now=NOW)}
+    return {o.rule_id: o for o in findings.run_rules(ctx, SPEC, t, lang, now=NOW)}
+
+
+@pytest.mark.parametrize(("lang", "expected"), [
+    (Language.ZH_TW, "Fortigate（已移除；當時 10.9.8.7）"),
+    (Language.EN, "Fortigate (removed; was 10.9.8.7)"),
+])
+def test_removed_host_finding_uses_name_and_address_from_period(ctx, lang, expected):
+    record = flow(dst="removed-router", src_env="Dev", dst_env="Prod")
+    object.__setattr__(record, "dst_href", "/orgs/1/workloads/removed-router")
+    object.__setattr__(record, "dst_hostname", "Fortigate")
+    object.__setattr__(record, "dst_ip", "10.9.8.7")
+    _write(ctx, [record])
+    outcome = run(ctx, lang=lang)["B001"]
+    assert expected in outcome.params["top_destinations"]
+
+
+def test_removed_host_without_period_record_keeps_existing_text(ctx):
+    key = "/orgs/1/workloads/removed-router"
+    assert removed_host_names(ctx, {key}, datetime(2026, 11, 1, tzinfo=UTC),
+                              datetime(2026, 11, 2, tzinfo=UTC), Language.EN) == {}
+    assert host_name({}, key, Language.EN) == "Removed workload …router"
 
 
 def test_b001_cross_env_without_ip_heuristic(ctx):
@@ -188,6 +209,16 @@ def test_b005_low_policy_coverage(ctx):
     _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)] + [flow(port=443)])
     o = run(ctx)["B005"]
     assert o.severity is Severity.MEDIUM and o.params["coverage_pct"] == "25.0"
+
+
+def test_b005_says_the_share_by_connections_too(ctx):
+    """6.19.1: the report's other numbers are by connections and one record can hold many, so the finding gives
+    both shares (.106: 0.2% of the records, 16.9% of the connections, and a reader saw a contradiction)."""
+    _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)] + [flow(port=443, conns=9)])
+    o = run(ctx)["B005"]
+    assert o.params["coverage_pct"] == "25.0" and o.params["coverage_conn_pct"] == "75.0"
+    for lang in Language:
+        assert "75.0%" in tr(lang, o.desc_key, **o.params)
 
 
 def test_b006_fanout_on_management_ports(ctx):
@@ -475,9 +506,9 @@ def test_focus_is_the_first_row_not_cut_out_of_the_joined_text(ctx):
     assert o.params["top_destinations"].startswith("db, primary (2), ") and o.focus == "db, primary"
     assert o.params["top_destinations"].split(", ")[0] == "db"  # what cutting the text would have given
     (f,) = [f for f in findings.as_findings([o], Language.EN) if f.action_code]
-    assert f.action_focus == "Ransomware Risk Port — Contextual Analysis: db, primary has the most."
+    assert f.action_focus == "Traffic on Ports Ransomware Often Uses — Contextual Analysis: db, primary has the most."
     zh = findings.as_findings([o], Language.ZH_TW)[0]
-    assert zh.action_focus == "勒索軟體風險 port（情境分析）：最多的是 db, primary。"
+    assert zh.action_focus == "勒索軟體常利用的 port 上有流量（情境分析）：最多的是 db, primary。"
 
 
 def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):
@@ -498,8 +529,8 @@ def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):
             return self.cm.__exit__(*exc)
     monkeypatch.setattr(findings.reads, "reading", Spy)
     got = run(ctx)
-    # hosts the inventory does not hold are named "Removed workload …<id>", as in the joined text
-    assert got["B001"].focus.endswith("…a") and got["B002"].focus.endswith("…b")
+    # Removed hosts carry their recorded period name and address in the focus and joined text.
+    assert got["B001"].focus.startswith("a (removed; was ") and got["B002"].focus.startswith("b (removed; was ")
     assert got["B001"].params["top_destinations"] == f"{got['B001'].focus} (1)"
     ranking = [s for s in seen if "GROUP BY dst_key ORDER BY n DESC" in s]
     assert len(ranking) == 2  # one per rule that fired (B001, B002): the same read gives the text and the focus
@@ -628,3 +659,15 @@ def test_rules_about_what_happened_read_flows_without_a_decision_too(ctx):
     got = run(ctx, user_destination=2, cross_env_connection=2)
     assert got["B007"].severity is Severity.HIGH and got["B008"].params["n_outliers"] == 1
     assert got["B009"].params["n_flows"] == 3 and got["L001"].params["n_flows"] == 1
+
+
+def test_a_multicast_address_is_said_to_be_no_host(ctx):
+    """6.19.0 reader test (.135): 239.255.255.250 led a list of destination hosts to move to Full. A multicast
+    address is a group of devices, and a report says so wherever it names one; any other address stays as it is."""
+    from illumio_ops.services.hosts import display_names
+    said = "239.255.255.250 (multicast: a group of devices, not one host)"
+    assert host_name({}, "ip:239.255.255.250", Language.EN) == said
+    assert host_name({}, "ip:ff02::fb", Language.ZH_TW) == "ff02::fb（多播位址：送給一群設備，不是一台主機）"
+    assert host_name({}, "ip:10.0.0.5", Language.EN) == "10.0.0.5"
+    assert display_names(ctx, {"ip:239.255.255.250", "ip:10.0.0.5"}, lang=Language.EN) == {
+        "ip:239.255.255.250": said, "ip:10.0.0.5": "10.0.0.5"}

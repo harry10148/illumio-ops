@@ -89,7 +89,7 @@ def test_unmanaged_into_apps(ctx):
 def test_findings_section(ctx):
     _write(ctx, [flow(port=5900)])
     doc = _build(ctx)
-    assert any("Ransomware Risk Port" in f.title for f in doc.findings)
+    assert any("Ransomware Often Uses" in f.title for f in doc.findings)
     assert all(f.what and f.why and f.action_code and f.action_short for f in doc.findings)
     # as many findings as rules that fired, none held back
     from illumio_ops.domain.filter import FilterSpec

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -55,6 +56,7 @@ from illumio_ops.services.reports.common import (
     host_keys,
     mode_word,
     port_text,
+    removed_host_names,
     tr,
     unnamed_host,
 )
@@ -93,9 +95,10 @@ def narrowed(spec: FilterSpec, decisions: Sequence[PolicyDecision]) -> FilterSpe
 
 
 def _key_text(inp: BuildInput, g: GroupBy, key: Any, display: str | None, names: dict[str, str],
-              managed: bool | None = None) -> str:
+              removed: dict[str, str], managed: bool | None = None) -> str:
     if g.dimension in _HOSTS:
-        return display or names.get(str(key)) or unnamed_host(str(key), inp.lang, managed=managed) or str(key)
+        return removed.get(str(key)) or display or names.get(str(key)) \
+            or unnamed_host(str(key), inp.lang, managed=managed) or str(key)
     if g.dimension in _LABELS:
         return str(key) if key not in (None, "") else tr(inp.lang, "rpt_no_label")
     if g.dimension is SegmentDimension.SERVICE:
@@ -108,12 +111,16 @@ def _key_text(inp: BuildInput, g: GroupBy, key: Any, display: str | None, names:
     return str(key) if key not in (None, "") else tr(inp.lang, "rpt_none_value")
 
 
-def _names(inp: BuildInput, rows: Sequence[AggRow], group_by: Sequence[GroupBy]) -> dict[str, str]:
+def _names(inp: BuildInput, rows: Sequence[AggRow], group_by: Sequence[GroupBy], *,
+           start: datetime, end: datetime) -> tuple[dict[str, str], dict[str, str]]:
     """Host keys the flows did not name, as every page shows them (hosts.display_names): never an href."""
-    keys = {str(r.keys[i]) for r in rows for i, g in enumerate(group_by) if g.dimension in _HOSTS and not r.display[i]}
-    if not keys:
-        return {}
-    return display_names(inp.ctx, keys, lang=inp.lang)
+    host_keys_in_rows = {str(r.keys[i]) for r in rows for i, g in enumerate(group_by) if g.dimension in _HOSTS}
+    if not host_keys_in_rows:
+        return {}, {}
+    names = display_names(inp.ctx, {str(r.keys[i]) for r in rows for i, g in enumerate(group_by)
+                                    if g.dimension in _HOSTS and not r.display[i]}, lang=inp.lang)
+    removed = removed_host_names(inp.ctx, host_keys_in_rows, start, end, inp.lang)
+    return names, removed
 
 
 def segment(inp: BuildInput, *, group_by: Sequence[GroupBy], metric: SegmentMetric,
@@ -177,9 +184,10 @@ def ranking(inp: BuildInput, *, title: str, group_by: Sequence[GroupBy], metric:
         rows_in = [r for r in rows_in if any(k not in (None, "") for k in r.keys)]
         limit_hit = limit_hit or len(rows_in) > limit
         rows_in = rows_in[:limit]
-    names = _names(inp, rows_in, group_by)
+    names, removed = _names(inp, rows_in, group_by, start=seg.filter.start, end=seg.filter.end)
     rows: tuple[tuple[Cell, ...], ...] = tuple(
-        (*(_key_text(inp, g, r.keys[i], r.display[i], names, r.managed[i]) for i, g in enumerate(group_by)), r.value)
+        (*(_key_text(inp, g, r.keys[i], r.display[i], names, removed, r.managed[i])
+           for i, g in enumerate(group_by)), r.value)
         for r in rows_in)
     by_host = [i for i, g in enumerate(group_by) if g.dimension in _HOSTS]
     shown = tuple(c.model_copy(update={"kind": "host"}) if i in by_host else c for i, c in enumerate(columns))

@@ -185,3 +185,27 @@ def test_a_sum_of_connection_counts_is_counted_in_times(report_type):
     text = dictionary(Language.ZH_TW)[CONCLUSION_KEYS[report_type]]
     assert "次" in text and not re.search(r"連線[^；。]*\{\w+\} 條", text)
     assert "條" in dictionary(Language.ZH_TW)[CONCLUSION_KEYS[ReportType.NEW_CONNECTIONS]]
+
+
+def test_the_first_page_says_what_got_worse_and_what_better():
+    """6.19.1: the reader test could not tell whether the week was better or worse. One sentence lists every number
+    with a previous value and a better direction — lead or not — as worse or better; neutral ones and unchanged
+    ones are not listed; nothing to compare, no sentence; only the four glossary types."""
+    from illumio_ops.services.reports.render_html import compared
+    kpis = [Kpi(key="pb_connections", label="Potentially Blocked connections", value=30, previous=10, better="lower"),
+            Kpi(key="new_alerts", label="Alerts sent this period", value=5, previous=8, better="lower"),
+            Kpi(key="maturity", label="Maturity", value=47, previous=47, better="higher"),
+            Kpi(key="flows", label="Flow records", value=99, previous=1)]
+    said = compared(_doc(kpis, ReportType.WEEKLY_OVERVIEW))
+    assert said == ("Compared with the previous period, worse: Potentially Blocked connections up 20 from the previous "
+                    "period. Better: Alerts sent this period down 3 from the previous period.")
+    assert compared(_doc(kpis[2:], ReportType.WEEKLY_OVERVIEW)).endswith("every number compared is unchanged.")
+    assert compared(_doc(kpis[3:], ReportType.WEEKLY_OVERVIEW)) == ""  # only a neutral number changed
+    assert compared(_doc(kpis, ReportType.AUDIT)) == ""
+    # a number with a direction but no previous value is named as not compared, never taken for "no better"
+    first = Kpi(key="critical_high_findings", label="Critical and high findings", value=4, previous=None, better="lower")
+    unknown = Kpi(key="new_alerts", label="Alerts", value=None, previous=3, better="lower")  # no value: not named
+    zh = compared(_doc([first, kpis[0], unknown], ReportType.TRAFFIC).model_copy(update={"lang": Language.ZH_TW}))
+    assert zh == ("和上期比，變差的：Potentially Blocked connections比上期多 20；其他比得出來的數字沒有變好。"
+                  "沒有上期數字可比的：Critical and high findings。")
+    assert compared(_doc([first], ReportType.TRAFFIC)) == ""  # nothing compared at all: no sentence

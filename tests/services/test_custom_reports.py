@@ -138,7 +138,8 @@ def test_report_runs_each_section_on_its_period(ctx):
     assert doc.title == "DB watch" and [s.title for s in doc.sections] == ["Who reaches db", "Connections", "Tampering"]
     from illumio_ops.domain.report import TableBlock
     ranking, detail, events = (next(b for b in s.blocks if isinstance(b, TableBlock)) for s in doc.sections)
-    assert {r[0]: r[1] for r in ranking.rows} == {"adm": 2, "bak": 1}
+    assert [r[1] for r in ranking.rows] == [2, 1]
+    assert [r[0].split(" (removed; was ", 1)[0] for r in ranking.rows] == ["adm", "bak"]
     assert len(detail.rows) == 3 and events.rows == () and events.empty_text
     assert doc.sections[0].workbench_link.startswith("https://ops.example/investigate?q=")
 

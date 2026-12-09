@@ -57,7 +57,13 @@ from illumio_ops.services import flowsource
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports import reads
-from illumio_ops.services.reports.common import host_name, port_text, severity_name, tr
+from illumio_ops.services.reports.common import (
+    host_name,
+    port_text,
+    removed_host_names,
+    severity_name,
+    tr,
+)
 from illumio_ops.services.reports.finish import NOT_RUN_REASONS
 from illumio_ops.settings.schema import ReportRuleThresholds
 from illumio_ops.store.flowdb import analysis
@@ -162,8 +168,13 @@ def _b005(r: _Run) -> RuleOutcome | None:
     pct = 100 * r.sum("decision = 'allowed'", []) / total
     if pct >= r.t.min_policy_coverage_pct:
         return None
+    # the share by connections too: the report's other numbers are by connections, and one record can hold many,
+    # so the two differ a lot (.106: 0.2% of the records, 16.9% of the connections) and a reader saw a contradiction
+    connections = r.sum(DECIDED, [], column="connections")
+    conn_pct = 100 * r.sum("decision = 'allowed'", [], column="connections") / connections if connections else 0.0
     return RuleOutcome("B005", Severity.MEDIUM, "rpt_rule_b005_desc", "rpt_rule_b005_rec", {
-        "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n_flows": total})
+        "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n_flows": total,
+        "coverage_conn_pct": f"{conn_pct:.1f}"})
 
 
 def _fanout(r: _Run, cond: str, params: list[Any], key: str, limit: int) -> list[tuple[str, int]]:
@@ -379,13 +390,21 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
     # proto None: any protocol (port_clause matches the port alone), as the detectors and flow_totals read it
     admin = {(e.port, e.proto) for e in lc.admin_ports.entries if e.category is PortClass.REMOTE}
 
-    def names(key: str) -> str:
-        return host_name(lc.hosts, key, lang, lc.address_hosts)
     out: list[RuleOutcome] = []
     with reads.reading(ctx) as conn:
         row = analysis.read_result(conn, "exposure")
         exposure = json.loads(row["result_json"]) if row is not None else None
         flowsource.group_for_findings(conn, spec, env_key=lc.settings.environment_label_key, table=_AGG)
+        named_keys = {str(r[0]) for r in conn.execute(
+            f"SELECT src_key FROM {_AGG} UNION SELECT dst_key FROM {_AGG}")
+                      if str(r[0]).startswith("/orgs/") and "/workloads/" in str(r[0])}
+        bounds = tuple(spec) if isinstance(spec, Sequence) else (spec,)
+        removed = (removed_host_names(ctx, named_keys, min(w.start for w in bounds), max(w.end for w in bounds),
+                                      lang, periods=tuple((w.start, w.end) for w in bounds)) if bounds else {})
+
+        def names(key: str) -> str:
+            return host_name(lc.hosts, key, lang, lc.address_hosts, removed)
+
         if scoped and exposure is not None:
             present = {k for (k,) in conn.execute(f"SELECT src_key FROM {_AGG} UNION SELECT dst_key FROM {_AGG}")}
             exposure = {**exposure, "hosts": [h for h in exposure.get("hosts") or () if h.get("key") in present]}

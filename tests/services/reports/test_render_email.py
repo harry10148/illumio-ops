@@ -42,6 +42,13 @@ def test_three_numbers_each_with_change_direction_and_note():
         assert "Cross-env" not in part and "Unchanged" not in part and "No previous period" not in part
 
 
+def test_the_email_says_what_got_worse_as_the_first_page_does():
+    """6.19.1: the email body is the first page, so it carries the same sentence of what got worse and what better."""
+    r = render_email(make_doc(kpis=KPIS), tz=UTC)
+    said = "Compared with the previous period, worse: Pivot hosts up 3 from the previous period"
+    assert said in r.text and said in html.unescape(r.html)
+
+
 def test_the_three_things_to_do_not_every_finding():
     findings = (_f("Open RDP", "enforce", Severity.CRITICAL), _f("Open SMB", "enforce"),
                 _f("Cross-env flows", "cross_env_rules"), _f("Wide rule", "narrow_rules", Severity.MEDIUM),

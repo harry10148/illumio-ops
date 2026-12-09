@@ -133,8 +133,8 @@ def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
     assert [row[0] for row in table.rows] == ["app-01", "bak-01", "fin-db-01"]
     assert [row[2] for row in table.rows] == ["Yes", "No", "Yes (only once all are in Full)"]
     assert table.total_rows == len(table.rows) == 3
-    assert table.columns[2].label == "A pivot once all in Full"
-    assert "Pivots now: 2; pivots once all are in Full: 2" in section.intro  # the rows add up to both numbers
+    assert table.columns[2].label == "A pivot once all in Full (estimate)"
+    assert "Pivots now: 2; pivots once all are in Full (estimate): 2" in section.intro  # the rows add up to both numbers
 
 
 def test_pivot_ip_row_shows_unique_inventory_workload_without_changing_its_key(ctx):
@@ -246,8 +246,28 @@ def test_detections_section_counts_and_lists(ctx):
                summary={"target": "game", "port": 88, "decision": "allowed"})
     sec = _section(build_lateral_posture(_inp(ctx)), "detections")
     by_detector, detail = [b for b in sec.blocks if isinstance(b, TableBlock)]
-    assert {r[0]: r[1] for r in by_detector.rows} == {"Fan-out": 1, "Authentication to a non-directory host": 1}
+    assert {r[0]: r[1] for r in by_detector.rows} == {"Fan-out": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
     assert detail.total_rows == 2 and detail.rows[0][1] == "Fan-out"  # high first
+
+
+def test_findings_say_how_they_were_chosen_beside_the_detections_counted(ctx):
+    """6.19.1: 5 findings beside 388 new detections read as a contradiction. A sentence under the findings heading
+    says they are the first focus-list items and how many detections, how many high or critical, the period has; the
+    unknown host pairs stand in the exposure section's intro, beside the table they change, not in the data notes."""
+    _exposure(ctx)
+    _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
+    _detection(ctx, "auth_to_non_dc", datetime(2026, 10, 23, tzinfo=UTC),
+               summary={"target": "game", "port": 88, "decision": "allowed"})
+    doc = build_lateral_posture(_inp(ctx))
+    assert "the period has 2 new detections, 1 of them high or critical" in doc.findings_note
+    assert "at most 5 items" in doc.findings_note and "not every detection of the period" in doc.findings_note
+    assert "1 host pairs" in _section(doc, "exposure").intro
+    assert not any("host pairs" in q for q in doc.data_quality)
+    from illumio_ops.services.reports.finish import finish
+    from illumio_ops.services.reports.render_html import render_html
+    html = render_html(finish(doc), tz=UTC)
+    note = html.split('data-role="findings-note">', 1)[1].split("</p>", 1)[0]
+    assert "2 new detections" in note and html.index('data-role="findings-note"') > html.index('data-role="findings"')
 
 
 def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ctx):
@@ -262,7 +282,8 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
     doc = build_lateral_posture(_inp(throwaway, install=ctx))
     need_mode = "This install runs in lightweight mode and keeps no traffic between collections, so this report has no lateral movement detections. To have them, switch to alert or full mode on the Data collection page."
     sec = _section(doc, "detections")
-    short = "Lightweight mode runs no detector, so there is nothing here; see “Data notes” for why."
+    short = ("This install runs in lightweight mode and ran no detector: an empty section here does not mean nothing "
+             "suspicious happened; see “Data notes” for why.")
     assert any(isinstance(block, TextBlock) and short in block.paragraphs for block in sec.blocks)
     assert not any(k.key == "new_detections" for k in doc.kpis)
     assert any(need_mode == line for line in doc.data_quality)
@@ -506,7 +527,8 @@ def test_a_pivot_finding_names_the_host_its_table_row_does(ctx, monkeypatch):
         conn.commit()
     _focus(ctx, [], "missing")
     from illumio_ops.services import hosts as hosts_service
-    monkeypatch.setattr(hosts_service, "display_names", lambda c, keys, lang: {k: "nas-01" for k in keys if k == gone})
+    monkeypatch.setattr(hosts_service, "display_names",
+                        lambda c, keys, lang, period=None: {k: "nas-01" for k in keys if k == gone})
     doc = build_lateral_posture(_inp(ctx))
     assert "nas-01" in [r[0] for r in _section(doc, "pivots").blocks[0].rows]
     assert "nas-01 is a pivot: many management-port paths go through it" in [f.title for f in doc.findings]
@@ -523,3 +545,19 @@ def test_no_critical_asset_chosen_is_said_before_the_numbers(ctx, tmp_path):
     _hosts(bare)
     _exposure(bare)
     assert said in build_lateral_posture(_inp(bare)).caveats
+
+
+def test_lateral_findings_name_a_removed_host_as_the_period_named_it():
+    """6.19.0 reader test (.106): a lateral finding named "Removed workload …a8f1eb". With the period's names of the
+    removed workloads, the finding names it by the hostname and address it had; an address keeps its own words."""
+    from illumio_ops.services.reports.lateral_posture import _findings
+    gone = "/orgs/1/workloads/0c-a8f1eb"
+    focus = {"items": [{"kind": "detection", "severity": "high", "title_key": "focus_title_auth_to_non_dc",
+                        "why_key": "focus_why_detection",
+                        "params": {"host": gone, "target": "ip:47.93.146.247", "port": 88}}]}
+    removed = {gone: "Fortigate (removed; was 10.9.8.7)"}
+    [finding] = _findings(focus, {}, Language.EN, None, removed)
+    assert finding.hosts[0] == "Fortigate (removed; was 10.9.8.7)" and "Fortigate" in finding.title
+    assert finding.hosts[1] == "47.93.146.247"
+    [without] = _findings(focus, {}, Language.EN, None)
+    assert without.hosts[0].startswith("Removed workload")

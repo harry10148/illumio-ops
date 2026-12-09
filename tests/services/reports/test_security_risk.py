@@ -253,7 +253,7 @@ def test_users_and_processes_are_not_this_reports_any_more(tmp_path):
 def test_zh_tw_builds(ctx):
     _write(ctx, [flow(port=5900)])
     doc = _build(ctx, lang=Language.ZH_TW)
-    assert doc.title and doc.findings[0].title == "勒索軟體高風險遠端存取 port"
+    assert doc.title and doc.findings[0].title == "勒索軟體常利用的高風險遠端存取 port 上有流量"
 
 
 # ── readable (2026-10-29: customers could not read the scores; keep them, explain them) ──────────────────────
@@ -339,7 +339,7 @@ def test_how_the_score_is_worked_out_says_which_connections_it_counts(ctx):
     parts = _tables(doc, "how")[0]
     measures = {r[0]: r[1] for r in parts.rows}
     assert "against all connections" not in " ".join(measures.values())
-    for part in ("Management ports closed", "From managed sources", "Allowed by a rule"):
+    for part in ("Few unblocked management-port connections", "From managed sources", "Allowed by a rule"):
         assert "with a decision" in measures[part], part
     said = _texts(doc, "how")
     assert "count only the connections with a decision" in said and "6.10.0" in said

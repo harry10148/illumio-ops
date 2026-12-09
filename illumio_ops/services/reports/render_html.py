@@ -113,6 +113,8 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
 .lead-better { font-size: var(--fs-mini); color: var(--text-3); }
 .lead-notes { font-size: var(--fs-body); color: var(--text-3); margin: 0 0 var(--space-6); overflow-wrap: anywhere; }
 .lead-notes p { margin: 2px 0; }
+.lead-notes .lead-compared { color: var(--text-2); font-weight: 600; }
+.findings-note { font-size: var(--fs-body); color: var(--text-3); margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
 @media screen and (max-width: 820px) {
   .lead-kpis { grid-auto-flow: row; grid-auto-rows: 1fr; }
   .finding dl { grid-template-columns: minmax(0, 1fr); }
@@ -282,6 +284,9 @@ _MEANING_KEYS: dict[tuple[ReportType, str], str] = {
     (ReportType.SECURITY_RISK, "maturity"): "rpt_kpi_meaning_sec_maturity",
     (ReportType.SECURITY_RISK, "enforced_hosts_pct"): "rpt_kpi_meaning_sec_enforced",
     (ReportType.SECURITY_RISK, "pb_flows"): "rpt_kpi_meaning_sec_pb",
+    (ReportType.TRAFFIC, "critical_high_findings"): "rpt_kpi_meaning_tr_findings",
+    (ReportType.TRAFFIC, "connections"): "rpt_kpi_meaning_tr_connections",
+    (ReportType.TRAFFIC, "pb_connections"): "rpt_kpi_meaning_wk_pb",
     (ReportType.TRAFFIC, "flows"): "rpt_kpi_meaning_tr_flows",
     (ReportType.TRAFFIC, "sources"): "rpt_kpi_meaning_tr_sources",
     (ReportType.TRAFFIC, "destinations"): "rpt_kpi_meaning_tr_destinations",
@@ -558,6 +563,48 @@ def _no_previous(doc: ReportDocument) -> str:
     return said if said in doc.data_quality else ""
 
 
+def compared(doc: ReportDocument) -> str:
+    """One sentence of which key numbers got worse and which better since the previous period — every number that
+    has a previous value and a better direction, the lead ones and the others — or "" when none has both. The 6.19.0
+    reader test could not tell whether the week was better or worse: the changes were spread over cells, the alerts'
+    fall among the other numbers and the Potentially Blocked rise among the lead ones. Only the four types the
+    glossary is for (6.19.1)."""
+    if doc.report_type not in glossary.GLOSSARY_TYPES:
+        return ""
+    lang = doc.lang
+    worse: list[str] = []
+    better: list[str] = []
+    uncompared: list[str] = []  # a number with a direction and a value but no previous one: never counted as same
+    comparable = False
+    for k in doc.kpis:
+        if k.better not in ("lower", "higher") or k.value is None:
+            continue
+        change = _kpi_delta(k)
+        if change is None:
+            uncompared.append(k.label)
+            continue
+        comparable = True
+        if change[0] == 0:
+            continue
+        trend = kpi_trend(k, lang)
+        item = f"{k.label}{trend}" if lang is Language.ZH_TW else f"{k.label} {trend[:1].lower()}{trend[1:]}"
+        (better if change[0] * (1 if k.better == "higher" else -1) > 0 else worse).append(item)
+    if not comparable:
+        return ""
+    sep = "、" if lang is Language.ZH_TW else "; "
+    if worse and better:
+        said = tr(lang, "rpt_compared_both", worse=sep.join(worse), better=sep.join(better))
+    elif worse:
+        said = tr(lang, "rpt_compared_worse", worse=sep.join(worse))
+    elif better:
+        said = tr(lang, "rpt_compared_better", better=sep.join(better))
+    else:
+        said = tr(lang, "rpt_compared_same")
+    if uncompared:
+        said += (" " if lang is Language.EN else "") + tr(lang, "rpt_compared_without", names=sep.join(uncompared))
+    return said
+
+
 def _lead(doc: ReportDocument) -> str:
     """The lead numbers in one row, and under it the notes of those that have one, each led by its number's name.
     Nothing when the report has no key number."""
@@ -566,7 +613,9 @@ def _lead(doc: ReportDocument) -> str:
         return ""
     # "No previous period to compare with" stands beside the numbers it is about (6.19.0, E1), not in the data notes
     none = _no_previous(doc)
-    notes = (f'<p data-role="no-previous">{_esc(none)}</p>' if none else "") + "".join(
+    trend = compared(doc)
+    notes = (f'<p class="lead-compared" data-role="compared">{_esc(trend)}</p>' if trend else "") + (
+        f'<p data-role="no-previous">{_esc(none)}</p>' if none else "") + "".join(
         f"<p>{_esc(tr(lang, 'rpt_kpi_note_line', name=k.label, note=k.note))}</p>" for k in lead if k.note)
     return (f'<div class="lead-kpis" data-role="lead-kpis" data-count="{len(lead)}">'
             + "".join(_lead_kpi(k, lang, doc.report_type) for k in lead) + "</div>"
@@ -758,6 +807,8 @@ def _cards(doc: ReportDocument) -> str:
     order = sorted(range(len(doc.findings)), key=lambda i: -SEVERITY_RANK.index(doc.findings[i].severity))
     return (f'<section class="findings" data-role="findings">'
             f'<h2>{_esc(tr(doc.lang, "rpt_findings_heading", n=len(order)))}</h2>'
+            + (f'<p class="findings-note" data-role="findings-note">{_esc(doc.findings_note)}</p>'
+               if doc.findings_note else "")
             + "".join(_card(i, doc.findings[i], numbers.get(i), doc.lang) for i in order) + "</section>")
 
 
@@ -779,7 +830,11 @@ def _first_page(doc: ReportDocument) -> str:
     if doc.report_type in glossary.GLOSSARY_TYPES:
         said = "\n".join((glossary.page_text(caveats + lead + actions), doc.title, doc.conclusion,
                            tr(lang, "rpt_cover_pce")))
-        box = _terms(glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE), lang,
+        # a lead number whose cell carries its meaning is not explained again in the box, in other words (the
+        # pivot hosts of the lateral report were, 6.19.0 on .106)
+        in_cells = {k.label for k in doc.kpis[:LEAD_KPIS] if (doc.report_type, k.key) in _MEANING_KEYS}
+        ids = glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE)
+        box = _terms([i for i in ids if glossary.name(i, lang) not in in_cells], lang,
                      title=tr(lang, "rpt_gl_box_title"))
     inner = caveats + box + lead + actions
     return f'<section class="first-page" id="summary" data-shell="exec">{inner}</section>' if inner else ""

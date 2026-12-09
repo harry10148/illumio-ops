@@ -2,8 +2,9 @@
 previous-period comparison of a key metric."""
 from __future__ import annotations
 
+import ipaddress
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
@@ -103,10 +104,35 @@ def unnamed_host(key: str, lang: Language, *, managed: bool | None = None) -> st
     return None
 
 
+def removed_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: datetime,
+                       lang: Language, *, periods: Sequence[tuple[datetime, datetime]] | None = None
+                       ) -> dict[str, str]:
+    """How a removed Workload is named in a report: the last hostname and address its period's traffic recorded
+    ("Fortigate (removed; was 10.9.8.7)", or the address alone when no hostname was recorded). A Workload the
+    inventory holds, a Kubernetes or container workload, and one the period names nowhere are not in the result."""
+    from illumio_ops.services.flowsource import removed_workload_traces
+    traces = removed_workload_traces(ctx, keys, tuple(periods or ((start, end),)))
+    return {key: tr(lang, "rpt_host_removed_then_address", hostname=hostname, address=address) if hostname
+            else tr(lang, "rpt_host_removed_address", address=address) for key, (hostname, address) in traces.items()}
+
+
+def address_text(address: str, lang: Language) -> str:
+    """An address as a reader takes it: a multicast address (239.255.255.250 for SSDP, say) is a group of devices,
+    not a host — said so, or it reads as a machine to find and switch to Full (6.19.0 reader test, .135)."""
+    try:
+        multicast = ipaddress.ip_address(address).is_multicast
+    except ValueError:
+        return address
+    return tr(lang, "rpt_host_multicast", address=address) if multicast else address
+
+
 def host_name(hosts: Mapping[str, HostInfo], key: str, lang: Language,
-              address_hosts: Mapping[str, HostInfo] | None = None) -> str:
+              address_hosts: Mapping[str, HostInfo] | None = None,
+              removed_names: Mapping[str, str] | None = None) -> str:
     """A host as an operator knows it: its hostname, else an ip:<address> annotated with its unique current
     inventory Workload, else the bare address, else what it is (unnamed_host)."""
+    if removed_names and key in removed_names:
+        return removed_names[key]
     host = hosts.get(key)
     if host is not None and host.hostname:
         return host.hostname
@@ -114,7 +140,7 @@ def host_name(hosts: Mapping[str, HostInfo], key: str, lang: Language,
         address = key.removeprefix("ip:")
         current = (address_hosts or {}).get(address)
         return tr(lang, "rpt_host_ip_now", address=address, hostname=current.hostname) if current and current.hostname \
-            else address
+            else address_text(address, lang)
     return (unnamed_host(key, lang, managed=host.managed if host else None) if host is None else None) or key
 
 

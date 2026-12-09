@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.1] - 2026-12-09
+
+What reader tests of 6.19.0's four reports (on both test installs) read wrong, and two places where the reports were
+themselves wrong.
+
+### Changed
+
+- Potentially Blocked is explained by the end of the connection that has the VEN: a connection no rule allows is
+  blocked once that end is in Full; when the destination has no VEN, that is the source. The reports said "the
+  destination", which is wrong for traffic to an unmanaged host (Illumio Visualization guide).
+- Every "switch to Full" action says who does what (the people who manage Illumio list the connections, the service
+  owners say which are needed), to write rules for the needed ones first and to switch in batches; none says
+  "immediately". The unmanaged-source, pivot-host and cross-environment actions say who does what too; a pivot host
+  stays in service.
+- The security score's policy part is the share of the connections not blocked that a rule allows: blocking what is
+  not needed no longer lowers it. Its line says it reads shares, not amounts, and its lateral part says needed
+  management connections count too. Blocked connections are a neutral number, no longer "lower is better".
+- The traffic report leads with its critical and high findings, its connections and its Potentially Blocked
+  connections, and its opening sentence names them: a reader took more traffic for worse and missed the findings.
+- The four reports' first page and their email say in one sentence which numbers got worse and which better since
+  the previous period, and name those with no previous number.
+- The weekly opening sentence says alerts are counted apart from findings, and the weekly and traffic sentences say
+  what Potentially Blocked connections are. The weekly VEN number is "VENs out of contact now".
+- The decision tables give each decision's share of connections beside its share of flow records.
+- Lateral posture marks every "once all in Full" figure as an estimate and says what it assumes, puts the host pairs
+  without a decision beside that table, and says under its findings how they were chosen from the period's
+  detections. Lightweight mode's empty detection section says it was not checked.
+- Removed hosts are named by the hostname and address the period's traffic recorded ("Fortigate (removed; was
+  10.9.8.7)"), not by the end of their id; a multicast address is said to be a group of devices, not a host.
+- Ransomware rules are named for the traffic they see; "directory server" is in the glossary; the first page's word
+  box leaves out the words a lead number already explains, and explains alerts and findings apart.
+
+### Fixed
+
+- A report whose period was queried from the PCE said in one note that labels were those of the flows' time and in
+  another that they were those of the query.
+- B005 (policy coverage) gives the share by connections beside the share by flow records; B004 no longer says no rule
+  can limit an unmanaged host.
+
 ## [6.19.0] - 2026-12-09
 
 Readability for a reader who has never used Illumio, first in the four most-read reports (weekly overview, traffic,

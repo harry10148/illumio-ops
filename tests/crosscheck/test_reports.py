@@ -128,7 +128,8 @@ def test_every_appendix_kpi_is_recomputed_or_has_a_reason():
     assert set(kpis.KPI_KEYS) == set(reports.ORDER)
     total = sum(len(v) for v in kpis.KPI_KEYS.values())
     recomputed = sum(len(v) for v in kpis.RECOMPUTED.values())
-    assert (total, recomputed) == (94, 19)  # 6.19.0: the weekly overview's critical and high findings
+    assert (total, recomputed) == (96, 19)  # 6.19.0: the weekly overview's critical and high findings; 6.19.1: the
+    # traffic report's and its Potentially Blocked connections
     for t, keys in kpis.KPI_KEYS.items():
         for k in keys:
             assert (k in kpis.RECOMPUTED.get(t, ())) != ((t, k) in kpis.REASONS), (t, k)
@@ -430,7 +431,7 @@ def test_one_report_failing_leaves_the_others(tmp_path, monkeypatch):
     t = _by(f, None, "traffic #1: sources")
     assert t[0].status == "unchecked" and "RuntimeError" in t[0].detail and "secret-ish" not in t[0].detail
     assert _by(f, "consistent", "weekly_overview #2: provisions")
-    assert len(_by(f, None, "traffic #1")) == 4  # its other numbers are still listed
+    assert len(_by(f, None, "traffic #1")) == 6  # its other numbers are still listed
 
 
 # ── .106 triage (2026-11-20): what the first real run showed ──────────────────────

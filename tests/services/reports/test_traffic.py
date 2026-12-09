@@ -70,7 +70,7 @@ def test_inbound_single_definition(ctx):
     # Into a managed host = the destination is managed, whoever started it (5.x had three definitions).
     _write(ctx, [flow(port=443, unmanaged_src=True), flow(port=443), flow(port=443, unmanaged_dst=True)])
     row = next(r for r in _table(_build(ctx), "decisions").rows if r[0] == "Allowed (a rule allows it)")
-    assert row[4] == 2 and row[5] == "66.7%"
+    assert row[5] == 2 and row[6] == "66.7%"
 
 
 def test_bytes_section_states_coverage(tmp_path):
@@ -89,7 +89,7 @@ def test_findings_from_rules(ctx):
     _write(ctx, [flow(port=5900)])
     doc = _build(ctx)
     first = doc.findings[0]
-    assert first.title == "Ransomware Risk Port (High)" and "1 allowed flows" in first.what
+    assert first.title == "Traffic on High-Risk Remote-Access Ports Ransomware Often Uses" and "1 allowed flows" in first.what
     assert first.why == "Among these ports, TeamViewer and VNC let someone operate a host remotely."
     assert first.action_code == "narrow_rules" and first.action_short
     # a rule that fired is a finding, never a row of the closing section
@@ -173,7 +173,7 @@ def test_lookback_reaches_the_ondemand_limit(ctx):
 def test_zh_tw_builds(ctx):
     _write(ctx, [flow(port=5900)])
     doc = _build(ctx, lang=Language.ZH_TW)
-    assert doc.title and doc.findings[0].title == "勒索軟體高風險遠端存取 port"
+    assert doc.title and doc.findings[0].title == "勒索軟體常利用的高風險遠端存取 port 上有流量"
 
 
 def test_protocol_distribution(ctx):
@@ -238,12 +238,14 @@ def test_decision_table_is_the_three_decisions_with_their_share_of_the_decided_f
     _write(ctx, decided_and_not())
     doc = _build(ctx)
     table = _table(doc, "decisions")
-    assert [c.key for c in table.columns] == ["decision", "flows", "share", "connections", "into_managed",
-                                              "into_managed_pct"]
-    assert [r[:4] for r in table.rows] == [
-        ("Allowed (a rule allows it)", 3, "75.0%", 10),
-        ("Potentially Blocked", 1, "25.0%", 30), ("Blocked", 0, "0.0%", 0)]
+    assert [c.key for c in table.columns] == ["decision", "flows", "share", "connections", "share_connections",
+                                              "into_managed", "into_managed_pct"]
+    # 6.19.1: each decision's share by connections beside its share by records (one record can hold many)
+    assert [r[:5] for r in table.rows] == [
+        ("Allowed (a rule allows it)", 3, "75.0%", 10, "25.0%"),
+        ("Potentially Blocked", 1, "25.0%", 30, "75.0%"), ("Blocked", 0, "0.0%", 0, "0.0%")]
     assert sum(float(r[2].rstrip("%")) for r in table.rows) == 100.0
+    assert sum(float(r[4].rstrip("%")) for r in table.rows) == 100.0
     words = " ".join(p for b in _section(doc, "decisions").blocks if isinstance(b, TextBlock) for p in b.paragraphs)
     assert words == ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see "
                      "“Traffic that can only be watched”.")

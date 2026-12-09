@@ -37,6 +37,7 @@ from illumio_ops.services.reports.common import (
     host_name,
     port_text,
     ports_text,
+    removed_host_names,
     severity_name,
     tr,
 )
@@ -64,6 +65,7 @@ FINDING_ACTIONS = {FocusKind.DETECTION.value: ("lat_detection", "rpt_act_lat_det
                    FocusKind.EXPOSURE_ASSET.value: ("lat_exposure_asset", "rpt_act_lat_exposure_asset"),
                    FocusKind.PIVOT_HOST.value: ("lat_pivot_host", "rpt_act_lat_pivot_host"),
                    FocusKind.CROSS_ENV.value: ("lat_cross_env", "rpt_act_lat_cross_env")}
+FINDINGS_MAX = 5  # findings the report lists: the first items of the focus list, after merging those that read alike
 DIRECTORY_DETECTORS = ("auth_to_non_dc", "new_dc_client", "directory_surge")
 EDGE_STATE_KEYS = {k: DECISION_KEYS[k] for k in ("allowed", "potentially_blocked", "unknown")}
 
@@ -94,11 +96,14 @@ def _with_exposure(focus: Mapping[str, Any] | None, exposure: Mapping[str, Any] 
 
 
 def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], lang: Language,
-              address_hosts: Mapping[str, HostInfo] | None = None) -> tuple[Finding, ...]:
+              address_hosts: Mapping[str, HostInfo] | None = None,
+              removed: Mapping[str, str] | None = None) -> tuple[Finding, ...]:
     def shown(value: object) -> object:
-        # A host is named as an operator knows it, never by its href or its ip:<address> key.
+        # A host is named as an operator knows it, never by its href or its ip:<address> key; a removed one by the
+        # name and address it had in the period (removed_host_names), not "removed workload …a8f1eb" (6.19.0 reader
+        # test, .106)
         if isinstance(value, str) and (value in hosts or value.startswith("ip:") or "workloads/" in value):
-            return host_name(hosts, value, lang, address_hosts)
+            return host_name(hosts, value, lang, address_hosts, removed)
         return value
     # Items that read the same (the same detection seen again, chains from one host to one target through different
     # hosts) are one finding naming every host involved: the list in rank order, the first of them keeping its place.
@@ -116,7 +121,7 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
         if key in merged:
             merged[key][1].extend(str(n) for n in named)
             continue
-        if len(merged) == 5:
+        if len(merged) == FINDINGS_MAX:
             continue  # still read on: a later item may read as one already listed
         merged[key] = (Severity(item.get("severity", "medium")), [str(n) for n in named], title, why)
     out = []
@@ -133,6 +138,7 @@ class _Builder:
     def __init__(self, inp: BuildInput) -> None:
         self.inp, self.lang = inp, inp.lang
         self._named: dict[str, str] = {}
+        self.named: dict[str, str] = {}
         self.lc: LateralContext = load_lateral_context(inp.ctx, now=inp.now)
         self.critical_set = bool(self.lc.settings.critical_assets)
         # On-demand pulls build against a throwaway traffic store, but detection availability belongs to the
@@ -144,6 +150,8 @@ class _Builder:
         return tr(self.lang, msg, **params)
 
     def name(self, key: str) -> str:
+        if key in self.named:
+            return self.named[key]
         host = self.lc.hosts.get(key)
         if (host is not None and host.hostname) or key.startswith("ip:"):
             return host_name(self.lc.hosts, key, self.lang, self.lc.address_hosts)
@@ -221,6 +229,10 @@ class _Builder:
         intro = self.t("rpt_lat_exposure_intro", hops=exposure.get("hops"),
                        days=(datetime.fromisoformat(exposure["observation_to"])
                              - datetime.fromisoformat(exposure["observation_from"])).days)
+        # the host pairs without a decision beside the table they change (6.19.1: a reader met them in the data
+        # notes, pages after the table, and could not tell why the two columns differ)
+        if exposure.get("unknown_edges"):
+            intro += " " + self.t("rpt_lat_unknown_edges", n=exposure["unknown_edges"])
         return Section(id="exposure", title=title, intro=intro, blocks=(table, trend))
 
     def assets_section(self, exposure: Mapping[str, Any] | None) -> Section | None:
@@ -288,6 +300,16 @@ class _Builder:
         intro = self.t("rpt_lat_pivots_intro", now=sum(1 for h in pivots if h.get("pivot_now")),
                        after=sum(1 for h in pivots if h.get("pivot_enforced")))
         return Section(id="pivots", title=title, intro=intro, blocks=(table,))
+
+    def findings_note(self, counts: Mapping[str, tuple[int, int]]) -> str:
+        """How the findings were chosen, beside how many detections the period has: the findings are the first items
+        of the focus list, so a period with hundreds of detections lists a few (6.19.0 reader test). Nothing in a
+        lightweight install (no detector) or a period without detections."""
+        total = sum(n for n, _ in counts.values())
+        if self.detections_need_mode or not total:
+            return ""
+        return self.t("rpt_lat_findings_note", n=FINDINGS_MAX, total=total, high=sum(h for _, h in counts.values()),
+                      section=self.t("rpt_lat_sec_detections"))
 
     def detections_section(self, counts: Mapping[str, tuple[int, int]], rows: Sequence[Any], total: int) -> Section:
         title = self.t("rpt_lat_sec_detections")
@@ -476,8 +498,6 @@ class _Builder:
             if inp.now - computed > STALE_AFTER:
                 lines.append(self.t("rpt_lat_exposure_stale", hours=f"{age_hours:.0f}"))
             result = json.loads(exposure_row["result_json"])
-            if result.get("unknown_edges"):
-                lines.append(self.t("rpt_lat_unknown_edges", n=result["unknown_edges"]))
             if result.get("limits_hit"):
                 lines.append(self.t("rpt_lat_limits_hit", what=", ".join(result["limits_hit"])))
         if not lc.baseline_full():
@@ -510,6 +530,25 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         before_count = before
     exposure = json.loads(exposure_row["result_json"]) if exposure_row is not None else None
     focus = json.loads(focus_row["result_json"]) if focus_row is not None else None
+
+    def collect_hrefs(value: Any, into: set[str]) -> None:
+        if isinstance(value, str):
+            if value.startswith("/orgs/") and "/workloads/" in value:
+                into.add(value)
+        elif isinstance(value, Mapping):
+            for child in value.values():
+                collect_hrefs(child, into)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                collect_hrefs(child, into)
+
+    hrefs: set[str] = set()
+    collect_hrefs(exposure, hrefs)
+    collect_hrefs(focus, hrefs)
+    hrefs.update(str(r["subject_key"]) for r in rows if str(r["subject_key"]).startswith("/orgs/"))
+    # only the removed workloads the period's traffic names: every other host keeps how name() says it (an address
+    # keeps its "now <host>" note)
+    b.named = removed_host_names(inp.ctx, hrefs, inp.start, inp.end, inp.lang)
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:
@@ -523,8 +562,9 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count),
         findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
-                           b.lc.address_hosts),
+                           b.lc.address_hosts, b.named),
         findings_pending=pending, data_quality=tuple(quality),
+        findings_note=b.findings_note(counts),
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
         # no critical asset chosen: the reader would take "no asset reachable" from a report that cannot say it
         # (6.19.0 reader test, .106) — said before the numbers, after what the coverage asks first
