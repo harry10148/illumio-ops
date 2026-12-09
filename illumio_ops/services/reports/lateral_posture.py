@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from illumio_ops.domain.focus import exposure_items
 from illumio_ops.domain.lateral import HostInfo
 from illumio_ops.domain.report import (
     FINDING_HOSTS_MAX,
@@ -72,6 +73,18 @@ def _snapshot_on_or_before(snaps: Sequence[tuple[str, dict[str, Any]]], day: str
         if d <= day:
             found = metrics
     return found
+
+
+def _with_exposure(focus: Mapping[str, Any] | None, exposure: Mapping[str, Any] | None,
+                   baseline_full: bool) -> dict[str, Any] | None:
+    """The focus list, plus the report's own pivots, critical assets reached and cross-environment connections when
+    the list was made without an exposure (lightweight mode computes one for the report only): the report then lists
+    them as findings, as the focus list would have, instead of "nothing to act on" beside them (.135, 2026-12-09)."""
+    if exposure is None or ((focus or {}).get("sources_status") or {}).get("exposure") == "ok":
+        return dict(focus) if focus is not None else None
+    added = [{"kind": i.kind.value, "severity": i.severity.value, "title_key": i.title_key, "why_key": i.why_key,
+              "params": dict(i.params)} for i in exposure_items(exposure, names={}, baseline_full=baseline_full)]
+    return {**(focus or {}), "items": [*((focus or {}).get("items") or ()), *added]}
 
 
 def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], lang: Language) -> tuple[Finding, ...]:
@@ -498,14 +511,13 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         quality.append(hint(inp.lang, "rpt_hint_pending_focus", what=b.t("rpt_analysis_focus")))
     pending = tuple(b.t(key) for key, row in (("rpt_analysis_exposure", exposure_row),
                                                ("rpt_analysis_focus", focus_row)) if row is None)
-    if b.detections_need_mode:
-        pending = (*pending, b.t("rpt_what_lateral_detections"))
     return ReportDocument(
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count),
-        findings=_findings(focus, b.lc.hosts, inp.lang),
+        findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full()), b.lc.hosts, inp.lang),
         findings_pending=pending, data_quality=tuple(quality),
+        findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
         caveats=cov.caveats,
         sections=tuple(s for s in (
             b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),

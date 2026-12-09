@@ -197,7 +197,7 @@ def test_the_one_list_is_by_service_and_nothing_speaks_of_three_lists(ctx):
                       *(str(c) for r in _tables(doc, "how")[0].rows for c in r)]).lower()
     assert "three lists" not in words and "fix first" not in " ".join(r[0] for r in _tables(doc, "how")[0].rows).lower()
     _std(ctx)
-    assert "three lists" in " ".join(_build(ctx).data_quality).lower()
+    assert "the lists add the last 30 days" in " ".join(_build(ctx).data_quality).lower()
 
 
 def test_zh_tw_builds(ctx):
@@ -339,7 +339,9 @@ def test_a_port_nothing_runs_on_and_nobody_reached_is_not_in_use_not_unknown(ctx
     assert [r[0] for r in _tables(doc, "idle")[0].rows] == ["RDP", "SMB"]  # same severity and hosts: by name
     explained = {r[0]: r[-1] for r in _tables(doc, "hosts")[0].rows}
     assert "nothing runs on the ports" in explained["quiet"] and "no traffic kept" not in explained["quiet"]
-    assert "no traffic kept" in explained["odd"]
+    # still in no list, for the reason the data gives: no port status (6.18.3; 6.18.2 said "no traffic kept")
+    assert "the PCE did not say whether anything runs on the ports" in explained["odd"]
+    assert "no traffic kept" not in explained["odd"]
     assert explained["busy"].startswith("1 ransomware-risk service(s) unprotected (SSH)")
     terms = [r[0] for r in _tables(doc, "how")[0].rows]
     assert "Unprotected but not in use" in terms
@@ -366,3 +368,36 @@ def test_all_services_idle_on_a_full_install_is_not_the_lightweight_one_list(ctx
     assert "unprotected" not in {s.id for s in doc.sections} and "idle" in {s.id for s in doc.sections}
     assert [f.action_code for f in doc.findings] == ["rw_idle"]
     assert "keeps no traffic" not in " ".join(doc.data_quality)
+
+
+@pytest.mark.parametrize(("mode", "services", "says"), [
+    # nobody connected, but the PCE gave no port status: not "no traffic kept" on a full install (6.18.3)
+    ("full", [svc("SMB", 445, traffic="unknown", sources=0, status=None)],
+     "Nobody connected in the last 30 days, but the PCE did not say whether anything runs on the ports"),
+    ("full", [svc("SMB", 445, traffic="unknown", sources=None)],
+     "The last 30 days of traffic are not all collected (a gap, or collection just started)"),
+    ("lightweight", [svc("SMB", 445, traffic="unknown", sources=None)], "no traffic kept"),
+    ("full", [svc("SMB", 445, traffic="unknown", sources=None),
+              svc("RDP", 3389, traffic="unknown", sources=0, status=None)],
+     "Some lack the last 30 days of traffic, for others the PCE did not say"),
+])
+def test_why_a_service_is_in_no_list_is_the_reason_the_data_gives(tmp_path, monkeypatch, mode, services, says):
+    c = configured_ctx(tmp_path, mode=mode)
+    monkeypatch.setattr(ransomware_report, "host_ransomware", lambda ctx, href, **kw: HostRansomware.model_construct(
+        breakdown=None, allow_rules={}, allow_status={}))
+    _result(c, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
+                "hosts": [hostrow("dev", services=services)]})
+    text = _tables(_build(c), "hosts")[0].rows[0][-1]
+    assert says in text
+    if mode == "full":
+        assert "no traffic kept" not in text
+
+
+def test_no_sentence_counts_the_lists(ctx):
+    """6.18.2 added a fourth list ("Not in use"): a sentence counting them went stale; none counts them."""
+    _std(ctx)
+    for lang in (Language.EN, Language.ZH_TW):
+        doc = _build(ctx, lang)
+        words = " ".join([*doc.data_quality, *(s.intro or "" for s in doc.sections),
+                          *(str(c) for r in _tables(doc, "how")[0].rows for c in r)])
+        assert "three lists" not in words and "三份清單" not in words and "四份清單" not in words

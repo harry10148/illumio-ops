@@ -182,6 +182,9 @@ class ReportDocument(_Model):
     # Analyses needed to produce this report's findings but without a result when it was built. These are already
     # translated short names, like the report's other display text.
     findings_pending: tuple[str, ...] = ()
+    # Results this install's collection mode never produces (lightweight mode runs no detector): said as such on the
+    # first page, never as a result still to come. Translated short names, like findings_pending.
+    findings_off: tuple[str, ...] = ()
     gui_link: str | None = None
     export: RowsExport | None = None  # the JSON / CSV content, for types that make those formats
     conclusion: str = ""  # the one opening sentence (domain/conclusion.py), filled by the generator

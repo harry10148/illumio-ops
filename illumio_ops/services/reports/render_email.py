@@ -22,12 +22,12 @@ from illumio_ops.services.mail_tokens import SEVERITY_BORDER, TOKENS
 from illumio_ops.services.reports.render_html import (
     BETTER_KEYS,
     LEAD_KPIS,
-    actions_none,
     fmt_number,
     kpi_trend,
     solves_titles,
     status_words,
     to_do,
+    todo_sentences,
     tr,
 )
 
@@ -120,10 +120,7 @@ def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = N
             parts.append(f"<h3>{_e(title)}</h3>" + "".join(items))
             if todo.more:
                 said.append(tr(lang, "rpt_mail_actions_more", n=todo.more))
-        if todo.nothing or (todo.pending and not doc.findings):
-            said.append(actions_none(doc)[0])
-        elif todo.pending:
-            said.append(tr(lang, "rpt_actions_pending_more", what=tr(lang, "rpt_list_sep").join(todo.pending)))
+        said += [sentence for sentence, _, _ in todo_sentences(doc, todo)]
         if todo.held:
             said.append(todo.held)
         lines += [*said, ""]

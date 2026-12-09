@@ -153,7 +153,7 @@ def conclusion(doc: ReportDocument, tr: Translate, *, tz: tzinfo | None = None) 
         reasons = [k.note.rstrip("。.") for k in missing if k.note]  # the sentence closes after the brackets
         # A number the report left out has no label here: the results it says are missing name it instead, and
         # the reader is sent to the data notes, which say why (a key such as "new_detections" is no word to read).
-        what = list(dict.fromkeys([k.label for k in missing] + list(doc.findings_pending)))
+        what = list(dict.fromkeys([k.label for k in missing] + list(doc.findings_pending) + list(doc.findings_off)))
         if not what or not reasons:
             return tr("rpt_conclusion_incomplete_see_notes", {
                 "title": doc.title, "missing": names.join(what) or tr("rpt_conclusion_its_numbers", {}),

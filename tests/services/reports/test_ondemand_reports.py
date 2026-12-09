@@ -232,3 +232,19 @@ def test_a_pulled_baseline_is_not_reported_as_zero_days(tmp_path, pce):
     pce.rows = [raw(30, day=10), raw(31, day=24)]
     html = _html(ctx, _run(ctx, ReportType.NEW_CONNECTIONS))
     assert "Baseline 0" not in html and "until it is full" not in html
+
+
+def test_a_period_the_pce_keeps_by_the_week_is_said_on_the_first_page(tmp_path, pce):
+    """6.18.3 (.135 weekly overview 120 vs 130, one period: 42,484,352 then 74,374,552): the PCE had rolled the
+    period up by the week meanwhile. The data notes said so; the first page, where the numbers are, did not."""
+    week = raw(5, port=22, decision="potentially_blocked", conns=70)
+    week["timestamp_range"].update(first_detected="2026-10-21T00:05:00Z", last_detected="2026-10-27T23:55:00Z")
+    pce.rows = [*ROWS, week]
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    html = _html(ctx, _run(ctx))
+    first_page = html.split('data-role="top-actions"')[0]
+    assert "The PCE keeps this period&#x27;s traffic by the week (the longest record spans 7 days)" in first_page \
+        or "The PCE keeps this period's traffic by the week (the longest record spans 7 days)" in first_page
+    pce.rows = list(ROWS)
+    ctx = configured_ctx(tmp_path / "b", mode="lightweight")
+    assert "by the week" not in _html(ctx, _run(ctx))
