@@ -197,17 +197,21 @@ def test_the_first_page_says_what_got_worse_and_what_better():
             Kpi(key="maturity", label="Maturity", value=47, previous=47, better="higher"),
             Kpi(key="flows", label="Flow records", value=99, previous=1)]
     said = compared(_doc(kpis, ReportType.WEEKLY_OVERVIEW))
-    assert said == ("Compared with the previous period, worse: Potentially Blocked connections up 20 from the previous "
-                    "period. Better: Alerts sent this period down 3 from the previous period.")
-    assert compared(_doc(kpis[2:], ReportType.WEEKLY_OVERVIEW)).endswith("every number compared is unchanged.")
+    assert said == ("Compared with the previous period — Worse: Potentially Blocked connections up 20 from the previous "
+                    "period. Better: Alerts sent this period down 3 from the previous period. Unchanged: Maturity.")
+    assert compared(_doc(kpis[2:], ReportType.WEEKLY_OVERVIEW)) == "Compared with the previous period — Unchanged: Maturity."
     assert compared(_doc(kpis[3:], ReportType.WEEKLY_OVERVIEW)) == ""  # only a neutral number changed
     assert compared(_doc(kpis, ReportType.AUDIT)) == ""
     # a number with a direction but no previous value is named as not compared, never taken for "no better"
     first = Kpi(key="critical_high_findings", label="Critical and high findings", value=4, previous=None, better="lower")
     unknown = Kpi(key="new_alerts", label="Alerts", value=None, previous=3, better="lower")  # no value: not named
     zh = compared(_doc([first, kpis[0], unknown], ReportType.TRAFFIC).model_copy(update={"lang": Language.ZH_TW}))
-    assert zh == ("和上期比，變差的：Potentially Blocked connections比上期多 20；其他比得出來的數字沒有變好。"
+    assert zh == ("和上期比，變差的：Potentially Blocked connections比上期多 20。"
                   "沒有上期數字可比的：Critical and high findings。")
+    # 6.19.2: nothing better or worse and mostly nothing to compare: that comes first, the unchanged ones named after
+    # it — "every number compared is unchanged" first read as the week unchanged (.135 reader test)
+    held = compared(_doc([first, kpis[2]], ReportType.SECURITY_RISK).model_copy(update={"lang": Language.ZH_TW}))
+    assert held == "和上期比，沒有上期數字可比的：Critical and high findings。持平的：Maturity。"
     assert compared(_doc([first], ReportType.TRAFFIC)) == ""  # nothing compared at all: no sentence
 
 

@@ -45,7 +45,7 @@ def test_three_numbers_each_with_change_direction_and_note():
 def test_the_email_says_what_got_worse_as_the_first_page_does():
     """6.19.1: the email body is the first page, so it carries the same sentence of what got worse and what better."""
     r = render_email(make_doc(kpis=KPIS), tz=UTC)
-    said = "Compared with the previous period, worse: Pivot hosts up 3 from the previous period"
+    said = "Compared with the previous period — Worse: Pivot hosts up 3 from the previous period"
     assert said in r.text and said in html.unescape(r.html)
 
 
@@ -90,6 +90,9 @@ def test_zero_findings_sentence():
 @pytest.mark.parametrize("rows,words", [
     ([("L006", "no exposure analysis")], ("Rules that could not be evaluated: 1 (no exposure analysis). This does not mean they were checked "
                                              "and found nothing; see “Rules not evaluated” for why.")),
+    ([("L006", "a"), ("L007", "b"), ("B001", "c"), ("B002", "d")],
+     ("Rules that could not be evaluated: 4 (a; b; c; and others). This does not mean they were checked and found "
+      "nothing; see “Rules not evaluated” for why.")),
     ([], "No traffic in this period matches this report, so the rules were not evaluated; see “Rules not evaluated”.")])
 def test_rules_not_evaluated_are_never_nothing_to_do(rows, words):
     r = render_email(make_doc(sections=(_unevaluated(rows),)), tz=UTC)

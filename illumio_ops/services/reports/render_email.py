@@ -100,12 +100,12 @@ def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = N
                 + "".join(f'<div style="color:{t["text-3"]};font-size:12px">{_e(x)}</div>' for x in under) + "</td>")
         # the first page's sentences of what got worse and what better, and of the most serious finding (6.19.1,
         # 6.19.2), under the numbers
-        verdict = [s for s in (compared(doc), worst_finding(doc)) if s]
-        lines += [*verdict, ""]
+        judged = [s for s in (compared(doc), worst_finding(doc)) if s]
+        lines += [*judged, ""]
         parts.append(f'<h3>{_e(title)}</h3><table style="border-collapse:collapse;width:100%;table-layout:fixed">'
                      f'<tr>{"".join(cells)}</tr></table>'
                      + "".join(f'<p style="color:{t["text-2"]};font-weight:600;margin:8px 0">{_e(s)}</p>'
-                               for s in verdict))
+                               for s in judged))
 
     todo = to_do(doc)
     if todo is not None:  # a custom report has no rules: nothing is said about things to do

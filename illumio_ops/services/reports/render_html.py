@@ -574,8 +574,8 @@ def compared(doc: ReportDocument) -> str:
     lang = doc.lang
     worse: list[str] = []
     better: list[str] = []
+    same: list[str] = []  # named, not "the others did not get better": that read as the others getting worse (.135)
     uncompared: list[str] = []  # a number with a direction and a value but no previous one: never counted as same
-    comparable = False
     for k in doc.kpis:
         if k.better not in ("lower", "higher") or k.value is None:
             continue
@@ -583,26 +583,24 @@ def compared(doc: ReportDocument) -> str:
         if change is None:
             uncompared.append(k.label)
             continue
-        comparable = True
         if change[0] == 0:
+            same.append(k.label)
             continue
         trend = kpi_trend(k, lang)
         item = f"{k.label}{trend}" if lang is Language.ZH_TW else f"{k.label} {trend[:1].lower()}{trend[1:]}"
         (better if change[0] * (1 if k.better == "higher" else -1) > 0 else worse).append(item)
-    if not comparable:
+    if not (worse or better or same):
         return ""
     sep = "、" if lang is Language.ZH_TW else "; "
-    if worse and better:
-        said = tr(lang, "rpt_compared_both", worse=sep.join(worse), better=sep.join(better))
-    elif worse:
-        said = tr(lang, "rpt_compared_worse", worse=sep.join(worse))
-    elif better:
-        said = tr(lang, "rpt_compared_better", better=sep.join(better))
-    else:
-        said = tr(lang, "rpt_compared_same")
-    if uncompared:
-        said += (" " if lang is Language.EN else "") + tr(lang, "rpt_compared_without", names=sep.join(uncompared))
-    return said
+    parts = [(key, names) for key, names in (("rpt_compared_worse_part", worse), ("rpt_compared_better_part", better),
+                                             ("rpt_compared_same_part", same), ("rpt_compared_without_part", uncompared))
+             if names]
+    if not (worse or better) and len(uncompared) >= len(same):
+        # mostly nothing to compare and the rest unchanged: that comes first, or the page opens with "unchanged" and
+        # the week reads as no change (6.19.1 reader test, .135 security risk)
+        parts.reverse()
+    end, gap = ("。", "") if lang is Language.ZH_TW else (".", " ")
+    return tr(lang, "rpt_compared_head") + gap.join(tr(lang, key, names=sep.join(names)) + end for key, names in parts)
 
 
 def worst_finding(doc: ReportDocument) -> str:
@@ -648,6 +646,9 @@ def _lead(doc: ReportDocument) -> str:
             + (f'<div class="lead-notes" data-role="lead-notes">{notes}</div>' if notes else ""))
 
 
+UNEVALUATED_NAMES = 3  # rules named on the first page when some could not be evaluated
+
+
 def _unevaluated(doc: ReportDocument) -> tuple[Section, int] | None:
     """The section of rules that were not evaluated (services/reports/findings.py unevaluated_section) and how many
     rules its table lists — 0: the rules did not run at all. None: every rule was evaluated, or the report has none."""
@@ -683,9 +684,11 @@ def to_do(doc: ReportDocument) -> ToDo | None:
         # registered reason the section's empty table gives (finish.NOT_RUN_REASONS) — said here as the table says it.
         said = next((b.empty_text for b in section.blocks if isinstance(b, TableBlock)), "")
         # which rules, by name: "1 rule could not be evaluated" alone read as checked and clean (6.19.1 reader test)
+        # at most UNEVALUATED_NAMES of them: the rest are in the section the sentence links to
         names = [str(r[1]) for b in section.blocks if isinstance(b, TableBlock) for r in b.rows]
-        words = (tr(lang, "rpt_actions_unevaluated", n=n, section=section.title,
-                    names=("、" if lang is Language.ZH_TW else "; ").join(names)) if n
+        listed = ("、" if lang is Language.ZH_TW else "; ").join(names[:UNEVALUATED_NAMES]) + (
+            "" if len(names) <= UNEVALUATED_NAMES else " 等" if lang is Language.ZH_TW else "; and others")
+        words = (tr(lang, "rpt_actions_unevaluated", n=n, section=section.title, names=listed) if n
                  else tr(lang, "rpt_actions_not_run_why", why=said, section=section.title)
                  if said in {tr(lang, key) for key in NOT_RUN_REASONS}
                  else tr(lang, "rpt_actions_not_run", section=section.title))
