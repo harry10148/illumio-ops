@@ -419,6 +419,21 @@ def test_finding_params_show_addresses_without_key_prefix(ctx):
     assert f.title.startswith("139.138.105.82 ")
 
 
+def test_an_account_is_not_among_the_hosts_involved(ctx):
+    """6.19.3 acceptance, .106: "win10-jd\\it_admin" led the hosts of the finding about that account."""
+    item = {"kind": "detection", "fingerprint": "det|f", "severity": "high", "critical_asset": False,
+            "confidence": "high", "title_key": "focus_title_account_fanout", "why_key": "focus_why_detection",
+            "params": {"host": "corp\\bob", "account": "corp\\bob", "distinct_dst": 2,
+                       "sample_targets": ["ip:10.0.0.7", "ip:10.0.0.8"]},
+            "action": {"target": "workbench"}, "score": 1, "first_seen": NOW.isoformat(), "new_this_week": True,
+            "weeks_persisting": 0}
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "focus", params={}, result={"items": [item]}, at=NOW)
+        conn.commit()
+    [f] = build_lateral_posture(_inp(ctx)).findings
+    assert "corp\\bob" in f.title and f.hosts == ("10.0.0.7", "10.0.0.8")
+
+
 def test_finding_params_name_hosts_not_their_href(ctx):
     # 2026-11-10 report review: a key finding read "/orgs/1/workloads/<uuid> is a pivot".
     _hosts(ctx)
@@ -500,7 +515,7 @@ def test_findings_that_read_the_same_are_one_naming_every_host():
     found = _findings({"items": items}, {}, Language.EN)
     assert len(found) == 5  # the repeat takes no place of its own
     assert len({f.title for f in found}) == 5
-    assert found[0].hosts == ("lab\\it_admin", "ftp", "dc")
+    assert found[0].hosts == ("ftp", "dc")  # the account is not a host (6.19.3 acceptance)
 
 
 def _focus(ctx, items, exposure_status):

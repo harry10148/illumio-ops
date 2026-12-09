@@ -117,7 +117,11 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
             continue
         raw = item.get("params") or {}
         params = {k: shown(v) for k, v in raw.items() if not isinstance(v, (dict, list))}
-        named = [shown(raw[k]) for k in ("host", "via", "target", "asset") if isinstance(raw.get(k), str) and raw[k]]
+        # a detection about an account (account_fanout) has the account as its subject, "host" included (domain.focus):
+        # it is not a host to list ("win10-jd\\it_admin" among the hosts involved: 6.19.3 acceptance, .106)
+        account = raw.get("account")
+        named = [shown(raw[k]) for k in ("host", "via", "target", "asset") if isinstance(raw.get(k), str) and raw[k]
+                 and not (k == "host" and raw[k] == account and shown(raw[k]) == raw[k] and raw[k] not in hosts)]
         named += [shown(v) for k in ("sample_targets", "sample_sources") for v in raw.get(k) or () if isinstance(v, str)]
         title, why = tr(lang, item["title_key"], **params), tr(lang, item["why_key"], **params)
         key = (item["kind"], title, why)
