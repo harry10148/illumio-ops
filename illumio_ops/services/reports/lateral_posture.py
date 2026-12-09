@@ -31,15 +31,17 @@ from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.reports import method, reads
 from illumio_ops.services.reports.common import (
     DECISION_KEYS,
+    analysis_window,
     detector_name,
     host_key,
     host_keys,
     host_name,
     port_text,
     ports_text,
-    removed_host_names,
     severity_name,
     tr,
+    traced_host_names,
+    workload_hrefs,
 )
 from illumio_ops.services.reports.generate import (
     coverage_text,
@@ -100,7 +102,7 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
               removed: Mapping[str, str] | None = None) -> tuple[Finding, ...]:
     def shown(value: object) -> object:
         # A host is named as an operator knows it, never by its href or its ip:<address> key; a removed one by the
-        # name and address it had in the period (removed_host_names), not "removed workload …a8f1eb" (6.19.0 reader
+        # name and address it had in the period (traced_host_names), not "removed workload …a8f1eb" (6.19.0 reader
         # test, .106)
         if isinstance(value, str) and (value in hosts or value.startswith("ip:") or "workloads/" in value):
             return host_name(hosts, value, lang, address_hosts, removed)
@@ -531,24 +533,13 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     exposure = json.loads(exposure_row["result_json"]) if exposure_row is not None else None
     focus = json.loads(focus_row["result_json"]) if focus_row is not None else None
 
-    def collect_hrefs(value: Any, into: set[str]) -> None:
-        if isinstance(value, str):
-            if value.startswith("/orgs/") and "/workloads/" in value:
-                into.add(value)
-        elif isinstance(value, Mapping):
-            for child in value.values():
-                collect_hrefs(child, into)
-        elif isinstance(value, (list, tuple)):
-            for child in value:
-                collect_hrefs(child, into)
-
-    hrefs: set[str] = set()
-    collect_hrefs(exposure, hrefs)
-    collect_hrefs(focus, hrefs)
+    hrefs = workload_hrefs(exposure) | workload_hrefs(focus)
     hrefs.update(str(r["subject_key"]) for r in rows if str(r["subject_key"]).startswith("/orgs/"))
-    # only the removed workloads the period's traffic names: every other host keeps how name() says it (an address
-    # keeps its "now <host>" note)
-    b.named = removed_host_names(inp.ctx, hrefs, inp.start, inp.end, inp.lang)
+    # only the removed workloads the traffic names: every other host keeps how name() says it (an address keeps its
+    # "now <host>" note). The exposure graph reads further back than the period, so a host it names that the
+    # period does not is named from the graph's window.
+    b.named = traced_host_names(inp.ctx, hrefs, inp.start, inp.end, inp.lang,
+                                 fallback=analysis_window(exposure_row))
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:

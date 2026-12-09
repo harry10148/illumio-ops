@@ -35,8 +35,8 @@ from illumio_ops.services.flowsource import (
 )
 from illumio_ops.services.reports.common import (
     address_text,
-    removed_host_names,
     tr,
+    traced_host_names,
     unnamed_host,
 )
 from illumio_ops.store.flowdb import analysis, capabilities, labels, workloads
@@ -210,7 +210,9 @@ def display_names(ctx: AppContext, keys: Iterable[str], *, lang: Language | None
             current_hrefs = {w.href for w in inventory}
             names = {w.href: n for w in inventory if (n := w.hostname or w.name)}
         names |= host_addresses(ctx, hrefs - set(names))
-        managed = latest_host_managed(ctx, hrefs - current_hrefs)
+        # one full read of the flows per href (no index on the keys): only for those still unnamed, as 6.19.0 did —
+        # every href outside the inventory doubled the lateral report's time in 6.19.1 (30 s to 62 s, .106)
+        managed = latest_host_managed(ctx, hrefs - set(names))
     else:
         managed = {}
     said = lang or ctx.settings.current().display.language
@@ -218,10 +220,12 @@ def display_names(ctx: AppContext, keys: Iterable[str], *, lang: Language | None
         # a removed Workload by the name and address it had in the period; one the period does not name keeps what
         # the flows called it at another time, said to be removed. Kubernetes and container workloads are in no
         # inventory: their names stay as they are.
-        historic = removed_host_names(ctx, hrefs, period[0], period[1], said)
+        historic = traced_host_names(ctx, hrefs, period[0], period[1], said)
         names |= historic
-        for href in hrefs - current_hrefs - historic.keys():
-            if "/workloads/" in href and managed.get(href) is not False and names.get(href):
+        rest = {h for h in hrefs - current_hrefs - historic.keys() if "/workloads/" in h and names.get(h)}
+        rest_managed = latest_host_managed(ctx, rest) if rest else {}
+        for href in rest:
+            if rest_managed.get(href) is not False:
                 names[href] = tr(said, "rpt_host_removed_address", address=names[href])
     return {k: names.get(k) or (unnamed_host(k, said, managed=managed.get(k)) or k
                                 if k in hrefs else address_text(k.removeprefix("ip:"), said)) for k in keys}

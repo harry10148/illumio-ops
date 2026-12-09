@@ -28,8 +28,8 @@ from illumio_ops.services.reports.common import (
     host_keys,
     host_name,
     port_text,
-    removed_host_names,
     tr,
+    traced_host_names,
 )
 from illumio_ops.services.reports.generate import (
     coverage_text,
@@ -216,7 +216,7 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
     period_keys = {str(r["dst_key"]) for r in by_dst}
     period_keys.update(str(r[key]) for rows in (admin_rows, all_rows) for r in rows
                        for key in ("src_key", "dst_key"))
-    b.removed_names = removed_host_names(inp.ctx, period_keys, inp.start, inp.end, inp.lang)
+    b.removed_names = traced_host_names(inp.ctx, period_keys, inp.start, inp.end, inp.lang)
     accumulating = counted.accumulating
     labels = {"new": "rpt_new_kpi_new", "admin": "rpt_new_kpi_admin", "critical": "rpt_new_kpi_critical",
               "unmanaged_source": "rpt_new_kpi_unmanaged_source"}

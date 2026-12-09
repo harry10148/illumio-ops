@@ -58,11 +58,13 @@ from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
+    analysis_window,
     host_name,
     port_text,
-    removed_host_names,
     severity_name,
     tr,
+    traced_host_names,
+    workload_hrefs,
 )
 from illumio_ops.services.reports.finish import NOT_RUN_REASONS
 from illumio_ops.settings.schema import ReportRuleThresholds
@@ -398,9 +400,13 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
         named_keys = {str(r[0]) for r in conn.execute(
             f"SELECT src_key FROM {_AGG} UNION SELECT dst_key FROM {_AGG}")
                       if str(r[0]).startswith("/orgs/") and "/workloads/" in str(r[0])}
+        # L006 names hosts from the exposure graph, which reads further back than the period: a removed host it
+        # names that the period does not is named from the graph's window (.106 6.19.1: "removed workload …80103b")
+        named_keys |= workload_hrefs(exposure) if exposure is not None else set()
         bounds = tuple(spec) if isinstance(spec, Sequence) else (spec,)
-        removed = (removed_host_names(ctx, named_keys, min(w.start for w in bounds), max(w.end for w in bounds),
-                                      lang, periods=tuple((w.start, w.end) for w in bounds)) if bounds else {})
+        removed = (traced_host_names(ctx, named_keys, min(w.start for w in bounds), max(w.end for w in bounds),
+                                      lang, periods=tuple((w.start, w.end) for w in bounds),
+                                      fallback=analysis_window(row)) if bounds else {})
 
         def names(key: str) -> str:
             return host_name(lc.hosts, key, lang, lc.address_hosts, removed)

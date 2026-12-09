@@ -56,8 +56,8 @@ from illumio_ops.services.reports.common import (
     host_keys,
     mode_word,
     port_text,
-    removed_host_names,
     tr,
+    traced_host_names,
     unnamed_host,
 )
 from illumio_ops.services.reports.hints import hint
@@ -119,7 +119,7 @@ def _names(inp: BuildInput, rows: Sequence[AggRow], group_by: Sequence[GroupBy],
         return {}, {}
     names = display_names(inp.ctx, {str(r.keys[i]) for r in rows for i, g in enumerate(group_by)
                                     if g.dimension in _HOSTS and not r.display[i]}, lang=inp.lang)
-    removed = removed_host_names(inp.ctx, host_keys_in_rows, start, end, inp.lang)
+    removed = traced_host_names(inp.ctx, host_keys_in_rows, start, end, inp.lang)
     return names, removed
 
 
