@@ -115,7 +115,7 @@ def test_kpis_are_the_latest_analysis_compared_with_the_stored_previous(ctx):
     # (2, 4, 5) is not shown, the previous one (10-19) is compared
     assert (k["assets_reachable"].value, k["assets_reachable"].previous) == (1, 1)
     assert (k["pivots"].value, k["pivots"].previous) == (1, 1)
-    assert k["assets_reachable"].note.endswith("was stored for 2026-10-19 (UTC).")
+    assert k["assets_reachable"].note.endswith("were stored for 2026-10-19 (UTC).")
     assert k["pivots"].note is None and k["cross_env"].note is None  # the same note, said once
     assert (k["new_detections"].value, k["new_detections"].previous) == (2, 1)
     assert (k["cross_env"].value, k["cross_env"].previous) == (3, 5)
@@ -223,7 +223,9 @@ def test_without_a_previous_the_numbers_still_say_when_they_are_of(ctx):
     doc = build_lateral_posture(_inp(ctx))
     k = {x.key: x for x in doc.kpis}
     assert k["pivots"].value == 1 and k["pivots"].previous is None
-    assert k["assets_reachable"].note.startswith("The latest analysis (") and k["pivots"].note is None  # once
+    note = k["assets_reachable"].note  # once, naming the numbers it is about (one under the first read as its own)
+    assert note.startswith("Critical assets reachable") and "Pivot hosts" in note and "the latest analysis (" in note
+    assert k["pivots"].note is None
 
 
 def test_no_critical_assets_says_so(tmp_path):
@@ -699,3 +701,14 @@ def test_a_directory_source_change_is_said_in_per_cent(now, before, said):
     from illumio_ops.services.reports.lateral_posture import _Builder
     b = SimpleNamespace(t=lambda key, **kw: tr(Language.EN, key, **kw))
     assert _Builder._change(b, now, before).startswith(said)  # type: ignore[arg-type]
+
+
+def test_an_analysis_long_after_the_period_is_not_compared_with_the_period_before(ctx):
+    """6.19.5 review: an old period regenerated later headlined the latest analysis and compared it, as "the previous
+    period", with the snapshot from before that period."""
+    _exposure(ctx, at=END + timedelta(days=30))
+    _snapshot(ctx, "2026-10-19", assets_reachable_now=1, pivots_now=1, cross_env_edges=5)
+    k = {x.key: x for x in build_lateral_posture(_inp(ctx)).kpis}
+    assert (k["pivots"].value, k["pivots"].previous, k["cross_env"].previous, k["assets_reachable"].previous) == \
+        (1, None, None, None)
+    assert "not compared with the previous period" in k["assets_reachable"].note

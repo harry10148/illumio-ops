@@ -16,24 +16,29 @@ What a reader with no Illumio background still misread in the 6.19.4 zh_TW repor
 
 - The lateral report's key numbers are the latest analysis whenever there is one, as its sections and findings are;
   the stored snapshots give only the previous number, compared when counted alike, with the day it is of; the
-  numbers say the analysis's time, once. 6.19.4 showed the period's last snapshot (12 cross-environment pairs)
-  above a table and a finding of 13, with a note between them that the reader read past.
+  numbers say once, naming them, the analysis's time. 6.19.4 showed the period's last snapshot (12
+  cross-environment pairs) above a table and a finding of 13, with a note between them that the reader read past.
+  An analysis made more than a period after the period ended (an old period made again) is not compared with the
+  period before it: it is the state now.
 - The pivots section says how many of its hosts are earlier records, as the reach ranking does; L006 says "host
   records" when some are earlier records, not "hosts".
 - L001 and L006 name the Deny Rule as the way to block in Selective: they said only "remove the rule" or "wait for
   Full", and removing an allow rule blocks nothing in Selective.
 - The uncovered-traffic section no longer says Blocked means no rule allows it: a Deny Rule blocks too, and the
-  stored traffic does not say which.
+  stored traffic does not say which. Potentially Blocked is "usually" no rule: a Deny Rule on a host in Visibility
+  Only reports Potentially Blocked too (Visualization guide). L001 and L006 say a Deny Rule is enforced only on hosts
+  in Selective or Full.
 - "Between two apps" is not said of a pair whose destination has no app Label; the advice is to label it first.
-- Rankings with two hosts of the same name (container replicas) add the end of each host's key, instead of showing
-  one pair twice.
+- Rankings with two hosts of the same name (container replicas) add the host's address or the end of its PCE id,
+  and say so under the table, instead of showing one pair twice.
 - The directory-port sources say their change in per cent below twice, and that only the top sources are listed:
-  twenty rows of 0.88 to 0.91 all read "0.9 times" (the drop is real: the NFR PCE gives about 0.93 a day).
+  twenty rows of 0.88 to 0.91 all read "0.9 times". The NFR PCE shows a drop the same way (389/tcp, one day about
+  7% below the previous week's daily average); the per-source size is not reconciled.
 
 ### Changed
 
 - Wording that read as more than the data says: the share of allowed connections is called a share; "into managed
-  hosts" is "destination is a managed host"; one record per connection says a record holds many connections; the
+  hosts" is "destination is a managed host"; new connections and the Full estimate say against what; one record per connection says a record holds many connections; the
   highest rate is an estimate and a lower bound; new connections are new against the baseline; tampering is a
   firewall change the PCE recorded as tampering; L007 is "reaching", not "accessing"; L008 is a path, not an
   attack; a focus host is the one its finding's details show the most of, not "first in the ranking" (read as the
