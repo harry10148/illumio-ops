@@ -28,6 +28,9 @@ sentence checked against the data, and a reader with no Illumio background readi
   (a Workload the PCE removed when the host was paired again, an address recorded before it was managed): on .106
   ca was in the graph under six Workload records and its address. They are counted, not merged: that they are one
   machine is not something the data says.
+- L006 does not count an address on the internet as a host: one that connected in on a management port is an
+  entry point, not a host of the estate to take over (.135: six reached 34 hosts each); the reach ranking says how
+  many of its rows are such addresses.
 - L006 says not blocked, not allowed: its reach counts Potentially Blocked and unknown connections too.
 - An account is no longer listed among the hosts a finding involves.
 - B005 does not say its two shares differ when both are the same; a share that is there prints as "less than

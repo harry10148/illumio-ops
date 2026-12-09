@@ -44,6 +44,7 @@ from illumio_ops.domain.findings_rules import (
     RuleOutcome,
     ranked,
 )
+from illumio_ops.domain.identity import key_outside
 from illumio_ops.domain.report import (
     FINDING_HOSTS_MAX,
     Column,
@@ -360,7 +361,10 @@ def _l005(r: _Run) -> RuleOutcome | None:
 def _l006(r: _Run) -> RuleOutcome | None:
     if r.exposure is None:  # lightweight mode, or before the first hourly run: unknown, not "no host"
         return RuleOutcome("L006", None, "", "", {}, error=tr(r.lang, "rpt_rule_l006_no_exposure"))
-    hosts = [h for h in (r.exposure or {}).get("hosts") or () if int(h.get("reach_now") or 0) >= r.t.blast_radius]
+    # a host the estate holds: an address on the internet that connected in is an entry point, not a host one takes
+    # over (the blast radius's definition; .135: six such addresses reached 34 hosts each)
+    hosts = [h for h in (r.exposure or {}).get("hosts") or ()
+             if int(h.get("reach_now") or 0) >= r.t.blast_radius and not key_outside(str(h.get("key") or ""))]
     if not hosts:
         return None
     hosts.sort(key=lambda h: -int(h.get("reach_now") or 0))

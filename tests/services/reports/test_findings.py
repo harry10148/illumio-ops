@@ -251,6 +251,19 @@ def test_l006_says_how_many_are_earlier_records_of_a_host(ctx):
     assert "其中 1 筆是較早的紀錄" in tr(Language.ZH_TW, o.desc_key, **o.params)
 
 
+def test_l006_does_not_count_an_address_on_the_internet_as_a_host(ctx):
+    """.135 preview of 6.19.4: six internet addresses that connected in on a management port reached 34 hosts each;
+    the blast radius is what taking over a host of the estate reaches, and they are not such hosts."""
+    _write(ctx, [flow(port=443)])
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "exposure", params={}, at=NOW, result={"hosts": [
+            {"key": "ip:157.20.182.17", "reach_now": 34}, {"key": "/orgs/1/workloads/hub", "reach_now": 9},
+            {"key": "ip:10.0.0.9", "reach_now": 7}]})
+        conn.commit()
+    o = run(ctx)["L006"]
+    assert o.params["n_hosts"] == 2 and "157.20.182.17" not in o.params["top_hosts"]
+
+
 def test_an_address_a_managed_host_holds_now_is_an_earlier_record():
     def host(name):
         return HostInfo(key="/orgs/1/workloads/ca", href="/orgs/1/workloads/ca", hostname=name, managed=True,

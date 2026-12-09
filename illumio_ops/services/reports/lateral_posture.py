@@ -11,6 +11,7 @@ from typing import Any
 
 from illumio_ops.domain.exposure import GRAPH_COUNTED, GRAPH_METRICS, stored_metric
 from illumio_ops.domain.focus import exposure_items
+from illumio_ops.domain.identity import key_outside
 from illumio_ops.domain.lateral import HostInfo
 from illumio_ops.domain.report import (
     CAVEATS_MAX,
@@ -325,6 +326,9 @@ class _Builder:
         # (6.19.3 acceptance, .106: "ca (earlier record …)" five times beside ca)
         if n := sum(1 for h in shown if earlier_record(str(h["key"]), self.earlier, self.lc.address_hosts)):
             intro += " " + self.t("rpt_lat_reach_earlier", n=n, total=len(shown))
+        # addresses on the internet that connected in: said, or they read as hosts of the estate (.135: six)
+        if n := sum(1 for h in shown if key_outside(str(h["key"]))):
+            intro += " " + self.t("rpt_lat_reach_internet", n=n)
         return Section(id="reach", title=title, intro=intro, blocks=(table,))
 
     def pivots_section(self, exposure: Mapping[str, Any] | None) -> Section | None:

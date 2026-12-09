@@ -638,9 +638,21 @@ def test_the_reach_ranking_says_how_many_rows_are_earlier_records(ctx):
         analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
         conn.commit()
     section = _section(build_lateral_posture(_inp(ctx)), "reach")
-    assert "1 of the 3 rows are earlier records" in section.intro
+    assert "1 of the 3 rows are earlier records" in section.intro and "on the internet" not in section.intro
     _exposure(ctx)  # no such row: nothing said
     assert "earlier record" not in _section(build_lateral_posture(_inp(ctx)), "reach").intro
+
+
+def test_the_reach_ranking_says_how_many_rows_are_on_the_internet(ctx):
+    """.135 preview of 6.19.4: six internet addresses in the ranking read as hosts of the estate."""
+    _exposure(ctx)
+    with ctx.flows().connect() as conn:
+        result = json.loads(analysis.read_result(conn, "exposure")["result_json"])
+        result["hosts"].append({"key": "ip:157.20.182.17", "reach_now": 2, "reach_enforced": 0, "pivot_now": False})
+        analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
+        conn.commit()
+    zh = _section(build_lateral_posture(_inp(ctx, lang=Language.ZH_TW)), "reach")
+    assert "其中 1 列是網際網路上的位址" in zh.intro
 
 
 def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(ctx):
