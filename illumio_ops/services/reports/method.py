@@ -16,9 +16,12 @@ from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb.db import db_day
 from illumio_ops.store.flowdb.echo import Accounting, CountingChange
 
-# The counting of traffic records reports are made by now; a report's key numbers are recorded with it
-# (report_kpi_history.counting). Change it when the counting changes again.
-COUNTING = "6.18.0"
+# The counting reports' key numbers are made by now; a report's key numbers are recorded with it
+# (report_kpi_history.counting), and a report compares only with numbers counted alike. Change it when the counting
+# changes again. 6.18.0: who reported a record decides its echoes and copies. 6.19.3: the findings that read a port as
+# a service keep to the estate, and the old rules' detections are left out (store/flowdb/analysis.CURRENT): a count
+# made before would read as an improvement it is not.
+COUNTING = "6.19.3"
 
 
 def change(ctx: AppContext) -> CountingChange | None:

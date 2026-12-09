@@ -137,8 +137,10 @@ def _kpi_report(ctx, report_type, start, end, counting):
                           counting=counting)
 
 
-@pytest.mark.parametrize("counting", [None, method.COUNTING])
-def test_a_traffic_report_compares_only_with_numbers_counted_as_it_counts(ctx, counting):
+# "6.18.0": a report made before 6.19.3 counted findings over the internet and the old rules' detections; next to
+# 6.19.3's counts its numbers read as an improvement that is not one
+@pytest.mark.parametrize(("counting", "compared"), [(None, False), ("6.18.0", False), ("6.19.3", True)])
+def test_a_traffic_report_compares_only_with_numbers_counted_as_it_counts(ctx, counting, compared):
     """Clearing the collected data rebuilds the flow database, not the key numbers kept: the mark is on them."""
     from illumio_ops.domain.report import Kpi, ReportDocument
     from illumio_ops.domain.values import ReportType
@@ -155,7 +157,7 @@ def test_a_traffic_report_compares_only_with_numbers_counted_as_it_counts(ctx, c
                  "params": {}, "period_start": START, "period_end": END}.items():
         object.__setattr__(row, k, v)
     out = history.with_stored_previous(ctx, doc, row, ReportParams(report_type=ReportType.TRAFFIC), tz=UTC)
-    if counting is None:
+    if not compared:
         assert out.kpis[0].previous is None
         assert any("does not compare with it" in line for line in out.data_quality)
     else:
