@@ -37,6 +37,7 @@ from illumio_ops.services.reports.common import (
     host_name,
     port_text,
     ports_text,
+    removed_host_names,
     severity_name,
     tr,
 )
@@ -95,11 +96,14 @@ def _with_exposure(focus: Mapping[str, Any] | None, exposure: Mapping[str, Any] 
 
 
 def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], lang: Language,
-              address_hosts: Mapping[str, HostInfo] | None = None) -> tuple[Finding, ...]:
+              address_hosts: Mapping[str, HostInfo] | None = None,
+              removed: Mapping[str, str] | None = None) -> tuple[Finding, ...]:
     def shown(value: object) -> object:
-        # A host is named as an operator knows it, never by its href or its ip:<address> key.
+        # A host is named as an operator knows it, never by its href or its ip:<address> key; a removed one by the
+        # name and address it had in the period (removed_host_names), not "removed workload …a8f1eb" (6.19.0 reader
+        # test, .106)
         if isinstance(value, str) and (value in hosts or value.startswith("ip:") or "workloads/" in value):
-            return host_name(hosts, value, lang, address_hosts)
+            return host_name(hosts, value, lang, address_hosts, removed)
         return value
     # Items that read the same (the same detection seen again, chains from one host to one target through different
     # hosts) are one finding naming every host involved: the list in rank order, the first of them keeping its place.
@@ -541,10 +545,10 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     hrefs: set[str] = set()
     collect_hrefs(exposure, hrefs)
     collect_hrefs(focus, hrefs)
-    hrefs.update(str(r["subject_key"]) for r in rows
-                 if str(r["subject_key"]).startswith(("/orgs/", "ip:")))
-    from illumio_ops.services.hosts import display_names
-    b.named = display_names(inp.ctx, hrefs, lang=inp.lang, period=(inp.start, inp.end))
+    hrefs.update(str(r["subject_key"]) for r in rows if str(r["subject_key"]).startswith("/orgs/"))
+    # only the removed workloads the period's traffic names: every other host keeps how name() says it (an address
+    # keeps its "now <host>" note)
+    b.named = removed_host_names(inp.ctx, hrefs, inp.start, inp.end, inp.lang)
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:
@@ -558,7 +562,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count),
         findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
-                           b.lc.address_hosts),
+                           b.lc.address_hosts, b.named),
         findings_pending=pending, data_quality=tuple(quality),
         findings_note=b.findings_note(counts),
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),

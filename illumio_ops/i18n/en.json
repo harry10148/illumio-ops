@@ -1296,7 +1296,7 @@
   "gui_reports_when_monthly": "Day {day} of every month at {time}",
   "gui_reports_when_weekly": "Every {day} at {time}",
   "rpt_host_removed": "Removed workload …{id}",
-  "rpt_host_removed_then_address": "{hostname} (removed; then {address})",
+  "rpt_host_removed_then_address": "{hostname} (removed; was {address})",
   "rpt_host_removed_address": "{address} (removed workload)",
   "rpt_host_unmanaged": "Unmanaged Workload …{id}",
   "rpt_host_container": "Container workload …{id}",

@@ -544,3 +544,19 @@ def test_no_critical_asset_chosen_is_said_before_the_numbers(ctx, tmp_path):
     _hosts(bare)
     _exposure(bare)
     assert said in build_lateral_posture(_inp(bare)).caveats
+
+
+def test_lateral_findings_name_a_removed_host_as_the_period_named_it():
+    """6.19.0 reader test (.106): a lateral finding named "Removed workload …a8f1eb". With the period's names of the
+    removed workloads, the finding names it by the hostname and address it had; an address keeps its own words."""
+    from illumio_ops.services.reports.lateral_posture import _findings
+    gone = "/orgs/1/workloads/0c-a8f1eb"
+    focus = {"items": [{"kind": "detection", "severity": "high", "title_key": "focus_title_auth_to_non_dc",
+                        "why_key": "focus_why_detection",
+                        "params": {"host": gone, "target": "ip:47.93.146.247", "port": 88}}]}
+    removed = {gone: "Fortigate (removed; was 10.9.8.7)"}
+    [finding] = _findings(focus, {}, Language.EN, None, removed)
+    assert finding.hosts[0] == "Fortigate (removed; was 10.9.8.7)" and "Fortigate" in finding.title
+    assert finding.hosts[1] == "47.93.146.247"
+    [without] = _findings(focus, {}, Language.EN, None)
+    assert without.hosts[0].startswith("Removed workload")

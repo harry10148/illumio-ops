@@ -149,7 +149,7 @@ def run(ctx, *, lang=Language.EN, **thresholds):
 
 @pytest.mark.parametrize(("lang", "expected"), [
     (Language.ZH_TW, "Fortigate（已移除；當時 10.9.8.7）"),
-    (Language.EN, "Fortigate (removed; then 10.9.8.7)"),
+    (Language.EN, "Fortigate (removed; was 10.9.8.7)"),
 ])
 def test_removed_host_finding_uses_name_and_address_from_period(ctx, lang, expected):
     record = flow(dst="removed-router", src_env="Dev", dst_env="Prod")
@@ -530,7 +530,7 @@ def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):
     monkeypatch.setattr(findings.reads, "reading", Spy)
     got = run(ctx)
     # Removed hosts carry their recorded period name and address in the focus and joined text.
-    assert got["B001"].focus.startswith("a (removed; then ") and got["B002"].focus.startswith("b (removed; then ")
+    assert got["B001"].focus.startswith("a (removed; was ") and got["B002"].focus.startswith("b (removed; was ")
     assert got["B001"].params["top_destinations"] == f"{got['B001'].focus} (1)"
     ranking = [s for s in seen if "GROUP BY dst_key ORDER BY n DESC" in s]
     assert len(ranking) == 2  # one per rule that fired (B001, B002): the same read gives the text and the focus

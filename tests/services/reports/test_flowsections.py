@@ -73,7 +73,7 @@ def test_ranking_host_names_and_labels(ctx):
     t = flowsections.ranking(_inp(ctx), title="By source", columns=cols,
                              group_by=(GroupBy(dimension=SegmentDimension.SRC_HOST),), metric=SegmentMetric.FLOWS)
     assert {r[0] for r in t.rows} == {
-        "s1 (removed; then 10.0.1.1)", "s2 (removed; then 10.0.1.2)", "s3 (removed; then 10.0.1.3)"}
+        "s1 (removed; was 10.0.1.1)", "s2 (removed; was 10.0.1.2)", "s3 (removed; was 10.0.1.3)"}
     t2 = flowsections.ranking(_inp(ctx), title="By app", columns=cols, metric=SegmentMetric.CONNECTIONS,
                               group_by=(GroupBy(dimension=SegmentDimension.DST_LABEL, label_key="app"),))
     assert dict(t2.rows) == {"HR": 7, "Finance": 8}
@@ -81,7 +81,7 @@ def test_ranking_host_names_and_labels(ctx):
 
 @pytest.mark.parametrize(("lang", "expected"), [
     (Language.ZH_TW, "Fortigate（已移除；當時 10.9.8.7）"),
-    (Language.EN, "Fortigate (removed; then 10.9.8.7)"),
+    (Language.EN, "Fortigate (removed; was 10.9.8.7)"),
 ])
 def test_removed_host_ranking_uses_name_and_address_from_period(ctx, lang, expected):
     raw = raw_flow(50, datetime(2026, 10, 22, 3, tzinfo=UTC), datetime(2026, 10, 22, 3, 5, tzinfo=UTC))
@@ -129,7 +129,7 @@ def test_removed_host_uses_the_most_recent_recorded_name_and_address(ctx):
     table = flowsections.ranking(_inp(ctx, cond=cond), title="By source", columns=cols,
                                  group_by=(GroupBy(dimension=SegmentDimension.SRC_HOST),),
                                  metric=SegmentMetric.FLOWS)
-    assert table.rows == (("Current name (removed; then 10.9.8.10)", 2),)
+    assert table.rows == (("Current name (removed; was 10.9.8.10)", 2),)
 
 
 def test_unlabeled_shown_in_words(ctx):
@@ -356,3 +356,23 @@ def test_the_chapters_tables_keep_their_names_as_xlsx_sheets(sample, lang):
     assert len(titles) == 6
     names = sheet_names(titles)
     assert len(set(names)) == 6 and not [n for n in names if n.endswith(")")]
+
+
+def test_period_names_leave_kubernetes_and_unseen_removed_workloads_named(ctx):
+    """6.19.1 review of the removed-host change: with a period, a Kubernetes workload keeps what the flows called it
+    (no inventory holds it), and a removed Workload the period does not name keeps its name from another time, said
+    to be removed — neither falls back to an id."""
+    from illumio_ops.services.hosts import display_names
+    k8s, gone = "/orgs/1/kubernetes_workloads/pod-1", "/orgs/1/workloads/gone-1"
+    records = []
+    for i, (href, hostname, address) in enumerate(((k8s, "web-pod", "10.4.0.1"), (gone, "old-nas", "10.4.0.2"))):
+        raw = raw_flow(60 + i, datetime(2026, 9, 1, 3, tzinfo=UTC), datetime(2026, 9, 1, 3, 5, tzinfo=UTC))
+        raw["src"]["workload"].update(href=href, hostname=hostname)
+        raw["src"]["ip"] = address
+        records.append(normalize_flow(raw))
+    with ctx.flows().connect() as conn:
+        upsert_flows(conn, records, origin=DataOrigin.INGEST, now=NOW)
+    period = (datetime(2026, 10, 20, tzinfo=UTC), datetime(2026, 10, 27, tzinfo=UTC))  # names neither
+    named = display_names(ctx, {k8s, gone}, lang=Language.EN, period=period)
+    assert named == {k8s: "web-pod", gone: "old-nas (removed workload)"}
+    assert display_names(ctx, {gone}, lang=Language.EN) == {gone: "old-nas"}  # no period: as before
