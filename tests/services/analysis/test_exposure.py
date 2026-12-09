@@ -115,3 +115,19 @@ def test_exposure_graph_excludes_directory_ports(tmp_path):
                  _flow(4, 1, port=445, dst="/orgs/1/workloads/fs")])
     r = run_exposure(ctx, now=NOW)
     assert r.edges_now == 2
+
+
+def test_exposure_graph_leaves_out_the_internet(tmp_path):
+    """6.19.3 acceptance, .106: a BitTorrent client's peers on 5985 or 5432 were 45 of the graph's 112 hosts and most of
+    its blast radius. A public address no workload holds is not a host to move to; a private one with no VEN is, and so
+    is a workload the PCE knows at a public address."""
+    ctx = _setup(tmp_path)
+
+    def to(i, ip, href=None):
+        r = _flow(i, 1)
+        return replace(r, dst_ip=ip, dst_href=href)
+    _write(ctx, [to(1, "8.8.8.8"), to(2, "10.9.9.9"), to(3, "8.8.4.4", "/orgs/1/workloads/cloud")])
+    r = run_exposure(ctx, now=NOW)
+    assert r.edges_now == 2
+    assert {h.key for h in r.hosts} >= {"ip:10.9.9.9", "/orgs/1/workloads/cloud"}
+    assert "ip:8.8.8.8" not in {h.key for h in r.hosts}

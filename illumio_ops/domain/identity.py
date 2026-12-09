@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from illumio_ops.domain.netaddr import is_public
+
 _PATH_SEP = re.compile(r"[\\/]")
 
 # Accounts that run services rather than people; matched on the lower-cased full name.
@@ -21,6 +23,11 @@ _SYSTEM_PREFIXES: tuple[str, ...] = ("systemd-", "_")  # systemd-timesync, macOS
 def endpoint_key(href: str | None, ip: str) -> str:
     """A workload (managed or not) by its href, a bare address as ip:<address>."""
     return href if href else f"ip:{ip}"
+
+
+def key_outside(key: str) -> bool:
+    """An endpoint_key outside the estate: a bare public address (netaddr.outside); a workload's href never is."""
+    return key.startswith("ip:") and is_public(key[3:])
 
 
 def normalize_process(name: str | None) -> str | None:

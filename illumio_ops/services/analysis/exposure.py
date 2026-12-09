@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from illumio_ops.domain import exposure as domain_exposure
 from illumio_ops.domain.exposure import EdgeIn, ExposureResult, Foothold, edge_state
-from illumio_ops.domain.identity import endpoint_key
+from illumio_ops.domain.identity import endpoint_key, key_outside
 from illumio_ops.domain.lateral import GRAPH_CLASSES
 from illumio_ops.services.analysis.context import LateralContext, load_lateral_context
 from illumio_ops.services.context import AppContext
@@ -21,11 +21,13 @@ compute_exposure = domain_exposure.compute_exposure  # module attribute: tests s
 
 def graph_edges(ctx: AppContext, lc: LateralContext, *, since: datetime, until: datetime | None = None) -> list[EdgeIn]:
     """The graph's edges: the management-port connections seen since `since` that were not blocked (and, with
-    `until`, first seen by then)."""
+    `until`, first seen by then), to a destination inside the estate. A public address no workload holds is the
+    internet, not a host to move to: on .106 a BitTorrent client's peers were 45 of the graph's 112 hosts and most of
+    its blast radius (6.19.3 acceptance)."""
     edges = []
     for e in baseline_edges(ctx, lc.admin_ports, since=since, classes=GRAPH_CLASSES, until=until).edges:
         state = edge_state(e.decision)
-        if state is not None:
+        if state is not None and not key_outside(e.dst_key):
             edges.append(EdgeIn(e.src_key, e.dst_key, e.port, e.proto, state))
     return edges
 

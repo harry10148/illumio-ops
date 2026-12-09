@@ -68,3 +68,15 @@ def test_a_read_that_stopped_at_its_limit_is_said(ctx, monkeypatch):
     d = lateral_defaults.lateral_defaults(ctx, start=START, end=END, now=NOW)
     assert asked == [50, 50, lateral_defaults.SYSTEM_SCAN]
     assert d.capped == {"users": 50, "processes": 50, "system_accounts": lateral_defaults.SYSTEM_SCAN}
+
+
+def test_destinations_on_the_internet_are_not_ranked(ctx):
+    """6.19.3 acceptance, .106: qbittorrent.exe led the management-port initiators with 45 BitTorrent peers that used
+    5985, 5432 and the like. The count of management-port records leaves them out too, as the rankings do."""
+    with ctx.flows().connect() as conn:
+        upsert_flows(conn, [flow(src="adm", unmanaged_dst=True, dst_ip=f"8.8.8.{i}", port=3389, user="CORP\\alice")
+                            for i in range(3)] + [flow(src="adm", unmanaged_dst=True, dst_ip="10.9.9.9", port=3389,
+                                                       user="CORP\\alice")], origin=DataOrigin.INGEST, now=NOW)
+    d = lateral_defaults.lateral_defaults(ctx, start=START, end=END, now=NOW)
+    assert (d.users[0].name, d.users[0].destinations) == ("corp\\alice", 3)  # db1, db2 and 10.9.9.9
+    assert (d.flows, d.with_user) == (6, 5)
