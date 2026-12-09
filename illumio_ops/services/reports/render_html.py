@@ -565,7 +565,8 @@ def _no_previous(doc: ReportDocument) -> str:
 
 def compared(doc: ReportDocument) -> str:
     """One sentence of which key numbers got worse and which better since the previous period — every number that
-    has a previous value and a better direction, the lead ones and the others — or "" when none has both. The 6.19.0
+    has a previous value and a better direction, the lead ones and the others, and the ones with no previous value —
+    or "" when no number has a better direction. The 6.19.0
     reader test could not tell whether the week was better or worse: the changes were spread over cells, the alerts'
     fall among the other numbers and the Potentially Blocked rise among the lead ones. Only the four types the
     glossary is for (6.19.1)."""
@@ -589,7 +590,10 @@ def compared(doc: ReportDocument) -> str:
         trend = kpi_trend(k, lang)
         item = f"{k.label}{trend}" if lang is Language.ZH_TW else f"{k.label} {trend[:1].lower()}{trend[1:]}"
         (better if change[0] * (1 if k.better == "higher" else -1) > 0 else worse).append(item)
-    if not (worse or better or same):
+    # None of them has a previous value: the data note under the numbers says so when no number has one (finish.py);
+    # when a neutral one has (the alert counts, out of the comparison since 6.19.3), this sentence says it, or .135's
+    # weekly overview said nothing of the previous period at all (6.19.3 acceptance)
+    if not (worse or better or same) and (not uncompared or _no_previous(doc)):
         return ""
     sep = "、" if lang is Language.ZH_TW else "; "
     parts = [(key, names) for key, names in (("rpt_compared_worse_part", worse), ("rpt_compared_better_part", better),

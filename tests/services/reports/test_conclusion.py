@@ -212,7 +212,14 @@ def test_the_first_page_says_what_got_worse_and_what_better():
     # it — "every number compared is unchanged" first read as the week unchanged (.135 reader test)
     held = compared(_doc([first, kpis[2]], ReportType.SECURITY_RISK).model_copy(update={"lang": Language.ZH_TW}))
     assert held == "和上期比，沒有上期數字可比的：Critical and high findings。持平的：Maturity。"
-    assert compared(_doc([first], ReportType.TRAFFIC)) == ""  # nothing compared at all: no sentence
+    # nothing compared at all: the data note under the numbers says so, and no sentence repeats it (finish.py) ...
+    from illumio_ops.services.reports.finish import finish
+    assert compared(finish(_doc([first], ReportType.TRAFFIC))) == ""
+    # ... but when a neutral number has a previous value there is no such note: the sentence says it (6.19.3
+    # acceptance, .135 weekly overview: nothing about the previous period at all)
+    alerts = Kpi(key="new_alerts", label="Alerts sent", value=3, previous=0, better="neutral")
+    assert compared(finish(_doc([first, alerts], ReportType.WEEKLY_OVERVIEW))) == (
+        "Compared with the previous period — No previous number to compare: Critical and high findings.")
 
 
 def test_the_first_page_opens_with_the_judgement_and_the_most_serious_finding():
