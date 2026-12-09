@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.5] - 2026-12-10
+
+What a reader with no Illumio background still misread in the 6.19.4 zh_TW reports of the two lab installs (.106
+19 items, .135 20), each checked against the data.
+
+### Fixed
+
+- The lateral report's key numbers are the latest analysis whenever there is one, as its sections and findings are;
+  the stored snapshots give only the previous number, compared when counted alike, with the day it is of. 6.19.4
+  showed the period's last snapshot (12 cross-environment pairs) above a table and a finding of 13, with a note
+  between them that the reader read past.
+- The pivots section says how many of its hosts are earlier records, as the reach ranking does; L006 says "host
+  records" when some are earlier records, not "hosts".
+- L001 and L006 name the Deny Rule as the way to block in Selective: they said only "remove the rule" or "wait for
+  Full", and removing an allow rule blocks nothing in Selective.
+- The uncovered-traffic section no longer says Blocked means no rule allows it: a Deny Rule blocks too, and the
+  stored traffic does not say which.
+- "Between two apps" is not said of a pair whose destination has no app Label; the advice is to label it first.
+- Rankings with two hosts of the same name (container replicas) add the end of each host's key, instead of showing
+  one pair twice.
+- The directory-port sources say their change in per cent below twice, and that only the top sources are listed:
+  twenty rows of 0.88 to 0.91 all read "0.9 times" (the drop is real: the NFR PCE gives about 0.93 a day).
+
+### Changed
+
+- Wording that read as more than the data says: the share of allowed connections is called a share; "into managed
+  hosts" is "destination is a managed host"; one record per connection says a record holds many connections; the
+  highest rate is an estimate and a lower bound; new connections are new against the baseline; tampering is a
+  firewall change the PCE recorded as tampering; L007 is "reaching", not "accessing"; L008 is a path, not an
+  attack; a focus host is first in the ranking, not a sign it was attacked; policy provisions are draft changes
+  made live; reach is over paths, not direct connections; Full estimates keep the rules unchanged; the
+  cross-environment reason gives no direction; a VEN not reporting hides what that host reports, not what the
+  other end records; the findings may be older than the period, so they can outnumber its new high detections.
+
 ## [6.19.4] - 2026-12-10
 
 What the 6.19.3 acceptance found on the two lab installs: every high and critical finding and every first-page
