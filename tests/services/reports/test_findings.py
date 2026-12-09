@@ -659,3 +659,15 @@ def test_rules_about_what_happened_read_flows_without_a_decision_too(ctx):
     got = run(ctx, user_destination=2, cross_env_connection=2)
     assert got["B007"].severity is Severity.HIGH and got["B008"].params["n_outliers"] == 1
     assert got["B009"].params["n_flows"] == 3 and got["L001"].params["n_flows"] == 1
+
+
+def test_a_multicast_address_is_said_to_be_no_host(ctx):
+    """6.19.0 reader test (.135): 239.255.255.250 led a list of destination hosts to move to Full. A multicast
+    address is a group of devices, and a report says so wherever it names one; any other address stays as it is."""
+    from illumio_ops.services.hosts import display_names
+    said = "239.255.255.250 (multicast: a group of devices, not one host)"
+    assert host_name({}, "ip:239.255.255.250", Language.EN) == said
+    assert host_name({}, "ip:ff02::fb", Language.ZH_TW) == "ff02::fb（多播位址：送給一群設備，不是一台主機）"
+    assert host_name({}, "ip:10.0.0.5", Language.EN) == "10.0.0.5"
+    assert display_names(ctx, {"ip:239.255.255.250", "ip:10.0.0.5"}, lang=Language.EN) == {
+        "ip:239.255.255.250": said, "ip:10.0.0.5": "10.0.0.5"}

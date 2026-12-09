@@ -2,6 +2,7 @@
 previous-period comparison of a key metric."""
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -156,6 +157,16 @@ def removed_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: date
     return out
 
 
+def address_text(address: str, lang: Language) -> str:
+    """An address as a reader takes it: a multicast address (239.255.255.250 for SSDP, say) is a group of devices,
+    not a host — said so, or it reads as a machine to find and switch to Full (6.19.0 reader test, .135)."""
+    try:
+        multicast = ipaddress.ip_address(address).is_multicast
+    except ValueError:
+        return address
+    return tr(lang, "rpt_host_multicast", address=address) if multicast else address
+
+
 def host_name(hosts: Mapping[str, HostInfo], key: str, lang: Language,
               address_hosts: Mapping[str, HostInfo] | None = None,
               removed_names: Mapping[str, str] | None = None) -> str:
@@ -170,7 +181,7 @@ def host_name(hosts: Mapping[str, HostInfo], key: str, lang: Language,
         address = key.removeprefix("ip:")
         current = (address_hosts or {}).get(address)
         return tr(lang, "rpt_host_ip_now", address=address, hostname=current.hostname) if current and current.hostname \
-            else address
+            else address_text(address, lang)
     return (unnamed_host(key, lang, managed=host.managed if host else None) if host is None else None) or key
 
 

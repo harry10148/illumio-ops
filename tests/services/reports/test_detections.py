@@ -146,7 +146,8 @@ def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
             "detections. To have them, switch to alert or full mode on the Data collection page.")
     assert doc.data_quality[0] == hint
     sections = {s.id: s for s in doc.sections}
-    short = "Lightweight mode runs no detector, so there is nothing here; see “Data notes” for why."
+    short = ("This install runs in lightweight mode and ran no detector: an empty section here does not mean nothing "
+             "suspicious happened; see “Data notes” for why.")
     for sid in ("by_kind", "how_judged", "detection_list", "hosts"):
         assert [b.paragraphs for b in sections[sid].blocks] == [(short,)], sid
     assert "No detections first seen in this period." not in _text(doc)

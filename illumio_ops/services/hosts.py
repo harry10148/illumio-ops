@@ -33,7 +33,12 @@ from illumio_ops.services.flowsource import (
     latest_host_managed,
     workload_at,
 )
-from illumio_ops.services.reports.common import removed_host_names, tr, unnamed_host
+from illumio_ops.services.reports.common import (
+    address_text,
+    removed_host_names,
+    tr,
+    unnamed_host,
+)
 from illumio_ops.store.flowdb import analysis, capabilities, labels, workloads
 from illumio_ops.store.flowdb import flows as flows_store
 from illumio_ops.store.flowdb import ransomware as ransomware_store
@@ -219,7 +224,7 @@ def display_names(ctx: AppContext, keys: Iterable[str], *, lang: Language | None
             if "/workloads/" in href and managed.get(href) is not False and names.get(href):
                 names[href] = tr(said, "rpt_host_removed_address", address=names[href])
     return {k: names.get(k) or (unnamed_host(k, said, managed=managed.get(k)) or k
-                                if k in hrefs else k.removeprefix("ip:")) for k in keys}
+                                if k in hrefs else address_text(k.removeprefix("ip:"), said)) for k in keys}
 
 
 def _exposure(ctx: AppContext, key: str) -> HostExposureView | None:

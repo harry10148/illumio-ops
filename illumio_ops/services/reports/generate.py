@@ -334,7 +334,12 @@ def _build(ctx: AppContext, spec: ReportSpec, inp: BuildInput) -> ReportDocument
             rollup = rollup_caveat(inp.lang, longest_record_days(res.ctx, inp.start, inp.end))
     except OnDemandFailed as exc:
         raise _Fail("rpt_err_ondemand_failed", str(exc)[:ERROR_DETAIL_MAX]) from exc
-    return doc.model_copy(update={"data_quality": (*doc.data_quality, *notes),
+    # the traffic reports' note says labels are those at the time of each flow: a pulled period's are those of the
+    # pull (rpt_quality_ondemand says so), and two notes of one report said both (6.19.0 reader test, .135)
+    counts = translate(inp.lang, "rpt_trf_quality_counts", {})
+    kept = tuple(translate(inp.lang, "rpt_trf_quality_counts_pulled", {}) if q == counts else q
+                 for q in doc.data_quality)
+    return doc.model_copy(update={"data_quality": (*kept, *notes),
                                   "caveats": caveats_in_order(doc.caveats, rollup=rollup)})
 
 

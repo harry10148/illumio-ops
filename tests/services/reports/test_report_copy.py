@@ -33,10 +33,14 @@ def test_the_lateral_actions_use_the_report_s_own_words():
     # The report's title and numbers say 樞紐 (pivot), and blocking between environments is one thing to do
     # wherever it is said (rpt_action_cross_env).
     zh, en = dictionary(Language.ZH_TW), dictionary(Language.EN)
-    assert zh["rpt_act_lat_pivot_host"] == "收斂樞紐主機的管理 port 連線。" and "樞紐" in zh["rpt_lat_kpi_pivots"]
+    # 6.19.1 (.135 reader test): each says who does what — the service owners say what is needed, the people who
+    # manage Illumio block the rest — and the pivot one that the host stays in service
+    assert "樞紐主機" in zh["rpt_act_lat_pivot_host"] and "樞紐" in zh["rpt_lat_kpi_pivots"]
     assert "pivot hosts" in en["rpt_act_lat_pivot_host"] and en["rpt_lat_kpi_pivots"] == "Pivot hosts"
-    assert zh["rpt_act_lat_cross_env"] == "除非有明確需求，擋下跨環境的管理 port 連線。"
-    assert en["rpt_act_lat_cross_env"] == "Block management-port connections between environments unless there is a documented need."
+    for key in ("rpt_act_lat_pivot_host", "rpt_act_lat_cross_env"):
+        assert "服務擁有者" in zh[key] and "管理 Illumio 的人" in zh[key] and "擋下" in zh[key]
+        assert "service owners" in en[key] and "people who manage Illumio" in en[key] and "block" in en[key]
+    assert "不是把主機下線" in zh["rpt_act_lat_pivot_host"] and "stay in service" in en["rpt_act_lat_pivot_host"]
 
 
 DECISION_TERMS = {

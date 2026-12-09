@@ -134,7 +134,7 @@ def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
     assert [row[2] for row in table.rows] == ["Yes", "No", "Yes (only once all are in Full)"]
     assert table.total_rows == len(table.rows) == 3
     assert table.columns[2].label == "A pivot once all in Full (estimate)"
-    assert "Pivots now: 2; pivots once all are in Full: 2" in section.intro  # the rows add up to both numbers
+    assert "Pivots now: 2; pivots once all are in Full (estimate): 2" in section.intro  # the rows add up to both numbers
 
 
 def test_pivot_ip_row_shows_unique_inventory_workload_without_changing_its_key(ctx):
@@ -282,7 +282,8 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
     doc = build_lateral_posture(_inp(throwaway, install=ctx))
     need_mode = "This install runs in lightweight mode and keeps no traffic between collections, so this report has no lateral movement detections. To have them, switch to alert or full mode on the Data collection page."
     sec = _section(doc, "detections")
-    short = "Lightweight mode runs no detector, so there is nothing here; see “Data notes” for why."
+    short = ("This install runs in lightweight mode and ran no detector: an empty section here does not mean nothing "
+             "suspicious happened; see “Data notes” for why.")
     assert any(isinstance(block, TextBlock) and short in block.paragraphs for block in sec.blocks)
     assert not any(k.key == "new_detections" for k in doc.kpis)
     assert any(need_mode == line for line in doc.data_quality)

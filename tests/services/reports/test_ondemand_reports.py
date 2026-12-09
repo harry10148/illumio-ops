@@ -115,6 +115,8 @@ def test_quality_says_ondemand_and_current_labels(tmp_path, pce):
     ctx = configured_ctx(tmp_path, mode="lightweight")
     html = _html(ctx, _run(ctx))
     assert "queried from the PCE when the report was made" in html and "labels as they are now" in html
+    # and no other note of the report says the labels are those of the flows' time (6.19.0 reader test, .135)
+    assert "Labels are those at the time of each flow" not in html
 
 
 def test_quality_states_pce_earliest(tmp_path, pce):
