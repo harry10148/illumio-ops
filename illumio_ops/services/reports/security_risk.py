@@ -91,6 +91,17 @@ _KPI_KEYS = {
 _FLOW_KPIS = ("allowed_pct", "pb_flows", "blocked_flows", "unmanaged_connections", "admin_open_connections")
 
 
+def points(part: str, share: float) -> str:
+    """A part's points out of its weight, to one decimal where it is not whole: 98.9% of 15 is 14.8, never "15 of 15"
+    (6.19.0 reader test: a full mark beside 83,524 connections not blocked)."""
+    weight = MATURITY_WEIGHTS[part]
+    got = weight * share
+    said = f"{got:.1f}".removesuffix(".0")
+    if share < 1 and said == str(weight):  # 14.96 of 15 is not full marks either
+        said = f"{got:.2f}"
+    return said
+
+
 def _flow_kpis(t: FlowTotals) -> dict[str, float | int | None]:
     """The numbers read from the period's flows. Every one counts the flows the PCE gave a decision for; the share
     is None when there is none (a share of nothing is not 0%)."""
@@ -229,7 +240,7 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
             return t("rpt_sec_maturity_full", grade=score.grade)
         fixed = score_with(score.parts, worst)
         return t("rpt_sec_maturity_note", grade=score.grade, part=t(_PART_KEYS[worst]),
-                 got=f"{MATURITY_WEIGHTS[worst] * (score.parts[worst] or 0):.0f}", weight=MATURITY_WEIGHTS[worst],
+                 got=points(worst, score.parts[worst] or 0), weight=MATURITY_WEIGHTS[worst],
                  fixed=f"{fixed:.0f}" if fixed is not None else "—")
     # Why a number is not there: no traffic at all, or traffic of which none carries a decision.
     no_decided = t("rpt_no_decided_flows")
@@ -266,7 +277,7 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         v = score.parts.get(part)
         if v is None or not totals.flows:
             return t("rpt_sec_part_no_data")
-        return t("rpt_sec_part_got", got=f"{MATURITY_WEIGHTS[part] * v:.0f}", weight=MATURITY_WEIGHTS[part])
+        return t("rpt_sec_part_got", got=points(part, v), weight=MATURITY_WEIGHTS[part])
     def reached(part: str) -> str:
         """The part's share of its full marks (drawn as a bar); a dash without data."""
         v = score.parts.get(part)

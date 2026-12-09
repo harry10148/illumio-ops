@@ -706,3 +706,11 @@ def test_every_host_in_selective_is_no_host_in_full(ctx):
     _write(ctx, [flow(port=443, conns=3)])
     _, share = _compared(_build(ctx))
     assert share.value == 0.0 and share.note.startswith("2 more in Selective")
+
+
+def test_a_part_short_of_full_marks_never_reads_as_full_marks():
+    """6.19.0 reader test (.106): 98.9% of the lateral part's 15 points printed "15 of 15" beside 83,524 management
+    connections not blocked."""
+    from illumio_ops.services.reports.security_risk import points
+    assert [points("lateral", s) for s in (0.989, 1.0, 0.9975, 0.0)] == ["14.8", "15", "14.96", "0"]
+    assert points("enforcement", 0.475) == "19"
