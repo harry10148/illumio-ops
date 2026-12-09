@@ -1358,8 +1358,8 @@
   "rpt_rule_b005_how": "Measures the share of the flow records with a decision that an allow rule covers (by records, not connections); a record the PCE reported no decision for is not counted. Below the threshold (30% by default), most flows with a decision have no allow rule (Potentially Blocked or Blocked).",
   "rpt_rule_b006_name": "High Lateral Movement",
   "rpt_rule_b006_how": "Detects sources that reach an unusually high number of distinct destinations on the management (remote-execution) ports set under Lateral settings. This fan-out (one source → many destinations) is the hallmark of worm propagation and hands-on-keyboard pivoting.",
-  "rpt_rule_b007_name": "Single User High Destinations",
-  "rpt_rule_b007_how": "Detects individual user accounts connecting to unusually many unique destination IPs. One account reaching many destinations is a traffic pattern common to automated reconnaissance and credential stuffing; the report sees only the connections, so confirm with the account's owner whether the work is expected.",
+  "rpt_rule_b007_name": "Single Account Reaching Many Hosts on Management Ports",
+  "rpt_rule_b007_how": "Detects single accounts reaching unusually many distinct destinations on management (remote-execution), database or identity ports. A local account (root, SYSTEM) is counted per host: two hosts' accounts of the same name are two accounts; a domain account is one wherever it connects from. One account reaching many destinations is a traffic pattern common to automated reconnaissance and credential stuffing; the report sees only the connections, so confirm with the account's owner whether the work is expected.",
   "rpt_rule_b008_name": "High Data Volume Per Flow",
   "rpt_rule_b008_how": "Totals each source → destination × service over the period and flags those above the configured percentile, the configured multiple of the median and the configured minimum size (95th, 10×, 1 MB by default). Only flows that carry byte counts are compared. Sudden high-volume transfers from unexpected sources are a key indicator of data staging or exfiltration.",
   "rpt_rule_b009_name": "Cross-Environment Flow Volume",
@@ -1393,7 +1393,7 @@
   "rpt_rule_b004_desc": "{n_flows} flows with a decision came from unmanaged sources (threshold {threshold}). Top sources: {top_sources}.",
   "rpt_rule_b005_desc": "By flow records, only {coverage_pct}% of {n_flows} flow records with a decision are covered by an allow rule (threshold {threshold}%); by connections it is {coverage_conn_pct}% (a record can hold many connections, so the two shares differ).",
   "rpt_rule_b006_desc": "{n_sources} sources reached more than {threshold} distinct destinations on management ports. Top sources (destinations): {top_sources}.",
-  "rpt_rule_b007_desc": "{n_users} users reached more than {threshold} distinct destinations. Top users (destinations): {top_users}.",
+  "rpt_rule_b007_desc": "{n_users} accounts reached more than {threshold} distinct destinations on management, database or identity ports. Top accounts (destinations): {top_users}.",
   "rpt_rule_b008_desc": "{n_outliers} of {n_with_bytes} source → destination pairs carried more than {limit_mb} MB in the period. Largest: {top_pairs}.",
   "rpt_rule_b009_desc": "{n_flows} flows crossed environments (threshold {threshold}). Top environment pairs: {top_pairs}.",
   "rpt_rule_l001_desc": "{n_flows} flows on cleartext protocols ({n_allowed} allowed). Ports: {named_ports}.",
@@ -1440,7 +1440,7 @@
   "rpt_trf_unmanaged": "Of {total} flows, {from_n} came from addresses without a VEN and {to_n} went to one.",
   "rpt_trf_unmanaged_see": "The Unmanaged endpoints report lists each address: VEN candidates, management ports, internet addresses.",
   "rpt_users_sec": "Users and processes",
-  "rpt_users_intro": "{user} of the flows this report covers carry the initiating user and {process} the initiating process; these rankings cover only those.",
+  "rpt_users_intro": "{user} of the flows this report covers carry the initiating user and {process} the initiating process; these rankings cover only those. Users are ranked by account name: local accounts of the same name on different hosts (root, SYSTEM) share one row.",
   "rpt_users_tbl_users": "Users by distinct destinations",
   "rpt_users_tbl_processes": "Processes by connections",
   "rpt_trf_findings_intro": "Fixed rules evaluated on this period's flows. Thresholds are under Settings → Reports.",
@@ -4250,5 +4250,6 @@
   "rpt_ports_more": ", {n} more port(s) ({flows})",
   "rpt_rule_l002_why_seen": "{protocols} among them can be used to impersonate host names and capture account hashes, without any authentication.",
   "rpt_rule_l002_why_announce": "These protocols announce the devices and services on the local network, so anyone there can list what to target without scanning.",
-  "rpt_focus_dst_app": "the destination app {app}"
+  "rpt_focus_dst_app": "the destination app {app}",
+  "rpt_local_account": "local account {user} on {host}"
 }

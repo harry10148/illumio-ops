@@ -84,7 +84,8 @@ def moved_sample():
 MOVED_PORT_GAPS = ("Uncovered connections by port / protocol", ["service", "n"],
                    (("8080/TCP", 9), ("3306/TCP", 5), ("53/UDP", 1)))
 MOVED_USERS_SAID = ("38.5% of the flows this report covers carry the initiating user and 23.1% the initiating "
-                    "process; these rankings cover only those.")
+                    "process; these rankings cover only those. Users are ranked by account name: local accounts of the "
+                    "same name on different hosts (root, SYSTEM) share one row.")
 MOVED_USERS = ("Users by distinct destinations", ["user", "n"], (("corp\\alice", 3), ("corp\\bob", 2)))
 MOVED_PROCESSES = ("Processes by connections", ["process", "n"], (("sshd", 10), ("System", 3)))
 
@@ -294,8 +295,32 @@ def test_b006_fanout_on_management_ports(ctx):
 
 
 def test_b007_user_destinations(ctx):
-    _write(ctx, [flow(dst=f"t{i}", port=443, user="CORP\\alice") for i in range(3)])
+    _write(ctx, [flow(dst=f"t{i}", port=22, user="CORP\\alice") for i in range(3)])
     assert run(ctx, user_destination=2)["B007"].severity is Severity.HIGH
+
+
+def test_b007_counts_an_account_on_the_ports_it_signs_in_over(ctx):
+    """Lab .106, 2026-12-02..12-08: on every port, _mdnsresponder's mDNS and a Mac root's AirPlay and SSDP were an
+    account reaching many hosts, with HR records and rotated credentials to follow up."""
+    _write(ctx, [*(flow(src="mac", dst=f"t{i}", port=5353, proto=17, user="_mdnsresponder") for i in range(3)),
+                 *(flow(src="mac", dst=f"t{i}", port=443, user="CORP\\alice") for i in range(3))])
+    assert "B007" not in run(ctx, user_destination=2)
+
+
+def test_b007_counts_a_local_account_per_host(ctx):
+    """Two hosts' root are two accounts; a domain account is one wherever it connects from."""
+    _write(ctx, [*(flow(src="h1", dst=f"t{i}", port=22, user="root") for i in range(2)),
+                 *(flow(src="h2", dst=f"u{i}", port=22, user="root") for i in range(2)),
+                 *(flow(src="h1", dst=f"v{i}", port=22, user="NT AUTHORITY\\SYSTEM") for i in range(2)),
+                 *(flow(src="h2", dst=f"w{i}", port=22, user="NT AUTHORITY\\SYSTEM") for i in range(2))])
+    assert "B007" not in run(ctx, user_destination=2)
+    _write(ctx, [flow(src="h3", dst=f"x{i}", port=22, user="CORP\\bob") for i in range(2)] +
+           [flow(src="h4", dst=f"y{i}", port=22, user="corp\\BOB") for i in range(2)] +
+           [flow(src="h1", dst="t9", port=22, user="root")])
+    o = run(ctx, user_destination=2)["B007"]
+    assert o.params["top_users"].startswith("corp\\bob (4), local account root on h1 (")  # h1: not in the inventory
+    assert o.params["top_users"].endswith(") (3)")
+    assert findings.as_findings([o], Language.EN)[0].action_focus.endswith(": corp\\bob has the most.")
 
 
 def test_b008_byte_outliers_need_byte_data(ctx):
@@ -511,7 +536,7 @@ def _all_rule_flows():
     return [flow(port=445, src_env="Dev", dst_env="Prod"), flow(port=5900), flow(port=22, decision="potentially_blocked"),
             flow(port=1433, unmanaged_src=True), flow(port=443, unmanaged_src=True),
             flow(src="jump", dst="t1", port=22), flow(src="jump", dst="t2", port=22),
-            flow(dst="t1", port=443, user="CORP\\alice"), flow(dst="t2", port=443, user="CORP\\alice"),
+            flow(dst="t1", port=22, user="CORP\\alice"), flow(dst="t2", port=22, user="CORP\\alice"),
             flow(port=23, decision="blocked"), flow(port=137, proto=17), flow(port=1433, src_app="A", src_env="Prod"),
             flow(port=1433), flow(port=389, src_app="A"), flow(port=389, src_app="B"),
             flow(port=443, unmanaged_dst=True, bytes_=2 * 1024 * 1024),
@@ -720,7 +745,7 @@ def test_b005_does_not_fire_without_a_decided_flow(ctx):
 def test_rules_about_what_happened_read_flows_without_a_decision_too(ctx):
     """B007 (one account, many destinations), B008 (byte outliers), B009 (across environments) and L001 (cleartext
     protocols) ask whether something happened, not what the policy decided: unchanged."""
-    _write(ctx, [flow(dst=f"t{i}", port=8443, user="CORP\\alice", decision="unknown") for i in range(3)] +
+    _write(ctx, [flow(dst=f"t{i}", port=22, user="CORP\\alice", decision="unknown") for i in range(3)] +
            [flow(port=23, decision="unknown")] +
            [flow(port=9000, src_env="Dev", dst_env="Prod", decision="unknown") for _ in range(3)] +
            [flow(dst=f"q{i}", port=8443, bytes_=1000, decision="unknown") for i in range(20)] +
@@ -754,7 +779,7 @@ _PORT_READ = {
     "B002": lambda p: [_to(p, port=5938)],
     "B003": lambda p: [_to(p, port=22, decision="potentially_blocked")],
     "B006": lambda p: [_to(p, i, src="jump", port=22) for i in range(3)],
-    "B007": lambda p: [_to(p, i, port=443, user="CORP\\alice") for i in range(3)],
+    "B007": lambda p: [_to(p, i, port=22, user="CORP\\alice") for i in range(3)],
     "L001": lambda p: [_to(p, port=23)],
     "L002": lambda p: [_to(p, port=5353, proto=17)],
     "L003": lambda p: [_to(p, port=3306, src_app=a) for a in ("A", "B", "C")],

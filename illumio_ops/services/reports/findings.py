@@ -217,13 +217,30 @@ def _b006(r: _Run) -> RuleOutcome | None:
         "top_sources": ", ".join(f"{r.names(k)} ({n})" for k, n in over[:TOP])}, focus=r.names(over[0][0]))
 
 
+# A machine's own accounts: root, a macOS daemon's _account, NT AUTHORITY\SYSTEM. Two hosts' root are two accounts, so
+# they are counted per host; a domain account (CORP\alice, alice@corp) is one account wherever it signs in. The user
+# column holds \ and @ spellings lower-cased (domain.segment.user_key_sql).
+_LOCAL_USER = ("(instr(user, '\\') = 0 AND instr(user, '@') = 0 OR "
+               + " OR ".join(f"user LIKE '{p}\\%'" for p in ("nt authority", "builtin", "nt service", "window manager",
+                                                             "font driver host")) + ")")
+_ACCOUNT = f"CASE WHEN {_LOCAL_USER} THEN user || char(31) || src_key ELSE user END"
+
+
 def _b007(r: _Run) -> RuleOutcome | None:
-    over = _fanout(r, f"user != '' AND {INSIDE}", [], "user", r.t.user_destination)
+    # On the ports an account signs in or runs commands over (L008's): every port counted the daemons' own traffic as
+    # an account's — mDNS for _mdnsresponder, AirPlay and SSDP for a Mac's root — and asked for HR records and
+    # rotated credentials for it (lab .106, 2026-12-02..12-08)
+    pc, pp = _ports(r.admin | WINDOWS_MGMT_PORTS | DB_PORTS | IDENTITY_PORTS)
+    over = _fanout(r, f"user != '' AND {pc} AND {INSIDE}", pp, _ACCOUNT, r.t.user_destination)
     if not over:
         return None
+
+    def account(key: str) -> str:
+        user, _, src = key.partition("\x1f")
+        return tr(r.lang, "rpt_local_account", user=user, host=r.names(src)) if src else user
     return RuleOutcome("B007", Severity.HIGH, "rpt_rule_b007_desc", "rpt_rule_b007_rec", {
         "n_users": len(over), "threshold": r.t.user_destination,
-        "top_users": ", ".join(f"{k} ({n})" for k, n in over[:TOP])}, focus=str(over[0][0]))
+        "top_users": ", ".join(f"{account(k)} ({n})" for k, n in over[:TOP])}, focus=account(over[0][0]))
 
 
 def _b008(r: _Run) -> RuleOutcome | None:
