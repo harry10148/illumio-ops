@@ -549,6 +549,7 @@ class ToDo:
     nothing: bool  # no finding, every rule evaluated, and no finding analysis pending: only then "nothing to do"
     held: str  # the sentence saying rules were not evaluated, or did not run, and in which section; "" when all were
     pending: tuple[str, ...]  # analysis names whose missing results may hide findings
+    off: tuple[str, ...] = ()  # results the install's mode never produces (lightweight: detections)
 
 
 def to_do(doc: ReportDocument) -> ToDo | None:
@@ -568,8 +569,9 @@ def to_do(doc: ReportDocument) -> ToDo | None:
                  else tr(lang, "rpt_actions_not_run_why", why=said, section=section.title)
                  if said in {tr(lang, key) for key in NOT_RUN_REASONS}
                  else tr(lang, "rpt_actions_not_run", section=section.title))
-    return ToDo(top=top, more=more, nothing=not top and held is None and not doc.findings_pending, held=words,
-                pending=doc.findings_pending)
+    return ToDo(top=top, more=more,
+                nothing=not top and held is None and not doc.findings_pending and not doc.findings_off,
+                held=words, pending=doc.findings_pending, off=doc.findings_off)
 
 
 def detection_counts(doc: ReportDocument) -> tuple[int, int] | None:
@@ -590,6 +592,8 @@ def status_words(doc: ReportDocument, todo: ToDo) -> str:
         return tr(lang, "rpt_mail_status_held")
     if todo.pending:
         return tr(lang, "rpt_mail_status_pending")
+    if todo.off:
+        return tr(lang, "rpt_mail_status_off", what=tr(lang, "rpt_list_sep").join(todo.off))
     counts = detection_counts(doc)
     if counts is not None:
         new, high = counts
@@ -605,6 +609,8 @@ def actions_none(doc: ReportDocument) -> tuple[str, Section | None]:
         what = tr(doc.lang, "rpt_list_sep").join(doc.findings_pending)
         notes = Section(id=NOTES, title=tr(doc.lang, "rpt_data_quality_title"))
         return tr(doc.lang, "rpt_actions_pending", what=what, section=notes.title), notes
+    if doc.findings_off:
+        return tr(doc.lang, "rpt_actions_off", what=tr(doc.lang, "rpt_list_sep").join(doc.findings_off)), None
     counts = detection_counts(doc)
     if counts is not None:
         new, high = counts
@@ -616,6 +622,26 @@ def actions_none(doc: ReportDocument) -> tuple[str, Section | None]:
             key, n = ("rpt_det_actions_high", high) if high > 0 else ("rpt_det_actions_no_high", new)
             return tr(doc.lang, key, n=f"{n:,}", section=section.title), section
     return tr(doc.lang, "rpt_findings_none"), None
+
+
+def todo_sentences(doc: ReportDocument, todo: ToDo) -> list[tuple[str, Section | None, str]]:
+    """The sentences under the things to do, in order — (text, the section it names, its role) — that the HTML's first
+    page, the XLSX and the email all print: "nothing to act on", or what is missing (a result to come, or one the
+    install's mode never produces). The unevaluated rules' sentence (todo.held) is not among them."""
+    lang, sep = doc.lang, tr(doc.lang, "rpt_list_sep")
+    out: list[tuple[str, Section | None, str]] = []
+    if todo.nothing or ((todo.pending or todo.off) and not doc.findings):
+        sentence, section = actions_none(doc)
+        out.append((sentence, section, "actions-none" if todo.nothing
+                    else "actions-pending" if todo.pending else "actions-off"))
+        if todo.pending and todo.off:  # actions_none named the result to come: the one never made is said too
+            out.append((tr(lang, "rpt_actions_off_more", what=sep.join(todo.off)), None, "actions-off"))
+        return out
+    if todo.pending:
+        out.append((tr(lang, "rpt_actions_pending_more", what=sep.join(todo.pending)), None, "actions-pending"))
+    if todo.off:
+        out.append((tr(lang, "rpt_actions_off_more", what=sep.join(todo.off)), None, "actions-off"))
+    return out
 
 
 def solves_titles(a: TopAction, lang: Language) -> list[str]:
@@ -646,22 +672,12 @@ def _top_actions(todo: ToDo, doc: ReportDocument, lang: Language) -> str:
                      + "".join(_action(n, a, lang) for n, a in enumerate(todo.top, start=1)) + "</ol>")
         if todo.more:
             parts.append(f'<p data-role="actions-more">{_esc(tr(lang, "rpt_actions_more", n=todo.more))}</p>')
-    if todo.nothing:
-        sentence, section = actions_none(doc)
+    for sentence, section, role in todo_sentences(doc, todo):
         said = _esc(sentence)
         if section is not None:
             said = said.replace(_esc(section.title),
                                 f'<a href="#{_esc(section.id)}">{_esc(section.title)}</a>', 1)
-        parts.append(f'<p data-role="actions-none">{said}</p>')
-    elif todo.pending and not doc.findings:
-        sentence, section = actions_none(doc)
-        said = _esc(sentence).replace(_esc(section.title),
-                                      f'<a href="#{_esc(section.id)}">{_esc(section.title)}</a>', 1) \
-            if section is not None else _esc(sentence)
-        parts.append(f'<p data-role="actions-pending">{said}</p>')
-    elif todo.pending:
-        what = tr(lang, "rpt_list_sep").join(todo.pending)
-        parts.append(f'<p data-role="actions-pending">{_esc(tr(lang, "rpt_actions_pending_more", what=what))}</p>')
+        parts.append(f'<p data-role="{role}">{said}</p>')
     if todo.held:
         parts.append(f'<p data-role="actions-unevaluated"><a href="#{UNEVALUATED}">{_esc(todo.held)}</a></p>')
     return f'<section class="top-actions" data-role="top-actions">{"".join(parts)}</section>'

@@ -6,6 +6,7 @@ inventory: a partial list would make missing hosts look like hosts that left.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import sqlite3
 import time
@@ -77,6 +78,25 @@ def _addresses(w: Mapping[str, Any]) -> list[str]:
             seen.setdefault(address)
     return list(seen)
 
+
+def _networks(w: Mapping[str, Any]) -> list[str]:
+    """The interfaces' address/prefix pairs, once each, in the PCE's order."""
+    seen: dict[str, None] = {}
+    for i in w.get("interfaces") or []:
+        if not isinstance(i, Mapping):
+            continue
+        address, prefix = i.get("address"), i.get("cidr_block")
+        if not isinstance(address, str) or not address or not isinstance(prefix, int) or isinstance(prefix, bool):
+            continue
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError:
+            continue
+        if 0 <= prefix <= (32 if parsed.version == 4 else 128):
+            seen.setdefault(f"{address}/{prefix}")
+    return list(seen)
+
+
 def _row(conn: Any, w: Mapping[str, Any], fetched_at: str) -> workloads.WorkloadRow:
     ven = _map(w.get("ven"))
     status = _map(_map(w.get("agent")).get("status"))
@@ -100,6 +120,7 @@ def _row(conn: Any, w: Mapping[str, Any], fetched_at: str) -> workloads.Workload
         fw_config_current=None if status.get("fw_config_current") is None else int(bool(status["fw_config_current"])),
         agent_health_json=json.dumps(status["agent_health"]) if isinstance(status.get("agent_health"), list) else None,
         addresses_json=json.dumps(_addresses(w)),
+        networks_json=json.dumps(_networks(w)),
     )
 
 

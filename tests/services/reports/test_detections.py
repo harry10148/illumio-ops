@@ -150,9 +150,18 @@ def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
     for sid in ("by_kind", "how_judged", "detection_list", "hosts"):
         assert [b.paragraphs for b in sections[sid].blocks] == [(short,)], sid
     assert "No detections first seen in this period." not in _text(doc)
-    assert doc.findings_pending == ("detections",)
-    from illumio_ops.services.reports.render_html import to_do
-    assert to_do(doc).pending and not to_do(doc).nothing
+    # never produced in this mode, not a result still to come
+    assert doc.findings_off == ("detections",) and not doc.findings_pending
+    from illumio_ops.services.reports.render_html import (
+        actions_none,
+        status_words,
+        to_do,
+    )
+    assert to_do(doc).off and not to_do(doc).nothing
+    assert actions_none(doc)[0] == (
+        "This install runs in lightweight mode, which produces no detections, so none are listed here. To have them, "
+        "switch to alert or full mode on the Data collection page.")
+    assert status_words(doc, to_do(doc)) == "lightweight mode, no detections"
     # the alerts and their deliveries were measured, and stay
     assert kpis["failed_deliveries"].value == 0 and kpis["known_alerts"].value == 0
     assert {"alert_history", "failed_deliveries"} <= set(sections)

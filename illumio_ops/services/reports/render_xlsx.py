@@ -24,10 +24,10 @@ from illumio_ops.domain.report import (
 )
 from illumio_ops.domain.values import Language
 from illumio_ops.services.reports.render_html import (
-    actions_none,
     fmt_time,
     kpi_trend,
     to_do,
+    todo_sentences,
     tr,
 )
 from illumio_ops.services.reports.sheets import RESERVED, sheet_names
@@ -127,10 +127,7 @@ def _summary_rows(doc: ReportDocument, tz: tzinfo | None) -> tuple[list[list[Cel
             rows += [[tr(lang, "severity_" + f.severity.value), f.title, f.what or None, _hosts_text(f, lang),
                       f.why, f.action, techniques_text(f.techniques) or None] for f in doc.findings]
         # the same judgement as the HTML's first page: rules that were not evaluated are never "nothing to do"
-        if todo.nothing or (todo.pending and not doc.findings):
-            rows.append([actions_none(doc)[0]])
-        elif todo.pending:
-            rows.append([tr(lang, "rpt_actions_pending_more", what=tr(lang, "rpt_list_sep").join(todo.pending))])
+        rows += [[sentence] for sentence, _, _ in todo_sentences(doc, todo)]
         if todo.held:
             rows.append([todo.held])
     rows += [[], [tr(lang, "rpt_data_quality_title")]]

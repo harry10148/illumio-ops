@@ -242,8 +242,9 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
     assert any(isinstance(block, TextBlock) and short in block.paragraphs for block in sec.blocks)
     assert not any(k.key == "new_detections" for k in doc.kpis)
     assert any(need_mode == line for line in doc.data_quality)
-    assert "lateral movement detections" in doc.findings_pending
-    assert to_do(doc).nothing is False and to_do(doc).pending
+    assert doc.findings_off == ("lateral movement detections",)
+    assert "lateral movement detections" not in doc.findings_pending
+    assert to_do(doc).nothing is False and to_do(doc).off
     assert not any(isinstance(block, TableBlock) for block in sec.blocks)
     directory = _section(doc, "directory")
     assert not any(isinstance(block, TableBlock) and block.title == "Directory detections" for block in directory.blocks)
@@ -439,3 +440,30 @@ def test_findings_that_read_the_same_are_one_naming_every_host():
     assert len(found) == 5  # the repeat takes no place of its own
     assert len({f.title for f in found}) == 5
     assert found[0].hosts == ("lab\\it_admin", "ftp", "dc")
+
+
+def _focus(ctx, items, exposure_status):
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "focus", params={}, at=NOW, result={
+            "items": items, "sources_status": {"exposure": exposure_status}})
+        conn.commit()
+
+
+def test_exposure_the_focus_list_lacked_is_listed_with_its_actions(ctx):
+    """Lightweight mode makes no focus exposure: the report's own pivots, assets and cross-environment connections
+    are its findings, each with its thing to do — never "nothing to act on" beside them (.135, 2026-12-09)."""
+    _exposure(ctx)
+    _focus(ctx, [], "missing")
+    doc = build_lateral_posture(_inp(ctx))
+    assert [f.action_code for f in doc.findings] == ["lat_exposure_asset", "lat_pivot_host", "lat_cross_env"]
+    assert doc.findings[1].title == "bak-01 is a pivot: many management-port paths go through it"
+    assert all(f.action and f.action_short for f in doc.findings)
+    from illumio_ops.services.reports.render_html import to_do
+    assert to_do(doc).top and not to_do(doc).nothing
+
+
+def test_exposure_the_focus_list_had_is_not_listed_twice(ctx):
+    """The focus list made with the exposure decides: what it left out (nothing, here) stays out."""
+    _exposure(ctx)
+    _focus(ctx, [], "ok")
+    assert build_lateral_posture(_inp(ctx)).findings == ()

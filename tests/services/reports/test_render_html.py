@@ -126,6 +126,35 @@ def test_pending_findings_are_said_in_every_renderer(lang, findings, pending, ex
         assert 'href="#notes"' in html
 
 
+@pytest.mark.parametrize(("lang", "findings", "pending", "expected"), [
+    (Language.EN, (), (),
+     ("This install runs in lightweight mode, which produces no detections, so none are listed here. To have them, "
+      "switch to alert or full mode on the Data collection page.")),
+    (Language.ZH_TW, (), (),
+     "這個安裝是輕量模式，不會產生偵測，所以這裡不會列出；要有偵測，請到「資料收集」頁改為告警或完整模式。"),
+    (Language.EN, (Finding(severity=Severity.HIGH, title="Open RDP", why="w", action="a"),), (),
+     "Lightweight mode produces no detections: the above does not include them."),
+    (Language.EN, (), ("exposure analysis",),
+     "Lightweight mode produces no detections: the above does not include them."),
+])
+def test_results_the_mode_never_produces_are_not_said_as_still_to_come(lang, findings, pending, expected):
+    """Lightweight mode runs no detector: "no result this time" would promise one (6.18.3)."""
+    what = {Language.EN: "detections", Language.ZH_TW: "偵測"}[lang]
+    doc = make_doc(lang=lang, findings=findings, data_quality=("Analysis note.",)).model_copy(
+        update={"findings_off": (what,), "findings_pending": pending})
+    html = render_html(doc, tz=UTC)
+    email = render_email(doc, tz=UTC)
+    book = load_workbook(BytesIO(render_xlsx(doc, tz=UTC)), read_only=True)
+    summary_sheet = {Language.EN: "Summary", Language.ZH_TW: "摘要"}[lang]
+    summary = " ".join(str(cell.value) for row in book[summary_sheet].iter_rows() for cell in row if cell.value)
+    flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html))
+    for said in (flat, email.text, summary):
+        assert expected in said
+        assert "No result this time from: detections" not in said and "偵測這次沒有結果" not in said
+    assert _dom(html).find_attr("data-role", "actions-off")
+    assert "nothing to act on" not in email.subject and "沒有需要處理的項目" not in email.subject
+
+
 def test_builder_limit_note_is_shown():
     t = table([("a", 1)], total=5).model_copy(update={"limit_note": "Only the first 1 of 5 are listed"})
     out = render_html(make_doc(sections=(Section(id="s", title="S", blocks=(t,)),)), tz=UTC)

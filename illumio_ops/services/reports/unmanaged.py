@@ -4,6 +4,7 @@ the internet."""
 from __future__ import annotations
 
 import ipaddress
+import json
 import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
@@ -46,13 +47,36 @@ _SIDES = ("SELECT src_key AS ep, 'in' AS dir, dst_key AS peer, port, proto, poli
           "FROM flow_rollup_daily WHERE day >= ? AND day <= ? AND dst_key LIKE 'ip:%' AND src_key NOT LIKE 'ip:%'")
 
 
-def _can_be_host(address: str) -> bool:
+def _can_be_host(address: str, directed_broadcasts: set[ipaddress.IPv4Address] | None = None) -> bool:
     try:
         parsed = ipaddress.ip_address(address)
     except ValueError:
         return True
     return not (parsed.is_unspecified or parsed.is_multicast or parsed.is_loopback
-                or parsed == ipaddress.IPv4Address("255.255.255.255"))
+                or parsed == ipaddress.IPv4Address("255.255.255.255")
+                or (isinstance(parsed, ipaddress.IPv4Address) and directed_broadcasts is not None
+                    and parsed in directed_broadcasts))
+
+
+def _directed_broadcasts(conn: sqlite3.Connection) -> set[ipaddress.IPv4Address]:
+    out: set[ipaddress.IPv4Address] = set()
+    for (networks_json,) in conn.execute("SELECT networks_json FROM workloads WHERE networks_json IS NOT NULL"):
+        try:
+            networks = json.loads(networks_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(networks, list):
+            continue
+        for value in networks:
+            if not isinstance(value, str):
+                continue
+            try:
+                network = ipaddress.ip_network(value, strict=False)
+            except ValueError:
+                continue
+            if isinstance(network, ipaddress.IPv4Network) and network.prefixlen <= 30:
+                out.add(network.broadcast_address)
+    return out
 
 
 @dataclass
@@ -117,6 +141,7 @@ def build_unmanaged(inp: BuildInput) -> ReportDocument:
     with reads.reading(inp.ctx) as conn:
         now_eps = _endpoints(conn, reads.utc_days(inp.start, inp.end), admin)
         before_eps = _endpoints(conn, reads.utc_days(prev_start, inp.start), admin) if prev_known else {}
+        directed_broadcasts = _directed_broadcasts(conn)
 
     def counts(eps: dict[str, _Endpoint]) -> dict[str, int]:
         return {"total": len(eps), "private": sum(1 for e in eps.values() if not is_public(e.address)),
@@ -168,7 +193,7 @@ def build_unmanaged(inp: BuildInput) -> ReportDocument:
                            html_note=t("rpt_unm_all_in_xlsx", n=f"{len(ordered):,}"),
                            limit_note=t("rpt_limit_top", shown=f"{len(shown):,}", total=f"{len(ordered):,}")
                            if len(ordered) > len(shown) else None)
-    candidates = [e for e in ordered if _can_be_host(e.address) and not is_public(e.address)
+    candidates = [e for e in ordered if _can_be_host(e.address, directed_broadcasts) and not is_public(e.address)
                   and e.peers >= CANDIDATE_MIN_PEERS]
     cand_table = TableBlock(title=t("rpt_unm_tbl_candidates"), columns=columns,
                             rows=tuple(row(e) for e in candidates), total_rows=len(candidates),

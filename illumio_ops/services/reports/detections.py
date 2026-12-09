@@ -298,7 +298,7 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     return ReportDocument(
         report_type=ReportType.DETECTIONS, lang=lang, title=tr(lang, "rpt_title_detections"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
-        findings=(), findings_pending=() if unmeasured is None else (tr(lang, "rpt_what_detections"),),
+        findings=(), findings_off=() if unmeasured is None else (tr(lang, "rpt_what_detections"),),
         data_quality=tuple(limits),
         sections=(
             Section(id="by_kind", title=tr(lang, "rpt_det_sec_by_kind"), blocks=measured(*(

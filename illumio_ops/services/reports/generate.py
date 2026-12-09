@@ -331,9 +331,11 @@ def _build(ctx: AppContext, spec: ReportSpec, inp: BuildInput) -> ReportDocument
                 spec.ondemand_prepare(res.ctx, inp.now)
             doc = spec.build(dataclasses.replace(inp, ctx=res.ctx, install=ctx))
             notes = ondemand_lines(res, inp.start, inp.end, inp.lang, inp.tz)  # reads the pulled store: while it is open
+            rollup = rollup_caveat(inp.lang, longest_record_days(res.ctx, inp.start, inp.end))
     except OnDemandFailed as exc:
         raise _Fail("rpt_err_ondemand_failed", str(exc)[:ERROR_DETAIL_MAX]) from exc
-    return doc.model_copy(update={"data_quality": (*doc.data_quality, *notes)})
+    return doc.model_copy(update={"data_quality": (*doc.data_quality, *notes),
+                                  "caveats": caveats_in_order(doc.caveats, rollup=rollup)})
 
 
 def _counts_traffic(ctx: AppContext, spec: ReportSpec, params: ReportParams) -> bool:
@@ -598,14 +600,23 @@ def gap_caveats(gaps: Sequence[tuple[datetime, datetime, str]], lang: Language) 
 
 
 def caveats_in_order(chosen: Sequence[str] = (), *, gaps: Sequence[str] = (), undecided: Sequence[str] = (),
-                     archive: Sequence[str] = ()) -> tuple[str, ...]:
+                     archive: Sequence[str] = (), rollup: Sequence[str] = ()) -> tuple[str, ...]:
     """The sentences under a report's conclusion, the one place that picks them: at most CAVEATS_MAX, in the order
     a reader needs them — time that was not collected (gap_caveats), flows without a decision
     (flowsections.undecided_caveat), days the archive lacks (archive_caveat). A sentence that does not fit is still
     said elsewhere: the gaps and the archive's days in the data notes, the undecided flows in their chapter.
     `chosen`: what an earlier call picked — a builder passes its gaps and undecided flows; the generator, which
-    alone knows what the archive lacked, passes the builder's caveats and the archive's sentence."""
-    return tuple([*chosen, *gaps, *undecided, *archive][:CAVEATS_MAX])
+    alone knows what the archive lacked, passes the builder's caveats and the archive's sentence.
+    `rollup` (rollup_caveat) comes first: the PCE kept the period by the week, so every traffic number on the page
+    counts whole weeks, and may be larger than in a report of the same period made earlier (6.18.3)."""
+    return tuple([*rollup, *chosen, *gaps, *undecided, *archive][:CAVEATS_MAX])
+
+
+def rollup_caveat(lang: Language, longest_days: int) -> tuple[str, ...]:
+    """One sentence when the traffic read is kept in records longer than LONG_RECORD_DAYS (the data notes say the
+    same: rpt_quality_ondemand_long_records); nothing otherwise."""
+    return ((translate(lang, "rpt_caveat_long_records", {"n": str(longest_days)}),)
+            if longest_days > LONG_RECORD_DAYS else ())
 
 
 def archive_caveat(res: archive_read.ArchiveResult, lang: Language) -> tuple[str, ...]:

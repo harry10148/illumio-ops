@@ -77,6 +77,7 @@ from illumio_ops.services.reports.generate import (
     ondemand_lines,
     part_missing,
     previous_period,
+    rollup_caveat,
     traffic_covered,
 )
 from illumio_ops.services.reports.new_connections import NewCounts, count_new
@@ -122,6 +123,8 @@ class Traffic:
     # A pull whose records of the previous period span this many days (the PCE keeps traffic that old by the week):
     # a count of the period would be of whole weeks, and no number of it is given. 0: they are records of a day
     long_before: int = 0
+    # The same of the period itself: its numbers count whole weeks, said on the first page (rollup_caveat). 0: a day
+    long_days: int = 0
 
 
 @dataclass(frozen=True)
@@ -199,6 +202,7 @@ def _read_traffic(inp: BuildInput, ctx: AppContext, prev_start: datetime, pulled
     outcomes = (findings.run_rules(ctx, spec, ctx.settings.current().reports.rule_thresholds, inp.lang, now=inp.now)
                 if totals.flows else [])
     return Traffic(totals=totals, before=before, new=new, outcomes=outcomes,
+                   long_days=longest_record_days(ctx, inp.start, inp.end) if pulled is not None else 0,
                    coverage=coverage_text(ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz, flows=True,
                                           reads_log=True),
                    notes=(*(ondemand_lines(pulled, inp.start, inp.end, inp.lang, inp.tz) if pulled is not None else ()),
@@ -421,7 +425,7 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
             traffic.outcomes, lang, title=t("rpt_rules_sec_unevaluated"), intro=t("rpt_trf_findings_intro"),
             table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(totals.flows))
         caveats = caveats_in_order(gaps=traffic.coverage.caveats, undecided=flowsections.undecided_caveat(
-            lang, saw, elsewhere=t("rpt_title_traffic")))
+            lang, saw, elsewhere=t("rpt_title_traffic")), rollup=rollup_caveat(lang, traffic.long_days))
         traffic_notes = (*traffic.coverage.lines, *traffic.notes)
     flows_section = Section(id="flows", title=t("rpt_wk_sec_flows"), intro=t("rpt_wk_flows_intro"),
                             blocks=tuple(b for b in flow_blocks if not isinstance(b, TextBlock) or b.paragraphs))

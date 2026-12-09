@@ -86,3 +86,24 @@ def test_the_addresses_of_a_workloads_interfaces_are_kept_once_each(tmp_path):
     run_inventory_cycle(ctx, now=NOW)
     assert json.loads(_row(ctx, "/orgs/1/workloads/w-1").addresses_json) == ["10.1.2.3", "fe80::1"]
     assert json.loads(_row(ctx, "/orgs/1/workloads/w-2").addresses_json) == []
+
+
+@responses.activate
+def test_the_networks_of_interfaces_are_kept_once_each_and_need_a_valid_prefix(tmp_path):
+    ctx = configured_ctx(tmp_path)
+    w = _workload(1, risk=None)
+    w["interfaces"] = [
+        {"address": "192.168.20.30", "cidr_block": 24},
+        {"address": "2001:db8::30", "cidr_block": 64},
+        {"address": "192.168.20.30", "cidr_block": 24},  # duplicate, keep first PCE occurrence
+        {"address": "192.168.20.31"},                      # PCE gave no prefix
+        {"address": "10.0.0.1", "cidr_block": True},
+        {"address": "10.0.0.2", "cidr_block": 33},
+        {"address": "2001:db8::1", "cidr_block": 129},
+        {"address": "not-an-ip", "cidr_block": 24},
+    ]
+    responses.add(responses.GET, WL, json=[w])
+    responses.add(responses.GET, SUMMARY, json={})
+    run_inventory_cycle(ctx, now=NOW)
+    assert json.loads(_row(ctx, "/orgs/1/workloads/w-1").networks_json) == [
+        "192.168.20.30/24", "2001:db8::30/64"]

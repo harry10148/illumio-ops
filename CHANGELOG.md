@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.18.3] - 2026-12-09
+
+### Fixed
+
+- Lightweight mode: the detections and lateral posture reports said detections had "no result this time", as if one
+  would come. Lightweight mode never makes them: the first page, the XLSX and the email now say this install's mode
+  produces none and where to change the mode (the email subject: "lightweight mode, no detections").
+- Lateral posture report in lightweight mode: its pivot hosts, critical assets reached and cross-environment
+  connections were in its tables, but its first page said there was nothing to act on (the focus list, made without
+  them in this mode, gave no findings). They are now its findings, each with its thing to do.
+- A report whose period the PCE keeps by the week (traffic older than about two weeks) counts week-long records
+  whole, so its numbers include traffic outside the period and can be larger than a report of the same period made
+  earlier. The data notes said so; the first page now says it too (traffic reports read from the PCE, and the weekly
+  overview).
+- Ransomware: a host's explanation said "no traffic kept" for every unprotected service in no list, also on a full
+  install where the reason was that the PCE gave no port status, or that collection does not cover the 30 days. It
+  now gives the reason the data gives. The report's guide no longer speaks of "three lists" (there are four since
+  6.18.2).
+- Unmanaged endpoints: the broadcast address of a subnet (such as 192.168.20.255 on a /24) was listed as a host to
+  install a VEN on. The inventory now keeps each interface's prefix, and the broadcast address of every network a
+  workload is on is left out. Until the next inventory read, addresses are listed as before.
+
 ## [6.18.2] - 2026-12-09
 
 ### Fixed

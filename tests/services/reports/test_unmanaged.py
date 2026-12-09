@@ -78,6 +78,23 @@ def test_ven_candidates_exclude_addresses_that_cannot_be_hosts(ctx):
     assert candidates.total_rows == 2
 
 
+def test_ven_candidates_exclude_known_broadcast_and_keep_unknown_network_broadcast(tmp_path):
+    c = configured_ctx(tmp_path)
+    _rollup(c, [("2026-10-21", f"ip:{address}", f"/orgs/1/workloads/peer-{i}", 443, "allowed", 1)
+                for address in ("192.168.20.254", "192.168.20.255") for i in range(3)])
+    with c.flows().connect() as conn:
+        conn.execute("INSERT INTO workloads (href, managed, fetched_at, networks_json) VALUES (?, 1, 'x', ?)",
+                     (W.format("network-known"), '["192.168.20.30/24"]'))
+        conn.commit()
+    candidates = _table(build_unmanaged(_inp(c)), "candidates")
+    assert [row[0] for row in candidates.rows] == ["192.168.20.254"]
+    c = configured_ctx(tmp_path / "unknown-network")
+    _rollup(c, [("2026-10-21", "ip:192.168.20.255", f"/orgs/1/workloads/peer-{i}", 443, "allowed", 1)
+                for i in range(3)])
+    candidates = _table(build_unmanaged(_inp(c)), "candidates")
+    assert [row[0] for row in candidates.rows] == ["192.168.20.255"]
+
+
 def test_admin_port_sources(ctx):
     rows = _table(build_unmanaged(_inp(ctx)), "admin").rows
     assert [r[0] for r in rows] == ["10.5.5.5"] and "445/TCP" in rows[0][2] and "3389/TCP" in rows[0][2]

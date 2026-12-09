@@ -21,8 +21,9 @@ from illumio_ops.domain.report import (
     Section,
     TableBlock,
 )
-from illumio_ops.domain.values import Severity
+from illumio_ops.domain.values import IngestSource, Severity
 from illumio_ops.services.analysis.ransomware import host_ransomware
+from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
     MODE_KEYS,
@@ -101,6 +102,7 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
         return tr(lang, msg, **params)
 
     first_day, last_day = db_day(inp.start), db_day(inp.end - timedelta(microseconds=1))
+    keeps_traffic = collects((inp.install or inp.ctx).settings.current(), IngestSource.TRAFFIC)
     with reads.reading(inp.ctx) as conn:
         row = analysis.read_result(conn, "ransomware")
         by_day = ransomware.protected_by_day(conn, first_day, last_day)
@@ -218,8 +220,16 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
             return t("rpt_rw_explain_open_idle", n=len(open_), names=shown)
         if idle_n:  # "see this host in Fix first" would send the reader to a few of them only
             return t("rpt_rw_explain_open_some_idle", n=len(open_), idle=idle_n, names=shown)
-        if all(s.get("traffic") == "unknown" for s in open_):  # no traffic to sort by: in no list
-            return t("rpt_rw_explain_open_unsorted", n=len(open_), names=shown)
+        if all(s.get("traffic") == "unknown" for s in open_):  # in no list: say why, as the data says it
+            # recent_sources None: no traffic to sort by (none kept in lightweight mode; else the collection does not
+            # cover the 30 days); 0: nobody connected, but the PCE did not say whether anything listens on the port
+            if all(s.get("recent_sources") is not None for s in open_):
+                key = "rpt_rw_explain_open_port_unknown"
+            elif all(s.get("recent_sources") is None for s in open_):
+                key = "rpt_rw_explain_open_partial" if keeps_traffic else "rpt_rw_explain_open_unsorted"
+            else:
+                key = "rpt_rw_explain_open_unsorted_mixed"
+            return t(key, n=len(open_), names=shown)
         return t("rpt_rw_explain_open", n=len(open_), names=shown)
 
     def exposure(v: Any) -> str:

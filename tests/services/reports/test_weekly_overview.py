@@ -432,6 +432,7 @@ def test_on_a_pull_a_previous_period_the_pce_keeps_by_the_week_is_not_compared(t
         assert "records longer than a day (the longest spans 7 days)" in said, sid
         assert "The PCE returned no flow" not in said and "not collected whole" not in said
     assert not any("records longer than a day" in q for q in doc.data_quality)  # this period's are records of a day
+    assert not any("by the week" in c for c in doc.caveats)
 
 
 def test_a_period_the_pce_keeps_by_the_week_says_its_counts_are_of_whole_records(tmp_path, pce):
@@ -444,6 +445,8 @@ def test_a_period_the_pce_keeps_by_the_week_says_its_counts_are_of_whole_records
     assert _kpi(doc, "pb_connections").value == 70
     assert any("records longer than a day (the longest spans 7 days)" in q and "counted whole" in q
                for q in doc.data_quality)
+    # and the first page says so, before any other caveat: every traffic number on it counts whole weeks (6.18.3)
+    assert doc.caveats[0].startswith("The PCE keeps this period's traffic by the week (the longest record spans 7 days)")
 
 
 def test_a_pce_switched_during_the_pull_fails_the_report(tmp_path, pce, monkeypatch):
