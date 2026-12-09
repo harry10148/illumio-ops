@@ -76,8 +76,8 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
                      previous=before[k] if before is not None else None, better=_BETTER.get(k, "neutral"),
                      note=None if totals.flows else no_flows) for k, label in _KPI_KEYS.items())
 
-    def pct(n: int, d: int) -> str:
-        return f"{100 * n / d:.1f}%" if d else "—"
+    def pct(n: int, d: int) -> str:  # 2 blocked records of 640,000 are no "0.0%" (6.19.3 acceptance)
+        return flowsections.share_text(lang, n, d)
     # The three decisions and their shares of the decided flows. The flows the PCE gave no decision for are no row:
     # the sentence under the table says how many there are and which chapter lists them. (The numbers above the
     # table, and the day chart, are what was seen: every flow.)

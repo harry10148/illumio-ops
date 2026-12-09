@@ -122,6 +122,14 @@ def test_the_hosts_with_the_most_alerts_are_the_stores_ranking(full):
     assert hosts.total_rows == len(ranked)
 
 
+def test_alerts_about_no_host_are_not_said_as_no_alert(full, monkeypatch):
+    """6.19.3 acceptance, .135: 3 system alerts and an empty host ranking that said "no alert of this period has a
+    host" read as no alert sent at all."""
+    monkeypatch.setattr(alert_store, "alerted_devices", lambda *a, **kw: [])
+    hosts = _table(_build(full), "alerts", 2)
+    assert not hosts.rows and hosts.empty_text.startswith("None of this period's alerts is about one host")
+
+
 def test_ven_numbers_are_the_ven_status_reports(full):
     doc, ven = _build(full), _build(full, ReportType.VEN_STATUS)
     out = sum(_kpi(ven, k).value for k in ("lost_24h", "lost_48h", "long_offline"))

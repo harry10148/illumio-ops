@@ -54,7 +54,8 @@ def _exposure(ctx, *, at=NOW - timedelta(minutes=30), assets=True):
 
 
 def _snapshot(ctx, day, **metrics):
-    base = {"assets_reachable_now": 1, "pivots_now": 1, "cross_env_edges": 3, "edges_now": 2}
+    base = {"assets_reachable_now": 1, "pivots_now": 1, "cross_env_edges": 3, "edges_now": 2,
+            "graph_counted": "6.19.4"}
     with ctx.flows().connect() as conn:
         analysis.write_lateral_snapshot(conn, day, base | metrics)
         conn.commit()
@@ -114,6 +115,45 @@ def test_kpis_from_snapshots_and_previous(ctx):
     assert (k["pivots"].value, k["pivots"].previous) == (4, 1)
     assert (k["new_detections"].value, k["new_detections"].previous) == (2, 1)
     assert (k["cross_env"].value, k["cross_env"].previous) == (5, 5)
+
+
+def test_graph_numbers_counted_another_way_are_neither_shown_nor_compared(ctx):
+    """6.19.3 acceptance, .106: the first page said 8 pivots from 12-08's snapshot, counted the old way; the table
+    below it, read from the latest analysis, said 5."""
+    _exposure(ctx)  # one pivot now
+    _snapshot(ctx, "2026-10-26", assets_reachable_now=2, pivots_now=4, cross_env_edges=5,
+              graph_counted="6.19.3")  # counted with the internet in it
+    _snapshot(ctx, "2026-10-19", assets_reachable_now=1, pivots_now=1, cross_env_edges=5, graph_counted=None)
+    k = {x.key: x for x in build_lateral_posture(_inp(ctx)).kpis}
+    assert (k["pivots"].value, k["pivots"].previous) == (1, None)
+    assert k["pivots"].note.startswith("This number is counted differently since 6.19.4")
+    assert k["assets_reachable"].previous is None  # the graph's other numbers alike
+    assert (k["cross_env"].value, k["cross_env"].previous) == (5, 5)  # does not depend on the graph's counting
+    assert k["cross_env"].note.startswith("The period's last day (2026-10-26, UTC) stored 5;")  # the analysis: 3
+
+
+def test_the_period_end_and_the_latest_analysis_are_both_said_when_they_differ(ctx):
+    """6.19.3 acceptance, .106: 12 cross-environment pairs on the first page from the period's last snapshot, 13 in
+    the table and the finding from the latest analysis two days later."""
+    _exposure(ctx)  # 1 pivot, 3 cross-environment pairs now
+    _snapshot(ctx, "2026-10-26", pivots_now=1, cross_env_edges=2)
+    zh = {x.key: x for x in build_lateral_posture(_inp(ctx, lang=Language.ZH_TW)).kpis}
+    assert zh["cross_env"].value == 2 and "存下的是 2；" in zh["cross_env"].note and zh["cross_env"].note.endswith("：3。")
+    assert zh["pivots"].note is None  # the same both ways: nothing to say
+
+
+def test_the_daily_chart_leaves_out_days_counted_another_way(ctx):
+    _exposure(ctx)
+    _snapshot(ctx, "2026-10-21", edges_now=40, graph_counted="6.19.3")  # the internet in it
+    _snapshot(ctx, "2026-10-26", edges_now=2)
+    section = _section(build_lateral_posture(_inp(ctx)), "exposure")
+    [bars] = [x for x in section.blocks if isinstance(x, BarBlock)]
+    assert bars.points == (("10-21", None), ("10-26", 2))
+    assert "days stored before 6.19.4 were counted another way" in section.intro
+    _snapshot(ctx, "2026-10-26", edges_now=2, graph_counted=None)
+    section = _section(build_lateral_posture(_inp(ctx)), "exposure")
+    [bars] = [x for x in section.blocks if isinstance(x, BarBlock)]
+    assert bars.points == () and bars.empty_text.startswith("This period's daily numbers were stored before 6.19.4")
 
 
 def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
@@ -407,6 +447,21 @@ def test_finding_params_show_addresses_without_key_prefix(ctx):
     assert f.title.startswith("139.138.105.82 ")
 
 
+def test_an_account_is_not_among_the_hosts_involved(ctx):
+    """6.19.3 acceptance, .106: "win10-jd\\it_admin" led the hosts of the finding about that account."""
+    item = {"kind": "detection", "fingerprint": "det|f", "severity": "high", "critical_asset": False,
+            "confidence": "high", "title_key": "focus_title_account_fanout", "why_key": "focus_why_detection",
+            "params": {"host": "corp\\bob", "account": "corp\\bob", "distinct_dst": 2,
+                       "sample_targets": ["ip:10.0.0.7", "ip:10.0.0.8"]},
+            "action": {"target": "workbench"}, "score": 1, "first_seen": NOW.isoformat(), "new_this_week": True,
+            "weeks_persisting": 0}
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "focus", params={}, result={"items": [item]}, at=NOW)
+        conn.commit()
+    [f] = build_lateral_posture(_inp(ctx)).findings
+    assert "corp\\bob" in f.title and f.hosts == ("10.0.0.7", "10.0.0.8")
+
+
 def test_finding_params_name_hosts_not_their_href(ctx):
     # 2026-11-10 report review: a key finding read "/orgs/1/workloads/<uuid> is a pivot".
     _hosts(ctx)
@@ -420,8 +475,8 @@ def test_finding_params_name_hosts_not_their_href(ctx):
         analysis.write_result(conn, "focus", params={}, result={"items": items}, at=NOW)
         conn.commit()
     named, removed = build_lateral_posture(_inp(ctx)).findings
-    assert named.title.startswith("app-01 reached fin-db-01 through bak-01;")
-    assert removed.title.startswith("app-01 reached Removed workload …556666 through bak-01;")
+    assert named.title.startswith("app-01 connected to bak-01, and bak-01 on to fin-db-01;")
+    assert removed.title.startswith("app-01 connected to bak-01, and bak-01 on to Removed workload …556666;")
     assert all("/orgs/" not in f.title + f.why for f in (named, removed))
 
 
@@ -488,7 +543,7 @@ def test_findings_that_read_the_same_are_one_naming_every_host():
     found = _findings({"items": items}, {}, Language.EN)
     assert len(found) == 5  # the repeat takes no place of its own
     assert len({f.title for f in found}) == 5
-    assert found[0].hosts == ("lab\\it_admin", "ftp", "dc")
+    assert found[0].hosts == ("ftp", "dc")  # the account is not a host (6.19.3 acceptance)
 
 
 def _focus(ctx, items, exposure_status):
@@ -567,6 +622,39 @@ def test_lateral_findings_name_a_removed_host_as_the_period_named_it():
     assert without.hosts[0].startswith("Removed workload")
 
 
+def test_the_reach_ranking_says_how_many_rows_are_earlier_records(ctx):
+    """6.19.3 acceptance, .106: ca five times as "ca (earlier record …)" and once as its address beside ca; the
+    section says how many rows are such records, and that one machine may be on more than one row."""
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href=A, hostname="app-01", name=None, managed=1, enforcement_mode="selective", visibility_level=None,
+            os_id=None, ven_version=None, ven_href=None, label_set=None, online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x", addresses_json='["10.0.0.5"]')])
+        conn.commit()
+    _exposure(ctx)
+    with ctx.flows().connect() as conn:
+        result = json.loads(analysis.read_result(conn, "exposure")["result_json"])
+        result["hosts"].append({"key": "ip:10.0.0.5", "reach_now": 1, "reach_enforced": 0, "pivot_now": False})
+        analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
+        conn.commit()
+    section = _section(build_lateral_posture(_inp(ctx)), "reach")
+    assert "1 of the 3 rows are earlier records" in section.intro and "on the internet" not in section.intro
+    _exposure(ctx)  # no such row: nothing said
+    assert "earlier record" not in _section(build_lateral_posture(_inp(ctx)), "reach").intro
+
+
+def test_the_reach_ranking_says_how_many_rows_are_on_the_internet(ctx):
+    """.135 preview of 6.19.4: six internet addresses in the ranking read as hosts of the estate."""
+    _exposure(ctx)
+    with ctx.flows().connect() as conn:
+        result = json.loads(analysis.read_result(conn, "exposure")["result_json"])
+        result["hosts"].append({"key": "ip:157.20.182.17", "reach_now": 2, "reach_enforced": 0, "pivot_now": False})
+        analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
+        conn.commit()
+    zh = _section(build_lateral_posture(_inp(ctx, lang=Language.ZH_TW)), "reach")
+    assert "其中 1 列是網際網路上的位址" in zh.intro
+
+
 def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(ctx):
     """6.19.2, .135: the first page said it before the numbers and again under the things to do."""
     from illumio_ops.services.reports.render_html import to_do
@@ -581,3 +669,6 @@ def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(c
     doc = build_lateral_posture(_inp(ctx))
     assert doc.findings and doc.caveats[0].startswith("This install runs in lightweight mode")
     assert doc.findings_off == () and not to_do(doc).off
+    # nor "detections that first appeared in the period" above the note that none ran (6.19.3 acceptance, .135)
+    [det] = [x for x in doc.sections if x.id == "detections"]
+    assert not det.intro and "first appeared" not in " ".join(det.blocks[0].paragraphs)

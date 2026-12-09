@@ -304,8 +304,8 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         total_rows=len(_GRADE_KEYS), empty_text="")
 
     # ── coverage ────────────────────────────────────────────────────────────
-    def pct(n: int, d: int) -> str:
-        return f"{100 * n / d:.1f}%" if d else "—"
+    def pct(n: int, d: int) -> str:  # 2 blocked records of 640,000 are no "0.0%" (6.19.3 acceptance)
+        return flowsections.share_text(lang, n, d)
     # The three decisions and their shares of the decided flows; the flows without a decision are no row here: a
     # sentence under the table says how many there are and which chapter lists them.
     decided = totals.decided() if totals.decided_flows else []

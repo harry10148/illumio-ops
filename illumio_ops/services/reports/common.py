@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from typing import Any
@@ -107,7 +107,8 @@ def unnamed_host(key: str, lang: Language, *, managed: bool | None = None) -> st
 
 def traced_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: datetime,
                       lang: Language, *, periods: Sequence[tuple[datetime, datetime]] | None = None,
-                      fallback: tuple[datetime, datetime] | None = None) -> dict[str, str]:
+                      fallback: tuple[datetime, datetime] | None = None,
+                      earlier: set[str] | None = None) -> dict[str, str]:
     """How a Workload the inventory does not hold is named in a report, from the last hostname and address its
     period's traffic recorded: a removed managed one as removed ("Fortigate (removed; was 10.9.8.7)", or the address
     alone when no hostname was recorded); an unmanaged one — still in the PCE, the inventory just holds managed
@@ -115,7 +116,8 @@ def traced_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: datet
     those "removed workload …c6c684" while the PCE still held them (.106 2026-12-09). One the period does not name is named from `fallback`'s traffic: the window an analysis read (the
     exposure graph looks back 30 days, so its hosts can be gone before the period starts: "removed workload
     …80103b", .106 6.19.1). A Workload the inventory holds, a Kubernetes or container workload, and one no window
-    names are not in the result."""
+    names are not in the result. `earlier`, when given, gets the removed ones a managed host's name is held by now
+    (earlier_record)."""
     from illumio_ops.services.flowsource import uninventoried_traces
     keys = set(keys)
     traces = uninventoried_traces(ctx, keys, tuple(periods or ((start, end),)))
@@ -127,11 +129,26 @@ def traced_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: datet
             out[key] = hostname or address_text(address, lang)
         elif hostname and name_held:  # the Workload was removed, a host by its name is managed now (paired again)
             out[key] = tr(lang, "rpt_host_replaced_then_address", hostname=hostname, address=address)
+            if earlier is not None:
+                earlier.add(key)
         elif hostname:
             out[key] = tr(lang, "rpt_host_removed_then_address", hostname=hostname, address=address)
         else:
             out[key] = tr(lang, "rpt_host_removed_address", address=address)
     return out
+
+
+def earlier_record(key: str, earlier: Collection[str], address_hosts: Mapping[str, HostInfo]) -> bool:
+    """A key that is an earlier record of a host the inventory now knows by another key: a removed Workload whose
+    name a managed host holds now (paired again: traced_host_names' `earlier`), or an address a managed host holds
+    now, recorded when it was not managed. It may be the same machine as that host, so a count over keys may count
+    one machine twice (6.19.3 acceptance, .106: ca under 6 Workload records and its address, 68 hosts in the graph)."""
+    if key in earlier:
+        return True
+    if key.startswith("ip:"):
+        current = address_hosts.get(key.removeprefix("ip:"))
+        return bool(current and current.hostname)
+    return False
 
 
 def workload_hrefs(value: Any) -> set[str]:

@@ -10,7 +10,7 @@ from tests.services.collect.conftest import configured_ctx
 from tests.services.reports import test_ondemand_reports as od
 
 pce = od.pce  # the fixture: a PCE that answers the pull
-NOTE = "Traffic counts use whole UTC days"
+NOTE = "Dates of the period are in the time zone of this install"  # no apostrophe: HTML escapes it, and "not in" would pass
 TAIPEI = timezone(timedelta(hours=8))
 
 
@@ -21,7 +21,7 @@ def test_said_only_when_an_end_of_the_period_is_not_a_utc_midnight():
     said = utc_days_note(local, local + timedelta(days=7), Language.EN)
     assert len(said) == 1 and said[0].startswith(NOTE)
     assert utc_days_note(day, local + timedelta(days=7), Language.EN) == said  # one end is enough
-    assert utc_days_note(local, local + timedelta(days=7), Language.ZH_TW)[0].startswith("流量數字以 UTC 整日彙總")
+    assert utc_days_note(local, local + timedelta(days=7), Language.ZH_TW)[0].startswith("期間的日期依本機時區")
 
 
 def _zone(ctx, name):

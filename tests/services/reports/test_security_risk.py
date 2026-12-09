@@ -243,7 +243,7 @@ def test_users_and_processes_are_not_this_reports_any_more(tmp_path):
     _write(named, moved_sample())
     doc = _build(named)
     assert "users" not in {s.id for s in doc.sections}
-    assert not [t for _, t in doc.tables() if t.title in ("Users by distinct destinations", "Processes by connections")]
+    assert not [t for _, t in doc.tables() if t.title in ("Account names by distinct destinations (same-name local accounts on different hosts in one row)", "Processes by connections")]
     assert not [q for q in doc.data_quality if "carry a process" in q or "rankings by these" in q]
     none = configured_ctx(tmp_path / "none")  # no flow names either: the traffic report says so, this one does not
     _write(none, [flow(port=443)])

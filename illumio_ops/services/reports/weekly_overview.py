@@ -290,7 +290,8 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                  Column(key="n", label=t("rpt_wk_col_alerts"), kind="number"),
                  Column(key="last", label=t("rpt_wk_col_latest_alert"), kind="time")),
         rows=tuple((names.get(r["key"], r["key"]), r["n"], r["last"]) for r in top), total_rows=len(alerted),
-        empty_text=t("rpt_wk_alert_hosts_none"),
+        # alerts but none about a host (.135: 3 system alerts) are no "no alert" (6.19.3 acceptance)
+        empty_text=t("rpt_wk_alert_hosts_hostless" if sum(alerts.by_severity.values()) else "rpt_wk_alert_hosts_none"),
         limit_note=t("rpt_limit_top_n", n=TOP_HOSTS) if len(alerted) > len(top) else None,
         host_keys=host_keys(host=(host_key({}, r["key"]) for r in top)), host_section="alerts")
     # alerts raised before hosts were recorded with them name no host: the ranking cannot count those

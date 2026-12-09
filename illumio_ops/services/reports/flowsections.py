@@ -428,7 +428,7 @@ def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec
         return tr(lang, msg, **params)
 
     def pct(n: int, d: int) -> str:
-        return f"{100 * n / d:.1f}%" if d else "—"
+        return share_text(lang, n, d)
     found = undecided_breakdown(inp.ctx, spec, top=MONITOR_TOP, hosts=MONITOR_HOSTS)
     empty = t("rpt_no_flows_filtered" if inp.params.filter is not None else "rpt_no_flows")
     kinds = TableBlock(

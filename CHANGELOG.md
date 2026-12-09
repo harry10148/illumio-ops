@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.4] - 2026-12-10
+
+What the 6.19.3 acceptance found on the two lab installs: every high and critical finding and every first-page
+sentence checked against the data, and a reader with no Illumio background reading the zh_TW reports.
+
+### Fixed
+
+- The lateral exposure graph (L006's blast radius, the pivots, the lateral page) and the management-port initiator
+  rankings leave out destinations on the internet: on .106, 45 of the graph's 112 hosts were a BitTorrent client's
+  peers, most of TP-PC's blast radius, and qbittorrent.exe led the "management port" initiators. 6.19.3 had taken
+  the internet out of the findings only.
+- The graph's numbers stored before 6.19.4 (pivots, critical assets reached), counted another way, are neither shown
+  nor compared: the lateral report's first page said 8 pivots from a snapshot made before 6.19.3, its table 5.
+- The lateral report's key numbers say so when the period's last day and the latest analysis, which its sections
+  and findings show, differ (.106: 12 cross-environment pairs on the first page, 13 in the table and the finding,
+  a pair first seen in the analysis two days after the period); its daily chart leaves out days counted another
+  way.
+- L006 and the reach ranking say how many of their hosts are earlier records of a host now known by another key
+  (a Workload the PCE removed when the host was paired again, an address recorded before it was managed): on .106
+  ca was in the graph under six Workload records and its address. They are counted, not merged: that they are one
+  machine is not something the data says.
+- L006 does not count an address on the internet as a host: one that connected in on a management port is an
+  entry point, not a host of the estate to take over (.135: six reached 34 hosts each); the reach ranking says how
+  many of its rows are such addresses.
+- L006 says not blocked, not allowed: its reach counts Potentially Blocked and unknown connections too.
+- An account is no longer listed among the hosts a finding involves.
+- B005 does not say its two shares differ when both are the same; a share that is there prints as "less than
+  0.1%", not 0.0%; the ranking note under a finding's hosts no longer says "by connections" over counts of records.
+- The weekly overview says the alerts were about no single host, not that there was no alert; the first page says
+  when no key number can be compared with the previous period.
+
+### Changed
+
+- Wording the reader test read as more than the data shows: cross-environment pairs are counted by direction and
+  say so; a detection's last seen and times run to the report's making; B006 is named for what it counts, not
+  "high lateral movement"; a finding's first in rank is where to start, not "the most"; the maturity is a score,
+  not a percentage; the period's dates are local and the PCE's days UTC; "collected for the whole period" is of
+  what the PCE received; Telnet/FTP's advice and the cross-environment risk no longer assume what the data did not
+  show; app columns are Labels; the detections intro is not shown above "no detector ran".
+
 ## [6.19.3] - 2026-12-10
 
 Findings, detections and key numbers that said more than the data shows: a check of every high and critical finding

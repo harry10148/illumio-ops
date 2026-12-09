@@ -44,6 +44,7 @@ from illumio_ops.domain.findings_rules import (
     RuleOutcome,
     ranked,
 )
+from illumio_ops.domain.identity import key_outside
 from illumio_ops.domain.report import (
     FINDING_HOSTS_MAX,
     Column,
@@ -59,6 +60,7 @@ from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
     analysis_window,
+    earlier_record,
     host_name,
     port_text,
     severity_name,
@@ -95,8 +97,10 @@ INSIDE = "dst_outside = 0"
 
 class _Run:
     def __init__(self, conn: sqlite3.Connection, t: ReportRuleThresholds, lang: Language, admin: set[tuple[int, int | None]],
-                 names: Callable[[str], str], exposure: dict[str, Any] | None) -> None:
+                 names: Callable[[str], str], exposure: dict[str, Any] | None,
+                 earlier: Callable[[str], bool] = lambda key: False) -> None:
         self.conn, self.t, self.lang, self.admin, self.names, self.exposure = conn, t, lang, admin, names, exposure
+        self.earlier = earlier  # an earlier record of a host now known by another key (common.earlier_record)
         self.hosts: list[str] = []  # the hosts the current rule's rankings named (RuleOutcome.hosts)
         self.hosts_top = False
 
@@ -192,7 +196,9 @@ def _b005(r: _Run) -> RuleOutcome | None:
     # so the two differ a lot (.106: 0.2% of the records, 16.9% of the connections) and a reader saw a contradiction
     connections = r.sum(DECIDED, [], column="connections")
     conn_pct = 100 * r.sum("decision = 'allowed'", [], column="connections") / connections if connections else 0.0
-    return RuleOutcome("B005", Severity.MEDIUM, "rpt_rule_b005_desc", "rpt_rule_b005_rec", {
+    # the same share both ways says so, not "the two differ" (.135: 0.0% and 0.0%, 6.19.3 acceptance)
+    desc = "rpt_rule_b005_desc_same" if f"{pct:.1f}" == f"{conn_pct:.1f}" else "rpt_rule_b005_desc"
+    return RuleOutcome("B005", Severity.MEDIUM, desc, "rpt_rule_b005_rec", {
         "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n_flows": total,
         "coverage_conn_pct": f"{conn_pct:.1f}"})
 
@@ -355,12 +361,19 @@ def _l005(r: _Run) -> RuleOutcome | None:
 def _l006(r: _Run) -> RuleOutcome | None:
     if r.exposure is None:  # lightweight mode, or before the first hourly run: unknown, not "no host"
         return RuleOutcome("L006", None, "", "", {}, error=tr(r.lang, "rpt_rule_l006_no_exposure"))
-    hosts = [h for h in (r.exposure or {}).get("hosts") or () if int(h.get("reach_now") or 0) >= r.t.blast_radius]
+    # a host the estate holds: an address on the internet that connected in is an entry point, not a host one takes
+    # over (the blast radius's definition; .135: six such addresses reached 34 hosts each)
+    hosts = [h for h in (r.exposure or {}).get("hosts") or ()
+             if int(h.get("reach_now") or 0) >= r.t.blast_radius and not key_outside(str(h.get("key") or ""))]
     if not hosts:
         return None
     hosts.sort(key=lambda h: -int(h.get("reach_now") or 0))
-    return RuleOutcome("L006", Severity.HIGH, "rpt_rule_l006_desc", "rpt_rule_l006_rec", {
-        "n_hosts": len(hosts), "threshold": r.t.blast_radius,
+    # how many are earlier records of a host now known by another key: one machine may be counted twice, and the
+    # reader is told so, not left to count "39 hosts" as 39 machines (6.19.3 acceptance, .106)
+    earlier = sum(1 for h in hosts if r.earlier(str(h["key"])))
+    return RuleOutcome("L006", Severity.HIGH, "rpt_rule_l006_desc_earlier" if earlier else "rpt_rule_l006_desc",
+                       "rpt_rule_l006_rec", {
+        "n_hosts": len(hosts), "threshold": r.t.blast_radius, "n_earlier": earlier,
         "top_hosts": ", ".join(f"{r.names(h['key'])} ({h['reach_now']})" for h in hosts[:TOP])},
         focus=r.names(hosts[0]["key"]))
 
@@ -452,9 +465,10 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
         # names that the period does not is named from the graph's window (.106 6.19.1: "removed workload …80103b")
         named_keys |= workload_hrefs(exposure) if exposure is not None else set()
         bounds = tuple(spec) if isinstance(spec, Sequence) else (spec,)
+        replaced: set[str] = set()
         removed = (traced_host_names(ctx, named_keys, min(w.start for w in bounds), max(w.end for w in bounds),
                                       lang, periods=tuple((w.start, w.end) for w in bounds),
-                                      fallback=analysis_window(row)) if bounds else {})
+                                      fallback=analysis_window(row), earlier=replaced) if bounds else {})
 
         def names(key: str) -> str:
             return host_name(lc.hosts, key, lang, lc.address_hosts, removed)
@@ -462,7 +476,8 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
         if scoped and exposure is not None:
             present = {k for (k,) in conn.execute(f"SELECT src_key FROM {_AGG} UNION SELECT dst_key FROM {_AGG}")}
             exposure = {**exposure, "hosts": [h for h in exposure.get("hosts") or () if h.get("key") in present]}
-        run = _Run(conn, thresholds, lang, admin, names, exposure)
+        run = _Run(conn, thresholds, lang, admin, names, exposure,
+                   lambda key: earlier_record(key, replaced, lc.address_hosts))
         for rule_id, rule in RULE_FUNCTIONS.items():
             run.hosts, run.hosts_top = [], False
             try:

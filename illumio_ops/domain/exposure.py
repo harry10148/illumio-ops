@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
 from itertools import pairwise
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -152,6 +152,23 @@ def paths_to(g: Graph, target: str, hops: int) -> dict[str, tuple[str, ...]]:
     t = g.index[target]
     nxt = _paths_to(g, g.rev, t, hops)
     return {g.nodes[s]: tuple(g.nodes[i] for i in _path(nxt, s, t)) for s in nxt}
+
+
+# How a daily snapshot's graph numbers were counted. 6.19.3: a pivot is a host a path goes through (pivots), not
+# every articulation point (.106: the lateral report's first page said 8 pivots from 12-08's snapshot, its table 5);
+# 6.19.4: the graph leaves out destinations on the internet (.106: 45 of its 112 hosts were BitTorrent peers). A
+# snapshot counted another way is neither shown nor compared as this one (stored_metric).
+GRAPH_COUNTED = "6.19.4"
+GRAPH_METRICS = frozenset({"nodes", "edges_now", "edges_enforced", "unknown_edges", "pivots_now",
+                           "assets_reachable_now", "assets_reachable_enforced", "max_reach_now"})
+
+
+def stored_metric(metrics: Mapping[str, Any] | None, key: str) -> int | None:
+    """A daily snapshot's number, or None: not there, or one of the graph's counted before GRAPH_COUNTED."""
+    if not metrics or (key in GRAPH_METRICS and metrics.get("graph_counted") != GRAPH_COUNTED):
+        return None
+    v = metrics.get(key)
+    return int(v) if isinstance(v, int | float) else None
 
 
 def pivots(g: Graph) -> frozenset[str]:

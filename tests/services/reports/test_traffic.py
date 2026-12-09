@@ -253,6 +253,13 @@ def test_decision_table_is_the_three_decisions_with_their_share_of_the_decided_f
     assert kpis["flows"] == 6 and kpis["connections"] == 100  # what was seen keeps the flows without a decision
 
 
+def test_a_share_that_is_there_is_never_printed_as_none(ctx):
+    """6.19.3 acceptance, .106: 2 blocked records (64 connections) of 640,000 read "0.0%", that is none blocked."""
+    _write(ctx, [flow(port=443, conns=2000), flow(port=443, decision="blocked", conns=1)])
+    rows = {r[0]: r for r in _table(_build(ctx), "decisions").rows}
+    assert rows["Blocked"][4] == "less than 0.1%" and rows["Allowed (a rule allows it)"][4] == "more than 99.9%"
+
+
 def test_a_period_with_no_decided_flow_has_an_empty_decision_table_that_says_why(ctx):
     _write(ctx, [flow(port=443, decision="unknown", conns=5), flow(port=22, decision="unknown", conns=5)])
     doc = _build(ctx)
@@ -310,7 +317,7 @@ def test_users_and_processes_follow_the_unmanaged_addresses_with_the_rows_they_h
     assert sum("rankings by these cover only that share" in q for q in doc.data_quality) == 1
     zh = _section(_build(ctx, lang=Language.ZH_TW), "users")
     assert zh.title == "使用者與程式"
-    assert [b.title for b in zh.blocks[1:]] == ["依不重複目的端數的使用者", "依連線數的程式"]
+    assert [b.title for b in zh.blocks[1:]] == ["依不重複目的端數的帳號名稱（不同主機的同名本機帳號合併）", "依連線數的程式"]
 
 
 def test_users_ranked_when_present_and_the_missing_process_ranking_is_said(ctx):
@@ -319,7 +326,7 @@ def test_users_ranked_when_present_and_the_missing_process_ranking_is_said(ctx):
     doc = _build(ctx)
     assert "users" in [s.id for s in doc.sections]
     tables = [b for b in _section(doc, "users").blocks if isinstance(b, TableBlock)]
-    assert [t.title for t in tables] == ["Users by distinct destinations"] and tables[0].rows == (("corp\\alice", 3),)
+    assert [t.title for t in tables] == ["Account names by distinct destinations (same-name local accounts on different hosts in one row)"] and tables[0].rows == (("corp\\alice", 3),)
     assert sum("names the initiating process, so there is no process ranking" in q for q in doc.data_quality) == 1
 
 

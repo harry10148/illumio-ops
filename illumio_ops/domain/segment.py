@@ -13,7 +13,13 @@ from typing import Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from illumio_ops.domain.filter import FilterSpec, PortProto, like_pattern, to_sql
+from illumio_ops.domain.filter import (
+    EndpointFilter,
+    FilterSpec,
+    PortProto,
+    like_pattern,
+    to_sql,
+)
 from illumio_ops.domain.timefmt import store_time
 from illumio_ops.domain.values import SegmentDimension, SegmentMetric, SegmentView
 
@@ -220,16 +226,23 @@ def compile_event_ranking(seg: EventSegment) -> tuple[str, list[Any]]:
 
 # ── the lateral-movement defaults (spec §6.5.7) ──────────────────────────────
 
+# A filter's dst_exclude that leaves out destinations on the internet: a public address no workload holds
+INSIDE_ONLY = EndpointFilter(public=True)
+
+
 def lateral_default_segments(admin_ports: Sequence[PortProto], *, start: datetime,
                              end: datetime) -> dict[str, FlowSegment]:
     """The workbench's default rankings and the report's "users and processes" section use these, never
     their own copies. system_accounts_on_admin ranks every initiating account: its caller keeps only the
-    rows is_system_account says yes to (the filter has no "only system accounts" condition)."""
+    rows is_system_account says yes to (the filter has no "only system accounts" condition). Destinations on the
+    internet are left out (INSIDE_ONLY): a BitTorrent client's peers on 5985 or 5432 made it the top "management
+    port" initiator on .106 (6.19.3 acceptance)."""
     ports = tuple(admin_ports)
 
     def ranking(dim: SegmentDimension, *, exclude_system: bool) -> FlowSegment:
         return FlowSegment(
-            filter=FilterSpec(start=start, end=end, ports=ports, exclude_system_accounts=exclude_system),
+            filter=FilterSpec(start=start, end=end, ports=ports, exclude_system_accounts=exclude_system,
+                              dst_exclude=INSIDE_ONLY),
             group_by=(GroupBy(dimension=dim),), metric=SegmentMetric.DISTINCT_DST, view=SegmentView.RANKING,
             limit=50)
 

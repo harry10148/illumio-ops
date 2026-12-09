@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from illumio_ops.domain.filter import FilterSpec, PortProto
 from illumio_ops.domain.identity import is_system_account
-from illumio_ops.domain.segment import lateral_default_segments
+from illumio_ops.domain.segment import INSIDE_ONLY, lateral_default_segments
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.analysis.segments import run_segment
 from illumio_ops.services.context import AppContext
@@ -63,7 +63,7 @@ def lateral_defaults(ctx: AppContext, *, start: datetime, end: datetime, now: da
     users = named("users", "admin_initiator_users")
     processes = named("processes", "admin_initiator_processes")
     system = [r for r in named("system_accounts", "system_accounts_on_admin", SYSTEM_SCAN) if is_system_account(r.name)]
-    fc = field_coverage(ctx, FilterSpec(start=start, end=end, ports=ports))
+    fc = field_coverage(ctx, FilterSpec(start=start, end=end, ports=ports, dst_exclude=INSIDE_ONLY))  # as ranked
     shown = {"users": users, "processes": processes, "system_accounts": system}
     return LateralDefaults(start=start, end=end, users=users[:TOP], processes=processes[:TOP],
                            system_accounts=system[:TOP],
