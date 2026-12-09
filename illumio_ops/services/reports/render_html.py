@@ -101,6 +101,7 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
 /* One row, as many equal cells as there are numbers (three at most); the cells of a row are as tall as the tallest.
    A narrow screen stacks them (each as tall as the tallest, by grid-auto-rows); paper keeps the row. */
 .lead-kpis { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; margin: 0 0 8px; }
+.lead-meaning { font-size: var(--fs-mini); color: var(--text-2); line-height: 1.45; }
 .lead-kpi { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0;
   display: flex; flex-direction: column; gap: 4px; break-inside: avoid; }
 .lead-label { font-size: var(--fs-body); color: var(--text-2); overflow-wrap: anywhere; }
@@ -273,9 +274,28 @@ def _kpi(k: Kpi, lang: Language) -> str:
             + (f'<div class="kpi-trend">{_esc(trend)}</div>' if trend else "") + "</div>")
 
 
-def _lead_kpi(k: Kpi, lang: Language) -> str:
-    """One of the lead numbers: name, value, the change from the previous period (not written without one), which
-    way is better (not written for a neutral number). Its note is under the row, so the cells stay level."""
+# What a lead number counts, in a line under its name (6.19.0, A3): fixed by how the number is computed.
+_MEANING_KEYS: dict[tuple[ReportType, str], str] = {
+    (ReportType.WEEKLY_OVERVIEW, "critical_high_findings"): "rpt_kpi_meaning_wk_findings",
+    (ReportType.WEEKLY_OVERVIEW, "vens_not_online"): "rpt_kpi_meaning_wk_vens",
+    (ReportType.WEEKLY_OVERVIEW, "pb_connections"): "rpt_kpi_meaning_wk_pb",
+    (ReportType.SECURITY_RISK, "maturity"): "rpt_kpi_meaning_sec_maturity",
+    (ReportType.SECURITY_RISK, "enforced_hosts_pct"): "rpt_kpi_meaning_sec_enforced",
+    (ReportType.SECURITY_RISK, "pb_flows"): "rpt_kpi_meaning_sec_pb",
+    (ReportType.TRAFFIC, "flows"): "rpt_kpi_meaning_tr_flows",
+    (ReportType.TRAFFIC, "sources"): "rpt_kpi_meaning_tr_sources",
+    (ReportType.TRAFFIC, "destinations"): "rpt_kpi_meaning_tr_destinations",
+    (ReportType.LATERAL_POSTURE, "assets_reachable"): "rpt_kpi_meaning_lat_assets",
+    (ReportType.LATERAL_POSTURE, "pivots"): "rpt_kpi_meaning_lat_pivots",
+    (ReportType.LATERAL_POSTURE, "new_detections"): "rpt_kpi_meaning_lat_detections",
+    (ReportType.LATERAL_POSTURE, "cross_env"): "rpt_kpi_meaning_lat_cross_env",
+}
+
+
+def _lead_kpi(k: Kpi, lang: Language, rt: ReportType) -> str:
+    """One of the lead numbers: name, what it counts, value, the change from the previous period (not written without
+    one: 6.6.0, a "no previous period" under every number was noise), which way is better (not written for a neutral
+    number). Its note is under the row, so the cells stay level."""
     change = _kpi_delta(k)
     lines = ""
     if change is not None:
@@ -285,8 +305,10 @@ def _lead_kpi(k: Kpi, lang: Language) -> str:
                   f"{_esc(kpi_trend(k, lang))}</div>")
     if k.better in BETTER_KEYS:
         lines += f'<div class="lead-better" data-role="kpi-better">{_esc(tr(lang, BETTER_KEYS[k.better]))}</div>'
+    meaning = _MEANING_KEYS.get((rt, k.key))
+    means = (f'<div class="lead-meaning" data-role="kpi-meaning">{_esc(tr(lang, meaning))}</div>' if meaning else "")
     return (f'<div class="lead-kpi" data-role="lead-kpi" data-kpi="{_esc(k.key)}">'
-            f'<div class="lead-label" data-role="kpi-label">{_esc(k.label)}</div>'
+            f'<div class="lead-label" data-role="kpi-label">{_esc(k.label)}</div>{means}'
             f'<div class="lead-value" data-role="kpi-value">{_esc(_kpi_value(k, lang))}</div>{lines}</div>')
 
 
@@ -530,15 +552,24 @@ def _badge(severity: Severity, lang: Language) -> str:
             f'{_esc(tr(lang, "severity_" + severity.value))}</span>')
 
 
+def _no_previous(doc: ReportDocument) -> str:
+    """finish.py's data note that no key number has a previous value — "" when the report does not carry it."""
+    said = tr(doc.lang, "rpt_quality_no_previous")
+    return said if said in doc.data_quality else ""
+
+
 def _lead(doc: ReportDocument) -> str:
     """The lead numbers in one row, and under it the notes of those that have one, each led by its number's name.
     Nothing when the report has no key number."""
     lang, lead = doc.lang, doc.kpis[:LEAD_KPIS]
     if not lead:
         return ""
-    notes = "".join(f"<p>{_esc(tr(lang, 'rpt_kpi_note_line', name=k.label, note=k.note))}</p>" for k in lead if k.note)
+    # "No previous period to compare with" stands beside the numbers it is about (6.19.0, E1), not in the data notes
+    none = _no_previous(doc)
+    notes = (f'<p data-role="no-previous">{_esc(none)}</p>' if none else "") + "".join(
+        f"<p>{_esc(tr(lang, 'rpt_kpi_note_line', name=k.label, note=k.note))}</p>" for k in lead if k.note)
     return (f'<div class="lead-kpis" data-role="lead-kpis" data-count="{len(lead)}">'
-            + "".join(_lead_kpi(k, lang) for k in lead) + "</div>"
+            + "".join(_lead_kpi(k, lang, doc.report_type) for k in lead) + "</div>"
             + (f'<div class="lead-notes" data-role="lead-notes">{notes}</div>' if notes else ""))
 
 
@@ -821,9 +852,10 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
     part_title = tr(lang, "rpt_part_how")
     bodies: dict[int, str] = {}
     for i, sec in enumerate([*ordinary, *part]):
-        if sec.id == NOTES:
-            bodies[id(sec)] = ('<ul class="notes-list">' + "".join(f"<li>{_esc(q)}</li>" for q in doc.data_quality)
-                               + "</ul>")
+        if sec.id == NOTES:  # less what the first page already says beside the numbers
+            beside = _no_previous(doc) if doc.kpis[:LEAD_KPIS] else ""
+            bodies[id(sec)] = ('<ul class="notes-list">' + "".join(f"<li>{_esc(q)}</li>" for q in doc.data_quality
+                                                                   if q != beside) + "</ul>")
         else:  # the tables of the closing part explain the report: paper prints them whole
             bodies[id(sec)] = _section_body(sec, names, tz, lang, base=doc.gui_base, print_cap=i < len(ordinary))
     first_page, cards, others = (_first_page(doc), "" if doc.report_type is ReportType.CUSTOM else _cards(doc),

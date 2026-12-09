@@ -93,3 +93,32 @@ def test_the_terms_listed_are_those_the_page_uses(ctx, report_type, lang):
     assert in_box and set(in_box) <= set(glossary.FIRST_PAGE)
     assert in_box == glossary.explained(glossary.found(glossary.page_text(first), lang), lang,
                                         within=glossary.FIRST_PAGE)
+
+
+@pytest.mark.parametrize("lang", list(Language))
+@pytest.mark.parametrize("report_type", sorted(glossary.GLOSSARY_TYPES, key=lambda t: t.value))
+def test_every_lead_number_says_what_it_counts(ctx, report_type, lang):
+    """A3: under each lead number's name, one line of what it counts (fixed by how it is computed)."""
+    from tests.services.reports.dom import dom
+    page = dom(_page(ctx, report_type, lang))
+    cells = page.find_attr("data-role", "lead-kpi")
+    assert cells, "the report has no lead number"
+    for cell in cells:
+        assert cell.text_of("data-role", "kpi-meaning").strip(), cell.attrs["data-kpi"]
+
+
+def test_no_previous_period_is_said_beside_the_numbers_not_in_the_data_notes():
+    """E1: finish.py's "no previous period" note is about the numbers, so the first page says it under them; the
+    data notes do not say it again. A report without lead numbers keeps it in the notes."""
+    from illumio_ops.domain.report import Kpi
+    from tests.services.reports.conftest import make_doc
+    from tests.services.reports.dom import dom
+    k = Kpi(key="pivots", label="Pivot hosts", value=4, previous=None, better="lower")
+    doc = finish(make_doc(kpis=(k,)))
+    said = "This report has no previous period to compare with: the key numbers are this period's only."
+    assert said in doc.data_quality, "finish.py no longer adds the note this test is about"
+    page = dom(render_html(doc, tz=rich.UTC))
+    assert page.one("data-role", "no-previous").text() == said
+    assert said not in page.one("class", "notes-list").text()
+    bare = dom(render_html(doc.model_copy(update={"kpis": ()}), tz=rich.UTC))
+    assert said in bare.one("class", "notes-list").text()

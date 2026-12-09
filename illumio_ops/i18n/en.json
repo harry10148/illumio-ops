@@ -4207,5 +4207,18 @@
   "rpt_gl_finding_def": "Something a report's rules found in the period that needs action, with its severity and what to do.",
   "rpt_gl_title": "Terms",
   "rpt_gl_intro": "The words this report uses that a reader new to Illumio may not know: those that appear in it.",
-  "rpt_gl_box_title": "Terms on this page"
+  "rpt_gl_box_title": "Terms on this page",
+  "rpt_kpi_meaning_wk_findings": "Problems the rules found in this period's traffic and VEN status that rate critical or high and need action.",
+  "rpt_kpi_meaning_wk_vens": "VENs not reporting now: these hosts' connections are not seen and new policy does not reach them.",
+  "rpt_kpi_meaning_wk_pb": "Connections no rule allows that were not blocked; they will be once the destination host is in Full.",
+  "rpt_kpi_meaning_sec_maturity": "A 0–100 score combining the share of hosts in Full, the share of connections a rule allows, how well management ports and ransomware-risk services are protected, and the share from sources without a VEN.",
+  "rpt_kpi_meaning_sec_enforced": "The share of managed hosts in Full: on them every connection no rule allows is blocked.",
+  "rpt_kpi_meaning_sec_pb": "Flow records no rule allows that were not blocked; they will be once the destination host is in Full.",
+  "rpt_kpi_meaning_tr_flows": "Flow records the PCE kept; one record is a source, destination and port over a stretch of time, and may hold many connections.",
+  "rpt_kpi_meaning_tr_sources": "Distinct sources (hosts or IP addresses) that made connections.",
+  "rpt_kpi_meaning_tr_destinations": "Distinct destinations (hosts or IP addresses) connected to.",
+  "rpt_kpi_meaning_lat_assets": "Hosts set as critical assets that another host can reach now over a management port that is not blocked.",
+  "rpt_kpi_meaning_lat_pivots": "Hosts management-port paths must pass through: removing one splits them in two.",
+  "rpt_kpi_meaning_lat_detections": "Suspicious behaviour first seen this period, for someone to confirm.",
+  "rpt_kpi_meaning_lat_cross_env": "Host pairs with management-port connections between environments (such as development and production)."
 }

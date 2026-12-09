@@ -4207,5 +4207,18 @@
   "rpt_gl_finding_def": "報表依規則檢查本期資料後列出、需要處理的項目，附嚴重度與建議做法。",
   "rpt_gl_title": "名詞說明",
   "rpt_gl_intro": "本報表用到、沒碰過 Illumio 的讀者可能不熟的詞，依本報表實際出現的挑出。",
-  "rpt_gl_box_title": "本頁用到的名詞"
+  "rpt_gl_box_title": "本頁用到的名詞",
+  "rpt_kpi_meaning_wk_findings": "依規則檢查本期流量與 VEN 狀態後，列為嚴重或高風險、需要處理的問題數。",
+  "rpt_kpi_meaning_wk_vens": "現在沒有回報的 VEN 台數：這些主機的連線看不到，新的政策也送不到。",
+  "rpt_kpi_meaning_wk_pb": "沒有規則允許、但還沒被擋下的連線次數：目的端切到 Full 之後就會被擋下。",
+  "rpt_kpi_meaning_sec_maturity": "0–100 的綜合分數：主機在 Full 的比例、連線有規則允許的比例、管理 port 與勒索軟體風險服務的防護、沒裝 VEN 的來源比例合計而成。",
+  "rpt_kpi_meaning_sec_enforced": "受管主機中在 Full 的比例：這些主機上沒有規則允許的連線一律擋下。",
+  "rpt_kpi_meaning_sec_pb": "沒有規則允許、但還沒被擋下的流量紀錄筆數：目的端切到 Full 之後就會被擋下。",
+  "rpt_kpi_meaning_tr_flows": "PCE 記下的流量紀錄筆數；一筆是同一來源、目的端與 port 在一段時間內的連線，可能包含多次連線。",
+  "rpt_kpi_meaning_tr_sources": "發起連線的不同來源（主機或 IP 位址）數。",
+  "rpt_kpi_meaning_tr_destinations": "被連線的不同目的端（主機或 IP 位址）數。",
+  "rpt_kpi_meaning_lat_assets": "設為重要資產的主機中，現在有其他主機能經由沒被擋的管理 port 連到的台數。",
+  "rpt_kpi_meaning_lat_pivots": "管理 port 路徑的必經主機：拿掉其中一台，路徑就斷成兩段。",
+  "rpt_kpi_meaning_lat_detections": "本期新出現、需要有人確認的可疑行為則數。",
+  "rpt_kpi_meaning_lat_cross_env": "不同環境（例如開發與正式）之間有管理 port 連線的主機對數。"
 }
