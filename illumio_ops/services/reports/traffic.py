@@ -5,6 +5,7 @@ rows under the report's filter; rankings are analysis segments (the workbench's 
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal
 
 from illumio_ops.domain.protocols import PROTOCOLS
 from illumio_ops.domain.report import (
@@ -45,7 +46,7 @@ _KPI_KEYS = {"flows": "rpt_trf_kpi_flows", "connections": "rpt_trf_kpi_connectio
              "pb_connections": "rpt_wk_kpi_pb_connections"}
 # Which way is better: the amount of traffic says nothing by itself (a reader took more traffic for worse, 6.19.0
 # reader test); connections no rule allows are fewer the better.
-_BETTER = {"pb_connections": "lower"}
+_BETTER: dict[str, Literal["lower", "higher", "neutral"]] = {"pb_connections": "lower"}
 
 
 def _kpi_values(t: FlowTotals) -> dict[str, int]:
