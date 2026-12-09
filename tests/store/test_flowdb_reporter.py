@@ -124,6 +124,7 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
         judge_echo_backlog(c, seconds=None)
         c.execute("ALTER TABLE flows DROP COLUMN ingest")
         c.execute("ALTER TABLE flows DROP COLUMN client_type")
+        c.execute("ALTER TABLE workloads DROP COLUMN networks_json")
         c.execute("DROP TABLE counting_change")
         c.execute("PRAGMA user_version = 19")
         c.commit()
