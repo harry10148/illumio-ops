@@ -1445,7 +1445,7 @@
   "rpt_rules_sec_unevaluated": "沒有評估的規則",
   "rpt_rules_tbl_unevaluated": "無法評估的規則",
   "rpt_act_focus": "{finding}：最多的是 {top}。",
-  "rpt_act_enforce": "把這些 Potentially Blocked 連線的目的端主機推進到 Full；Selective 只擋 Deny Rule 指定的連線。",
+  "rpt_act_enforce": "先跟服務擁有者確認這些 Potentially Blocked 連線哪些是需要的、補上允許規則，再把目的端主機分批推進到 Full：沒有規則允許的連線，切換後就會被擋下。Selective 只擋 Deny Rule 指定的連線。",
   "rpt_act_cross_env_rules": "確認哪些跨環境連線是需要的；其餘的若有規則允許就移除或收斂該規則，沒有規則允許的就擋下。",
   "rpt_act_narrow_rules": "只讓需要的來源連到這些 port：收斂允許它們的規則，沒有規則允許的就擋下。",
   "rpt_act_write_rules": "替確認過的流量補上規則。",

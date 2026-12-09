@@ -1445,7 +1445,7 @@
   "rpt_rules_sec_unevaluated": "Rules not evaluated",
   "rpt_rules_tbl_unevaluated": "Rules that were not evaluated",
   "rpt_act_focus": "{finding}: {top} has the most.",
-  "rpt_act_enforce": "Move the destination hosts of these Potentially Blocked connections to Full; Selective blocks only the connections a Deny Rule names.",
+  "rpt_act_enforce": "First confirm with the service owners which of these Potentially Blocked connections are needed and write allow rules for them, then move the destination hosts to Full in batches: a connection no rule allows is blocked once they are switched. Selective blocks only the connections a Deny Rule names.",
   "rpt_act_cross_env_rules": "Confirm which connections between environments are needed; for the others, remove or narrow the rules that allow them, and block the ones no rule allows.",
   "rpt_act_narrow_rules": "Let only the sources that need them reach these ports: narrow the rules that allow them, and block what no rule allows.",
   "rpt_act_write_rules": "Write rules for the traffic you have confirmed.",
