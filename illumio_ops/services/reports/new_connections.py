@@ -119,7 +119,7 @@ class _Builder:
         return tr(self.lang, msg, **params)
 
     def name(self, key: str) -> str:
-        return host_name(self.lc.hosts, key, self.lang)
+        return host_name(self.lc.hosts, key, self.lang, self.lc.address_hosts)
 
     def port_class(self, port: int, proto: int) -> str:
         cls = self.lc.admin_ports.class_of(None if port < 0 else port, proto)

@@ -92,11 +92,12 @@ def _with_exposure(focus: Mapping[str, Any] | None, exposure: Mapping[str, Any] 
     return {**(focus or {}), "items": [*((focus or {}).get("items") or ()), *added]}
 
 
-def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], lang: Language) -> tuple[Finding, ...]:
+def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], lang: Language,
+              address_hosts: Mapping[str, HostInfo] | None = None) -> tuple[Finding, ...]:
     def shown(value: object) -> object:
         # A host is named as an operator knows it, never by its href or its ip:<address> key.
         if isinstance(value, str) and (value in hosts or value.startswith("ip:") or "workloads/" in value):
-            return host_name(hosts, value, lang)
+            return host_name(hosts, value, lang, address_hosts)
         return value
     # Items that read the same (the same detection seen again, chains from one host to one target through different
     # hosts) are one finding naming every host involved: the list in rank order, the first of them keeping its place.
@@ -144,13 +145,13 @@ class _Builder:
     def name(self, key: str) -> str:
         host = self.lc.hosts.get(key)
         if (host is not None and host.hostname) or key.startswith("ip:"):
-            return host_name(self.lc.hosts, key, self.lang)
+            return host_name(self.lc.hosts, key, self.lang, self.lc.address_hosts)
         # not in the inventory (an unmanaged Workload, say): what the flows called it, as the workbench says it —
         # the inventory alone called it "removed" (6.15.0 on .106)
         if key not in self._named:
             from illumio_ops.services.hosts import display_names
             self._named[key] = display_names(self.inp.ctx, {key}, lang=self.lang).get(key) or host_name(
-                self.lc.hosts, key, self.lang)
+                self.lc.hosts, key, self.lang, self.lc.address_hosts)
         return self._named[key]
 
     def keys(self, **columns: Iterable[object]) -> dict[str, tuple[str | None, ...]]:
@@ -520,7 +521,8 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count),
-        findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang),
+        findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
+                           b.lc.address_hosts),
         findings_pending=pending, data_quality=tuple(quality),
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
         caveats=cov.caveats,

@@ -103,14 +103,18 @@ def unnamed_host(key: str, lang: Language, *, managed: bool | None = None) -> st
     return None
 
 
-def host_name(hosts: Mapping[str, HostInfo], key: str, lang: Language) -> str:
-    """A host as an operator knows it: its hostname, else the address of an ip:<address> key, else what it is
-    (unnamed_host)."""
+def host_name(hosts: Mapping[str, HostInfo], key: str, lang: Language,
+              address_hosts: Mapping[str, HostInfo] | None = None) -> str:
+    """A host as an operator knows it: its hostname, else an ip:<address> annotated with its unique current
+    inventory Workload, else the bare address, else what it is (unnamed_host)."""
     host = hosts.get(key)
     if host is not None and host.hostname:
         return host.hostname
     if key.startswith("ip:"):
-        return key.removeprefix("ip:")
+        address = key.removeprefix("ip:")
+        current = (address_hosts or {}).get(address)
+        return tr(lang, "rpt_host_ip_now", address=address, hostname=current.hostname) if current and current.hostname \
+            else address
     return (unnamed_host(key, lang, managed=host.managed if host else None) if host is None else None) or key
 
 

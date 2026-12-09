@@ -307,7 +307,7 @@ def test_coverage_table_is_the_three_decisions_and_says_how_many_flows_have_none
     assert ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see “Traffic that "
             "can only be watched”.") in words
     # both directions over decided flows: 3 of 4 into managed hosts, 2 of 3 out of them (with the undecided: 60%, 50%)
-    assert "Of flows with a decision into managed hosts, 75.0% are allowed by a rule" in words and "66.7%" in words
+    assert "By connections with a decision into managed hosts, 75.0% are allowed by a rule" in words and "66.7%" in words
 
 
 def test_no_note_about_undecided_flows_when_there_are_none(ctx):

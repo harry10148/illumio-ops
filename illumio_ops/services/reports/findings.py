@@ -380,7 +380,7 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
     admin = {(e.port, e.proto) for e in lc.admin_ports.entries if e.category is PortClass.REMOTE}
 
     def names(key: str) -> str:
-        return host_name(lc.hosts, key, lang)
+        return host_name(lc.hosts, key, lang, lc.address_hosts)
     out: list[RuleOutcome] = []
     with reads.reading(ctx) as conn:
         row = analysis.read_result(conn, "exposure")
