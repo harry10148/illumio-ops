@@ -377,3 +377,40 @@ def test_period_names_leave_kubernetes_and_unseen_removed_workloads_named(ctx):
     named = display_names(ctx, {k8s, gone}, lang=Language.EN, period=period)
     assert named == {k8s: "web-pod", gone: "old-nas (removed workload)"}
     assert display_names(ctx, {gone}, lang=Language.EN) == {gone: "old-nas"}  # no period: as before
+
+
+def test_hosts_named_alike_are_told_apart_by_their_key():
+    """6.19.4 reader test, .106: two "frontend → productcatalogservice" rows read as one pair counted twice; they were
+    replicas named alike."""
+    rows = (("frontend", "catalog", 5), ("frontend", "catalog", 4), ("cart", "redis", 3))
+    keys = [["w:/orgs/1/workloads/aaa111", "w:/orgs/1/workloads/bbb222", "w:/orgs/1/workloads/ccc333"],
+            ["w:/orgs/1/workloads/ddd444", "w:/orgs/1/workloads/ddd444", "w:/orgs/1/workloads/eee555"]]
+    out = flowsections.told_apart(rows, keys, [0, 1])
+    assert out == (("frontend (…aaa111)", "catalog", 5), ("frontend (…bbb222)", "catalog", 4), ("cart", "redis", 3))
+    # an address is shown whole: a fragment of it reads as another address
+    out = flowsections.told_apart((("DHCP", 2), ("DHCP", 1)), [["ip:10.0.0.5", "ip:10.0.0.15"]], [0])
+    assert out == (("DHCP (10.0.0.5)", 2), ("DHCP (10.0.0.15)", 1))
+
+
+def test_a_ranking_tells_apart_hosts_named_alike_and_says_how(ctx):
+    """Through ranking(), as a report builds it (.106: two "frontend → productcatalogservice" rows)."""
+    from illumio_ops.store.flowdb import workloads
+    hrefs = ("/orgs/1/workloads/aaa111", "/orgs/1/workloads/bbb222")
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href=h, hostname="frontend", name=None, managed=1, enforcement_mode="selective", visibility_level=None,
+            os_id=None, ven_version=None, ven_href=None, label_set=None, online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x") for h in hrefs])
+        flows = []
+        for i, h in enumerate(hrefs, start=10):
+            first = datetime(2026, 10, 22, 3, tzinfo=UTC)
+            raw = raw_flow(i, first, first + timedelta(minutes=5), port=443)
+            raw["src"]["workload"].update(href=h, hostname="frontend")
+            flows.append(normalize_flow(raw))
+        upsert_flows(conn, flows, origin=DataOrigin.INGEST, now=NOW)
+        conn.commit()
+    t = flowsections.ranking(_inp(ctx), title="By source", columns=(Column(key="h", label="Host"), COLS[1]),
+                             group_by=(GroupBy(dimension=SegmentDimension.SRC_HOST),), metric=SegmentMetric.FLOWS)
+    named = sorted(r[0] for r in t.rows if str(r[0]).startswith("frontend"))
+    assert named == ["frontend (…aaa111)", "frontend (…bbb222)"]
+    assert "told apart" in t.limit_note

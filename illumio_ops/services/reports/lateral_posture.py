@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from illumio_ops.domain.exposure import GRAPH_COUNTED, GRAPH_METRICS, stored_metric
+from illumio_ops.domain.exposure import GRAPH_COUNTED, stored_metric
 from illumio_ops.domain.focus import exposure_items
 from illumio_ops.domain.identity import key_outside
 from illumio_ops.domain.lateral import HostInfo
@@ -189,14 +189,17 @@ class _Builder:
         last_day = db_day(inp.end - timedelta(microseconds=1))
         prev_day = db_day(inp.start - timedelta(microseconds=1))
         last = _snapshot_on_or_before([s for s in snaps if s[0] >= db_day(inp.start)], last_day)
-        current = None if last is None else last[1]
-        previous = (_snapshot_on_or_before(snaps, prev_day) or (None, None))[1]
-        note = None
-        if current is None and exposure is not None:
-            current = {"assets_reachable_now": sum(1 for a in exposure.get("assets") or () if a.get("sources_now")),
-                       "pivots_now": sum(1 for h in exposure.get("hosts") or () if h.get("pivot_now")),
-                       "cross_env_edges": exposure.get("cross_env_total")}
-            note = self.t("rpt_lat_kpi_from_current")
+        before = _snapshot_on_or_before(snaps, prev_day)
+        previous = None if before is None else before[1]
+        computed = str((exposure or {}).get("computed_at") or "")
+        at = fmt_time(computed, inp.tz)
+        # an analysis made more than a period after the period ended is the state now, not the period's: nothing
+        # is compared with the period before it (6.19.5 review: an old period regenerated in December compared
+        # December's analysis with a snapshot from before that period, as "the previous period")
+        made = datetime.fromisoformat(computed) if computed else None
+        if made is not None and made.tzinfo is None:
+            made = made.replace(tzinfo=UTC)
+        of_period = made is not None and made - inp.end <= inp.end - inp.start
 
         recount: dict[str, Callable[[], int | None]] = {
                    "pivots_now": lambda: sum(1 for h in (exposure or {}).get("hosts") or () if h.get("pivot_now")),
@@ -204,33 +207,53 @@ class _Builder:
                                                        if a.get("sources_now")),
                    "cross_env_edges": lambda: (exposure or {}).get("cross_env_total")}
 
-        def metric(key: str, metric_key: str, label_key: str) -> tuple[Kpi, ...]:
-            """Nothing when the number is not there (6.6.0): an exposure not computed yet, or — for the reachable
-            assets — no critical asset chosen. The data notes say which (quality)."""
-            value = None if current is None else current.get(metric_key)
-            prev = stored_metric(previous, metric_key)  # a graph number counted another way: not compared
-            said = note
-            if metric_key in GRAPH_METRICS and note is None and current is not None:  # the period's last snapshot
-                value = stored_metric(current, metric_key)
-                if value is None and exposure is not None and current.get(metric_key) is not None:
-                    value = recount[metric_key]()  # counted another way then: the latest analysis, said so
-                    said = self.t("rpt_lat_kpi_recounted", version=GRAPH_COUNTED)
+        def metric(key: str, metric_key: str, label_key: str) -> Kpi | None:
+            """None when the number is not there (6.6.0): an exposure not computed yet, or — for the reachable
+            assets — no critical asset chosen. The data notes say which (quality).
+
+            One source on the page: the sections and the findings can only read the latest analysis, so the key
+            numbers do too whenever there is one (6.19.4 reader test, .106: 12 cross-environment pairs from the
+            period's last snapshot above, 13 in the table and the finding below, the note between them unread). The
+            stored snapshots give only the previous number, counted alike (stored_metric)."""
+            if exposure is not None:
+                value, prev = recount[metric_key](), stored_metric(previous, metric_key) if of_period else None
+            else:
+                value, prev = stored_metric(None if last is None else last[1], metric_key), stored_metric(previous,
+                                                                                                         metric_key)
             if value is None:
-                return ()
-            # the period's last day and the latest analysis, which the sections and findings show, differ: both
-            # said (6.19.3 acceptance, .106: 12 cross-environment pairs on the first page, 13 in its table and
-            # finding — a pair first seen in the analysis two days after the period)
-            latest = recount[metric_key]() if exposure is not None and said is None and last is not None else None
-            if latest is not None and latest != value:
-                said = self.t("rpt_lat_kpi_as_of", day=last[0] if last else "", value=f"{value:,}",
-                              at=fmt_time(str(exposure.get("computed_at") or ""), inp.tz) if exposure else "",
-                              latest=f"{latest:,}")
-            return (Kpi(key=key, label=self.t(label_key), value=value, previous=prev, better="lower", note=said),)
+                return None
+            return Kpi(key=key, label=self.t(label_key), value=value, previous=prev, better="lower")
+
+        graph_keys = {"assets_reachable": "assets_reachable_now", "pivots": "pivots_now", "cross_env": "cross_env_edges"}
+        assets = metric("assets_reachable", "assets_reachable_now", "rpt_lat_kpi_assets_reachable") \
+            if self.critical_set else None
+        pivots = metric("pivots", "pivots_now", "rpt_lat_kpi_pivots")
+        cross = metric("cross_env", "cross_env_edges", "rpt_lat_kpi_cross_env")
+        graph = [k for k in (assets, pivots, cross) if k is not None]
+        if exposure is not None and graph:
+            # one note, under the first of the numbers it names: under each it was said three times, and under the
+            # first alone it read as about that one (6.19.5 preview and review)
+            sep = "、" if self.lang is Language.ZH_TW else ", "
+            # the first number's name leads the line its note is printed on ("<name>: <note>"): the others named
+            parts = [self.t("rpt_lat_kpi_latest_with", names=sep.join(k.label for k in graph[1:]), at=at)
+                     if len(graph) > 1 else self.t("rpt_lat_kpi_latest", at=at)]
+            if not of_period:
+                parts.append(self.t("rpt_lat_kpi_not_of_period"))
+            else:
+                if before is not None and any(k.previous is not None for k in graph):
+                    parts.append(self.t("rpt_lat_kpi_prev_day", day=before[0]))
+                recounted = [k for k in graph if k.previous is None and previous is not None
+                             and previous.get(graph_keys[k.key]) is not None]
+                if recounted:
+                    parts.append(self.t("rpt_lat_kpi_prev_recounted", names=sep.join(k.label for k in recounted),
+                                        version=GRAPH_COUNTED))
+            first = graph[0]
+            noted = first.model_copy(update={"note": self.joined(*parts)})
+            assets, pivots, cross = (noted if k is first else k for k in (assets, pivots, cross))
 
         return (
-            *(metric("assets_reachable", "assets_reachable_now", "rpt_lat_kpi_assets_reachable")
-              if self.critical_set else ()),
-            *metric("pivots", "pivots_now", "rpt_lat_kpi_pivots"),
+            *((assets,) if assets is not None else ()),
+            *((pivots,) if pivots is not None else ()),
             # how many are high or critical, and that each is a signal to check: "388 new detections" alone read
             # as 388 intrusions (6.19.1 reader test, .106 zh and en)
             # all left out (made by the old rules): no number, not a 0 read as "nothing found"
@@ -239,7 +262,7 @@ class _Builder:
                    previous=detections_before, better="lower",
                    note=self.joined(self.t("rpt_lat_kpi_detections_note", high=f"{detections_high:,}")
                                     if detections_now else None, set_aside)),) if not self.detections_need_mode else ()),
-            *metric("cross_env", "cross_env_edges", "rpt_lat_kpi_cross_env"),
+            *((cross,) if cross is not None else ()),
         )
 
     # ── sections ─────────────────────────────────────────────────────────────
@@ -351,6 +374,10 @@ class _Builder:
         # its rows add up to the summary's two numbers
         intro = self.t("rpt_lat_pivots_intro", now=sum(1 for h in pivots if h.get("pivot_now")),
                        after=sum(1 for h in pivots if h.get("pivot_enforced")))
+        # as in the reach ranking: an earlier record of a host may be the same machine (6.19.4 reader test, .106:
+        # "5 pivots now", one of them ca's earlier record)
+        if n := sum(1 for h in pivots if earlier_record(str(h["key"]), self.earlier, self.lc.address_hosts)):
+            intro += " " + self.t("rpt_lat_reach_earlier", n=n, total=len(pivots))
         return Section(id="pivots", title=title, intro=intro, blocks=(table,))
 
     def findings_note(self, counts: Mapping[str, tuple[int, int]]) -> str:
@@ -475,9 +502,7 @@ class _Builder:
                 source_rows.append((self.name(src), n, None, self.t("rpt_kpi_no_previous")))
                 continue
             before = prev.get(src, 0)
-            change = self.t("rpt_lat_dir_prev_none") if before == 0 else self.t("rpt_lat_dir_times",
-                                                                                 x=f"{n / before:.1f}")
-            source_rows.append((self.name(src), n, before, change))
+            source_rows.append((self.name(src), n, before, self._change(n, before)))
         source_table = TableBlock(title=self.t("rpt_lat_tbl_directory_sources"), columns=(
             Column(key="source", label=self.t("rpt_col_source"), kind="host"),
             Column(key="now", label=self.t("rpt_col_connections"), kind="number"),
@@ -491,6 +516,18 @@ class _Builder:
         detector_tables = () if self.detections_need_mode else (det_table,)
         return Section(id="directory", title=title, intro=intro,
                        blocks=(server_table, *detector_tables, source_table))
+
+    def _change(self, n: int, before: int) -> str:
+        """A source's change against the previous period, in per cent below twice: "0.9 times" on twenty rows of
+        0.88 to 0.91 read as one rounded trend (6.19.4 reader test, .135)."""
+        if before == 0:
+            return self.t("rpt_lat_dir_prev_none")
+        if n >= 2 * before:
+            return self.t("rpt_lat_dir_times", x=f"{n / before:.1f}")
+        pct = round(abs(n - before) * 100 / before)
+        if pct == 0:
+            return self.t("rpt_lat_dir_same" if n == before else "rpt_lat_dir_under_one")
+        return self.t("rpt_lat_dir_more" if n > before else "rpt_lat_dir_less", pct=pct)
 
     def initiators_section(self) -> Section:
         """Who initiates management-port connections in the period (spec §6.5.7): the rankings the lateral

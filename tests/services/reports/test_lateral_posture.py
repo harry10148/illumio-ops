@@ -97,7 +97,7 @@ def _texts(doc):
     return "\n".join(out)
 
 
-def test_kpis_from_snapshots_and_previous(ctx):
+def test_kpis_are_the_latest_analysis_compared_with_the_stored_previous(ctx):
     _exposure(ctx)
     _snapshot(ctx, "2026-10-26", assets_reachable_now=2, pivots_now=4, cross_env_edges=5)
     _snapshot(ctx, "2026-10-19", assets_reachable_now=1, pivots_now=1, cross_env_edges=5)
@@ -111,10 +111,14 @@ def test_kpis_from_snapshots_and_previous(ctx):
     doc = build_lateral_posture(_inp(ctx))
     k = {x.key: x for x in doc.kpis}
     assert len(doc.kpis) == 4
-    assert (k["assets_reachable"].value, k["assets_reachable"].previous) == (2, 1)
-    assert (k["pivots"].value, k["pivots"].previous) == (4, 1)
+    # the latest analysis, as the sections below (1 asset reached, 1 pivot, 3 pairs); the period's last snapshot
+    # (2, 4, 5) is not shown, the previous one (10-19) is compared
+    assert (k["assets_reachable"].value, k["assets_reachable"].previous) == (1, 1)
+    assert (k["pivots"].value, k["pivots"].previous) == (1, 1)
+    assert k["assets_reachable"].note.endswith("were stored for 2026-10-19 (UTC).")
+    assert k["pivots"].note is None and k["cross_env"].note is None  # the same note, said once
     assert (k["new_detections"].value, k["new_detections"].previous) == (2, 1)
-    assert (k["cross_env"].value, k["cross_env"].previous) == (5, 5)
+    assert (k["cross_env"].value, k["cross_env"].previous) == (3, 5)
 
 
 def test_graph_numbers_counted_another_way_are_neither_shown_nor_compared(ctx):
@@ -126,20 +130,24 @@ def test_graph_numbers_counted_another_way_are_neither_shown_nor_compared(ctx):
     _snapshot(ctx, "2026-10-19", assets_reachable_now=1, pivots_now=1, cross_env_edges=5, graph_counted=None)
     k = {x.key: x for x in build_lateral_posture(_inp(ctx)).kpis}
     assert (k["pivots"].value, k["pivots"].previous) == (1, None)
-    assert k["pivots"].note.startswith("This number is counted differently since 6.19.4")
+    note = k["assets_reachable"].note  # said once, under the first of the numbers it is about
+    assert "counted before 6.19.4" in note and "not compared" in note and k["pivots"].note is None
     assert k["assets_reachable"].previous is None  # the graph's other numbers alike
-    assert (k["cross_env"].value, k["cross_env"].previous) == (5, 5)  # does not depend on the graph's counting
-    assert k["cross_env"].note.startswith("The period's last day (2026-10-26, UTC) stored 5;")  # the analysis: 3
+    assert (k["cross_env"].value, k["cross_env"].previous) == (3, 5)  # does not depend on the graph's counting
 
 
-def test_the_period_end_and_the_latest_analysis_are_both_said_when_they_differ(ctx):
-    """6.19.3 acceptance, .106: 12 cross-environment pairs on the first page from the period's last snapshot, 13 in
-    the table and the finding from the latest analysis two days later."""
+def test_a_key_number_is_the_one_its_section_shows(ctx):
+    """6.19.4 reader test, .106: 12 cross-environment pairs on the first page from the period's last snapshot, 13 in
+    the table and the finding from the latest analysis; the note saying both was read past. Whenever there is an
+    analysis, the key number is the section's."""
     _exposure(ctx)  # 1 pivot, 3 cross-environment pairs now
-    _snapshot(ctx, "2026-10-26", pivots_now=1, cross_env_edges=2)
-    zh = {x.key: x for x in build_lateral_posture(_inp(ctx, lang=Language.ZH_TW)).kpis}
-    assert zh["cross_env"].value == 2 and "存下的是 2；" in zh["cross_env"].note and zh["cross_env"].note.endswith("：3。")
-    assert zh["pivots"].note is None  # the same both ways: nothing to say
+    _snapshot(ctx, "2026-10-26", pivots_now=4, cross_env_edges=2)  # the period's last day: other numbers
+    doc = build_lateral_posture(_inp(ctx, lang=Language.ZH_TW))
+    k = {x.key: x for x in doc.kpis}
+    cross = next(b for b in _section(doc, "cross_env").blocks if isinstance(b, TableBlock))
+    pivots = next(b for b in _section(doc, "pivots").blocks if isinstance(b, TableBlock))
+    assert k["cross_env"].value == cross.total_rows == 3
+    assert k["pivots"].value == sum(1 for r in pivots.rows if r[2] in ("是", "否")) == 1  # pivots now
 
 
 def test_the_daily_chart_leaves_out_days_counted_another_way(ctx):
@@ -209,11 +217,16 @@ def test_previous_none_without_snapshot(ctx):
     assert k["pivots"].previous is None and k["assets_reachable"].previous is None
 
 
-def test_value_falls_back_to_current_exposure_and_says_so(ctx):
+def test_without_a_previous_the_numbers_still_say_when_they_are_of(ctx):
+    """6.19.5 preview, .106: 5 pivots under a period of 12-02 to 12-08, from the analysis of 12-10."""
     _exposure(ctx)
     doc = build_lateral_posture(_inp(ctx))
     k = {x.key: x for x in doc.kpis}
-    assert k["pivots"].value == 1 and k["pivots"].note  # from the current exposure result, noted
+    assert k["pivots"].value == 1 and k["pivots"].previous is None
+    note = k["assets_reachable"].note  # once, naming the numbers it is about (one under the first read as its own)
+    # printed after the first number's name ("Critical assets reachable: like Pivot hosts, …"): the others named
+    assert note.startswith("like Pivot hosts, Cross-environment") and "the latest analysis (" in note
+    assert k["pivots"].note is None
 
 
 def test_no_critical_assets_says_so(tmp_path):
@@ -299,7 +312,7 @@ def test_findings_say_how_they_were_chosen_beside_the_detections_counted(ctx):
     _detection(ctx, "auth_to_non_dc", datetime(2026, 10, 23, tzinfo=UTC),
                summary={"target": "game", "port": 88, "decision": "allowed"})
     doc = build_lateral_posture(_inp(ctx))
-    assert "the period has 2 new detections, 1 of them high or critical" in doc.findings_note
+    assert "The period has 2 new detections, 1 of them high or critical" in doc.findings_note
     assert "at most 5 items" in doc.findings_note and "not every detection of the period" in doc.findings_note
     assert "1 host pairs" in _section(doc, "exposure").intro
     assert not any("host pairs" in q for q in doc.data_quality)
@@ -634,11 +647,14 @@ def test_the_reach_ranking_says_how_many_rows_are_earlier_records(ctx):
     _exposure(ctx)
     with ctx.flows().connect() as conn:
         result = json.loads(analysis.read_result(conn, "exposure")["result_json"])
-        result["hosts"].append({"key": "ip:10.0.0.5", "reach_now": 1, "reach_enforced": 0, "pivot_now": False})
+        result["hosts"].append({"key": "ip:10.0.0.5", "reach_now": 1, "reach_enforced": 0, "pivot_now": True})
         analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
         conn.commit()
-    section = _section(build_lateral_posture(_inp(ctx)), "reach")
+    doc = build_lateral_posture(_inp(ctx))
+    section = _section(doc, "reach")
     assert "1 of the 3 rows are earlier records" in section.intro and "on the internet" not in section.intro
+    # the pivots too (6.19.4 reader test, .106: "5 pivots now", one of them ca's earlier record)
+    assert "1 of the 2 rows are earlier records" in _section(doc, "pivots").intro
     _exposure(ctx)  # no such row: nothing said
     assert "earlier record" not in _section(build_lateral_posture(_inp(ctx)), "reach").intro
 
@@ -672,3 +688,28 @@ def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(c
     # nor "detections that first appeared in the period" above the note that none ran (6.19.3 acceptance, .135)
     [det] = [x for x in doc.sections if x.id == "detections"]
     assert not det.intro and "first appeared" not in " ".join(det.blocks[0].paragraphs)
+
+
+@pytest.mark.parametrize(("now", "before", "said"), [
+    (88, 100, "12% fewer than the previous period"), (125, 100, "25% more than the previous period"),
+    (100, 100, "Same as the previous period"), (1001, 1000, "Within 1% of the previous period"),
+    (250, 100, "2.5× last period"), (3, 0, "None last period")])
+def test_a_directory_source_change_is_said_in_per_cent(now, before, said):
+    """6.19.4 reader test, .135: twenty rows of 0.88 to 0.91 all read "0.9 times", one rounded trend."""
+    from types import SimpleNamespace
+
+    from illumio_ops.services.reports.common import tr
+    from illumio_ops.services.reports.lateral_posture import _Builder
+    b = SimpleNamespace(t=lambda key, **kw: tr(Language.EN, key, **kw))
+    assert _Builder._change(b, now, before).startswith(said)  # type: ignore[arg-type]
+
+
+def test_an_analysis_long_after_the_period_is_not_compared_with_the_period_before(ctx):
+    """6.19.5 review: an old period regenerated later headlined the latest analysis and compared it, as "the previous
+    period", with the snapshot from before that period."""
+    _exposure(ctx, at=END + timedelta(days=30))
+    _snapshot(ctx, "2026-10-19", assets_reachable_now=1, pivots_now=1, cross_env_edges=5)
+    k = {x.key: x for x in build_lateral_posture(_inp(ctx)).kpis}
+    assert (k["pivots"].value, k["pivots"].previous, k["cross_env"].previous, k["assets_reachable"].previous) == \
+        (1, None, None, None)
+    assert "not compared with the previous period" in k["assets_reachable"].note

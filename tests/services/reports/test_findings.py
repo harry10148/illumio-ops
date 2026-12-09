@@ -383,7 +383,7 @@ def test_b007_counts_a_local_account_per_host(ctx):
     o = run(ctx, user_destination=2)["B007"]
     assert o.params["top_users"].startswith("corp\\bob (4), local account root on h1 (")  # h1: not in the inventory
     assert o.params["top_users"].endswith(") (3)")
-    assert findings.as_findings([o], Language.EN)[0].action_focus.endswith(": start with corp\\bob, first in this finding's ranking.")
+    assert findings.as_findings([o], Language.EN)[0].action_focus.endswith(": start with corp\\bob, the one this finding's details show the most of.")
 
 
 def test_b008_byte_outliers_need_byte_data(ctx):
@@ -439,7 +439,7 @@ def test_l008_pb_lateral(ctx):
     assert o.severity is Severity.HIGH
     # the most is an app label's hosts, said so ("the most is infra" read as a host: 6.19.2 reader test, .135)
     assert findings.as_findings([o], Language.EN)[0].action_focus == (
-        "Potentially Blocked Flows on Lateral Ports: start with the destination app DB, first in this finding's ranking.")
+        "Potentially Blocked Flows on Lateral Ports (a Path It Could Spread On, Not an Attack Seen): start with the destination app DB, the one this finding's details show the most of.")
 
 
 def test_l009_exfil_bytes(ctx):
@@ -663,9 +663,9 @@ def test_focus_is_the_first_row_not_cut_out_of_the_joined_text(ctx):
     assert o.params["top_destinations"].startswith("db, primary (2), ") and o.focus == "db, primary"
     assert o.params["top_destinations"].split(", ")[0] == "db"  # what cutting the text would have given
     (f,) = [f for f in findings.as_findings([o], Language.EN) if f.action_code]
-    assert f.action_focus == "Unblocked Connections on Ports Ransomware Often Uses (a Path It Could Spread On, Not an Attack Seen): start with db, primary, first in this finding's ranking."
+    assert f.action_focus == "Unblocked Connections on Ports Ransomware Often Uses (a Path It Could Spread On, Not an Attack Seen): start with db, primary, the one this finding's details show the most of."
     zh = findings.as_findings([o], Language.ZH_TW)[0]
-    assert zh.action_focus == "勒索軟體常利用的 port 上有沒被擋的連線（可擴散的路徑，不代表已遭攻擊）：先從 db, primary 看起（這項發現的排行第一）。"
+    assert zh.action_focus == "勒索軟體常利用的 port 上有沒被擋的連線（可擴散的路徑，不代表已遭攻擊）：先從 db, primary 看起（這項發現的明細裡，它涉及的量最多）。"
 
 
 def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):
