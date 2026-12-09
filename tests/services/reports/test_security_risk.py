@@ -73,11 +73,14 @@ def ctx(tmp_path):
 def test_uncovered_recommendation_kinds(ctx):
     _write(ctx, [flow(port=8080, decision="potentially_blocked", src_app="Web", dst_app="Web"),
                  flow(port=8080, decision="potentially_blocked", src_app="Web", dst_app="DB"),
-                 flow(port=8080, decision="potentially_blocked", unmanaged_src=True, dst_app="DB")])
+                 flow(port=8080, decision="potentially_blocked", unmanaged_src=True, dst_app="DB"),
+                 flow(port=8080, decision="potentially_blocked", src_app="Web", unmanaged_dst=True, dst_ip="10.7.0.1")])
     rows = {(r[0], r[1]): r[-1] for r in _tables(_build(ctx), "uncovered")[0].rows}
     assert "same app" in rows[("Web", "Web")].lower()
     assert "between" in rows[("Web", "DB")].lower()
     assert "label" in rows[("(no label)", "DB")].lower()
+    # not "between two apps" when the destination has none (6.19.4 reader test, .106)
+    assert rows[("Web", "(no label)")].startswith("The destination has no app label")
 
 
 def test_enforcement_progress_by_app(ctx):
@@ -307,7 +310,7 @@ def test_coverage_table_is_the_three_decisions_and_says_how_many_flows_have_none
     assert ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see “Traffic with no "
             "decision reported”.") in words
     # both directions over decided flows: 3 of 4 into managed hosts, 2 of 3 out of them (with the undecided: 60%, 50%)
-    assert "By connections with a decision into managed hosts, 75.0% are allowed by a rule" in words and "66.7%" in words
+    assert "By connections with a decision whose destination is a managed host, 75.0% are allowed by a rule" in words and "66.7%" in words
 
 
 def test_no_note_about_undecided_flows_when_there_are_none(ctx):

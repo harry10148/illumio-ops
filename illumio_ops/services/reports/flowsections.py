@@ -190,11 +190,29 @@ def ranking(inp: BuildInput, *, title: str, group_by: Sequence[GroupBy], metric:
            for i, g in enumerate(group_by)), r.value)
         for r in rows_in)
     by_host = [i for i, g in enumerate(group_by) if g.dimension in _HOSTS]
+    rows = told_apart(rows, [[r.keys[i] for r in rows_in] for i in by_host], by_host)
     shown = tuple(c.model_copy(update={"kind": "host"}) if i in by_host else c for i, c in enumerate(columns))
     return TableBlock(title=title, columns=shown, rows=rows, total_rows=len(rows), empty_text=empty,
                       limit_note=tr(inp.lang, "rpt_limit_top_n", n=limit) if limit_hit else None,
                       host_keys=host_keys(**{shown[i].key: [host_key({}, r.keys[i]) for r in rows_in]
                                              for i in by_host}))
+
+
+def told_apart(rows: tuple[tuple[Cell, ...], ...], keys: Sequence[Sequence[object]],
+               columns: Sequence[int]) -> tuple[tuple[Cell, ...], ...]:
+    """Rows whose host cells read alike for different hosts (container replicas named alike, say) get the end of the
+    host's key after the name: two "frontend → productcatalogservice" rows read as the same pair counted twice
+    (6.19.4 reader test, .106). `keys[n]` are the keys of column `columns[n]`, in the rows' order."""
+    out = [list(r) for r in rows]
+    for col, col_keys in zip(columns, keys, strict=True):
+        hosts_named: dict[Cell, set[str]] = {}
+        for row, key in zip(out, col_keys, strict=True):
+            if isinstance(key, str) and key:
+                hosts_named.setdefault(row[col], set()).add(key)
+        for row, key in zip(out, col_keys, strict=True):
+            if isinstance(key, str) and key and len(hosts_named.get(row[col], ())) > 1:
+                row[col] = f"{row[col]} (…{key.rsplit('/', 1)[-1][-6:]})"
+    return tuple(tuple(r) for r in out)
 
 
 def _side_text(side: EndpointFilter, lang: Language, prefix_key: str) -> list[str]:

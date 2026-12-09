@@ -351,7 +351,8 @@ def test_when_the_pce_cannot_give_the_traffic_the_report_is_still_made(tmp_path,
     assert values["pb_connections"] is None and values["new_connections"] is None
     assert values["new_alerts"] == 1 and values["vens_not_online"] == 1 and values["provisions"] == 1
     # the second sentence form: no traffic number, and no "could not be computed"
-    assert row.conclusion == "Alerts sent this period: 1; VENs out of contact now: 1; policy provisions: 1."
+    assert row.conclusion == ("Alerts sent this period: 1; VENs out of contact now: 1; "
+                              "policy provisions (draft changes made live): 1.")
     page = dom(_html(ctx, row))
     text = page.text()
     assert "The traffic of this period could not be had from the PCE: the query to the PCE failed" in text

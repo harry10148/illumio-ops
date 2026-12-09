@@ -358,6 +358,8 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     def advice(src: Any, dst: Any) -> str:
         if src == no_label:
             return t("rpt_sec_advice_unlabeled")
+        if dst == no_label:  # not "between two apps": one side has none (6.19.4 reader test, .106 "Endpoint → none")
+            return t("rpt_sec_advice_unlabeled_dst")
         return t("rpt_sec_advice_same_app") if src == dst else t("rpt_sec_advice_cross_app")
     uncovered = uncovered_base.model_copy(update={
         "columns": (*uncovered_base.columns, Column(key="advice", label=t("rpt_col_action"))),

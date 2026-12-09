@@ -377,3 +377,13 @@ def test_period_names_leave_kubernetes_and_unseen_removed_workloads_named(ctx):
     named = display_names(ctx, {k8s, gone}, lang=Language.EN, period=period)
     assert named == {k8s: "web-pod", gone: "old-nas (removed workload)"}
     assert display_names(ctx, {gone}, lang=Language.EN) == {gone: "old-nas"}  # no period: as before
+
+
+def test_hosts_named_alike_are_told_apart_by_their_key():
+    """6.19.4 reader test, .106: two "frontend → productcatalogservice" rows read as one pair counted twice; they were
+    replicas named alike."""
+    rows = (("frontend", "catalog", 5), ("frontend", "catalog", 4), ("cart", "redis", 3))
+    keys = [["w:/orgs/1/workloads/aaa111", "w:/orgs/1/workloads/bbb222", "w:/orgs/1/workloads/ccc333"],
+            ["w:/orgs/1/workloads/ddd444", "w:/orgs/1/workloads/ddd444", "w:/orgs/1/workloads/eee555"]]
+    out = flowsections.told_apart(rows, keys, [0, 1])
+    assert out == (("frontend (…aaa111)", "catalog", 5), ("frontend (…bbb222)", "catalog", 4), ("cart", "redis", 3))
