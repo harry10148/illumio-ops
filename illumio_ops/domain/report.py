@@ -185,6 +185,9 @@ class ReportDocument(_Model):
     # Results this install's collection mode never produces (lightweight mode runs no detector): said as such on the
     # first page, never as a result still to come. Translated short names, like findings_pending.
     findings_off: tuple[str, ...] = ()
+    # One sentence under the findings heading saying how they were chosen, where the report counts more than it lists
+    # as findings (6.19.1: the lateral report's 5 findings beside its 388 new detections read as a contradiction).
+    findings_note: str = ""
     gui_link: str | None = None
     export: RowsExport | None = None  # the JSON / CSV content, for types that make those formats
     conclusion: str = ""  # the one opening sentence (domain/conclusion.py), filled by the generator

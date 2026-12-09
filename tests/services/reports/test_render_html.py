@@ -133,9 +133,9 @@ def test_pending_findings_are_said_in_every_renderer(lang, findings, pending, ex
     (Language.ZH_TW, (), (),
      "這個安裝是輕量模式，不會產生偵測，所以這裡不會列出；要有偵測，請到「資料收集」頁改為告警或完整模式。"),
     (Language.EN, (Finding(severity=Severity.HIGH, title="Open RDP", why="w", action="a"),), (),
-     "Lightweight mode produces no detections: the above does not include them."),
+     "This install runs in lightweight mode (it keeps no traffic between collections) and produces no detections: the above does not include them."),
     (Language.EN, (), ("exposure analysis",),
-     "Lightweight mode produces no detections: the above does not include them."),
+     "This install runs in lightweight mode (it keeps no traffic between collections) and produces no detections: the above does not include them."),
 ])
 def test_results_the_mode_never_produces_are_not_said_as_still_to_come(lang, findings, pending, expected):
     """Lightweight mode runs no detector: "no result this time" would promise one (6.18.3)."""

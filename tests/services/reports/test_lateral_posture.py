@@ -133,7 +133,7 @@ def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
     assert [row[0] for row in table.rows] == ["app-01", "bak-01", "fin-db-01"]
     assert [row[2] for row in table.rows] == ["Yes", "No", "Yes (only once all are in Full)"]
     assert table.total_rows == len(table.rows) == 3
-    assert table.columns[2].label == "A pivot once all in Full"
+    assert table.columns[2].label == "A pivot once all in Full (estimate)"
     assert "Pivots now: 2; pivots once all are in Full: 2" in section.intro  # the rows add up to both numbers
 
 
@@ -248,6 +248,26 @@ def test_detections_section_counts_and_lists(ctx):
     by_detector, detail = [b for b in sec.blocks if isinstance(b, TableBlock)]
     assert {r[0]: r[1] for r in by_detector.rows} == {"Fan-out": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
     assert detail.total_rows == 2 and detail.rows[0][1] == "Fan-out"  # high first
+
+
+def test_findings_say_how_they_were_chosen_beside_the_detections_counted(ctx):
+    """6.19.1: 5 findings beside 388 new detections read as a contradiction. A sentence under the findings heading
+    says they are the first focus-list items and how many detections, how many high or critical, the period has; the
+    unknown host pairs stand in the exposure section's intro, beside the table they change, not in the data notes."""
+    _exposure(ctx)
+    _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
+    _detection(ctx, "auth_to_non_dc", datetime(2026, 10, 23, tzinfo=UTC),
+               summary={"target": "game", "port": 88, "decision": "allowed"})
+    doc = build_lateral_posture(_inp(ctx))
+    assert "the period has 2 new detections, 1 of them high or critical" in doc.findings_note
+    assert "at most 5 items" in doc.findings_note and "not every detection of the period" in doc.findings_note
+    assert "1 host pairs" in _section(doc, "exposure").intro
+    assert not any("host pairs" in q for q in doc.data_quality)
+    from illumio_ops.services.reports.finish import finish
+    from illumio_ops.services.reports.render_html import render_html
+    html = render_html(finish(doc), tz=UTC)
+    note = html.split('data-role="findings-note">', 1)[1].split("</p>", 1)[0]
+    assert "2 new detections" in note and html.index('data-role="findings-note"') > html.index('data-role="findings"')
 
 
 def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ctx):

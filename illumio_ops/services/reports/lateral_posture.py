@@ -64,6 +64,7 @@ FINDING_ACTIONS = {FocusKind.DETECTION.value: ("lat_detection", "rpt_act_lat_det
                    FocusKind.EXPOSURE_ASSET.value: ("lat_exposure_asset", "rpt_act_lat_exposure_asset"),
                    FocusKind.PIVOT_HOST.value: ("lat_pivot_host", "rpt_act_lat_pivot_host"),
                    FocusKind.CROSS_ENV.value: ("lat_cross_env", "rpt_act_lat_cross_env")}
+FINDINGS_MAX = 5  # findings the report lists: the first items of the focus list, after merging those that read alike
 DIRECTORY_DETECTORS = ("auth_to_non_dc", "new_dc_client", "directory_surge")
 EDGE_STATE_KEYS = {k: DECISION_KEYS[k] for k in ("allowed", "potentially_blocked", "unknown")}
 
@@ -116,7 +117,7 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
         if key in merged:
             merged[key][1].extend(str(n) for n in named)
             continue
-        if len(merged) == 5:
+        if len(merged) == FINDINGS_MAX:
             continue  # still read on: a later item may read as one already listed
         merged[key] = (Severity(item.get("severity", "medium")), [str(n) for n in named], title, why)
     out = []
@@ -221,6 +222,10 @@ class _Builder:
         intro = self.t("rpt_lat_exposure_intro", hops=exposure.get("hops"),
                        days=(datetime.fromisoformat(exposure["observation_to"])
                              - datetime.fromisoformat(exposure["observation_from"])).days)
+        # the host pairs without a decision beside the table they change (6.19.1: a reader met them in the data
+        # notes, pages after the table, and could not tell why the two columns differ)
+        if exposure.get("unknown_edges"):
+            intro += " " + self.t("rpt_lat_unknown_edges", n=exposure["unknown_edges"])
         return Section(id="exposure", title=title, intro=intro, blocks=(table, trend))
 
     def assets_section(self, exposure: Mapping[str, Any] | None) -> Section | None:
@@ -288,6 +293,16 @@ class _Builder:
         intro = self.t("rpt_lat_pivots_intro", now=sum(1 for h in pivots if h.get("pivot_now")),
                        after=sum(1 for h in pivots if h.get("pivot_enforced")))
         return Section(id="pivots", title=title, intro=intro, blocks=(table,))
+
+    def findings_note(self, counts: Mapping[str, tuple[int, int]]) -> str:
+        """How the findings were chosen, beside how many detections the period has: the findings are the first items
+        of the focus list, so a period with hundreds of detections lists a few (6.19.0 reader test). Nothing in a
+        lightweight install (no detector) or a period without detections."""
+        total = sum(n for n, _ in counts.values())
+        if self.detections_need_mode or not total:
+            return ""
+        return self.t("rpt_lat_findings_note", n=FINDINGS_MAX, total=total, high=sum(h for _, h in counts.values()),
+                      section=self.t("rpt_lat_sec_detections"))
 
     def detections_section(self, counts: Mapping[str, tuple[int, int]], rows: Sequence[Any], total: int) -> Section:
         title = self.t("rpt_lat_sec_detections")
@@ -476,8 +491,6 @@ class _Builder:
             if inp.now - computed > STALE_AFTER:
                 lines.append(self.t("rpt_lat_exposure_stale", hours=f"{age_hours:.0f}"))
             result = json.loads(exposure_row["result_json"])
-            if result.get("unknown_edges"):
-                lines.append(self.t("rpt_lat_unknown_edges", n=result["unknown_edges"]))
             if result.get("limits_hit"):
                 lines.append(self.t("rpt_lat_limits_hit", what=", ".join(result["limits_hit"])))
         if not lc.baseline_full():
@@ -525,6 +538,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
                            b.lc.address_hosts),
         findings_pending=pending, data_quality=tuple(quality),
+        findings_note=b.findings_note(counts),
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
         # no critical asset chosen: the reader would take "no asset reachable" from a report that cannot say it
         # (6.19.0 reader test, .106) — said before the numbers, after what the coverage asks first

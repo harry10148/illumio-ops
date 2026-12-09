@@ -17,7 +17,11 @@ setting got alerts for it (test_report_i18n._alerts_sample); no other type reads
 sample; the bare sample has no stored detections or alerts.
 
 6.19.0: the weekly overview leads with its critical and high findings (critical_high_findings): the traffic rules'
-— the security risk report's number for the period, 12 and 11 — and the VENs', 1 and 0. No other entry changed."""
+— the security risk report's number for the period, 12 and 11 — and the VENs', 1 and 0. No other entry changed.
+
+6.19.1: the traffic report leads with the same critical and high findings (12 and 11, the security risk report's)
+and counts its Potentially Blocked connections (1 in both samples: the one Potentially Blocked flow carries one
+connection). No other entry changed."""
 import pytest
 
 from illumio_ops.domain.values import Language, ReportType
@@ -41,7 +45,8 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),
         },
         "traffic": {
-            "flows": (37, None), "connections": (37, None), "sources": (36, None), "destinations": (25, None),
+            "critical_high_findings": (12, None), "flows": (37, None), "connections": (37, None),
+            "sources": (36, None), "destinations": (25, None), "pb_connections": (1, None),
         },
         "security_risk": {
             "maturity": (66, None), "enforced_hosts_pct": (0.0, None), "allowed_pct": (94.6, None),
@@ -110,7 +115,8 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),
         },
         "traffic": {
-            "flows": (37, None), "connections": (37, None), "sources": (36, None), "destinations": (25, None),
+            "critical_high_findings": (11, None), "flows": (37, None), "connections": (37, None),
+            "sources": (36, None), "destinations": (25, None), "pb_connections": (1, None),
         },
         "security_risk": {
             "maturity": (68, None), "enforced_hosts_pct": (0.0, None), "allowed_pct": (94.6, None),
@@ -226,3 +232,13 @@ def test_the_weekly_findings_number_says_the_security_risk_reports_part(built, i
     vens = weekly - risk
     assert vens >= 0
     assert notes["weekly_overview"] == f"Traffic rules: {risk} (the same rules as the security risk report); VEN status: {vens}."
+
+
+@pytest.mark.parametrize("install", ["full", "bare"])
+def test_one_number_two_reports_one_value(built, install):
+    """6.19.1: the traffic report leads with the critical and high findings — the security risk report's rules over
+    the same period — and the Potentially Blocked connections the weekly overview counts. Built from one install, each
+    pair is one value: two reports of one period never give a number of one name two values."""
+    numbers, _, _ = built[install]
+    assert numbers["traffic"]["critical_high_findings"][0] == numbers["security_risk"]["critical_high_findings"][0]
+    assert numbers["traffic"]["pb_connections"][0] == numbers["weekly_overview"]["pb_connections"][0]

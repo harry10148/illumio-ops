@@ -70,7 +70,7 @@ def test_inbound_single_definition(ctx):
     # Into a managed host = the destination is managed, whoever started it (5.x had three definitions).
     _write(ctx, [flow(port=443, unmanaged_src=True), flow(port=443), flow(port=443, unmanaged_dst=True)])
     row = next(r for r in _table(_build(ctx), "decisions").rows if r[0] == "Allowed (a rule allows it)")
-    assert row[4] == 2 and row[5] == "66.7%"
+    assert row[5] == 2 and row[6] == "66.7%"
 
 
 def test_bytes_section_states_coverage(tmp_path):
@@ -238,12 +238,14 @@ def test_decision_table_is_the_three_decisions_with_their_share_of_the_decided_f
     _write(ctx, decided_and_not())
     doc = _build(ctx)
     table = _table(doc, "decisions")
-    assert [c.key for c in table.columns] == ["decision", "flows", "share", "connections", "into_managed",
-                                              "into_managed_pct"]
-    assert [r[:4] for r in table.rows] == [
-        ("Allowed (a rule allows it)", 3, "75.0%", 10),
-        ("Potentially Blocked", 1, "25.0%", 30), ("Blocked", 0, "0.0%", 0)]
+    assert [c.key for c in table.columns] == ["decision", "flows", "share", "connections", "share_connections",
+                                              "into_managed", "into_managed_pct"]
+    # 6.19.1: each decision's share by connections beside its share by records (one record can hold many)
+    assert [r[:5] for r in table.rows] == [
+        ("Allowed (a rule allows it)", 3, "75.0%", 10, "25.0%"),
+        ("Potentially Blocked", 1, "25.0%", 30, "75.0%"), ("Blocked", 0, "0.0%", 0, "0.0%")]
     assert sum(float(r[2].rstrip("%")) for r in table.rows) == 100.0
+    assert sum(float(r[4].rstrip("%")) for r in table.rows) == 100.0
     words = " ".join(p for b in _section(doc, "decisions").blocks if isinstance(b, TextBlock) for p in b.paragraphs)
     assert words == ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see "
                      "“Traffic that can only be watched”.")

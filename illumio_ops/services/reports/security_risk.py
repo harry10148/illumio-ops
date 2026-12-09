@@ -262,13 +262,16 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         ransomware_protected_pct=t("rpt_sec_see_ransomware", report=t("rpt_title_ransomware")))
     percent = {"enforced_hosts_pct", "allowed_pct", "ransomware_protected_pct"}
     higher = {"maturity", "enforced_hosts_pct", "allowed_pct", "ransomware_protected_pct"}
+    # more connections blocked is no worse: hosts moved to Full block what no rule allows, as they should (6.19.1;
+    # the score no longer counts blocked connections against the policy part either)
+    neutral = {"blocked_flows"}
     previous: dict[str, float | int | None] = dict(before or {})
     if hosts_before is not None:
         previous["enforced_hosts_pct"] = _full_pct(hosts_before.modes.get("full", 0), hosts_before.hosts)
     if same_parts and score_before is not None and score_before.score is not None and values["maturity"] is not None:
         previous["maturity"] = round(score_before.score)
     kpis = tuple(Kpi(key=k, label=t(label), value=values[k], previous=previous.get(k),
-                     unit="percent" if k in percent else "count", better="higher" if k in higher else "lower",
+                     unit="percent" if k in percent else "count", better="higher" if k in higher else "neutral" if k in neutral else "lower",
                      note=notes.get(k)) for k, label in _KPI_KEYS.items()
                  # a number another analysis has not produced is left out; the data notes say why (6.6.0)
                  if not (k == "ransomware_protected_pct" and values[k] is None))
@@ -311,9 +314,12 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         columns=(Column(key="decision", label=t("rpt_col_decision")),
                  Column(key="flows", label=t("rpt_col_flows"), kind="number"),
                  Column(key="share", label=t("rpt_col_share_flows")),
-                 Column(key="connections", label=t("rpt_col_connections"), kind="number")),
-        rows=tuple((t(DECISION_KEYS[d.decision]), d.flows, pct(d.flows, totals.decided_flows), d.connections)
-                   for d in decided),
+                 Column(key="connections", label=t("rpt_col_connections"), kind="number"),
+                 # the share by connections too: one record can hold many, and the two shares differ a lot (.106:
+                 # Potentially Blocked 99.8% of the records, 83.1% of the connections; 6.19.0 reader test)
+                 Column(key="share_connections", label=t("rpt_col_share_connections"))),
+        rows=tuple((t(DECISION_KEYS[d.decision]), d.flows, pct(d.flows, totals.decided_flows), d.connections,
+                    pct(d.connections, totals.decided_connections)) for d in decided),
         total_rows=len(decided), empty_text=no_decided if totals.flows else no_flows)
     # Lateral movement has its own report: one sentence here names it. It stands with a chapter that has something
     # to show; in a period without traffic the chapter stays what it was, a table with no rows (finish folds it).

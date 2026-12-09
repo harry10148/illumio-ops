@@ -18,7 +18,7 @@ from illumio_ops.domain.report import (
     TextBlock,
 )
 from illumio_ops.domain.segment import GroupBy
-from illumio_ops.domain.values import SegmentDimension, SegmentMetric
+from illumio_ops.domain.values import SegmentDimension, SegmentMetric, Severity
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.flowsource import (
     FlowTotals,
@@ -41,11 +41,17 @@ from illumio_ops.services.reports.registry import BuildInput
 TOP = 20
 APP = "app"
 _KPI_KEYS = {"flows": "rpt_trf_kpi_flows", "connections": "rpt_trf_kpi_connections",
-             "sources": "rpt_trf_kpi_sources", "destinations": "rpt_trf_kpi_destinations"}
+             "sources": "rpt_trf_kpi_sources", "destinations": "rpt_trf_kpi_destinations",
+             "pb_connections": "rpt_wk_kpi_pb_connections"}
+# Which way is better: the amount of traffic says nothing by itself (a reader took more traffic for worse, 6.19.0
+# reader test); connections no rule allows are fewer the better.
+_BETTER = {"pb_connections": "lower"}
 
 
 def _kpi_values(t: FlowTotals) -> dict[str, int]:
-    return {"flows": t.flows, "connections": t.connections, "sources": t.sources, "destinations": t.destinations}
+    pb = next((d.connections for d in t.by_decision if d.decision == "potentially_blocked"), 0)
+    return {"flows": t.flows, "connections": t.connections, "sources": t.sources, "destinations": t.destinations,
+            "pb_connections": pb}
 
 
 def build_traffic(inp: BuildInput) -> ReportDocument:
@@ -66,7 +72,7 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
     no_flows = t("rpt_no_flows_filtered" if inp.params.filter is not None else "rpt_no_flows")
     now_v = _kpi_values(totals)
     kpis = tuple(Kpi(key=k, label=t(label), value=now_v[k] if totals.flows else None,
-                     previous=before[k] if before is not None else None,
+                     previous=before[k] if before is not None else None, better=_BETTER.get(k, "neutral"),
                      note=None if totals.flows else no_flows) for k, label in _KPI_KEYS.items())
 
     def pct(n: int, d: int) -> str:
@@ -81,10 +87,12 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
                  Column(key="flows", label=t("rpt_col_flows"), kind="number"),
                  Column(key="share", label=t("rpt_col_share_flows")),
                  Column(key="connections", label=t("rpt_col_connections"), kind="number"),
+                 Column(key="share_connections", label=t("rpt_col_share_connections")),
                  Column(key="into_managed", label=t("rpt_col_into_managed"), kind="number"),
                  Column(key="into_managed_pct", label=t("rpt_col_into_managed_pct"))),
         rows=tuple((t(DECISION_KEYS[d.decision]), d.flows, pct(d.flows, totals.decided_flows), d.connections,
-                    d.into_managed, pct(d.into_managed, d.flows)) for d in decided),
+                    pct(d.connections, totals.decided_connections), d.into_managed, pct(d.into_managed, d.flows))
+                   for d in decided),
         total_rows=len(decided), empty_text=t("rpt_no_decided_flows") if totals.flows else no_flows)
     decision_blocks: tuple[TableBlock | TextBlock | BarBlock, ...] = (
         decisions, *flowsections.decided_note(lang, totals.undecided))
@@ -168,6 +176,12 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
 
     outcomes = findings.run_rules(inp.ctx, spec, inp.ctx.settings.current().reports.rule_thresholds, lang,
                                   now=inp.now, scoped=inp.params.filter is not None) if totals.flows else []
+    # what the first page leads with (6.19.1): the 6.19.0 reader test read the first page's amounts of traffic and
+    # missed the critical findings below them. The previous period's count comes from its stored report, if any.
+    kpis = (Kpi(key="critical_high_findings", label=t("rpt_sec_kpi_critical_high"),
+                value=sum(1 for o in outcomes if o.severity in (Severity.CRITICAL, Severity.HIGH))
+                if totals.flows else None, previous=None, better="lower",
+                note=None if totals.flows else no_flows), *kpis)
     filter_line = flowsections.filter_text(inp.params.filter, lang)
     cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz, flows=True)
     quality = (*cov.lines,
