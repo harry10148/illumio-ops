@@ -3945,7 +3945,7 @@
   "rpt_wk_tbl_ven_state": "VENs by state",
   "rpt_wk_col_state": "State",
   "rpt_wk_tbl_lost": "VENs that went quiet in this period and are still out of contact",
-  "rpt_wk_lost_none": "No VEN went out of contact in this period. The {n} out of contact now had their last heartbeat outside it: {before} before it began, {after} after it ended.",
+  "rpt_wk_lost_none": "The {n} out of contact now did not go out of contact in this period: their last heartbeat was {before} before it began and {after} after it ended, so none is listed here.",
   "rpt_wk_tbl_modes": "Managed hosts by enforcement mode",
   "rpt_wk_col_hosts_now": "Hosts now",
   "rpt_wk_col_hosts_before": "Hosts on the previous period's last day",

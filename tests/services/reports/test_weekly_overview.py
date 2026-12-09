@@ -253,8 +253,8 @@ def test_an_empty_lost_table_says_when_the_vens_out_of_contact_went_quiet(tmp_pa
     _inventory(ctx, [host("late", online=0, hb=timedelta(minutes=30)), host("old", online=0, hb=timedelta(days=20)),
                      host("fine")])
     assert _table(_build(ctx), "vens", 1).empty_text == (
-        "No VEN went out of contact in this period. The 2 out of contact now had their last heartbeat outside it: "
-        "1 before it began, 1 after it ended.")
+        "The 2 out of contact now did not go out of contact in this period: their last heartbeat was 1 before it "
+        "began and 1 after it ended, so none is listed here.")  # not "no VEN went out of contact" first (6.19.2)
     ctx2 = configured_ctx(tmp_path / "none")
     _inventory(ctx2, [host("fine")])
     assert _table(_build(ctx2), "vens", 1).empty_text == "No VEN is out of contact now."

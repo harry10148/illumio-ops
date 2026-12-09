@@ -3945,7 +3945,7 @@
   "rpt_wk_tbl_ven_state": "VEN 的狀態",
   "rpt_wk_col_state": "狀態",
   "rpt_wk_tbl_lost": "本期內失聯、至今仍失聯的 VEN",
-  "rpt_wk_lost_none": "本期內沒有 VEN 失聯。現在失聯的 {n} 台，最後心跳都在本期以外：{before} 台在本期開始前、{after} 台在本期結束後。",
+  "rpt_wk_lost_none": "現在失聯的 {n} 台都不是在本期內開始失聯的：最後心跳 {before} 台在本期開始前、{after} 台在本期結束後，所以這裡沒有列出。",
   "rpt_wk_tbl_modes": "受管主機的強制模式",
   "rpt_wk_col_hosts_now": "現在的台數",
   "rpt_wk_col_hosts_before": "上期最後一天的台數",

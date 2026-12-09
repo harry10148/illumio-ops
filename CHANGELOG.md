@@ -42,6 +42,8 @@ were not.
   VEN (the source, when the destination has none).
 - The lateral directory section said it counted allowed and unknown connections only; it leaves out blocked ones
   only, so Potentially Blocked connections count too.
+- The weekly VEN table opened with "no VEN went out of contact in this period" beside a first page counting one out
+  of contact now; it now says first that those out of contact now lost contact outside the period.
 
 ## [6.19.1] - 2026-12-09
 
