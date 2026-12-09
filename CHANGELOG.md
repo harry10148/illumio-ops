@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.3] - 2026-12-10
+
+Findings, detections and key numbers that said more than the data shows: a check of every high and critical finding
+on the two lab installs against their stored traffic.
+
+### Fixed
+
+- Detections the rules before 6.18.0 made, and that the current rules have not found again, are left out of the
+  detection and lateral reports, the home page's focus list and the lateral page; the reports say how many were left
+  out and why. On .106, 98% of the high and critical detections of 2026-12-02..12-08 were these. Nothing stored is
+  changed or deleted.
+- The findings that read ports or count reached hosts (B001–B003, B006, B007, L001–L003, L005, L007, L008) judge only
+  destinations inside the estate: a public address no workload holds is the internet, not a host to move to Full or
+  ringfence. On .106, B007 had read a BitTorrent client's 111,954 peers as hosts one account reached.
+- B007 (one account reaching many hosts) counts management, database and identity ports, and a local account (root,
+  SYSTEM, a macOS daemon's account) per host, named with its host: on every port it counted mDNS, AirPlay and SSDP as an
+  account's, and root on different hosts as one account.
+- A pivot host is one a path goes through: a host only connected to (a file server) or only connecting out is no
+  longer listed, and the pivot texts no longer say many paths, or paths to critical assets, go through it. On .106 the
+  "once all in Full" pivot was a server that reached no host.
+- A port list cut at its top says how many ports and flows it left out ("305 flows" listed ports adding up to 304);
+  the name-poisoning finding (L002) names only the protocols the period showed; L006 says its reach counts every
+  connection that is not blocked, not only allowed ones.
+- Key numbers counted before 6.19.3 are not compared with this period's; the weekly overview's alert counts have no
+  better or worse (0 to 3 system alerts had read as riskier, 620 fewer as better).
+
+### Changed
+
+- The lateral report on a lightweight install says once that no detector ran; L008's lead names the destination app
+  label ("the destination app infra"), not a bare value that read as a host; the maturity score's "with it at full
+  marks" says the other parts stay as they are, and the enforcement part is named as the score it is.
+
 ## [6.19.2] - 2026-12-09
 
 What reader tests of 6.19.1's four reports read wrong, a slowdown 6.19.1 brought, and hosts it named as removed that
