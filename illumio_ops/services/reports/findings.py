@@ -85,6 +85,12 @@ CROSS_ENV = "src_env != '' AND dst_env != '' AND src_env != dst_env"
 # "blocked" (allowed or potentially blocked). The decisions themselves are spelled once, in flowsource.
 DECIDED = "decided = 1"
 NOT_BLOCKED = f"{DECIDED} AND decision != 'blocked'"
+# The destination inside the estate (not a public address no workload holds, domain.detectors.beyond_estate). The
+# rules that read a port as the service on it, or count destinations a host could move on to, keep to these: at a
+# public address the far end picks the port (a peer-to-peer client's peers listen on 88, 445, 5938 …), and the
+# internet is not where a host spreads. Lab .106, 2026-12-02..12-08: one account "reached 111,954 hosts", all but a
+# few of them a BitTorrent client's peers. Transfers out (B008, L009) count every destination.
+INSIDE = "dst_outside = 0"
 
 
 class _Run:
@@ -108,14 +114,19 @@ class _Run:
         return ", ".join(f"{name} ({n:,})" for name, n in rows), rows[0][0] if rows else ""
 
     def ports_text(self, cond: str, params: list[Any]) -> str:
-        return ", ".join(f"{port_text(p, q)} ({n:,})" for p, q, n in self.conn.execute(
-            f"SELECT port, proto, SUM(flows) AS n FROM {_AGG} WHERE {cond} GROUP BY port, proto ORDER BY n DESC "
-            f"LIMIT {TOP}", params))
+        """The top ports, and how many more with how many flows: the list adds up to the count it follows ("these
+        305 flows' ports" listed 304: 6.19.2 reader test, .106)."""
+        rows = self.conn.execute(f"SELECT port, proto, SUM(flows) AS n FROM {_AGG} WHERE {cond} GROUP BY port, proto "
+                                 "ORDER BY n DESC", params).fetchall()
+        text = ", ".join(f"{port_text(p, q)} ({n:,})" for p, q, n in rows[:TOP])
+        if len(rows) > TOP:
+            text += tr(self.lang, "rpt_ports_more", n=f"{len(rows) - TOP:,}", flows=f"{sum(r[2] for r in rows[TOP:]):,}")
+        return text
 
 
 def _b001(r: _Run) -> RuleOutcome | None:
     pc, pp = _ports(CRITICAL_PORTS)
-    base = f"{pc} AND {NOT_BLOCKED}"
+    base = f"{pc} AND {NOT_BLOCKED} AND {INSIDE}"
     total = r.sum(base, pp)
     if not total:
         return None
@@ -146,7 +157,7 @@ def _simple(rule_id: str, ports: Collection[tuple[int, int | None]], decision: s
             desc: str, rec: str) -> Callable[[_Run], RuleOutcome | None]:
     def rule(r: _Run) -> RuleOutcome | None:
         pc, pp = _ports(ports)
-        cond = f"{pc} AND decision = '{decision}'"
+        cond = f"{pc} AND decision = '{decision}' AND {INSIDE}"
         n = r.sum(cond, pp)
         if not n:
             return None
@@ -194,7 +205,7 @@ def _fanout(r: _Run, cond: str, params: list[Any], key: str, limit: int) -> list
 
 def _b006(r: _Run) -> RuleOutcome | None:
     pc, pp = _ports(r.admin)
-    base = f"{pc} AND {NOT_BLOCKED}"
+    base = f"{pc} AND {NOT_BLOCKED} AND {INSIDE}"
     over = _fanout(r, base, pp, "src_key", r.t.lateral_outbound_dst)
     if not over:
         return None
@@ -207,7 +218,7 @@ def _b006(r: _Run) -> RuleOutcome | None:
 
 
 def _b007(r: _Run) -> RuleOutcome | None:
-    over = _fanout(r, "user != ''", [], "user", r.t.user_destination)
+    over = _fanout(r, f"user != '' AND {INSIDE}", [], "user", r.t.user_destination)
     if not over:
         return None
     return RuleOutcome("B007", Severity.HIGH, "rpt_rule_b007_desc", "rpt_rule_b007_rec", {
@@ -254,29 +265,40 @@ def _b009(r: _Run) -> RuleOutcome | None:
 
 def _l001(r: _Run) -> RuleOutcome | None:
     pc, pp = _ports(CLEARTEXT_PORTS)
-    n = r.sum(pc, pp)
+    cond = f"{pc} AND {INSIDE}"
+    n = r.sum(cond, pp)
     if not n:
         return None
-    allowed = r.sum(f"{pc} AND decision = 'allowed'", pp)
+    allowed = r.sum(f"{cond} AND decision = 'allowed'", pp)
     return RuleOutcome("L001", Severity.HIGH if allowed else Severity.MEDIUM, "rpt_rule_l001_desc",
-                       "rpt_rule_l001_rec", {"n_flows": n, "n_allowed": allowed, "named_ports": r.ports_text(pc, pp)})
+                       "rpt_rule_l001_rec", {"n_flows": n, "n_allowed": allowed, "named_ports": r.ports_text(cond, pp)})
+
+
+_SPOOFABLE = {(137, 17): "NetBIOS", (138, 17): "NetBIOS", (5355, 17): "LLMNR", (5353, 17): "mDNS"}
 
 
 def _l002(r: _Run) -> RuleOutcome | None:
     pc, pp = _ports(DISCOVERY_PORTS)
-    cond = f"{pc} AND {NOT_BLOCKED}"
+    cond = f"{pc} AND {NOT_BLOCKED} AND {INSIDE}"
     n = r.sum(cond, pp)
     if n < r.t.discovery_protocol:
         return None
+    # why it matters, of the protocols seen: NetBIOS, LLMNR and mDNS can be poisoned; SSDP and WS-Discovery announce
+    # devices (it named NetBIOS, LLMNR and mDNS when only SSDP was seen: 6.19.2 reader test, .135)
+    seen = {name for (port, proto), name in _SPOOFABLE.items()
+            if r.sum(f"{cond} AND port = ? AND proto = ?", [*pp, port, proto])}
+    spoof = [name for name in ("NetBIOS", "LLMNR", "mDNS") if name in seen]
     return RuleOutcome("L002", Severity.MEDIUM, "rpt_rule_l002_desc", "rpt_rule_l002_rec",
-                       {"n_flows": n, "named_ports": r.ports_text(cond, pp), "threshold": r.t.discovery_protocol})
+                       {"n_flows": n, "named_ports": r.ports_text(cond, pp), "threshold": r.t.discovery_protocol,
+                        "protocols": tr(r.lang, "rpt_list_sep").join(spoof)},
+                       why_key="rpt_rule_l002_why_seen" if spoof else "rpt_rule_l002_why_announce")
 
 
 def _l003(r: _Run) -> RuleOutcome | None:
     pc, pp = _ports(DB_PORTS)
     rows = r.conn.execute(
         f"SELECT dst_key, port, proto, COUNT(DISTINCT src_app) AS n FROM {_AGG} WHERE {pc} AND decision = 'allowed' "
-        "AND src_app != '' GROUP BY dst_key, port, proto HAVING n > ? ORDER BY n DESC",
+        f"AND src_app != '' AND {INSIDE} GROUP BY dst_key, port, proto HAVING n > ? ORDER BY n DESC",
         [*pp, r.t.db_unique_src_app]).fetchall()
     if not rows:
         return None
@@ -302,7 +324,7 @@ def _l005(r: _Run) -> RuleOutcome | None:
 
     def apps(extra: str) -> int:
         return int(r.conn.execute(f"SELECT COUNT(DISTINCT src_app) FROM {_AGG} WHERE {pc} AND src_app != '' "
-                                  f"AND {extra}", pp).fetchone()[0])
+                                  f"AND {INSIDE} AND {extra}", pp).fetchone()[0])
     n = apps(NOT_BLOCKED)
     if n <= r.t.identity_unique_src_app:
         return None
@@ -328,7 +350,7 @@ def _l006(r: _Run) -> RuleOutcome | None:
 
 def _l007(r: _Run) -> RuleOutcome | None:
     pc, pp = _ports(DB_PORTS | IDENTITY_PORTS | WINDOWS_MGMT_PORTS)
-    cond = f"src_managed = 0 AND {pc} AND {NOT_BLOCKED}"
+    cond = f"src_managed = 0 AND {pc} AND {NOT_BLOCKED} AND {INSIDE}"
     n = r.sum(cond, pp)
     if n < r.t.unmanaged_critical:
         return None
@@ -339,7 +361,7 @@ def _l007(r: _Run) -> RuleOutcome | None:
 
 def _l008(r: _Run) -> RuleOutcome | None:
     pc, pp = _ports(r.admin | WINDOWS_MGMT_PORTS | DB_PORTS | IDENTITY_PORTS)
-    cond = f"{pc} AND decision = 'potentially_blocked'"
+    cond = f"{pc} AND decision = 'potentially_blocked' AND {INSIDE}"
     n = r.sum(cond, pp)
     if n < r.t.pb_lateral:
         return None
@@ -454,7 +476,7 @@ def as_findings(outcomes: list[RuleOutcome], lang: Language) -> tuple[Finding, .
         code = ACTION_CODES[(o.rule_id, o.rec_key)]
         name = tr(lang, info.name_key)
         out.append(Finding(
-            severity=o.severity, title=name, what=tr(lang, o.desc_key, **_params(o)), why=tr(lang, info.why_key),
+            severity=o.severity, title=name, what=tr(lang, o.desc_key, **_params(o)), why=tr(lang, o.why_key or info.why_key, **_params(o)),
             action=tr(lang, o.rec_key, **_params(o)), techniques=info.techniques, action_code=code,
             hosts=o.hosts[:FINDING_HOSTS_MAX], hosts_more=max(0, len(o.hosts) - FINDING_HOSTS_MAX),
             hosts_top=o.hosts_top,

@@ -1328,7 +1328,7 @@
   "rpt_rule_b001_rec_critical_cross_env": "嚴重：跨環境的高風險 port 流量有規則明確允許。由管理 Illumio 的人列出這 {n_cross_env} 筆跨環境流量（port：{cross_ports}；主要目的端：{cross_destinations}）與允許它們的規則，請服務擁有者確認；沒有經過文件化例外審批的，移除這些規則或嚴格限縮來源。",
   "rpt_rule_b001_rec_pb_cross_env": "嚴重：有跨環境的 Potentially Blocked 流量。沒有任何規則允許這些流量，能通過只是因為連線中裝了 VEN 的那一端還不是 Full。由管理 Illumio 的人列出這 {n_cross_env} 筆跨環境流量（port：{cross_ports}；主要目的端：{cross_destinations}），請服務擁有者確認為什麼存在；需要的補上規則，其餘在裝了 VEN 的那一端切到 Full 之後就會被擋下。",
   "rpt_rule_b002_rec": "1) 確認每筆 Allowed 流量都有書面的業務理由。2) 除非特定管理流程需要，否則擋下 TeamViewer（5938）與 VNC（5900/5901），改用有 MFA 保護的跳板機。3) 若 NetBIOS（137-139）被允許，改用走 445、有加密的 SMBv3。4) 替非管理用途的主機建立這些 port 的 Deny Rule。",
-  "rpt_rule_b003_rec": "1) 先檢視這些 Potentially Blocked 流量，從風險最高的 port（SSH、NFS）開始，跟服務擁有者確認哪些是需要的。2) 替確認過的正常流量寫規則。3) 再把裝了 VEN 的那一端主機分批切到 Full（目的端沒有 VEN 時是來源端）。4) 訂出切到 Full 的期限：在那之前，這些流量照樣能通過。",
+  "rpt_rule_b003_rec": "1) 先檢視這些 Potentially Blocked 流量（port 與目的端見上），跟服務擁有者確認哪些是需要的。2) 替確認過的正常流量寫規則。3) 再把裝了 VEN 的那一端主機分批切到 Full（目的端沒有 VEN 時是來源端）。4) 訂出切到 Full 的期限：在那之前，這些流量照樣能通過。",
   "rpt_rule_b004_rec": "1) 逐一確認每個非受管來源 IP：是網路設備、舊系統，還是 shadow IT？2) 在應該納管的伺服器上安裝 VEN。3) 無法安裝 VEN 的網路設備，用 IP List 與 Deny Rule 控制它們的存取。4) 不需要的「非受管 → 受管」路徑，建立明確的 Deny Rule。",
   "rpt_rule_b005_rec": "1) 先處理關鍵層：資料庫、身分基礎設施（AD/LDAP）與對外服務的主機。2) 用 Illumio Explorer 找出最多沒有規則的流量紀錄，替確認過的流量寫規則。3) 訂出 30 天內依流量紀錄筆數計算的覆蓋率超過 {threshold}% 目標。4) 逐步提高強制模式：先用 Ruleset 把高價值資產圈起來，再擴大到一般主機。",
   "rpt_rule_b006_rec_allowed": "1) 調查排名最高的來源 IP：檢查是否有攻擊工具、異常的 SSH 連線或 RDP 暴力破解。2) 移除或嚴格限縮造成大量擴散的規則。3) 把高價值資產（資料庫、網域控制站）圈起來，限制擴散範圍。",
@@ -1504,7 +1504,7 @@
   "rpt_rule_b008_why": "這組連線的傳輸量遠高於其他連線組合；是否為預期作業（例如備份、複寫）要對照用途確認。",
   "rpt_rule_b009_why": "環境之間的連線越多，一個環境出事時越容易波及另一個。",
   "rpt_rule_l001_why": "Telnet 與 FTP 以明文傳送帳號與密碼，網路上的任何人都能讀到。",
-  "rpt_rule_l002_why": "其中 NetBIOS、LLMNR 與 mDNS 能被用來冒充主機名稱並取得帳號的雜湊，不需要任何認證。",
+  "rpt_rule_l002_why": "NetBIOS、LLMNR 與 mDNS 這類探索協定能被用來冒充主機名稱並取得帳號的雜湊，不需要任何認證。",
   "rpt_rule_l003_why": "資料庫應該只讓自己的 app 連；連得到的 app 越多，一次橫向移動就越可能直接拿到資料。",
   "rpt_rule_l004_why": "資料庫連線跨環境被允許時，一個環境的主機可以直接連到另一個環境的資料庫。",
   "rpt_rule_l005_why": "Active Directory 是網域的認證核心；能連到它的 app 越多，網域被列舉與接管的機會越大。",
@@ -1536,7 +1536,7 @@
   "rpt_col_share_flows": "占紀錄筆數比例",
   "rpt_sec_direction_coverage": "依連線次數計算，連入受管主機的有判定連線中有 {inbound} 有規則允許；連出受管主機的有判定連線中有 {outbound}。",
   "rpt_sec_sec_uncovered": "沒有規則涵蓋的流量",
-  "rpt_sec_uncovered_intro": "依來源與目的端 app 的 Potentially Blocked 與 Blocked 連線：每一組都需要一條規則，或確認它應維持被擋。第二張表把同一批連線依 port／協定列出。",
+  "rpt_sec_uncovered_intro": "依來源與目的端 app 列出沒有規則允許的連線（Potentially Blocked 與 Blocked）：每一組都要確認是否需要。需要的補一條規則；不需要的，Blocked 已經擋下，Potentially Blocked 切到 Full 之後就會被擋下。第二張表把同一批連線依 port／協定列出。",
   "rpt_sec_tbl_uncovered": "依 app 組合的未涵蓋連線",
   "rpt_sec_advice_unlabeled": "來源沒有 app Label：先貼 Label（若為非受管則安裝 VEN），再寫規則。",
   "rpt_sec_advice_same_app": "同一 app 內：為各層實際使用的服務加上 app 內規則。",
@@ -4246,5 +4246,8 @@
   "rpt_kpi_set_aside_all": "本期的偵測都是 {date} 規則更新前產生的，不列入（原因見資料註記）。",
   "rpt_kpi_set_aside_some": "另有 {n} 則是 {date} 規則更新前產生的，不列入。",
   "rpt_det_set_aside_empty": "本期的偵測都是規則更新前產生的，不列入；原因見資料註記。",
-  "rpt_det_no_kinds_set_aside": "列入的偵測中沒有這些種類：{kinds}（規則更新前產生的偵測不列入）。"
+  "rpt_det_no_kinds_set_aside": "列入的偵測中沒有這些種類：{kinds}（規則更新前產生的偵測不列入）。",
+  "rpt_ports_more": "，另 {n} 個 port（{flows} 筆）",
+  "rpt_rule_l002_why_seen": "其中 {protocols} 能被用來冒充主機名稱並取得帳號的雜湊，不需要任何認證。",
+  "rpt_rule_l002_why_announce": "這些協定會向區網宣告有哪些裝置與服務，別人不用掃描就能列出可以下手的設備。"
 }

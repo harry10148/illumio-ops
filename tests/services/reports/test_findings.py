@@ -30,7 +30,7 @@ _n = iter(range(1, 1_000_000))
 
 
 def flow(*, src=None, dst="db", port=445, proto=6, decision="allowed", src_env="Dev", dst_env="Dev", src_app="Web",
-         dst_app="DB", user=None, unmanaged_src=False, unmanaged_dst=False, bytes_=None, conns=1):
+         dst_app="DB", user=None, unmanaged_src=False, unmanaged_dst=False, bytes_=None, conns=1, dst_ip=None):
     i = next(_n)
     first = datetime(2026, 10, 22, 3, tzinfo=UTC) + timedelta(seconds=i)
     raw = raw_flow(i, first, first + timedelta(minutes=5), port=port, user=user)
@@ -44,7 +44,7 @@ def flow(*, src=None, dst="db", port=445, proto=6, decision="allowed", src_env="
         raw["src"]["workload"].update(href=f"/orgs/1/workloads/{src_name}", hostname=src_name,
                                       labels=[{"key": "env", "value": src_env}, {"key": "app", "value": src_app}])
     if unmanaged_dst:
-        raw["dst"] = {"ip": f"203.0.113.{i % 250}"}
+        raw["dst"] = {"ip": dst_ip or f"203.0.113.{i % 250}"}
     else:
         raw["dst"]["workload"].update(href=f"/orgs/1/workloads/{dst}", hostname=dst,
                                       labels=[{"key": "env", "value": dst_env}, {"key": "app", "value": dst_app}])
@@ -736,3 +736,60 @@ def test_a_multicast_address_is_said_to_be_no_host(ctx):
     assert host_name({}, "ip:10.0.0.5", Language.EN) == "10.0.0.5"
     assert display_names(ctx, {"ip:239.255.255.250", "ip:10.0.0.5"}, lang=Language.EN) == {
         "ip:239.255.255.250": said, "ip:10.0.0.5": "10.0.0.5"}
+
+
+# ── 6.19.3: the rules that read a port as a service, or count the hosts a host could move on to, keep to
+# destinations inside the estate (a public address no workload holds: the far end picks the port) ─────────────────
+
+def _to(public, i=0, **kw):
+    return flow(unmanaged_dst=True, dst_ip=f"47.93.146.{i + 1}", **kw) if public else flow(dst=f"t{i}", **kw)
+
+
+_PORT_READ = {
+    "B001": lambda p: [_to(p, port=445)],
+    "B002": lambda p: [_to(p, port=5938)],
+    "B003": lambda p: [_to(p, port=22, decision="potentially_blocked")],
+    "B006": lambda p: [_to(p, i, src="jump", port=22) for i in range(3)],
+    "B007": lambda p: [_to(p, i, port=443, user="CORP\\alice") for i in range(3)],
+    "L001": lambda p: [_to(p, port=23)],
+    "L002": lambda p: [_to(p, port=5353, proto=17)],
+    "L003": lambda p: [_to(p, port=3306, src_app=a) for a in ("A", "B", "C")],
+    "L005": lambda p: [_to(p, port=88, src_app=a) for a in ("A", "B", "C")],
+    "L007": lambda p: [_to(p, port=3306, unmanaged_src=True)],
+    "L008": lambda p: [_to(p, port=22, decision="potentially_blocked")],
+}
+
+
+@pytest.mark.parametrize("rule", sorted(_PORT_READ))
+def test_a_rule_reading_ports_or_counting_reachable_hosts_leaves_the_internet_out(tmp_path, rule):
+    """Lab .106, 2026-12-02..12-08: B007 said one account reached 111,954 hosts, nearly all a BitTorrent client's
+    peers; port 88 to a cloud server read as sign-in traffic. The same flows to hosts inside the estate fire."""
+    fired = {}
+    for public in (False, True):
+        ctx = configured_ctx(tmp_path / str(public))
+        _write(ctx, _PORT_READ[rule](public))
+        fired[public] = rule in run(ctx, **_ALL_FIRE)
+    assert fired == {False: True, True: False}
+
+
+def test_a_port_list_cut_at_its_top_says_what_it_left_out(ctx):
+    """6.19.2 reader test, .106: "these 305 flows' ports" listed five ports adding up to 304."""
+    _write(ctx, [*(flow(dst=f"t{i}", port=port) for i, port in enumerate((445, 445, 3389, 135, 5985, 5986))),
+                 flow(dst="t9", port=3389, proto=17)])
+    o = run(ctx)["B001"]
+    assert o.params["named_ports"].endswith(", 1 more port(s) (1)")
+
+
+@pytest.mark.parametrize(("ports", "why"), [
+    ([(1900, 17)], "These protocols announce the devices and services on the local network, so anyone there can list "
+                   "what to target without scanning."),
+    ([(1900, 17), (5353, 17), (137, 17)], "NetBIOS, mDNS among them can be used to impersonate host names and capture "
+                                          "account hashes, without any authentication."),
+])
+def test_why_discovery_traffic_matters_names_only_the_protocols_seen(ctx, ports, why):
+    """6.19.2 reader test, .135: only SSDP (1900/UDP) was seen, the finding explained NetBIOS, LLMNR and mDNS."""
+    _write(ctx, [flow(dst=f"t{i}", port=port, proto=proto) for i, (port, proto) in enumerate(ports)])
+    outcomes = list(run(ctx, discovery_protocol=1).values())
+    finding = next(f for f in findings.as_findings(outcomes, Language.EN) if f.title == tr(
+        Language.EN, BY_ID["L002"].name_key))
+    assert finding.why == why

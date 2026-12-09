@@ -1328,7 +1328,7 @@
   "rpt_rule_b001_rec_critical_cross_env": "CRITICAL: Cross-environment flows on critical ports with explicit allow rules. The people who manage Illumio list these {n_cross_env} cross-environment flows (ports: {cross_ports}; top destinations: {cross_destinations}) and the rules that allow them, and ask the service owners; without a documented exception, remove those rules or tightly scope their sources.",
   "rpt_rule_b001_rec_pb_cross_env": "CRITICAL: Cross-environment Potentially Blocked flows. No rule allows this traffic; it passes only because the end of each connection that has a VEN is not in Full enforcement. The people who manage Illumio list these {n_cross_env} cross-environment flows (ports: {cross_ports}; top destinations: {cross_destinations}) and ask the service owners why they exist; write allow rules for what is needed, and the rest is blocked once the end with the VEN is in Full.",
   "rpt_rule_b002_rec": "1) Verify each allowed flow has a documented business justification. 2) Block TeamViewer (5938) and VNC (5900/5901) unless required for specific admin workflows — replace with MFA-protected jump servers. 3) If NetBIOS (137-139) is allowed, migrate to SMBv3 over 445 with encryption. 4) Create Illumio deny rules for these ports from all non-admin workloads.",
-  "rpt_rule_b003_rec": "1) Review these Potentially Blocked flows, starting with the highest-risk ports (SSH, NFS), and confirm with the service owners which are needed. 2) Write allow rules for the traffic confirmed as legitimate. 3) Then move the hosts at the VEN end to Full in batches (the source host, when the destination has no VEN). 4) Set a deadline for Full enforcement: until then, these flows still pass.",
+  "rpt_rule_b003_rec": "1) Review these Potentially Blocked flows (ports and destinations above) and confirm with the service owners which are needed. 2) Write allow rules for the traffic confirmed as legitimate. 3) Then move the hosts at the VEN end to Full in batches (the source host, when the destination has no VEN). 4) Set a deadline for Full enforcement: until then, these flows still pass.",
   "rpt_rule_b004_rec": "1) Identify each unmanaged source IP — are they network devices, legacy servers, or shadow IT? 2) Deploy VEN agents on servers that should be managed. 3) For network devices that can't run a VEN, use IP lists and enforcement boundaries to control their access. 4) Create explicit deny rules for any unmanaged-to-managed path that isn't required.",
   "rpt_rule_b005_rec": "1) Focus first on critical tiers: databases, identity infrastructure (AD/LDAP), and externally-facing workloads. 2) Use Illumio's Explorer to identify top flow records with no allow rule and create rules for verified traffic. 3) Set a target coverage of >{threshold}% by flow records within 30 days. 4) Enable enforcement gradually — start with ring-fencing high-value assets, then expand to general workloads.",
   "rpt_rule_b006_rec_allowed": "1) Investigate the top source IPs — check for exploit tools, unexpected SSH sessions, or RDP brute-force. 2) Remove or tightly scope the allow rules driving the high-fan-out flows. 3) Ring-fence high-value assets (databases, domain controllers) to limit blast radius.",
@@ -1504,7 +1504,7 @@
   "rpt_rule_b008_why": "This pair carries far more data than the other pairs; check it against its purpose (backups, replication, for example) to confirm whether the work is expected.",
   "rpt_rule_b009_why": "The more connections there are between environments, the more easily a problem in one reaches another.",
   "rpt_rule_l001_why": "Telnet and FTP send user names and passwords in cleartext; anyone on the network can read them.",
-  "rpt_rule_l002_why": "NetBIOS, LLMNR and mDNS among them can be used to impersonate host names and capture account hashes, without any authentication.",
+  "rpt_rule_l002_why": "Discovery protocols such as NetBIOS, LLMNR and mDNS can be used to impersonate host names and capture account hashes, without any authentication.",
   "rpt_rule_l003_why": "A database should be reachable only from its own app; the more apps can reach it, the more likely a single lateral move leads straight to the data.",
   "rpt_rule_l004_why": "When database connections across environments are allowed, hosts in one environment can connect directly to another environment's databases.",
   "rpt_rule_l005_why": "Active Directory is the domain's authentication authority; the more apps can reach it, the greater the chance the domain is enumerated and taken over.",
@@ -1536,7 +1536,7 @@
   "rpt_col_share_flows": "Share of flow records",
   "rpt_sec_direction_coverage": "By connections with a decision into managed hosts, {inbound} are allowed by a rule; by connections with a decision out of managed hosts, {outbound}.",
   "rpt_sec_sec_uncovered": "Traffic no rule covers",
-  "rpt_sec_uncovered_intro": "Potentially Blocked and blocked connections by source and destination app: each pair needs a rule or a decision that it should stay blocked. The second table lists the same connections by port and protocol.",
+  "rpt_sec_uncovered_intro": "Connections no rule allows (Potentially Blocked and Blocked), by source and destination app: confirm for each pair whether it is needed. A needed one gets a rule; one not needed is already stopped if Blocked, and a Potentially Blocked one is blocked once its host is in Full. The second table lists the same connections by port and protocol.",
   "rpt_sec_tbl_uncovered": "Uncovered connections by app pair",
   "rpt_sec_advice_unlabeled": "The source has no app label: label it, or onboard it with a VEN if it is unmanaged, then write the rule.",
   "rpt_sec_advice_same_app": "Within the same app: add an intra-app rule for the services the app's tiers really use.",
@@ -4246,5 +4246,8 @@
   "rpt_kpi_set_aside_all": "All of this period's detections were made before the rules changed on {date}: left out (Data notes say why).",
   "rpt_kpi_set_aside_some": "{n} more, made before the rules changed on {date}, are left out.",
   "rpt_det_set_aside_empty": "All of this period's detections were made before the rules changed: left out; Data notes say why.",
-  "rpt_det_no_kinds_set_aside": "None counted for these kinds: {kinds} (detections made before the rules changed are left out)."
+  "rpt_det_no_kinds_set_aside": "None counted for these kinds: {kinds} (detections made before the rules changed are left out).",
+  "rpt_ports_more": ", {n} more port(s) ({flows})",
+  "rpt_rule_l002_why_seen": "{protocols} among them can be used to impersonate host names and capture account hashes, without any authentication.",
+  "rpt_rule_l002_why_announce": "These protocols announce the devices and services on the local network, so anyone there can list what to target without scanning."
 }

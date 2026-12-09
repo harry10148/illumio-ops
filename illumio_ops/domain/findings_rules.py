@@ -163,6 +163,7 @@ class RuleOutcome:
     focus: str = ""
     hosts: tuple[str, ...] = ()  # the hosts its rankings named, as shown; hosts_top: those rankings were cut at their top
     hosts_top: bool = False
+    why_key: str = ""  # in place of the rule's fixed sentence, one about what the period showed (its params apply)
 
 
 def ranked(outcomes: list[RuleOutcome]) -> list[RuleOutcome]:

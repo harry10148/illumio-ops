@@ -534,8 +534,8 @@ def _where_any(conn: Any, spec: FilterSpec | Sequence[FilterSpec]) -> tuple[str,
 
 def group_for_findings(conn: Any, spec: FilterSpec | Sequence[FilterSpec], *, env_key: str, table: str) -> None:
     """The findings engine's one read of a period (services.reports.findings): the primary rows grouped by
-    source, destination, service, decision, managed sides, app and environment labels and user, into the
-    TEMP table `table` on `conn` (a connection from reports.reads.reading, which holds the PCE guard).
+    source, destination, service, decision, managed sides, app and environment labels and user (and whether the
+    destination is outside the estate), into the TEMP table `table` on `conn` (a connection from reports.reads.reading, which holds the PCE guard).
     `decided` is 1 on the rows whose decision is one of DECIDED: the rules read that column, none spells the
     decisions out. Several specs: the rows any of them matches (one application's traffic in either direction)."""
     for name, fn in sql_functions().items():
@@ -551,7 +551,9 @@ def group_for_findings(conn: Any, spec: FilterSpec | Sequence[FilterSpec], *, en
         f"COALESCE({user_key_sql('f.initiator_user')}, '') AS user, "
         "COUNT(*) AS flows, SUM(f.num_connections) AS connections, "
         "SUM(COALESCE(f.bytes_in, 0) + COALESCE(f.bytes_out, 0)) AS bytes, "
-        "SUM(f.bytes_in IS NOT NULL OR f.bytes_out IS NOT NULL) AS bytes_rows "
+        "SUM(f.bytes_in IS NOT NULL OR f.bytes_out IS NOT NULL) AS bytes_rows, "
+        # a public address no workload holds (domain.netaddr.outside): one per dst_key
+        "MAX(is_outside(f.dst_ip, f.dst_href)) AS dst_outside "
         f"FROM flows f WHERE {where} GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13",
         ["app", env_key, "app", env_key, *params])
 
