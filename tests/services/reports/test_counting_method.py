@@ -270,3 +270,39 @@ def test_the_counted_records_are_the_flows_the_reports_show(ctx):
     with ctx.flows().connect() as conn:
         counted = accounting(conn, START, END).counted
     assert (shown, counted) == (2, 2)
+
+
+def _old_rules_detection(ctx, *, changed):
+    """One high detection first seen in the period, made by the rules before a change at `changed`."""
+    import json as _json
+    from illumio_ops.store.flowdb import analysis
+    from illumio_ops.store.flowdb.analysis import DetectionWrite
+    with ctx.flows().connect() as conn:
+        ingest_state.add_coverage(conn, IngestSource.TRAFFIC, START - timedelta(days=7), END)
+        analysis.upsert_detections(conn, [DetectionWrite(
+            detector="auth_to_non_dc", fingerprint="authdst|w1|ip:47.93.146.247|88", subject_key="w1",
+            severity="high", first_seen=START + timedelta(days=1), last_seen=START + timedelta(days=1, minutes=5),
+            critical_asset=False, summary_json=_json.dumps({"target": "47.93.146.247", "port": 88}),
+            segment_json="{}", confidence_json="{}")], dedup={"auth_to_non_dc": timedelta(hours=1)}, late=False, at=START + timedelta(days=1, hours=1))
+        conn.commit()
+    _change(ctx, changed, changed + timedelta(hours=1))
+
+
+@pytest.mark.parametrize("report_type", ["lateral_posture", "detections"])
+def test_a_period_whose_detections_the_old_rules_made_shows_no_count_and_says_why(ctx, report_type):
+    """6.19.3: the old rules' detections are left out; a count of 0 would read "nothing found" (lab .106: the lateral
+    report's most serious finding was a gateway's port 88 to a cloud server, which the 6.18.0 rules do not detect)."""
+    from illumio_ops.domain.values import ReportType
+    from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
+    changed = END + timedelta(hours=2)
+    _old_rules_detection(ctx, changed=changed)
+    rt = ReportType(report_type)
+    doc = specs()[rt].build(BuildInput(ctx=ctx, params=ReportParams(report_type=rt), start=START, end=END,
+                                       lang=Language.EN, tz=UTC, now=NOW, pce_label="pce"))
+    kpi = next(k for k in doc.kpis if k.key == "new_detections")
+    when = changed.strftime("%Y-%m-%d %H:%M")
+    assert kpi.value is None
+    assert kpi.note == translate(Language.EN, "rpt_kpi_set_aside_all", {"date": when})
+    said = translate(Language.EN, "rpt_det_set_aside", {"n": "1", "version": "6.18.0", "date": when})
+    assert said in str(doc.model_dump())
+    assert "47.93.146.247" not in str(doc.model_dump())

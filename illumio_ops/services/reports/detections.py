@@ -58,7 +58,7 @@ _DELIVERY_NOT_NOTIFIED = frozenset({DeliveryStatus.GROUPED.value, DeliveryStatus
 
 def _host_rows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[sqlite3.Row]:
     return conn.execute("SELECT detector, fingerprint, subject_key, critical_asset FROM detections WHERE first_seen >= ? "
-                        "AND first_seen < ?", (db_time(start), db_time(end))).fetchall()
+                        f"AND first_seen < ? AND {analysis.CURRENT}", (db_time(start), db_time(end))).fetchall()
 
 
 def _marked(row: sqlite3.Row, marks: list[sqlite3.Row]) -> bool:
@@ -102,8 +102,9 @@ def build_detections(inp: BuildInput) -> ReportDocument:
             detection_rows, detection_total = analysis.detections_first_seen_between(
                 conn, inp.start, inp.end, limit=DETECTION_ROWS)
             all_detection_rows = _host_rows(conn, inp.start, inp.end)
+            set_aside = analysis.detections_set_aside(conn, inp.start, inp.end)
         else:
-            kind_counts, detection_rows, detection_total, all_detection_rows = {}, [], 0, []
+            kind_counts, detection_rows, detection_total, all_detection_rows, set_aside = {}, [], 0, [], 0
     with ctx.db() as conn:
         marks = detection_annotations.for_pce(conn, pce.url, pce.org_id)
     known_from = alerts_known_from(ctx, pce, inp.now)
@@ -145,6 +146,8 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         for device in devices_of_detection(str(row["fingerprint"])):
             by_kind_hosts[str(row["detector"])].add(device.key)
             host_kinds[device.key][str(row["detector"])] += 1
+    # none listed because every one was made by the old rules: not "none" (data notes say why)
+    none_text = tr(lang, "rpt_det_set_aside_empty" if set_aside and not detection_total else "rpt_det_none")
     all_kinds = [kind.value for kind in DetectorKind]
     empty_kinds = [kind for kind in all_kinds if kind_counts.get(kind, (0, 0))[0] == 0]
     by_kind = TableBlock(
@@ -157,9 +160,10 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         rows=tuple((detector_name(lang, kind), *kind_counts.get(kind, (0, 0)), len(by_kind_hosts[kind]),
                     sum(1 for row in all_detection_rows if row["detector"] == kind and row["critical_asset"]))
                    for kind in all_kinds),
-        total_rows=len(all_kinds), empty_text=tr(lang, "rpt_det_none"))
-    none_line = (TextBlock(paragraphs=(tr(lang, "rpt_det_no_kinds", kinds=tr(
-        lang, "rpt_list_sep").join(detector_name(lang, kind) for kind in empty_kinds)),)) if empty_kinds else None)
+        total_rows=len(all_kinds), empty_text=none_text)
+    kinds_key = "rpt_det_no_kinds_set_aside" if set_aside else "rpt_det_no_kinds"
+    none_line = (TextBlock(paragraphs=(tr(lang, kinds_key, kinds=tr(lang, "rpt_list_sep").join(
+        detector_name(lang, kind) for kind in empty_kinds)),)) if empty_kinds else None)
 
     # names as the workbench gives them: the inventory, else what the flows called the host (an unmanaged Workload
     # has a name there), else words — the inventory alone called those "removed" (6.15.0 on .106)
@@ -192,7 +196,7 @@ def build_detections(inp: BuildInput) -> ReportDocument:
                  Column(key="occurrences", label=tr(lang, "rpt_col_occurrences"), kind="number"),
                  Column(key="critical", label=tr(lang, "rpt_det_col_critical_assets")),
                  Column(key="known", label=tr(lang, "rpt_det_col_known"))),
-        rows=detection_table_rows, total_rows=detection_total, empty_text=tr(lang, "rpt_det_none"),
+        rows=detection_table_rows, total_rows=detection_total, empty_text=none_text,
         limit_note=tr(lang, "rpt_limit_top", shown=len(detection_rows), total=detection_total)
         if detection_total > len(detection_rows) else None,
         host_keys=host_keys(host=(host_key({}, str(row["subject_key"])) for row in detection_rows)),
@@ -275,9 +279,9 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     elif inp.start < known_from:
         limits.append(tr(lang, "rpt_det_alert_floor_partial", since=fmt_time(known_from.isoformat(), inp.tz)))
     ch = method.change(inp.ctx)
-    if ch is not None and method.counted_before(ch, inp.start):  # detections of the period made by the old count
-        limits.append(tr(lang, "rpt_det_method_changed", version=ch.version,
-                         date=fmt_time((ch.settled_at or ch.changed_at).isoformat(), inp.tz)))
+    set_aside_note = method.set_aside_note(ch, set_aside, lang, inp.tz)  # the old rules' detections, left out
+    if set_aside_note is not None:
+        limits.append(set_aside_note)
 
     total_detections = sum(n for n, _ in kind_counts.values())
     high_critical = sum(high for _, high in kind_counts.values())
@@ -289,6 +293,10 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         Kpi(key="failed_deliveries", label=tr(lang, "rpt_det_kpi_failed"), value=len(failed), previous=None),
         Kpi(key="known_alerts", label=tr(lang, "rpt_det_kpi_known"), value=known_alerts, previous=None),
     )
+    kpi_note = method.set_aside_kpi_note(ch, set_aside, total_detections, lang, inp.tz)
+    if kpi_note is not None:  # none counted: no number, not a 0 read as "nothing found"
+        kpis = tuple(k.model_copy(update={"value": k.value if total_detections else None, "note": kpi_note})
+                     if k.key in ("new_detections", "high_critical_detections") else k for k in kpis)
     if not detection_mode:
         kpis = (kpis[0].model_copy(update={"value": None, "note": tr(lang, "lat_detections_need_mode")}),
                 kpis[1].model_copy(update={"value": None, "note": tr(lang, "lat_detections_need_mode")}), *kpis[2:])

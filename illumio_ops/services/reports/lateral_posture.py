@@ -173,7 +173,9 @@ class _Builder:
 
     # ── key metrics ──────────────────────────────────────────────────────────
     def kpis(self, exposure: Mapping[str, Any] | None, snaps: Sequence[tuple[str, dict[str, Any]]],
-             detections_now: int, detections_before: int | None, detections_high: int = 0) -> tuple[Kpi, ...]:
+             detections_now: int, detections_before: int | None, detections_high: int = 0,
+             set_aside: str | None = None) -> tuple[Kpi, ...]:
+        """set_aside: the note that the detection count leaves out the old rules' detections (method.py)."""
         inp = self.inp
         last_day = db_day(inp.end - timedelta(microseconds=1))
         prev_day = db_day(inp.start - timedelta(microseconds=1))
@@ -201,10 +203,12 @@ class _Builder:
             *metric("pivots", "pivots_now", "rpt_lat_kpi_pivots"),
             # how many are high or critical, and that each is a signal to check: "388 new detections" alone read
             # as 388 intrusions (6.19.1 reader test, .106 zh and en)
-            *((Kpi(key="new_detections", label=self.t("rpt_lat_kpi_new_detections"), value=detections_now,
+            # all left out (made by the old rules): no number, not a 0 read as "nothing found"
+            *((Kpi(key="new_detections", label=self.t("rpt_lat_kpi_new_detections"),
+                   value=detections_now if detections_now or set_aside is None else None,
                    previous=detections_before, better="lower",
-                   note=self.t("rpt_lat_kpi_detections_note", high=f"{detections_high:,}") if detections_now
-                   else None),) if not self.detections_need_mode else ()),
+                   note=self.joined(self.t("rpt_lat_kpi_detections_note", high=f"{detections_high:,}")
+                                    if detections_now else None, set_aside)),) if not self.detections_need_mode else ()),
             *metric("cross_env", "cross_env_edges", "rpt_lat_kpi_cross_env"),
         )
 
@@ -317,8 +321,15 @@ class _Builder:
         return self.t("rpt_lat_findings_note", n=FINDINGS_MAX, total=total, high=sum(h for _, h in counts.values()),
                       section=self.t("rpt_lat_sec_detections"))
 
-    def detections_section(self, counts: Mapping[str, tuple[int, int]], rows: Sequence[Any], total: int) -> Section:
+    def joined(self, *notes: str | None) -> str | None:
+        parts = [n for n in notes if n]
+        return (("" if self.lang is Language.ZH_TW else " ").join(parts)) or None
+
+    def detections_section(self, counts: Mapping[str, tuple[int, int]], rows: Sequence[Any], total: int,
+                           set_aside: int = 0) -> Section:
         title = self.t("rpt_lat_sec_detections")
+        # none listed because every one was made by the old rules: not "none" (data notes say why)
+        none = self.t("rpt_det_set_aside_empty" if set_aside and not total else "rpt_lat_detections_none")
         if self.detections_need_mode:
             note = self.t("rpt_det_none_lightweight", section=self.t("rpt_data_quality_title"))  # why: data notes
             return Section(id="detections", title=title, intro=self.t("rpt_lat_detections_intro"),
@@ -329,7 +340,7 @@ class _Builder:
             Column(key="count", label=self.t("rpt_col_count"), kind="number"),
             Column(key="high", label=self.t("rpt_col_high_or_critical"), kind="number")),
             rows=tuple((detector_name(self.lang, d), n, int(h or 0)) for d, (n, h) in by), total_rows=len(by),
-            empty_text=self.t("rpt_lat_detections_none"))
+            empty_text=none)
         detail = TableBlock(title=self.t("rpt_lat_tbl_detections"), columns=(
             Column(key="severity", label=self.t("rpt_col_severity")),
             Column(key="detector", label=self.t("rpt_col_detector")),
@@ -344,7 +355,7 @@ class _Builder:
                         self.t("rpt_yes") if r["late"] else "",
                         *((self.t("rpt_yes") if r["critical_asset"] else "",) if self.critical_set else ()))
                        for r in rows),
-            total_rows=total, empty_text=self.t("rpt_lat_detections_none"),
+            total_rows=total, empty_text=none,
             host_keys=self.keys(subject=(r["subject_key"] for r in rows)), host_section="connections",
             limit_note=self.t("rpt_limit_top", shown=len(rows), total=total) if total > len(rows) else None)
         return Section(id="detections", title=title, intro=self.t("rpt_lat_detections_intro"),
@@ -524,6 +535,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         before = sum(n for n, _ in analysis.detection_counts(
             conn, previous_period(inp.start, inp.end, inp.tz)[0], inp.start).values())
         rows, total = analysis.detections_first_seen_between(conn, inp.start, inp.end, limit=DETECTION_ROWS)
+        set_aside = analysis.detections_set_aside(conn, inp.start, inp.end)
     prev_start, _ = previous_period(inp.start, inp.end, inp.tz)
     # Detections and daily snapshots recorded before the counting rules changed keep the old count (method.py):
     # nothing is compared with them.
@@ -548,6 +560,9 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:
         quality.append(b.t("rpt_hint_needs_collection", what=b.t("rpt_what_lateral_detections")))
+    set_aside_note = method.set_aside_note(ch, set_aside, inp.lang, inp.tz)
+    if set_aside_note is not None:
+        quality.append(set_aside_note)
     if focus_row is None:
         quality.append(hint(inp.lang, "rpt_hint_pending_focus", what=b.t("rpt_analysis_focus")))
     pending = tuple(b.t(key) for key, row in (("rpt_analysis_exposure", exposure_row),
@@ -556,7 +571,8 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count,
-                    sum(h for _, h in counts.values())),
+                    sum(h for _, h in counts.values()),
+                    method.set_aside_kpi_note(ch, set_aside, sum(n for n, _ in counts.values()), inp.lang, inp.tz)),
         findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
                            b.lc.address_hosts, b.named),
         findings_pending=pending, data_quality=tuple(quality),
@@ -570,6 +586,6 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
                  *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
             b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),
-            b.pivots_section(exposure), b.detections_section(counts, rows, total), b.cross_env_section(exposure),
+            b.pivots_section(exposure), b.detections_section(counts, rows, total, set_aside), b.cross_env_section(exposure),
             b.initiators_section(), b.directory_section(), *visibility_sections(inp)) if s is not None))
 

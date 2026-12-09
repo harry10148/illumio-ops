@@ -57,6 +57,29 @@ def changed_note(ch: CountingChange, lang: Language, tz: tzinfo | None) -> str:
     return translate(lang, "rpt_quality_method_changed", {"version": ch.version, "date": when})
 
 
+def _when(at: datetime, tz: tzinfo | None) -> str:
+    return at.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+
+
+def set_aside_note(ch: CountingChange | None, n: int, lang: Language, tz: tzinfo | None) -> str | None:
+    """The data note on the detections of a period the reads left out (store/flowdb/analysis.CURRENT): made by the
+    rules before ch, not found again since. From the upgrade (changed_at), not from when the traffic kept was judged
+    again: the detectors run by the new rules from the upgrade on."""
+    if not n or ch is None:
+        return None
+    return translate(lang, "rpt_det_set_aside", {"n": f"{n:,}", "version": ch.version, "date": _when(ch.changed_at, tz)})
+
+
+def set_aside_kpi_note(ch: CountingChange | None, n: int, counted: int, lang: Language,
+                       tz: tzinfo | None) -> str | None:
+    """Beside a detection count: that the count leaves n out (none counted: that all were, so the 0 is not read as
+    "nothing found")."""
+    if not n or ch is None:
+        return None
+    key = "rpt_kpi_set_aside_some" if counted else "rpt_kpi_set_aside_all"
+    return translate(lang, key, {"n": f"{n:,}", "date": _when(ch.changed_at, tz)})
+
+
 def accounting_lines(acc: Accounting, lang: Language, *, kept_from: datetime | None = None,
                      tz: tzinfo | None = None) -> tuple[str, ...]:
     """Where the period's records went, each part counted on its own, so that its counts can be followed back to the

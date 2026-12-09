@@ -4126,7 +4126,6 @@
   "rpt_quality_records_unsaid": "{n} of the records were collected before 6.18.0, when who reported a record was not stored, so whether a network device sent them is told by how they look (a network device's records carry no decision and no process name).",
   "rpt_quality_method_changed": "From {date}, traffic is counted the {version} way: a connection is no longer counted again because the hosts at both ends or a network device each recorded it. Reports, detections and daily snapshots made before then used the old count and run higher; this report compares nothing with them, and any previous-period traffic number it shows is counted again the new way.",
   "rpt_caveat_rejudging": "{n} days' worth of traffic records in this period and the one before are being sorted again the new way in the background (done once, automatically, after an upgrade or a backfill). Until that finishes this report's numbers may still change and may not agree with each other on the same page; a period still being sorted is not compared.",
-  "rpt_det_method_changed": "Some of this period's detections were made before {date}, when traffic started being counted the {version} way: until then a network device's repeated and return-direction records also counted as connections, so there were more such detections than after.",
   "rpt_quality_previous_other_counting": "The previous period's report (made {at}) used the count from before {version}, which runs higher, so this report does not compare with it.",
   "rpt_quality_records_unaccounted": "{n} more records fall in none of these (which should not happen): please report it to the maintainers.",
   "rpt_quality_records_kept_from": "Records before {since} are past their retention and not in these counts.",
@@ -4242,5 +4241,10 @@
   "rpt_ven_find_compat_title_mixed": "{n} Idle hosts have compatibility check warnings or failures",
   "rpt_wk_lost_none_now": "No VEN is out of contact now.",
   "rpt_lat_caveat_no_detections": "This install runs in lightweight mode, so no detection of suspicious spreading ran this period: no detections does not mean nothing suspicious happened; detecting takes the alert or full mode.",
-  "rpt_lat_caveat_no_assets": "No critical asset is chosen yet: this report cannot say whether important servers can be reached from other hosts; how to choose them is in the data notes."
+  "rpt_lat_caveat_no_assets": "No critical asset is chosen yet: this report cannot say whether important servers can be reached from other hosts; how to choose them is in the data notes.",
+  "rpt_det_set_aside": "{n} more detections first seen in this period were made before {date} (when the {version} rules took over) and not found again since; this report leaves them out. The old rules counted a network device's repeated and return-direction records as connections and read the port at a public address as a service, so some of what they found the rules now would not find, and which ones cannot be told one by one.",
+  "rpt_kpi_set_aside_all": "All of this period's detections were made before the rules changed on {date}: left out (Data notes say why).",
+  "rpt_kpi_set_aside_some": "{n} more, made before the rules changed on {date}, are left out.",
+  "rpt_det_set_aside_empty": "All of this period's detections were made before the rules changed: left out; Data notes say why.",
+  "rpt_det_no_kinds_set_aside": "None counted for these kinds: {kinds} (detections made before the rules changed are left out)."
 }
