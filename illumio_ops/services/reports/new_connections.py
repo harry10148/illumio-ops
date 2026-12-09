@@ -28,6 +28,7 @@ from illumio_ops.services.reports.common import (
     host_keys,
     host_name,
     port_text,
+    removed_host_names,
     tr,
 )
 from illumio_ops.services.reports.generate import (
@@ -114,12 +115,13 @@ class _Builder:
     def __init__(self, inp: BuildInput) -> None:
         self.inp, self.lang = inp, inp.lang
         self.lc = load_lateral_context(inp.ctx, now=inp.now)
+        self.removed_names: dict[str, str] = {}
 
     def t(self, msg: str, /, **params: object) -> str:
         return tr(self.lang, msg, **params)
 
     def name(self, key: str) -> str:
-        return host_name(self.lc.hosts, key, self.lang, self.lc.address_hosts)
+        return host_name(self.lc.hosts, key, self.lang, self.lc.address_hosts, self.removed_names)
 
     def port_class(self, port: int, proto: int) -> str:
         cls = self.lc.admin_ports.class_of(None if port < 0 else port, proto)
@@ -211,6 +213,10 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
                                       gone_window).fetchone()[0]) if prev_known else 0
         gone_rows = conn.execute(f"SELECT * FROM connection_baseline WHERE {gone_where} ORDER BY last_seen, src_key "
                                  "LIMIT ?", [*gone_window, ROW_LIMIT]).fetchall() if prev_known else []
+    period_keys = {str(r["dst_key"]) for r in by_dst}
+    period_keys.update(str(r[key]) for rows in (admin_rows, all_rows) for r in rows
+                       for key in ("src_key", "dst_key"))
+    b.removed_names = removed_host_names(inp.ctx, period_keys, inp.start, inp.end, inp.lang)
     accumulating = counted.accumulating
     labels = {"new": "rpt_new_kpi_new", "admin": "rpt_new_kpi_admin", "critical": "rpt_new_kpi_critical",
               "unmanaged_source": "rpt_new_kpi_unmanaged_source"}

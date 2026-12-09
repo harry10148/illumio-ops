@@ -164,7 +164,8 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     # names as the workbench gives them: the inventory, else what the flows called the host (an unmanaged Workload
     # has a name there), else words — the inventory alone called those "removed" (6.15.0 on .106)
     from illumio_ops.services.hosts import display_names
-    named = display_names(ctx, {str(r["subject_key"]) for r in detection_rows} | set(host_kinds), lang=lang)
+    named = display_names(ctx, {str(r["subject_key"]) for r in detection_rows} | set(host_kinds), lang=lang,
+                          period=(inp.start, inp.end))
 
     def shown(key: str) -> str:
         return host_name(lateral.hosts, key, lang, lateral.address_hosts) if key.startswith("ip:") else \

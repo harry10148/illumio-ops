@@ -19,7 +19,7 @@ from illumio_ops.domain.flows import normalize_flow
 from illumio_ops.domain.values import DataOrigin, IngestSource, Language, Severity
 from illumio_ops.i18n import dictionary
 from illumio_ops.services.reports import findings
-from illumio_ops.services.reports.common import tr
+from illumio_ops.services.reports.common import host_name, removed_host_names, tr
 from illumio_ops.store.flowdb import analysis, ingest_state, labels, workloads
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.collect.conftest import configured_ctx, raw_flow
@@ -142,9 +142,30 @@ def _write(ctx, flows):
         upsert_flows(conn, flows, origin=DataOrigin.INGEST, now=NOW)
 
 
-def run(ctx, **thresholds):
+def run(ctx, *, lang=Language.EN, **thresholds):
     t = ctx.settings.current().reports.rule_thresholds.model_copy(update=thresholds)
-    return {o.rule_id: o for o in findings.run_rules(ctx, SPEC, t, Language.EN, now=NOW)}
+    return {o.rule_id: o for o in findings.run_rules(ctx, SPEC, t, lang, now=NOW)}
+
+
+@pytest.mark.parametrize(("lang", "expected"), [
+    (Language.ZH_TW, "Fortigate（已移除；當時 10.9.8.7）"),
+    (Language.EN, "Fortigate (removed; then 10.9.8.7)"),
+])
+def test_removed_host_finding_uses_name_and_address_from_period(ctx, lang, expected):
+    record = flow(dst="removed-router", src_env="Dev", dst_env="Prod")
+    object.__setattr__(record, "dst_href", "/orgs/1/workloads/removed-router")
+    object.__setattr__(record, "dst_hostname", "Fortigate")
+    object.__setattr__(record, "dst_ip", "10.9.8.7")
+    _write(ctx, [record])
+    outcome = run(ctx, lang=lang)["B001"]
+    assert expected in outcome.params["top_destinations"]
+
+
+def test_removed_host_without_period_record_keeps_existing_text(ctx):
+    key = "/orgs/1/workloads/removed-router"
+    assert removed_host_names(ctx, {key}, datetime(2026, 11, 1, tzinfo=UTC),
+                              datetime(2026, 11, 2, tzinfo=UTC), Language.EN) == {}
+    assert host_name({}, key, Language.EN) == "Removed workload …router"
 
 
 def test_b001_cross_env_without_ip_heuristic(ctx):
@@ -508,8 +529,8 @@ def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):
             return self.cm.__exit__(*exc)
     monkeypatch.setattr(findings.reads, "reading", Spy)
     got = run(ctx)
-    # hosts the inventory does not hold are named "Removed workload …<id>", as in the joined text
-    assert got["B001"].focus.endswith("…a") and got["B002"].focus.endswith("…b")
+    # Removed hosts carry their recorded period name and address in the focus and joined text.
+    assert got["B001"].focus.startswith("a (removed; then ") and got["B002"].focus.startswith("b (removed; then ")
     assert got["B001"].params["top_destinations"] == f"{got['B001'].focus} (1)"
     ranking = [s for s in seen if "GROUP BY dst_key ORDER BY n DESC" in s]
     assert len(ranking) == 2  # one per rule that fired (B001, B002): the same read gives the text and the focus

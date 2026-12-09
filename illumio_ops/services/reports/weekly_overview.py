@@ -271,7 +271,7 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         alerted = alert_store.alerted_devices(conn, pce_url=pce.url, org_id=pce.org_id, since=inp.start, until=inp.end)
         hosts_since = alert_store.devices_recorded_since(conn, pce_url=pce.url, org_id=pce.org_id)
     top = alerted[:TOP_HOSTS]
-    names = display_names(base, {r["key"] for r in top}, lang=lang)
+    names = display_names(base, {r["key"] for r in top}, lang=lang, period=(inp.start, inp.end))
     severity_table = TableBlock(
         title=t("rpt_wk_tbl_alerts_severity"),
         columns=(Column(key="severity", label=t("rpt_col_severity")), this, previous),

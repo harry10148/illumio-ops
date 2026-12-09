@@ -33,7 +33,7 @@ from illumio_ops.services.flowsource import (
     latest_host_managed,
     workload_at,
 )
-from illumio_ops.services.reports.common import unnamed_host
+from illumio_ops.services.reports.common import removed_host_names, unnamed_host
 from illumio_ops.store.flowdb import analysis, capabilities, labels, workloads
 from illumio_ops.store.flowdb import flows as flows_store
 from illumio_ops.store.flowdb import ransomware as ransomware_store
@@ -189,7 +189,8 @@ def parse_key(key: str) -> tuple[str | None, str | None]:
     raise ValueError("a host is a workload href or ip:<address>")
 
 
-def display_names(ctx: AppContext, keys: Iterable[str], *, lang: Language | None = None) -> dict[str, str]:
+def display_names(ctx: AppContext, keys: Iterable[str], *, lang: Language | None = None,
+                  period: tuple[datetime, datetime] | None = None) -> dict[str, str]:
     """How each host key is shown — never an href: the inventory's hostname or name, else what the flows called it
     or an address it was seen with (the PCE sends no hostname for some workloads, lab 2026-10-30; the inventory
     holds no Kubernetes Workload, lab 2026-10-31), an unmanaged key as its address; a workload known nowhere is
@@ -197,14 +198,23 @@ def display_names(ctx: AppContext, keys: Iterable[str], *, lang: Language | None
     keys = set(keys)
     hrefs = {k for k in keys if HOST_HREF.match(k)}
     names: dict[str, str] = {}
+    current_hrefs: set[str] = set()
     if hrefs:
         with ctx.flows().connect() as conn:
-            names = {w.href: n for w in workloads.all_workloads(conn) if w.href in hrefs and (n := w.hostname or w.name)}
+            inventory = [w for w in workloads.all_workloads(conn) if w.href in hrefs]
+            current_hrefs = {w.href for w in inventory}
+            names = {w.href: n for w in inventory if (n := w.hostname or w.name)}
         names |= host_addresses(ctx, hrefs - set(names))
-        managed = latest_host_managed(ctx, hrefs - set(names))
+        managed = latest_host_managed(ctx, hrefs - current_hrefs)
     else:
         managed = {}
     said = lang or ctx.settings.current().display.language
+    if period:
+        historic = removed_host_names(ctx, hrefs, period[0], period[1], said)
+        names |= historic
+        for href in hrefs - current_hrefs - historic.keys():
+            if managed.get(href) is not False:
+                names.pop(href, None)
     return {k: names.get(k) or (unnamed_host(k, said, managed=managed.get(k)) or k
                                 if k in hrefs else k.removeprefix("ip:")) for k in keys}
 

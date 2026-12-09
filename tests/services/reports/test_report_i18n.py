@@ -401,7 +401,8 @@ def _check_host_columns(ctx, tables):
     for sid, table in tables:
         host_cols = {c.key for c in table.columns if c.kind == "host"}
         assert set(table.host_keys) == host_cols, (sid, table.title)
-        named = display_names(ctx, {k for keys in table.host_keys.values() for k in keys if k}, lang=Language.EN)
+        named = display_names(ctx, {k for keys in table.host_keys.values() for k in keys if k}, lang=Language.EN,
+                              period=(START, END))
         for col, keys in table.host_keys.items():
             i = [c.key for c in table.columns].index(col)
             assert len(keys) == min(len(table.rows), HTML_ROW_CAP), (sid, table.title, col)
