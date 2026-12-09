@@ -119,8 +119,8 @@ def test_no_previous_period_is_said_beside_the_numbers_not_in_the_data_notes():
     from tests.services.reports.dom import dom
     k = Kpi(key="pivots", label="Pivot hosts", value=4, previous=None, better="lower")
     doc = finish(make_doc(kpis=(k,)))
-    said = ("The key numbers above have no previous period to compare with: they are this period's only. Sections "
-            "further down that have a previous number say it there.")
+    said = ("The key numbers above have no previous number to compare with. Sections further down that have a previous "
+            "number say it there.")
     assert said in doc.data_quality, "finish.py no longer adds the note this test is about"
     page = dom(render_html(doc, tz=rich.UTC))
     assert page.one("data-role", "no-previous").text() == said

@@ -608,3 +608,6 @@ def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(c
     doc = build_lateral_posture(_inp(ctx))
     assert doc.findings and doc.caveats[0].startswith("This install runs in lightweight mode")
     assert doc.findings_off == () and not to_do(doc).off
+    # nor "detections that first appeared in the period" above the note that none ran (6.19.3 acceptance, .135)
+    [det] = [x for x in doc.sections if x.id == "detections"]
+    assert not det.intro and "first appeared" not in " ".join(det.blocks[0].paragraphs)

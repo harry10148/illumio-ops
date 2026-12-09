@@ -345,8 +345,8 @@ class _Builder:
         none = self.t("rpt_det_set_aside_empty" if set_aside and not total else "rpt_lat_detections_none")
         if self.detections_need_mode:
             note = self.t("rpt_det_none_lightweight", section=self.t("rpt_data_quality_title"))  # why: data notes
-            return Section(id="detections", title=title, intro=self.t("rpt_lat_detections_intro"),
-                           blocks=(TextBlock(paragraphs=(note,)),))
+            # no "detections that first appeared in the period" above it: read as run and found none (.135)
+            return Section(id="detections", title=title, blocks=(TextBlock(paragraphs=(note,)),))
         by = sorted(counts.items(), key=lambda kv: (-kv[1][0], kv[0]))
         count_table = TableBlock(title=self.t("rpt_lat_tbl_by_detector"), columns=(
             Column(key="detector", label=self.t("rpt_col_detector")),

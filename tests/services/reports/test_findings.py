@@ -86,7 +86,7 @@ MOVED_PORT_GAPS = ("Uncovered connections by port / protocol", ["service", "n"],
 MOVED_USERS_SAID = ("38.5% of the flows this report covers carry the initiating user and 23.1% the initiating "
                     "process; these rankings cover only those. Users are ranked by account name: local accounts of the "
                     "same name on different hosts (root, SYSTEM) share one row.")
-MOVED_USERS = ("Users by distinct destinations", ["user", "n"], (("corp\\alice", 3), ("corp\\bob", 2)))
+MOVED_USERS = ("Account names by distinct destinations (same-name local accounts on different hosts in one row)", ["user", "n"], (("corp\\alice", 3), ("corp\\bob", 2)))
 MOVED_PROCESSES = ("Processes by connections", ["process", "n"], (("sshd", 10), ("System", 3)))
 
 
@@ -287,6 +287,16 @@ def test_b005_says_the_share_by_connections_too(ctx):
         assert "75.0%" in tr(lang, o.desc_key, **o.params)
 
 
+def test_b005_does_not_say_the_two_shares_differ_when_they_do_not(ctx):
+    """6.19.3 acceptance, .135: "0.0% ... by connections 0.0% (so the two shares differ)" read as two different
+    shares rounded alike."""
+    _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)])
+    o = run(ctx)["B005"]
+    said = tr(Language.EN, o.desc_key, **o.params)
+    assert o.params["coverage_pct"] == o.params["coverage_conn_pct"] == "0.0"
+    assert "differ" not in said and said.endswith("by connections it is 0.0% too.")
+
+
 def test_b006_fanout_on_management_ports(ctx):
     _write(ctx, [flow(src="jump", dst=f"t{i}", port=22) for i in range(4)])
     o = run(ctx, lateral_outbound_dst=3)["B006"]
@@ -320,7 +330,7 @@ def test_b007_counts_a_local_account_per_host(ctx):
     o = run(ctx, user_destination=2)["B007"]
     assert o.params["top_users"].startswith("corp\\bob (4), local account root on h1 (")  # h1: not in the inventory
     assert o.params["top_users"].endswith(") (3)")
-    assert findings.as_findings([o], Language.EN)[0].action_focus.endswith(": corp\\bob has the most.")
+    assert findings.as_findings([o], Language.EN)[0].action_focus.endswith(": start with corp\\bob, first in this finding's ranking.")
 
 
 def test_b008_byte_outliers_need_byte_data(ctx):
@@ -376,7 +386,7 @@ def test_l008_pb_lateral(ctx):
     assert o.severity is Severity.HIGH
     # the most is an app label's hosts, said so ("the most is infra" read as a host: 6.19.2 reader test, .135)
     assert findings.as_findings([o], Language.EN)[0].action_focus == (
-        "Potentially Blocked Flows on Lateral Ports: the destination app DB has the most.")
+        "Potentially Blocked Flows on Lateral Ports: start with the destination app DB, first in this finding's ranking.")
 
 
 def test_l009_exfil_bytes(ctx):
@@ -600,9 +610,9 @@ def test_focus_is_the_first_row_not_cut_out_of_the_joined_text(ctx):
     assert o.params["top_destinations"].startswith("db, primary (2), ") and o.focus == "db, primary"
     assert o.params["top_destinations"].split(", ")[0] == "db"  # what cutting the text would have given
     (f,) = [f for f in findings.as_findings([o], Language.EN) if f.action_code]
-    assert f.action_focus == "Unblocked Connections on Ports Ransomware Often Uses (a Path It Could Spread On, Not an Attack Seen): db, primary has the most."
+    assert f.action_focus == "Unblocked Connections on Ports Ransomware Often Uses (a Path It Could Spread On, Not an Attack Seen): start with db, primary, first in this finding's ranking."
     zh = findings.as_findings([o], Language.ZH_TW)[0]
-    assert zh.action_focus == "勒索軟體常利用的 port 上有沒被擋的連線（可擴散的路徑，不代表已遭攻擊）：最多的是 db, primary。"
+    assert zh.action_focus == "勒索軟體常利用的 port 上有沒被擋的連線（可擴散的路徑，不代表已遭攻擊）：先從 db, primary 看起（這項發現的排行第一）。"
 
 
 def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):

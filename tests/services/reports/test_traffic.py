@@ -317,7 +317,7 @@ def test_users_and_processes_follow_the_unmanaged_addresses_with_the_rows_they_h
     assert sum("rankings by these cover only that share" in q for q in doc.data_quality) == 1
     zh = _section(_build(ctx, lang=Language.ZH_TW), "users")
     assert zh.title == "使用者與程式"
-    assert [b.title for b in zh.blocks[1:]] == ["依不重複目的端數的使用者", "依連線數的程式"]
+    assert [b.title for b in zh.blocks[1:]] == ["依不重複目的端數的帳號名稱（不同主機的同名本機帳號合併）", "依連線數的程式"]
 
 
 def test_users_ranked_when_present_and_the_missing_process_ranking_is_said(ctx):
@@ -326,7 +326,7 @@ def test_users_ranked_when_present_and_the_missing_process_ranking_is_said(ctx):
     doc = _build(ctx)
     assert "users" in [s.id for s in doc.sections]
     tables = [b for b in _section(doc, "users").blocks if isinstance(b, TableBlock)]
-    assert [t.title for t in tables] == ["Users by distinct destinations"] and tables[0].rows == (("corp\\alice", 3),)
+    assert [t.title for t in tables] == ["Account names by distinct destinations (same-name local accounts on different hosts in one row)"] and tables[0].rows == (("corp\\alice", 3),)
     assert sum("names the initiating process, so there is no process ranking" in q for q in doc.data_quality) == 1
 
 

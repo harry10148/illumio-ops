@@ -192,7 +192,9 @@ def _b005(r: _Run) -> RuleOutcome | None:
     # so the two differ a lot (.106: 0.2% of the records, 16.9% of the connections) and a reader saw a contradiction
     connections = r.sum(DECIDED, [], column="connections")
     conn_pct = 100 * r.sum("decision = 'allowed'", [], column="connections") / connections if connections else 0.0
-    return RuleOutcome("B005", Severity.MEDIUM, "rpt_rule_b005_desc", "rpt_rule_b005_rec", {
+    # the same share both ways says so, not "the two differ" (.135: 0.0% and 0.0%, 6.19.3 acceptance)
+    desc = "rpt_rule_b005_desc_same" if f"{pct:.1f}" == f"{conn_pct:.1f}" else "rpt_rule_b005_desc"
+    return RuleOutcome("B005", Severity.MEDIUM, desc, "rpt_rule_b005_rec", {
         "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n_flows": total,
         "coverage_conn_pct": f"{conn_pct:.1f}"})
 
