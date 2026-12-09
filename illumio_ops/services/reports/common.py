@@ -107,54 +107,13 @@ def unnamed_host(key: str, lang: Language, *, managed: bool | None = None) -> st
 def removed_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: datetime,
                        lang: Language, *, periods: Sequence[tuple[datetime, datetime]] | None = None
                        ) -> dict[str, str]:
-    """The last hostname and address a removed Workload had in this report's traffic period.
-
-    The key set is kept small by callers (the hosts the report names); the timestamp index bounds this one lookup to
-    the report period. A temp key table avoids SQLite's bind-variable limit on a report that names many hosts.
-    """
-    hrefs = {key for key in keys if "/workloads/" in key and "/kubernetes_workloads/" not in key
-             and "/container_workloads/" not in key}
-    if not hrefs:
-        return {}
-    ranges = tuple(periods or ((start, end),))
-    if not ranges:
-        return {}
-    from illumio_ops.store.flowdb import workloads
-    from illumio_ops.store.flowdb.db import db_time
-
-    newest: dict[str, tuple[str, int, str | None, str]] = {}
-    with ctx.flows().connect() as conn:
-        current = {w.href for w in workloads.all_workloads(conn)}
-        missing = hrefs - current
-        if not missing:
-            return {}
-        conn.execute("CREATE TEMP TABLE rpt_removed_host_keys (key TEXT PRIMARY KEY) WITHOUT ROWID")
-        conn.executemany("INSERT INTO rpt_removed_host_keys(key) VALUES (?)", ((key,) for key in missing))
-        period_sql = " OR ".join("(last_detected >= ? AND last_detected < ?)" for _ in ranges)
-        period_params = [db_time(a) for pair in ranges for a in pair]
-        rows = conn.execute(
-            "SELECT id, last_detected, src_key, src_hostname, src_ip, src_managed, "
-            "dst_key, dst_hostname, dst_ip, dst_managed "
-            f"FROM flows WHERE ({period_sql}) AND "
-            "(src_key IN (SELECT key FROM rpt_removed_host_keys) OR "
-            "dst_key IN (SELECT key FROM rpt_removed_host_keys))", period_params)
-        for row in rows:
-            for key_col, hostname_col, address_col, managed_col in (
-                    ("src_key", "src_hostname", "src_ip", "src_managed"),
-                    ("dst_key", "dst_hostname", "dst_ip", "dst_managed")):
-                key = str(row[key_col])
-                if key in missing and bool(row[managed_col]):
-                    candidate = (str(row["last_detected"]), int(row["id"]), row[hostname_col],
-                                 str(row[address_col]))
-                    if key not in newest or candidate[:2] > newest[key][:2]:
-                        newest[key] = candidate
-    out = {}
-    for key, (_, _, hostname, address) in newest.items():
-        if hostname:
-            out[key] = tr(lang, "rpt_host_removed_then_address", hostname=hostname, address=address)
-        else:
-            out[key] = tr(lang, "rpt_host_removed_address", address=address)
-    return out
+    """How a removed Workload is named in a report: the last hostname and address its period's traffic recorded
+    ("Fortigate (removed; was 10.9.8.7)", or the address alone when no hostname was recorded). A Workload the
+    inventory holds, a Kubernetes or container workload, and one the period names nowhere are not in the result."""
+    from illumio_ops.services.flowsource import removed_workload_traces
+    traces = removed_workload_traces(ctx, keys, tuple(periods or ((start, end),)))
+    return {key: tr(lang, "rpt_host_removed_then_address", hostname=hostname, address=address) if hostname
+            else tr(lang, "rpt_host_removed_address", address=address) for key, (hostname, address) in traces.items()}
 
 
 def address_text(address: str, lang: Language) -> str:

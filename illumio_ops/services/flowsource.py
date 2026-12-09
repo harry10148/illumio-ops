@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import sys
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -1303,6 +1303,44 @@ def host_addresses(ctx: AppContext, hrefs: set[str]) -> dict[str, str]:
             if row:
                 out[h] = row[0] or row[1]
     return out
+
+
+REMOVED_KEYS_CHUNK = 400  # keys per query: under SQLite's oldest bind-variable limit (999) with both columns
+
+
+def removed_workload_traces(ctx: AppContext, hrefs: Iterable[str],
+                            ranges: Sequence[tuple[datetime, datetime]]) -> dict[str, tuple[str | None, str]]:
+    """href -> (hostname, address) of the latest flow record in `ranges` that names each Workload href the
+    inventory no longer holds, at the end where it was managed: what a removed host was called in a report's period.
+    Hrefs the inventory holds, and those no record in `ranges` names, are not in the result. The period bounds each
+    lookup by its last-detected index; the hrefs are the few a report names."""
+    from illumio_ops.store.flowdb import workloads as workloads_store
+    wanted = {h for h in hrefs if "/workloads/" in h}
+    if not wanted or not ranges:
+        return {}
+    period_sql = " OR ".join("(last_detected >= ? AND last_detected < ?)" for _ in ranges)
+    period_params = [db_time(a) for pair in ranges for a in pair]
+    newest: dict[str, tuple[str, int, str | None, str]] = {}
+    with ctx.flows().connect() as conn:
+        missing = sorted(wanted - {w.href for w in workloads_store.all_workloads(conn)})
+        for i in range(0, len(missing), REMOVED_KEYS_CHUNK):
+            chunk = missing[i:i + REMOVED_KEYS_CHUNK]
+            marks = ",".join("?" * len(chunk))
+            rows = conn.execute(
+                "SELECT id, last_detected, src_key, src_hostname, src_ip, src_managed, "
+                "dst_key, dst_hostname, dst_ip, dst_managed "
+                f"FROM flows WHERE ({period_sql}) AND (src_key IN ({marks}) OR dst_key IN ({marks}))",
+                (*period_params, *chunk, *chunk))
+            keys = set(chunk)
+            for row in rows:
+                for end in ("src", "dst"):
+                    key = str(row[f"{end}_key"])
+                    if key in keys and bool(row[f"{end}_managed"]):
+                        candidate = (str(row["last_detected"]), int(row["id"]), row[f"{end}_hostname"],
+                                     str(row[f"{end}_ip"]))
+                        if key not in newest or candidate[:2] > newest[key][:2]:
+                            newest[key] = candidate
+    return {key: (hostname, address) for key, (_, _, hostname, address) in newest.items()}
 
 
 def latest_host_managed(ctx: AppContext, hrefs: set[str]) -> dict[str, bool]:
