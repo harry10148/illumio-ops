@@ -56,8 +56,8 @@ from illumio_ops.services.reports.common import (
     host_keys,
     mode_word,
     port_text,
-    removed_host_names,
     tr,
+    traced_host_names,
     unnamed_host,
 )
 from illumio_ops.services.reports.hints import hint
@@ -119,7 +119,7 @@ def _names(inp: BuildInput, rows: Sequence[AggRow], group_by: Sequence[GroupBy],
         return {}, {}
     names = display_names(inp.ctx, {str(r.keys[i]) for r in rows for i, g in enumerate(group_by)
                                     if g.dimension in _HOSTS and not r.display[i]}, lang=inp.lang)
-    removed = removed_host_names(inp.ctx, host_keys_in_rows, start, end, inp.lang)
+    removed = traced_host_names(inp.ctx, host_keys_in_rows, start, end, inp.lang)
     return names, removed
 
 
@@ -413,7 +413,7 @@ def undecided_caveat(lang: Language, saw: Seen, *, chapter: bool = True, elsewhe
 
 def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec], saw: Seen, *,
                          hosts: Mapping[str, HostInfo]) -> tuple[Section, ...]:
-    """The chapter "Traffic that can only be watched": the flows the PCE reported no decision for — how many of
+    """The chapter "Traffic with no decision reported": the flows the PCE reported no decision for — how many of
     each kind, each kind's busiest sources and destinations, and the hosts with a VEN that appear in them.
     `spec`: the report's flows (several: the rows any of them matches); `saw`: their totals, read by the builder.
     `hosts`: the current inventory. A host's mode is the inventory's, today's, and the column says so: the mode

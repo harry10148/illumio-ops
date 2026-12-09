@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.2] - 2026-12-09
+
+What reader tests of 6.19.1's four reports read wrong, a slowdown 6.19.1 brought, and hosts it named as removed that
+were not.
+
+### Changed
+
+- The first page of the four reports opens with what got worse, better or stayed the same since the previous period,
+  and with the most serious finding and where most of it is; the email says both under its numbers. When nothing
+  got better or worse and most numbers have no previous value, that is said first, so "unchanged" no longer reads as
+  the week unchanged. The words explained come after the things to do.
+- The first page names the rules that could not be evaluated (at most three) and says that is not "checked, found
+  nothing"; on a lightweight install the lateral report says before its numbers that no detector ran.
+- Potentially Blocked may include connections the business needs that no rule was written for yet: the reports say
+  so, and that rules for them come before the switch to Full; the lateral "once all in Full" estimate says the same.
+- The ransomware-port finding says it is a path ransomware could spread on, not an attack seen; the cross-environment
+  advice names the cross-environment connections' ports and destinations; the switch-to-Full action starts from the
+  most serious finding and has service owners confirm each batch; the Telnet and FTP advice says who finds the
+  systems and who stops allowing the connections; the detection and directory-server texts say who checks and how.
+- "Traffic that can only be watched" is "traffic with no decision reported". The security score says it is progress,
+  not risk. New lateral detections say how many are high or critical and that each is a sign to check; pivot hosts
+  are not to be taken out of service. The weekly count of new connections is change, not better or worse.
+
+### Fixed
+
+- 6.19.1 named unmanaged workloads (network devices and other hosts without a VEN that are still in the PCE) as
+  removed hosts; they are named by their hostname again, as the detections report names them. A removed host whose
+  name a managed host has now is said to be an earlier record. A host named only by the lateral analysis is looked up
+  over the analysis's window, not only the report period.
+- 6.19.1 doubled the lateral report's time on a large store (30 s to 62 s on .106) by looking up every host outside
+  the inventory; the lookup is back to the hosts 6.19.0 looked up.
+- B003 said a connection passes because its destination is not in Full; it is the end of the connection that has a
+  VEN (the source, when the destination has none).
+- The lateral directory section said it counted allowed and unknown connections only; it leaves out blocked ones
+  only, so Potentially Blocked connections count too.
+- The weekly VEN table opened with "no VEN went out of contact in this period" beside a first page counting one out
+  of contact now; it now says first that those out of contact now lost contact outside the period.
+
 ## [6.19.1] - 2026-12-09
 
 What reader tests of 6.19.0's four reports (on both test installs) read wrong, and two places where the reports were

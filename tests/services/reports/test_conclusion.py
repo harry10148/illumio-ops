@@ -197,15 +197,46 @@ def test_the_first_page_says_what_got_worse_and_what_better():
             Kpi(key="maturity", label="Maturity", value=47, previous=47, better="higher"),
             Kpi(key="flows", label="Flow records", value=99, previous=1)]
     said = compared(_doc(kpis, ReportType.WEEKLY_OVERVIEW))
-    assert said == ("Compared with the previous period, worse: Potentially Blocked connections up 20 from the previous "
-                    "period. Better: Alerts sent this period down 3 from the previous period.")
-    assert compared(_doc(kpis[2:], ReportType.WEEKLY_OVERVIEW)).endswith("every number compared is unchanged.")
+    assert said == ("Compared with the previous period — Worse: Potentially Blocked connections up 20 from the previous "
+                    "period. Better: Alerts sent this period down 3 from the previous period. Unchanged: Maturity.")
+    assert compared(_doc(kpis[2:], ReportType.WEEKLY_OVERVIEW)) == "Compared with the previous period — Unchanged: Maturity."
     assert compared(_doc(kpis[3:], ReportType.WEEKLY_OVERVIEW)) == ""  # only a neutral number changed
     assert compared(_doc(kpis, ReportType.AUDIT)) == ""
     # a number with a direction but no previous value is named as not compared, never taken for "no better"
     first = Kpi(key="critical_high_findings", label="Critical and high findings", value=4, previous=None, better="lower")
     unknown = Kpi(key="new_alerts", label="Alerts", value=None, previous=3, better="lower")  # no value: not named
     zh = compared(_doc([first, kpis[0], unknown], ReportType.TRAFFIC).model_copy(update={"lang": Language.ZH_TW}))
-    assert zh == ("和上期比，變差的：Potentially Blocked connections比上期多 20；其他比得出來的數字沒有變好。"
+    assert zh == ("和上期比，變差的：Potentially Blocked connections比上期多 20。"
                   "沒有上期數字可比的：Critical and high findings。")
+    # 6.19.2: nothing better or worse and mostly nothing to compare: that comes first, the unchanged ones named after
+    # it — "every number compared is unchanged" first read as the week unchanged (.135 reader test)
+    held = compared(_doc([first, kpis[2]], ReportType.SECURITY_RISK).model_copy(update={"lang": Language.ZH_TW}))
+    assert held == "和上期比，沒有上期數字可比的：Critical and high findings。持平的：Maturity。"
     assert compared(_doc([first], ReportType.TRAFFIC)) == ""  # nothing compared at all: no sentence
+
+
+def test_the_first_page_opens_with_the_judgement_and_the_most_serious_finding():
+    """6.19.2: the 6.19.1 reader test read "maturity 47, unchanged" as "risk unchanged" and the traffic report as
+    totals with nothing to start from, in all three runs. The first page opens with what got worse and the most
+    serious finding, then the numbers and what to do; the words explained come last."""
+    from illumio_ops.domain.report import Finding
+    from illumio_ops.domain.values import Severity
+    from illumio_ops.services.reports.render_email import render_email
+    from illumio_ops.services.reports.render_html import render_html, worst_finding
+    kpis = [Kpi(key="critical_high_findings", label="Critical and high findings", value=3, previous=None,
+                better="lower"),
+            Kpi(key="pb_connections", label="Potentially Blocked connections", value=30, previous=10, better="lower")]
+    findings = (Finding(severity=Severity.HIGH, title="High one", why="w", action="a"),
+                Finding(severity=Severity.CRITICAL, title="Critical one", why="w", action="a", action_code="enforce",
+                        action_short="Move hosts to Full.", action_focus="Critical one: dc has the most."),
+                Finding(severity=Severity.CRITICAL, title="Second critical", why="w", action="a"))
+    doc = _doc(kpis, ReportType.WEEKLY_OVERVIEW).model_copy(update={"findings": findings})
+    assert worst_finding(doc) == "The most serious finding (Critical): Critical one: dc has the most."
+    html = render_html(doc, tz=UTC)
+    at = [html.index(role) for role in ('data-role="verdict"', 'data-role="lead-kpis"', 'data-role="terms-box"')]
+    assert at == sorted(at)
+    verdict = html[at[0]:at[1]]
+    assert "Potentially Blocked connections up 20" in verdict and "Critical one: dc has the most." in verdict
+    assert "The most serious finding (Critical)" in render_email(doc, tz=UTC).text
+    medium = doc.model_copy(update={"findings": (Finding(severity=Severity.MEDIUM, title="m", why="w", action="a"),)})
+    assert worst_finding(medium) == "" and worst_finding(doc.model_copy(update={"report_type": ReportType.AUDIT})) == ""

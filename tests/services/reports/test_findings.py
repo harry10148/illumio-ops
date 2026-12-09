@@ -19,7 +19,7 @@ from illumio_ops.domain.flows import normalize_flow
 from illumio_ops.domain.values import DataOrigin, IngestSource, Language, Severity
 from illumio_ops.i18n import dictionary
 from illumio_ops.services.reports import findings
-from illumio_ops.services.reports.common import host_name, removed_host_names, tr
+from illumio_ops.services.reports.common import host_name, tr, traced_host_names
 from illumio_ops.store.flowdb import analysis, ingest_state, labels, workloads
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.collect.conftest import configured_ctx, raw_flow
@@ -97,8 +97,8 @@ def as_moved(table):
 # What the first page says of undecided_sample()'s flows: 5 of 9 flows, 69 of 109 connections.
 UNDECIDED_EN = ("Flows without a decision: 55.6% of the flows this report covers (63.3% by connections). The shares by "
                 "decision (Allowed, Potentially Blocked, Blocked) count only the flows with a decision; the rest are in "
-                "“Traffic that can only be watched”.")
-UNDECIDED_ZH = "本報表涵蓋的流量中有 55.6%（依連線數是 63.3%）沒有判定；各判定（Allowed、Potentially Blocked、Blocked）的比例只算有判定的，其餘見〈只能監看的流量〉。"
+                "“Traffic with no decision reported”.")
+UNDECIDED_ZH = "本報表涵蓋的流量中有 55.6%（依連線數是 63.3%）沒有判定；各判定（Allowed、Potentially Blocked、Blocked）的比例只算有判定的，其餘見〈沒有回報判定的流量〉。"
 
 
 def covered(ctx):
@@ -163,9 +163,74 @@ def test_removed_host_finding_uses_name_and_address_from_period(ctx, lang, expec
 
 def test_removed_host_without_period_record_keeps_existing_text(ctx):
     key = "/orgs/1/workloads/removed-router"
-    assert removed_host_names(ctx, {key}, datetime(2026, 11, 1, tzinfo=UTC),
+    assert traced_host_names(ctx, {key}, datetime(2026, 11, 1, tzinfo=UTC),
                               datetime(2026, 11, 2, tzinfo=UTC), Language.EN) == {}
     assert host_name({}, key, Language.EN) == "Removed workload …router"
+
+
+def test_unmanaged_workload_named_by_its_hostname_not_removed(ctx):
+    """An unmanaged Workload (an object made in the PCE for a device with no VEN: wg, Fortigate on .106) is not in
+    the inventory, which holds managed Workloads only; it is not removed. 6.19.1 called it "removed workload
+    …c6c684" while the PCE still held it (.106 2026-12-09)."""
+    record = flow(dst="wg")
+    object.__setattr__(record, "dst_managed", False)
+    object.__setattr__(record, "dst_ip", "192.168.20.99")
+    _write(ctx, [record])
+    key = "/orgs/1/workloads/wg"
+    assert traced_host_names(ctx, {key}, SPEC.start, SPEC.end, Language.ZH_TW) == {key: "wg"}
+    said = " ".join(str(v) for o in run(ctx, lang=Language.ZH_TW).values() for v in o.params.values())
+    assert "wg" in said and "已移除的主機 …wg" not in said and "wg（已移除" not in said
+
+
+@pytest.mark.parametrize(("lang", "expected"), [
+    (Language.ZH_TW, "ca（舊紀錄，現在有同名主機；當時 172.16.15.101）"),
+    (Language.EN, "ca (earlier record; a host has that name now; was 172.16.15.101)"),
+])
+def test_removed_workload_whose_host_is_managed_again(ctx, lang, expected):
+    """A host paired again gets a new Workload href: the old one is removed but the machine is not (ca, game on
+    .106). "ca (removed; was …)" read as a machine gone, beside the ca the report also names."""
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href="/orgs/1/workloads/ca-new", hostname="ca", name=None, managed=1, enforcement_mode="selective",
+            visibility_level=None, os_id=None, ven_version=None, ven_href=None,
+            label_set=labels.label_set_id(conn, (("app", "CA"), ("env", "Prod"))), online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x")])
+        conn.commit()
+    record = flow(src="ca-old")
+    object.__setattr__(record, "src_hostname", "ca")
+    object.__setattr__(record, "src_ip", "172.16.15.101")
+    _write(ctx, [record])
+    key = "/orgs/1/workloads/ca-old"
+    assert traced_host_names(ctx, {key}, SPEC.start, SPEC.end, lang) == {key: expected}
+
+
+def test_l006_names_removed_host_from_exposure_window(ctx):
+    """L006's hosts come from the exposure graph, which reads 30 days back: a host gone before the period starts
+    is named from the graph's window (.106 6.19.1: "removed workload …80103b")."""
+    before = flow(src="macbook", port=22)
+    when = SPEC.start - timedelta(days=5)
+    object.__setattr__(before, "first_detected", when)
+    object.__setattr__(before, "last_detected", when)
+    object.__setattr__(before, "src_ip", "192.168.20.103")
+    _write(ctx, [before, flow(port=443)])
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "exposure", params={"observation_days": 30}, at=NOW, result={
+            "hosts": [{"key": "/orgs/1/workloads/macbook", "reach_now": 9}]})
+        conn.commit()
+    o = run(ctx)["L006"]
+    assert "macbook (removed; was 192.168.20.103) (9)" in o.params["top_hosts"]
+
+
+def test_b001_cross_env_advice_names_the_cross_env_flows(ctx):
+    """The advice on cross-environment flows names their ports and destinations, not the whole batch's: it listed
+    all 305 flows' ports after "these 30 cross-environment flows" (6.19.1 reader test, .106)."""
+    _write(ctx, [flow(port=445, dst="prod-db", src_env="Dev", dst_env="Prod", decision="potentially_blocked"),
+                 *(flow(port=3389, dst="dev-app", decision="potentially_blocked") for _ in range(3))])
+    o = run(ctx)["B001"]
+    assert o.rec_key == "rpt_rule_b001_rec_pb_cross_env" and o.params["n_cross_env"] == 1
+    assert "445" in o.params["cross_ports"] and "3389" not in o.params["cross_ports"]
+    assert "prod-db" in o.params["cross_destinations"] and "dev-app" not in o.params["cross_destinations"]
+    assert "3389" in o.params["named_ports"]  # the description still gives the whole batch's
 
 
 def test_b001_cross_env_without_ip_heuristic(ctx):
@@ -506,9 +571,9 @@ def test_focus_is_the_first_row_not_cut_out_of_the_joined_text(ctx):
     assert o.params["top_destinations"].startswith("db, primary (2), ") and o.focus == "db, primary"
     assert o.params["top_destinations"].split(", ")[0] == "db"  # what cutting the text would have given
     (f,) = [f for f in findings.as_findings([o], Language.EN) if f.action_code]
-    assert f.action_focus == "Traffic on Ports Ransomware Often Uses — Contextual Analysis: db, primary has the most."
+    assert f.action_focus == "Unblocked Connections on Ports Ransomware Often Uses (a Path It Could Spread On, Not an Attack Seen): db, primary has the most."
     zh = findings.as_findings([o], Language.ZH_TW)[0]
-    assert zh.action_focus == "勒索軟體常利用的 port 上有流量（情境分析）：最多的是 db, primary。"
+    assert zh.action_focus == "勒索軟體常利用的 port 上有沒被擋的連線（可擴散的路徑，不代表已遭攻擊）：最多的是 db, primary。"
 
 
 def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):

@@ -58,11 +58,13 @@ from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
+    analysis_window,
     host_name,
     port_text,
-    removed_host_names,
     severity_name,
     tr,
+    traced_host_names,
+    workload_hrefs,
 )
 from illumio_ops.services.reports.finish import NOT_RUN_REASONS
 from illumio_ops.settings.schema import ReportRuleThresholds
@@ -125,6 +127,13 @@ def _b001(r: _Run) -> RuleOutcome | None:
     params = {"n_total": total, "n_allowed": allowed, "n_pb": pb, "n_cross_env": cross,
               "named_ports": r.ports_text(base, pp), "top_destinations": top}
     if cross:
+        # the advice is about the cross-environment flows: their ports and destinations, not those of all of them
+        # (it named the whole batch's, which did not add up to its count: 6.19.1 reader test, .106)
+        crossing = f"{base} AND {CROSS_ENV}"
+        params["cross_ports"] = r.ports_text(crossing, pp)
+        params["cross_destinations"] = ", ".join(f"{r.names(str(k))} ({n:,})" for k, n in r.conn.execute(
+            f"SELECT dst_key, SUM(flows) n FROM {_AGG} WHERE {crossing} GROUP BY dst_key ORDER BY n DESC LIMIT {TOP}",
+            pp))  # not r.top: these hosts are among the finding's already
         rec = "rpt_rule_b001_rec_critical_cross_env" if cross_allowed else "rpt_rule_b001_rec_pb_cross_env"
         return RuleOutcome("B001", Severity.CRITICAL, "rpt_rule_b001_desc", rec, params, focus=first)
     if allowed:
@@ -398,9 +407,13 @@ def run_rules(ctx: AppContext, spec: FilterSpec | Sequence[FilterSpec], threshol
         named_keys = {str(r[0]) for r in conn.execute(
             f"SELECT src_key FROM {_AGG} UNION SELECT dst_key FROM {_AGG}")
                       if str(r[0]).startswith("/orgs/") and "/workloads/" in str(r[0])}
+        # L006 names hosts from the exposure graph, which reads further back than the period: a removed host it
+        # names that the period does not is named from the graph's window (.106 6.19.1: "removed workload …80103b")
+        named_keys |= workload_hrefs(exposure) if exposure is not None else set()
         bounds = tuple(spec) if isinstance(spec, Sequence) else (spec,)
-        removed = (removed_host_names(ctx, named_keys, min(w.start for w in bounds), max(w.end for w in bounds),
-                                      lang, periods=tuple((w.start, w.end) for w in bounds)) if bounds else {})
+        removed = (traced_host_names(ctx, named_keys, min(w.start for w in bounds), max(w.end for w in bounds),
+                                      lang, periods=tuple((w.start, w.end) for w in bounds),
+                                      fallback=analysis_window(row)) if bounds else {})
 
         def names(key: str) -> str:
             return host_name(lc.hosts, key, lang, lc.address_hosts, removed)

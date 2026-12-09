@@ -288,6 +288,8 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
     assert not any(k.key == "new_detections" for k in doc.kpis)
     assert any(need_mode == line for line in doc.data_quality)
     assert doc.findings_off == ("lateral movement detections",)
+    # said before the numbers, not only after the things to do (6.19.1 reader test, .135)
+    assert doc.caveats[0].startswith("This install runs in lightweight mode, so no detection of suspicious spreading")
     assert "lateral movement detections" not in doc.findings_pending
     assert to_do(doc).nothing is False and to_do(doc).off
     assert not any(isinstance(block, TableBlock) for block in sec.blocks)
@@ -306,7 +308,9 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
     alert_sec = _section(alert_doc, "detections")
     assert not any(isinstance(block, TextBlock) and short in block.paragraphs for block in alert_sec.blocks)
     assert need_mode not in alert_doc.data_quality
-    assert next(k for k in alert_doc.kpis if k.key == "new_detections").note is None
+    # no mode note; how many are high or critical, and that each is a sign to check (6.19.2)
+    assert next(k for k in alert_doc.kpis if k.key == "new_detections").note == (
+        "1 of them high or critical; each is a sign to check, not a confirmed intrusion.")
 
 
 def test_findings_only_lateral_kinds_max_five(ctx):

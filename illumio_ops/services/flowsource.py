@@ -14,7 +14,7 @@ import time
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict
@@ -1308,11 +1308,21 @@ def host_addresses(ctx: AppContext, hrefs: set[str]) -> dict[str, str]:
 REMOVED_KEYS_CHUNK = 400  # keys per query: under SQLite's oldest bind-variable limit (999) with both columns
 
 
-def removed_workload_traces(ctx: AppContext, hrefs: Iterable[str],
-                            ranges: Sequence[tuple[datetime, datetime]]) -> dict[str, tuple[str | None, str]]:
-    """href -> (hostname, address) of the latest flow record in `ranges` that names each Workload href the
-    inventory no longer holds, at the end where it was managed: what a removed host was called in a report's period.
-    Hrefs the inventory holds, and those no record in `ranges` names, are not in the result. The period bounds each
+class Trace(NamedTuple):
+    """What the latest flow record called a Workload the inventory does not hold."""
+    hostname: str | None
+    address: str
+    managed: bool
+    name_held: bool  # a Workload the inventory holds now has this hostname (a host paired again: ca, game on .106)
+
+
+def uninventoried_traces(ctx: AppContext, hrefs: Iterable[str], ranges: Sequence[tuple[datetime, datetime]]
+                         ) -> dict[str, Trace]:
+    """href -> Trace of the latest flow record in `ranges` that names each Workload href the
+    inventory does not hold, at whichever end it was. The inventory holds managed Workloads only, so such an href is
+    a managed Workload since removed (managed in the record), or an unmanaged Workload: an object an operator made
+    in the PCE for a device with no VEN (wg, Fortigate on .106, still in the PCE 2026-12-09) — not removed. Hrefs
+    the inventory holds, and those no record in `ranges` names, are not in the result. The period bounds each
     lookup by its last-detected index; the hrefs are the few a report names."""
     from illumio_ops.store.flowdb import workloads as workloads_store
     wanted = {h for h in hrefs if "/workloads/" in h}
@@ -1320,9 +1330,11 @@ def removed_workload_traces(ctx: AppContext, hrefs: Iterable[str],
         return {}
     period_sql = " OR ".join("(last_detected >= ? AND last_detected < ?)" for _ in ranges)
     period_params = [db_time(a) for pair in ranges for a in pair]
-    newest: dict[str, tuple[str, int, str | None, str]] = {}
+    newest: dict[str, tuple[str, int, str | None, str, bool]] = {}
     with ctx.flows().connect() as conn:
-        missing = sorted(wanted - {w.href for w in workloads_store.all_workloads(conn)})
+        inventory = workloads_store.all_workloads(conn)
+        missing = sorted(wanted - {w.href for w in inventory})
+        held = {n.casefold() for w in inventory for n in (w.hostname, w.name) if n}
         for i in range(0, len(missing), REMOVED_KEYS_CHUNK):
             chunk = missing[i:i + REMOVED_KEYS_CHUNK]
             marks = ",".join("?" * len(chunk))
@@ -1335,12 +1347,13 @@ def removed_workload_traces(ctx: AppContext, hrefs: Iterable[str],
             for row in rows:
                 for end in ("src", "dst"):
                     key = str(row[f"{end}_key"])
-                    if key in keys and bool(row[f"{end}_managed"]):
+                    if key in keys:
                         candidate = (str(row["last_detected"]), int(row["id"]), row[f"{end}_hostname"],
-                                     str(row[f"{end}_ip"]))
+                                     str(row[f"{end}_ip"]), bool(row[f"{end}_managed"]))
                         if key not in newest or candidate[:2] > newest[key][:2]:
                             newest[key] = candidate
-    return {key: (hostname, address) for key, (_, _, hostname, address) in newest.items()}
+    return {key: Trace(hostname, address, managed, hostname is not None and hostname.casefold() in held)
+            for key, (_, _, hostname, address, managed) in newest.items()}
 
 
 def latest_host_managed(ctx: AppContext, hrefs: set[str]) -> dict[str, bool]:

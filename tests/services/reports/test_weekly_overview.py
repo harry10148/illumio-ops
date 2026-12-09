@@ -158,6 +158,8 @@ def test_new_connection_numbers_are_the_new_connections_reports(full):
         _kpi(new, "new").value, _kpi(new, "new").previous)
     rows = _table(doc, "new_connections").rows
     assert [r[1] for r in rows] == [_kpi(new, "new").value, _kpi(new, "admin").value]
+    # more new connections is change, not the week getting worse (6.19.1 reader test): no direction
+    assert _kpi(doc, "new_connections").better == "neutral"
 
 
 def test_provisions_are_the_audit_reports(full):
@@ -251,8 +253,8 @@ def test_an_empty_lost_table_says_when_the_vens_out_of_contact_went_quiet(tmp_pa
     _inventory(ctx, [host("late", online=0, hb=timedelta(minutes=30)), host("old", online=0, hb=timedelta(days=20)),
                      host("fine")])
     assert _table(_build(ctx), "vens", 1).empty_text == (
-        "No VEN went out of contact in this period. The 2 out of contact now had their last heartbeat outside it: "
-        "1 before it began, 1 after it ended.")
+        "The 2 out of contact now did not go out of contact in this period: their last heartbeat was 1 before it "
+        "began and 1 after it ended, so none is listed here.")  # not "no VEN went out of contact" first (6.19.2)
     ctx2 = configured_ctx(tmp_path / "none")
     _inventory(ctx2, [host("fine")])
     assert _table(_build(ctx2), "vens", 1).empty_text == "No VEN is out of contact now."

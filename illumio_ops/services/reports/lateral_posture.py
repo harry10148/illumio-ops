@@ -31,15 +31,17 @@ from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.reports import method, reads
 from illumio_ops.services.reports.common import (
     DECISION_KEYS,
+    analysis_window,
     detector_name,
     host_key,
     host_keys,
     host_name,
     port_text,
     ports_text,
-    removed_host_names,
     severity_name,
     tr,
+    traced_host_names,
+    workload_hrefs,
 )
 from illumio_ops.services.reports.generate import (
     coverage_text,
@@ -100,7 +102,7 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
               removed: Mapping[str, str] | None = None) -> tuple[Finding, ...]:
     def shown(value: object) -> object:
         # A host is named as an operator knows it, never by its href or its ip:<address> key; a removed one by the
-        # name and address it had in the period (removed_host_names), not "removed workload …a8f1eb" (6.19.0 reader
+        # name and address it had in the period (traced_host_names), not "removed workload …a8f1eb" (6.19.0 reader
         # test, .106)
         if isinstance(value, str) and (value in hosts or value.startswith("ip:") or "workloads/" in value):
             return host_name(hosts, value, lang, address_hosts, removed)
@@ -171,7 +173,7 @@ class _Builder:
 
     # ── key metrics ──────────────────────────────────────────────────────────
     def kpis(self, exposure: Mapping[str, Any] | None, snaps: Sequence[tuple[str, dict[str, Any]]],
-             detections_now: int, detections_before: int | None) -> tuple[Kpi, ...]:
+             detections_now: int, detections_before: int | None, detections_high: int = 0) -> tuple[Kpi, ...]:
         inp = self.inp
         last_day = db_day(inp.end - timedelta(microseconds=1))
         prev_day = db_day(inp.start - timedelta(microseconds=1))
@@ -197,8 +199,12 @@ class _Builder:
             *(metric("assets_reachable", "assets_reachable_now", "rpt_lat_kpi_assets_reachable")
               if self.critical_set else ()),
             *metric("pivots", "pivots_now", "rpt_lat_kpi_pivots"),
+            # how many are high or critical, and that each is a signal to check: "388 new detections" alone read
+            # as 388 intrusions (6.19.1 reader test, .106 zh and en)
             *((Kpi(key="new_detections", label=self.t("rpt_lat_kpi_new_detections"), value=detections_now,
-                   previous=detections_before, better="lower"),) if not self.detections_need_mode else ()),
+                   previous=detections_before, better="lower",
+                   note=self.t("rpt_lat_kpi_detections_note", high=f"{detections_high:,}") if detections_now
+                   else None),) if not self.detections_need_mode else ()),
             *metric("cross_env", "cross_env_edges", "rpt_lat_kpi_cross_env"),
         )
 
@@ -531,24 +537,13 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     exposure = json.loads(exposure_row["result_json"]) if exposure_row is not None else None
     focus = json.loads(focus_row["result_json"]) if focus_row is not None else None
 
-    def collect_hrefs(value: Any, into: set[str]) -> None:
-        if isinstance(value, str):
-            if value.startswith("/orgs/") and "/workloads/" in value:
-                into.add(value)
-        elif isinstance(value, Mapping):
-            for child in value.values():
-                collect_hrefs(child, into)
-        elif isinstance(value, (list, tuple)):
-            for child in value:
-                collect_hrefs(child, into)
-
-    hrefs: set[str] = set()
-    collect_hrefs(exposure, hrefs)
-    collect_hrefs(focus, hrefs)
+    hrefs = workload_hrefs(exposure) | workload_hrefs(focus)
     hrefs.update(str(r["subject_key"]) for r in rows if str(r["subject_key"]).startswith("/orgs/"))
-    # only the removed workloads the period's traffic names: every other host keeps how name() says it (an address
-    # keeps its "now <host>" note)
-    b.named = removed_host_names(inp.ctx, hrefs, inp.start, inp.end, inp.lang)
+    # only the removed workloads the traffic names: every other host keeps how name() says it (an address keeps its
+    # "now <host>" note). The exposure graph reads further back than the period, so a host it names that the
+    # period does not is named from the graph's window.
+    b.named = traced_host_names(inp.ctx, hrefs, inp.start, inp.end, inp.lang,
+                                 fallback=analysis_window(exposure_row))
     cov = coverage_text(inp.ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz)
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:
@@ -560,7 +555,8 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     return ReportDocument(
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
-        kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count),
+        kpis=b.kpis(exposure, snaps, sum(n for n, _ in counts.values()), before_count,
+                    sum(h for _, h in counts.values())),
         findings=_findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
                            b.lc.address_hosts, b.named),
         findings_pending=pending, data_quality=tuple(quality),
@@ -568,7 +564,10 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
         # no critical asset chosen: the reader would take "no asset reachable" from a report that cannot say it
         # (6.19.0 reader test, .106) — said before the numbers, after what the coverage asks first
-        caveats=(*cov.caveats, *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
+        # a lightweight install never runs the detectors: said before the numbers, since "no detections" read as
+        # "checked, nothing found" when it was said only after the things to do (6.19.1 reader test, .135)
+        caveats=(*(() if not b.detections_need_mode else (b.t("rpt_lat_caveat_no_detections"),)), *cov.caveats,
+                 *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
             b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),
             b.pivots_section(exposure), b.detections_section(counts, rows, total), b.cross_env_section(exposure),

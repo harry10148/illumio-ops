@@ -198,7 +198,7 @@ def test_allowed_share_is_of_the_apps_decided_connections(ctx):
         ("Potentially Blocked", 1, 30, "50.0%"), ("Blocked", 0, 0, "0.0%"))
     words = _words(doc, "impact")
     assert "25.0% of the app's connections with a decision are allowed by a rule" in words
-    assert "Flows without one: 1 (connections: 60); see “Traffic that can only be watched”." in words
+    assert "Flows without one: 1 (connections: 60); see “Traffic with no decision reported”." in words
 
 
 def test_an_app_with_no_decided_flow_has_no_share_and_still_an_opening_sentence(ctx):
@@ -245,7 +245,7 @@ def test_the_apps_undecided_flows_have_their_chapter_and_a_sentence_on_the_first
     (said,) = doc.caveats
     assert said == ("Flows without a decision: 80.0% of the flows this report covers (63.0% by connections). The shares "
                     "by decision (Allowed, Potentially Blocked, Blocked) count only the flows with a decision; the rest "
-                    "are in “Traffic that can only be watched”.")
+                    "are in “Traffic with no decision reported”.")
 
 
 def test_an_app_whose_flows_all_carry_a_decision_has_no_chapter_and_no_sentence(ctx):

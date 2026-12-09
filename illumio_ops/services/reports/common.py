@@ -3,9 +3,10 @@ previous-period comparison of a key metric."""
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 from typing import Any
 from urllib.parse import quote_plus
@@ -104,16 +105,63 @@ def unnamed_host(key: str, lang: Language, *, managed: bool | None = None) -> st
     return None
 
 
-def removed_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: datetime,
-                       lang: Language, *, periods: Sequence[tuple[datetime, datetime]] | None = None
-                       ) -> dict[str, str]:
-    """How a removed Workload is named in a report: the last hostname and address its period's traffic recorded
-    ("Fortigate (removed; was 10.9.8.7)", or the address alone when no hostname was recorded). A Workload the
-    inventory holds, a Kubernetes or container workload, and one the period names nowhere are not in the result."""
-    from illumio_ops.services.flowsource import removed_workload_traces
-    traces = removed_workload_traces(ctx, keys, tuple(periods or ((start, end),)))
-    return {key: tr(lang, "rpt_host_removed_then_address", hostname=hostname, address=address) if hostname
-            else tr(lang, "rpt_host_removed_address", address=address) for key, (hostname, address) in traces.items()}
+def traced_host_names(ctx: Any, keys: Iterable[str], start: datetime, end: datetime,
+                      lang: Language, *, periods: Sequence[tuple[datetime, datetime]] | None = None,
+                      fallback: tuple[datetime, datetime] | None = None) -> dict[str, str]:
+    """How a Workload the inventory does not hold is named in a report, from the last hostname and address its
+    period's traffic recorded: a removed managed one as removed ("Fortigate (removed; was 10.9.8.7)", or the address
+    alone when no hostname was recorded); an unmanaged one — still in the PCE, the inventory just holds managed
+    Workloads — by that hostname, else that address, as the detections report names it (6.15.0); 6.19.1 called
+    those "removed workload …c6c684" while the PCE still held them (.106 2026-12-09). One the period does not name is named from `fallback`'s traffic: the window an analysis read (the
+    exposure graph looks back 30 days, so its hosts can be gone before the period starts: "removed workload
+    …80103b", .106 6.19.1). A Workload the inventory holds, a Kubernetes or container workload, and one no window
+    names are not in the result."""
+    from illumio_ops.services.flowsource import uninventoried_traces
+    keys = set(keys)
+    traces = uninventoried_traces(ctx, keys, tuple(periods or ((start, end),)))
+    if fallback is not None and (rest := keys - traces.keys()):
+        traces |= uninventoried_traces(ctx, rest, (fallback,))
+    out: dict[str, str] = {}
+    for key, (hostname, address, managed, name_held) in traces.items():
+        if not managed:
+            out[key] = hostname or address_text(address, lang)
+        elif hostname and name_held:  # the Workload was removed, a host by its name is managed now (paired again)
+            out[key] = tr(lang, "rpt_host_replaced_then_address", hostname=hostname, address=address)
+        elif hostname:
+            out[key] = tr(lang, "rpt_host_removed_then_address", hostname=hostname, address=address)
+        else:
+            out[key] = tr(lang, "rpt_host_removed_address", address=address)
+    return out
+
+
+def workload_hrefs(value: Any) -> set[str]:
+    """Every Workload href in a stored analysis result (nested mappings and lists): the hosts a report may name
+    from it."""
+    found: set[str] = set()
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if item.startswith("/orgs/") and "/workloads/" in item:
+                found.add(item)
+        elif isinstance(item, Mapping):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return found
+
+
+def analysis_window(row: Any) -> tuple[datetime, datetime] | None:
+    """The traffic window a stored analysis read: its observation_days back from when it was computed. None when
+    the row is missing or records no window."""
+    if row is None:
+        return None
+    try:
+        days = float(json.loads(row["params_json"])["observation_days"])
+        end = datetime.fromisoformat(row["computed_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return end - timedelta(days=days), end
 
 
 def address_text(address: str, lang: Language) -> str:

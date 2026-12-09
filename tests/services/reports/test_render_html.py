@@ -526,13 +526,15 @@ def test_a_rule_not_evaluated_is_never_said_as_nothing_to_do():
     t = top(two, held)
     assert len(t.find_attr("data-role", "top-action")) == 2
     said = t.one("data-role", "actions-unevaluated")
-    assert said.text() == "Rules that could not be evaluated: 1; see “Rules not evaluated”."
+    assert said.text() == ("Rules that could not be evaluated: 1 (no exposure analysis). This does not mean they were "
+                           "checked and found nothing; see “Rules not evaluated” for why.")
     assert said.find("a")[0].attrs["href"] == "#findings"
     assert "Nothing in this report needs action" not in t.text()
     # no finding, a rule not evaluated (every flow report on a lightweight install): "nothing needs action" is for
     # a report whose rules were all evaluated, so only the rule left out is said
     t = top((), held)
-    assert t.text() == "Rules that could not be evaluated: 1; see “Rules not evaluated”."
+    assert t.text() == ("Rules that could not be evaluated: 1 (no exposure analysis). This does not mean they were "
+                           "checked and found nothing; see “Rules not evaluated” for why.")
     assert t.find("a")[0].attrs["href"] == "#findings"
     # the rules did not run at all: only that
     t = top((), not_run)
