@@ -5,7 +5,7 @@ score contradicts its own services is flagged and left out of the ranking."""
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -63,6 +63,7 @@ _TERMS = (("rpt_rw_col_pce_percent", "rpt_rw_term_pce_means", "rpt_rw_term_pce_u
           ("rpt_rw_sec_suspicious", "rpt_rw_suspicious_intro", "rpt_rw_term_suspicious_use"))
 
 
+_IDLE_TERM = ("rpt_rw_sec_idle", "rpt_rw_idle_intro", "rpt_rw_term_idle_use")
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 NAMES_SHOWN = 5  # service names in a host's explanation; the rest are counted
 _EXPOSURE_KEYS = {"fully_protected": "rpt_rw_exposure_fully_protected"}
@@ -72,6 +73,13 @@ def _open(s: Mapping[str, Any]) -> bool:
     """Unprotected as the vendor counts it for the host's mode (the analysis's effective coverage)."""
     cov = s.get("coverage")
     return cov == 0.0 if isinstance(cov, (int, float)) else s.get("protection_state") == "unprotected"
+
+
+def _idle(s: Mapping[str, Any]) -> bool:
+    """Not sorted, yet known: nothing runs on the port (the PCE's "inactive") and nobody connected over the whole
+    period watched. Not "cannot tell" (.106 2026-12-09: 1,016 of 1,122 unprotected services were these)."""
+    return (s.get("traffic") == "unknown" and s.get("recent_sources") == 0
+            and str(s.get("port_status") or "").lower() == "inactive")
 
 
 def _state_key(state: object) -> str:
@@ -116,9 +124,11 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
     ok = status == "ok"
     # Unprotected services nothing sorts: no traffic is kept for them (lightweight mode), so the three lists — which
     # sort by who used the port — stay empty. They are then shown as one list and counted as one number (6.6.0).
-    unsorted_rows = [(h, s) for h in hosts for s in h.get("services") or () if _open(s) and s.get("traffic") == "unknown"]
+    unsorted_rows = [(h, s) for h in hosts for s in h.get("services") or ()
+                     if _open(s) and s.get("traffic") == "unknown" and not _idle(s)]
+    idle_rows = [(h, s) for h in hosts for s in h.get("services") or () if _open(s) and _idle(s)]
     sorted_any = any(_open(s) and s.get("traffic") != "unknown" for h in hosts for s in h.get("services") or ())
-    one_list = ok and bool(unsorted_rows) and not sorted_any and not any(lists.values())
+    one_list = ok and bool(unsorted_rows) and not idle_rows and not sorted_any and not any(lists.values())
     values["unprotected"] = len(unsorted_rows)
     shown = (("rated_hosts", "org_percent", "unprotected", "contradictions") if one_list else tuple(_KPI_KEYS))
     labels = {**_KPI_KEYS, "unprotected": "rpt_rw_kpi_unprotected"}
@@ -157,23 +167,27 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
 
     # One row per service, the most severe first and then the one on the most hosts: a row per host and service was
     # 1,808 rows in host order on the NFR PCE. Which hosts is in the hosts chapter (6.6.1).
-    on_hosts: dict[tuple[str, int | None, int, str], int] = {}
-    for _, s in unsorted_rows:
-        which = (str(s.get("name")), s.get("port"), int(s.get("proto") or 0), str(s.get("severity") or "").lower())
-        on_hosts[which] = on_hosts.get(which, 0) + 1
-    by_service = sorted(on_hosts.items(), key=lambda kv: (_SEVERITY_RANK.get(kv[0][3], len(_SEVERITY_RANK)), -kv[1],
-                                                          kv[0][0], str(kv[0][1]), kv[0][2]))
-    unprotected_table = TableBlock(
-        title=t("rpt_rw_sec_unprotected"),
-        columns=(Column(key="service", label=t("rpt_col_name")), Column(key="port", label=t("rpt_col_service")),
-                 Column(key="severity", label=t("rpt_col_severity")),
-                 Column(key="hosts", label=t("rpt_rw_col_on_hosts"), kind="number")),
-        rows=tuple((svc_name, port_text(port, proto), severity_name(lang, sev), n)
-                   for (svc_name, port, proto, sev), n in by_service[:LIST_ROWS]),
-        total_rows=len(by_service), empty_text="",
-        limit_note=t("rpt_limit_top_n", n=LIST_ROWS) if len(by_service) > LIST_ROWS else None)
+    def by_service_table(rows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]], title: str) -> TableBlock:
+        on_hosts: dict[tuple[str, int | None, int, str], int] = {}
+        for _, s in rows:
+            which = (str(s.get("name")), s.get("port"), int(s.get("proto") or 0), str(s.get("severity") or "").lower())
+            on_hosts[which] = on_hosts.get(which, 0) + 1
+        by_service = sorted(on_hosts.items(), key=lambda kv: (_SEVERITY_RANK.get(kv[0][3], len(_SEVERITY_RANK)),
+                                                              -kv[1], kv[0][0], str(kv[0][1]), kv[0][2]))
+        return TableBlock(
+            title=title,
+            columns=(Column(key="service", label=t("rpt_col_name")), Column(key="port", label=t("rpt_col_service")),
+                     Column(key="severity", label=t("rpt_col_severity")),
+                     Column(key="hosts", label=t("rpt_rw_col_on_hosts"), kind="number")),
+            rows=tuple((svc_name, port_text(port, proto), severity_name(lang, sev), n)
+                       for (svc_name, port, proto, sev), n in by_service[:LIST_ROWS]),
+            total_rows=len(by_service), empty_text="",
+            limit_note=t("rpt_limit_top_n", n=LIST_ROWS) if len(by_service) > LIST_ROWS else None)
     unprotected_section = Section(id="unprotected", title=t("rpt_rw_sec_unprotected"),
-                                  intro=t("rpt_rw_unprotected_intro"), blocks=(unprotected_table,))
+                                  intro=t("rpt_rw_unprotected_intro"),
+                                  blocks=(by_service_table(unsorted_rows, t("rpt_rw_sec_unprotected")),))
+    idle_section = Section(id="idle", title=t("rpt_rw_sec_idle"), intro=t("rpt_rw_idle_intro"),
+                           blocks=(by_service_table(idle_rows, t("rpt_rw_sec_idle")),)) if idle_rows else None
 
     # ── hosts, ranked by the computed share; contradictions last and flagged ─────
     def pct(v: Any) -> str:
@@ -193,10 +207,17 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
                      mode=mode_word(lang, mode))
         if not open_:
             return t("rpt_rw_explain_protected")
-        names = list(dict.fromkeys(str(s.get("name")) for s in open_))  # a service on TCP and UDP is named once
+        idle_n = sum(1 for s in open_ if _idle(s))
+        # the services in use (or in no list) are named first: the idle ones are counted, and listed by service
+        named = [s for s in open_ if not _idle(s)] if idle_n < len(open_) else open_
+        names = list(dict.fromkeys(str(s.get("name")) for s in named))  # a service on TCP and UDP is named once
         shown = ", ".join(names[:NAMES_SHOWN])
         if len(names) > NAMES_SHOWN:
             shown = t("rpt_rw_names_more", names=shown, n=len(names) - NAMES_SHOWN)
+        if idle_n == len(open_):  # nothing runs on them and nobody connected
+            return t("rpt_rw_explain_open_idle", n=len(open_), names=shown)
+        if idle_n:  # "see this host in Fix first" would send the reader to a few of them only
+            return t("rpt_rw_explain_open_some_idle", n=len(open_), idle=idle_n, names=shown)
         if all(s.get("traffic") == "unknown" for s in open_):  # no traffic to sort by: in no list
             return t("rpt_rw_explain_open_unsorted", n=len(open_), names=shown)
         return t("rpt_rw_explain_open", n=len(open_), names=shown)
@@ -315,7 +336,7 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
         quality.append(t("rpt_rw_quality_contradictions", n=values["contradictions"]))
     # With one list there are no three lists to explain: their rows and every mention of them stay out (6.6.1).
     shown_terms = (*_TERMS[:4], ("rpt_rw_col_state", "rpt_rw_term_state_means", "rpt_rw_term_state_use_one")) \
-        if one_list else _TERMS
+        if one_list else (*_TERMS, *((_IDLE_TERM,) if idle_rows else ()))
     terms = TableBlock(
         title=t("rpt_rw_tbl_terms"),
         columns=(Column(key="term", label=t("rpt_rw_col_term")), Column(key="means", label=t("rpt_rdy_col_means")),
@@ -336,6 +357,10 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
         findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_safe", n=len(lists["safe_to_block"])),
                                 why=t("rpt_rw_finding_safe_why"), action=t("rpt_rw_finding_safe_action"),
                                 action_code="rw_safe", action_short=t("rpt_act_rw_safe")))
+    if ok and idle_rows:  # no risk today, exposed as soon as something starts on the port
+        findings.append(Finding(severity=Severity.LOW, title=t("rpt_rw_finding_idle", n=len(idle_rows)),
+                                why=t("rpt_rw_finding_idle_why"), action=t("rpt_rw_finding_idle_action"),
+                                action_code="rw_idle", action_short=t("rpt_act_rw_idle")))
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ransomware"), period_start=inp.start,
         period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(findings),
@@ -343,6 +368,7 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
         sections=(Section(id="how", title=t("rpt_rdy_sec_how"), intro=t("rpt_rw_how_intro_one" if one_list else "rpt_rw_how_intro"),
                           blocks=(terms,)),
                   *((unprotected_section,) if one_list else list_sections),
+                  *((idle_section,) if idle_section is not None and not one_list else ()),
                   Section(id="hosts", title=t("rpt_rw_sec_hosts"), intro=t("rpt_rw_hosts_intro"),
                           blocks=(host_table, service_table)),
                   Section(id="allow", title=t("rpt_rw_sec_allow"), intro=t("rpt_rw_allow_intro"), blocks=(allow_table,)),

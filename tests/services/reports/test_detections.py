@@ -141,7 +141,21 @@ def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
     kpis = {k.key: k for k in doc.kpis}
     assert kpis["new_detections"].value is None and kpis["high_critical_detections"].value is None
     assert kpis["new_detections"].note == "Detections need the traffic of every collection cycle: switch to alert or full mode."
-    assert "Detections need the traffic of every collection cycle" in _text(doc)
+    # no detector ran: no list may read "none this period", and the first page may not say "nothing to act on"
+    hint = ("This install runs in lightweight mode and keeps no traffic between collections, so this report has no "
+            "detections. To have them, switch to alert or full mode on the Data collection page.")
+    assert doc.data_quality[0] == hint
+    sections = {s.id: s for s in doc.sections}
+    short = "Lightweight mode runs no detector, so there is nothing here; see “Data notes” for why."
+    for sid in ("by_kind", "how_judged", "detection_list", "hosts"):
+        assert [b.paragraphs for b in sections[sid].blocks] == [(short,)], sid
+    assert "No detections first seen in this period." not in _text(doc)
+    assert doc.findings_pending == ("detections",)
+    from illumio_ops.services.reports.render_html import to_do
+    assert to_do(doc).pending and not to_do(doc).nothing
+    # the alerts and their deliveries were measured, and stay
+    assert kpis["failed_deliveries"].value == 0 and kpis["known_alerts"].value == 0
+    assert {"alert_history", "failed_deliveries"} <= set(sections)
 
 
 def test_top_detection_limit_states_shown_and_total(tmp_path, monkeypatch):

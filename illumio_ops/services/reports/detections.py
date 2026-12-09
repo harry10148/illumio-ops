@@ -263,8 +263,11 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         rows=tuple(failed_rows), total_rows=len(failed_rows), empty_text=tr(lang, "rpt_det_failed_none"))
 
     limits = [tr(lang, "rpt_det_limits_suppressed")]
-    if not detection_mode:
-        limits.insert(0, tr(lang, "lat_detections_need_mode"))
+    # Lightweight mode runs no detector: its detection numbers and lists were never measured, so none is shown as
+    # 0 or as "none" (the alerts and their deliveries were, and stay).
+    unmeasured = None if detection_mode else tr(lang, "rpt_hint_needs_collection", what=tr(lang, "rpt_what_detections"))
+    if unmeasured is not None:
+        limits.insert(0, unmeasured)
     if known_from is None:
         limits.append(tr(lang, "rpt_det_alert_floor_unknown"))
     elif inp.start < known_from:
@@ -288,17 +291,22 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         kpis = (kpis[0].model_copy(update={"value": None, "note": tr(lang, "lat_detections_need_mode")}),
                 kpis[1].model_copy(update={"value": None, "note": tr(lang, "lat_detections_need_mode")}), *kpis[2:])
 
+    def measured(*blocks: Any) -> tuple[Any, ...]:  # the why is told once, in the data notes
+        return blocks if unmeasured is None else (TextBlock(paragraphs=(
+            tr(lang, "rpt_det_none_lightweight", section=tr(lang, "rpt_data_quality_title")),)),)
+
     return ReportDocument(
         report_type=ReportType.DETECTIONS, lang=lang, title=tr(lang, "rpt_title_detections"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
-        findings=(), data_quality=tuple(limits),
+        findings=(), findings_pending=() if unmeasured is None else (tr(lang, "rpt_what_detections"),),
+        data_quality=tuple(limits),
         sections=(
-            Section(id="by_kind", title=tr(lang, "rpt_det_sec_by_kind"), blocks=tuple(
-                b for b in (none_line, by_kind) if b is not None)),
+            Section(id="by_kind", title=tr(lang, "rpt_det_sec_by_kind"), blocks=measured(*(
+                b for b in (none_line, by_kind) if b is not None))),
             Section(id="how_judged", title=tr(lang, "rpt_det_sec_how"), intro=tr(lang, "rpt_det_how_intro"),
-                    blocks=(how_judged(lang, [k for k in all_kinds if kind_counts.get(k, (0, 0))[0]]),)),
-            Section(id="detection_list", title=tr(lang, "rpt_det_sec_list"), blocks=(detail,)),
-            Section(id="hosts", title=tr(lang, "rpt_det_sec_hosts"), blocks=(host_table,)),
+                    blocks=measured(how_judged(lang, [k for k in all_kinds if kind_counts.get(k, (0, 0))[0]]))),
+            Section(id="detection_list", title=tr(lang, "rpt_det_sec_list"), blocks=measured(detail)),
+            Section(id="hosts", title=tr(lang, "rpt_det_sec_hosts"), blocks=measured(host_table)),
             Section(id="alert_history", title=tr(lang, "rpt_det_sec_alerts"),
                     blocks=(history, day_spread, TextBlock(paragraphs=(tr(lang, "rpt_det_delivery_unit"),)))),
             Section(id="failed_deliveries", title=tr(lang, "rpt_det_sec_failed"), blocks=(failed_table,)),

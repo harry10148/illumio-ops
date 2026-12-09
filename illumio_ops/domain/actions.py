@@ -29,7 +29,7 @@ ACTION_ORDER: tuple[str, ...] = (
     "lat_detection", "lat_exposure_asset", "lat_pivot_host", "lat_cross_env",
     "new_connections",
     "ven_offline", "ven_tamper", "ven_sync", "ven_compat",
-    "rw_priority", "rw_unsorted", "rw_safe")
+    "rw_priority", "rw_unsorted", "rw_safe", "rw_idle")
 TOP_ACTIONS = 3
 ACTION_TITLES_MAX = 4
 ACTION_FOCUS_MAX = 2

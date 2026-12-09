@@ -42,6 +42,11 @@ function protectionWord(state: string): string {
     : "rpt_rw_state_unknown");
 }
 
+/** Not sorted, yet known: nothing runs on the port and nobody connected (ransomware_report.py _idle). */
+function idleService(s: { traffic?: string | null; recent_sources?: number | null; port_status?: string | null }): boolean {
+  return s.traffic === "unknown" && s.recent_sources === 0 && (s.port_status ?? "").toLowerCase() === "inactive";
+}
+
 function portStatusWord(status: string): string {
   const key = PORT_STATUS_KEYS[status.toLowerCase()];
   return key ? t(key) : status;
@@ -355,7 +360,7 @@ function Ransomware({ hostKey, initial }: { hostKey: string; initial: HostRansom
                     <td className="wb-num">{s.weight ?? "—"}</td>
                     <td className="wb-num">{s.coverage === null ? "—" : `${Math.round(s.coverage * 100)}%`}</td>
                     <td className="wb-num">{s.contribution === null ? "—" : s.contribution.toFixed(1)}</td>
-                    <td>{word(CLASS_KEYS, s.traffic)}{s.recent_sources ? ` (${s.recent_sources})` : ""}</td>
+                    <td>{idleService(s) ? t("hosts_rw_idle") : word(CLASS_KEYS, s.traffic)}{s.recent_sources ? ` (${s.recent_sources})` : ""}</td>
                     {asked && (
                       <td>
                         {status && ALLOW_KEYS[status] ? t(ALLOW_KEYS[status]) : null}

@@ -103,6 +103,8 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
         (CONCLUSION_KPIS[ReportType.LATERAL_POSTURE], CONCLUSION_KEYS[ReportType.LATERAL_POSTURE]),
         (("pivots", "cross_env", "new_detections"), "rpt_conclusion_lateral_posture_no_assets"),  # none chosen
         (("new_detections",), "rpt_conclusion_lateral_posture_detections"),  # the exposure not computed yet
+        (("assets_reachable", "pivots", "cross_env"), "rpt_conclusion_lateral_posture_no_detections"),
+        (("pivots", "cross_env"), "rpt_conclusion_lateral_posture_no_assets_no_detections"),
     ),
     ReportType.WEEKLY_OVERVIEW: (
         (CONCLUSION_KPIS[ReportType.WEEKLY_OVERVIEW], CONCLUSION_KEYS[ReportType.WEEKLY_OVERVIEW]),
@@ -147,10 +149,15 @@ def conclusion(doc: ReportDocument, tr: Translate, *, tz: tzinfo | None = None) 
     if form is None:
         wanted = CONCLUSIONS[doc.report_type][0][0]
         missing = [kpis[w] for w in wanted if w in kpis and kpis[w].value is None]
-        absent = [w for w in wanted if w not in kpis]
         names = "、" if doc.lang.value == "zh_TW" else ", "
         reasons = [k.note.rstrip("。.") for k in missing if k.note]  # the sentence closes after the brackets
-        return tr("rpt_conclusion_incomplete", {"title": doc.title,
-                                                "missing": names.join([k.label for k in missing] + absent),
-                                                "reasons": names.join(dict.fromkeys(reasons)) or "—"})
+        # A number the report left out has no label here: the results it says are missing name it instead, and
+        # the reader is sent to the data notes, which say why (a key such as "new_detections" is no word to read).
+        what = list(dict.fromkeys([k.label for k in missing] + list(doc.findings_pending)))
+        if not what or not reasons:
+            return tr("rpt_conclusion_incomplete_see_notes", {
+                "title": doc.title, "missing": names.join(what) or tr("rpt_conclusion_its_numbers", {}),
+                "section": tr("rpt_data_quality_title", {})})
+        return tr("rpt_conclusion_incomplete", {"title": doc.title, "missing": names.join(what),
+                                                "reasons": names.join(dict.fromkeys(reasons))})
     return tr(form[1], {w: _value(kpis[w]) for w in form[0]})
