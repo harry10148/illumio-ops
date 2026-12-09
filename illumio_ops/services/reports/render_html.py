@@ -682,7 +682,10 @@ def to_do(doc: ReportDocument) -> ToDo | None:
         # The rules did not run: for want of traffic in the period (the sentence every report had), or for a
         # registered reason the section's empty table gives (finish.NOT_RUN_REASONS) — said here as the table says it.
         said = next((b.empty_text for b in section.blocks if isinstance(b, TableBlock)), "")
-        words = (tr(lang, "rpt_actions_unevaluated", n=n, section=section.title) if n
+        # which rules, by name: "1 rule could not be evaluated" alone read as checked and clean (6.19.1 reader test)
+        names = [str(r[1]) for b in section.blocks if isinstance(b, TableBlock) for r in b.rows]
+        words = (tr(lang, "rpt_actions_unevaluated", n=n, section=section.title,
+                    names=("、" if lang is Language.ZH_TW else "; ").join(names)) if n
                  else tr(lang, "rpt_actions_not_run_why", why=said, section=section.title)
                  if said in {tr(lang, key) for key in NOT_RUN_REASONS}
                  else tr(lang, "rpt_actions_not_run", section=section.title))

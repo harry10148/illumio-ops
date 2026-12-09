@@ -88,7 +88,8 @@ def test_zero_findings_sentence():
 
 
 @pytest.mark.parametrize("rows,words", [
-    ([("L006", "no exposure analysis")], "Rules that could not be evaluated: 1; see “Rules not evaluated”."),
+    ([("L006", "no exposure analysis")], ("Rules that could not be evaluated: 1 (no exposure analysis). This does not mean they were checked "
+                                             "and found nothing; see “Rules not evaluated” for why.")),
     ([], "No traffic in this period matches this report, so the rules were not evaluated; see “Rules not evaluated”.")])
 def test_rules_not_evaluated_are_never_nothing_to_do(rows, words):
     r = render_email(make_doc(sections=(_unevaluated(rows),)), tz=UTC)

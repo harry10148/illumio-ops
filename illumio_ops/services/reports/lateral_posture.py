@@ -564,7 +564,10 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
         findings_off=(b.t("rpt_what_lateral_detections"),) if b.detections_need_mode else (),
         # no critical asset chosen: the reader would take "no asset reachable" from a report that cannot say it
         # (6.19.0 reader test, .106) — said before the numbers, after what the coverage asks first
-        caveats=(*cov.caveats, *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
+        # a lightweight install never runs the detectors: said before the numbers, since "no detections" read as
+        # "checked, nothing found" when it was said only after the things to do (6.19.1 reader test, .135)
+        caveats=(*(() if not b.detections_need_mode else (b.t("rpt_lat_caveat_no_detections"),)), *cov.caveats,
+                 *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
             b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),
             b.pivots_section(exposure), b.detections_section(counts, rows, total), b.cross_env_section(exposure),
