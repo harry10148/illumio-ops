@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
 from itertools import pairwise
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -152,6 +152,20 @@ def paths_to(g: Graph, target: str, hops: int) -> dict[str, tuple[str, ...]]:
     t = g.index[target]
     nxt = _paths_to(g, g.rev, t, hops)
     return {g.nodes[s]: tuple(g.nodes[i] for i in _path(nxt, s, t)) for s in nxt}
+
+
+# How a daily snapshot's pivots_now was counted. Since 6.19.3 a pivot is a host a path goes through (pivots); a
+# snapshot written before counted every articulation point — a larger number, never shown or compared as this one
+# (6.19.3 acceptance, .106: the lateral report's first page said 8 pivots from 12-08's snapshot, its table 5).
+PIVOTS_COUNTED = "6.19.3"
+
+
+def stored_pivots(metrics: Mapping[str, Any] | None) -> int | None:
+    """A daily snapshot's pivot count when it was counted the way pivots() counts; None otherwise."""
+    if not metrics or metrics.get("pivots_counted") != PIVOTS_COUNTED:
+        return None
+    v = metrics.get("pivots_now")
+    return int(v) if isinstance(v, int | float) else None
 
 
 def pivots(g: Graph) -> frozenset[str]:

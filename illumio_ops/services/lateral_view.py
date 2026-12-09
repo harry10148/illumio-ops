@@ -18,7 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from illumio_ops.domain.deny import DenyProposal, proposal_filter
-from illumio_ops.domain.exposure import EdgeIn, ExposureResult
+from illumio_ops.domain.exposure import EdgeIn, ExposureResult, stored_pivots
 from illumio_ops.domain.filter import FilterSpec, PortProto
 from illumio_ops.domain.focus import DETECTION_TITLE_KEYS
 from illumio_ops.domain.lateral import GRAPH_CLASSES
@@ -217,7 +217,8 @@ def _surface(result: ExposureResult, *, critical_set: bool, snaps: list[tuple[st
     return SurfaceNumbers(
         reachable_critical=reach if critical_set else None,
         reachable_critical_prev=before("assets_reachable_now") if critical_set else None,
-        hubs=sum(h.pivot_now for h in result.hosts), hubs_prev=before("pivots_now"),
+        # a snapshot that counted pivots the way before 6.19.3 is not compared (domain.exposure.stored_pivots)
+        hubs=sum(h.pivot_now for h in result.hosts), hubs_prev=stored_pivots(prev),
         residual_after_enforce=residual if critical_set else None,
         residual_after_enforce_prev=before("assets_reachable_enforced") if critical_set else None,
         cross_env=result.cross_env_total, cross_env_prev=before("cross_env_edges"),

@@ -4251,5 +4251,6 @@
   "rpt_rule_l002_why_seen": "Among them, {protocols} can be used to impersonate host names and capture account hashes, without any authentication.",
   "rpt_rule_l002_why_announce": "These protocols announce the devices and services on the local network, so anyone there can list what to target without scanning.",
   "rpt_focus_dst_app": "the destination app {app}",
-  "rpt_local_account": "local account {user} on {host}"
+  "rpt_local_account": "local account {user} on {host}",
+  "rpt_lat_kpi_pivots_recounted": "Pivots are counted differently since {version} (only hosts a path goes through): the number stored for the period's last day was counted the old way, so this is the latest analysis, the state now; it is not compared with a previous number counted the old way."
 }

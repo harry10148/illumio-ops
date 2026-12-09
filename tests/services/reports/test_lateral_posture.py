@@ -54,7 +54,7 @@ def _exposure(ctx, *, at=NOW - timedelta(minutes=30), assets=True):
 
 
 def _snapshot(ctx, day, **metrics):
-    base = {"assets_reachable_now": 1, "pivots_now": 1, "cross_env_edges": 3, "edges_now": 2}
+    base = {"assets_reachable_now": 1, "pivots_now": 1, "cross_env_edges": 3, "edges_now": 2, "pivots_counted": "6.19.3"}
     with ctx.flows().connect() as conn:
         analysis.write_lateral_snapshot(conn, day, base | metrics)
         conn.commit()
@@ -114,6 +114,18 @@ def test_kpis_from_snapshots_and_previous(ctx):
     assert (k["pivots"].value, k["pivots"].previous) == (4, 1)
     assert (k["new_detections"].value, k["new_detections"].previous) == (2, 1)
     assert (k["cross_env"].value, k["cross_env"].previous) == (5, 5)
+
+
+def test_pivots_counted_before_6193_are_neither_shown_nor_compared(ctx):
+    """6.19.3 acceptance, .106: the first page said 8 pivots from 12-08's snapshot, counted the old way; the table
+    below it, read from the latest analysis, said 5."""
+    _exposure(ctx)  # one pivot now
+    _snapshot(ctx, "2026-10-26", assets_reachable_now=2, pivots_now=4, cross_env_edges=5, pivots_counted=None)
+    _snapshot(ctx, "2026-10-19", assets_reachable_now=1, pivots_now=1, cross_env_edges=5, pivots_counted=None)
+    k = {x.key: x for x in build_lateral_posture(_inp(ctx)).kpis}
+    assert (k["pivots"].value, k["pivots"].previous) == (1, None)
+    assert k["pivots"].note.startswith("Pivots are counted differently since 6.19.3")
+    assert (k["cross_env"].value, k["cross_env"].previous, k["cross_env"].note) == (5, 5, None)
 
 
 def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):

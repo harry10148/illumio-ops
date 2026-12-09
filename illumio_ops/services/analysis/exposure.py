@@ -62,6 +62,7 @@ def run_exposure(ctx: AppContext, *, now: datetime) -> ExposureResult | None:
     metrics = {
         "nodes": result.nodes, "edges_now": result.edges_now, "edges_enforced": result.edges_enforced,
         "unknown_edges": result.unknown_edges, "pivots_now": sum(h.pivot_now for h in result.hosts),
+        "pivots_counted": domain_exposure.PIVOTS_COUNTED,
         "assets_reachable_now": sum(1 for a in result.assets if a.sources_now),
         "assets_reachable_enforced": sum(1 for a in result.assets if a.sources_enforced),
         "cross_env_edges": result.cross_env_total, "max_reach_now": max((h.reach_now for h in result.hosts), default=0),

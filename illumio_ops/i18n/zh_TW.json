@@ -4251,5 +4251,6 @@
   "rpt_rule_l002_why_seen": "其中 {protocols} 能被用來冒充主機名稱並取得帳號的雜湊，不需要任何認證。",
   "rpt_rule_l002_why_announce": "這些協定會向區網宣告有哪些裝置與服務，別人不用掃描就能列出可以下手的設備。",
   "rpt_focus_dst_app": "目的端 app Label 為 {app} 的主機",
-  "rpt_local_account": "{host} 上的本機帳號 {user}"
+  "rpt_local_account": "{host} 上的本機帳號 {user}",
+  "rpt_lat_kpi_pivots_recounted": "樞紐的算法在 {version} 改了（只算有路徑經過的主機）：本期最後一天存下的是舊算法的數字，這裡是最近一次分析的結果，也就是現在的狀態；也不和舊算法的上期數字比較。"
 }
