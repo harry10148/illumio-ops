@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.6] - 2026-12-10
+
+The pivot chain no longer reports a standing path. Lab .106 listed ca → ftp → d-api as a high finding every day: two
+jobs on their own schedules (a backup from ca to ftp every 10 minutes, an SSH session from ftp to d-api every 45),
+that only meet in time.
+
+### Fixed
+
+- A pivot chain needs at least one new leg: one the baseline first saw no earlier than the chain window before the
+  period, or one the baseline does not hold. Two legs that have both run for days are a standing path and not a
+  detection. On .106, 68 of 101 stored chains were two standing legs. The detection run now reads the baseline for
+  every management-port connection, the lookback included, so either leg can be judged.
+- The pivot chain waits for the baseline to be full, as the other baseline detectors do: until then every leg looks
+  new. A new install reports no chains before then and says why.
+- A host that registers again with the PCE gets a new id, so its connections are new to the baseline: on the day it
+  registers again, a chain through it is still reported once (.106: ca registered again on 2026-12-03).
+- A run of 30 or more characters without a space (a generated process name, a hash, a long path) may break inside a
+  report table: a 113-character process name held the detection list 111 px wider than an A4 page, cut off in
+  print. The text read or copied is the same.
+
+### Changed
+
+- Pivot chains made by the old rule and not found again since are left out of the reports that rank, count or list
+  detections, and those reports say how many, from when and why. They stay stored as made, as the detections set
+  aside in 6.19.3 do. The flow store is at version 22 (detector_change); the upgrade marks the pivot chain changed
+  only on a store that holds pivot chains.
+- The key numbers are counted as of 6.19.6: a report compares only with an earlier report counted alike.
+
 ## [6.19.5] - 2026-12-10
 
 What a reader with no Illumio background still misread in the 6.19.4 zh_TW reports of the two lab installs (.106
