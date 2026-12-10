@@ -153,7 +153,7 @@ def test_flow_numbers_are_flow_totals_and_the_rules_are_the_security_risk_report
     rows = _table(doc, "flows").rows
     assert [r[1] for r in rows] == [by["allowed"], by["potentially_blocked"], by["blocked"]]
     assert rows[1][0] == translate(Language.EN, "term_decision_potentially_blocked", {})
-    rule_titles = [f.title for f in risk.findings]
+    rule_titles = [f.title for f in risk.findings if not (f.action_code or "").startswith("rw_")]
     assert rule_titles and [f.title for f in doc.findings if f.title in rule_titles] == sorted(
         rule_titles, key=lambda title: [f.title for f in doc.findings].index(title))
     assert set(rule_titles) <= {f.title for f in doc.findings}

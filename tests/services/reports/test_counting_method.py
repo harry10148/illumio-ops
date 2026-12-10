@@ -236,8 +236,9 @@ def test_reports_made_from_traffic_records_compare_only_with_the_same_count(ctx)
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports import history
     from illumio_ops.services.reports.registry import ReportParams
-    for t in (ReportType.RANSOMWARE, ReportType.DETECTIONS, ReportType.WEEKLY_OVERVIEW, ReportType.LATERAL_POSTURE):
+    for t in (ReportType.SECURITY_RISK, ReportType.WEEKLY_OVERVIEW, ReportType.LATERAL_POSTURE):
         assert history.reads_traffic(ctx, ReportParams(report_type=t)), t
+    assert not history.reads_traffic(ctx, ReportParams(report_type=ReportType.DETECTIONS))
     for t in (ReportType.AUDIT, ReportType.POLICY_DIFF, ReportType.VEN_STATUS):
         assert not history.reads_traffic(ctx, ReportParams(report_type=t)), t
 
@@ -293,7 +294,7 @@ def _old_rules_detection(ctx, *, changed):
     _change(ctx, changed, changed + timedelta(hours=1))
 
 
-@pytest.mark.parametrize("report_type", ["lateral_posture", "detections"])
+@pytest.mark.parametrize("report_type", ["lateral_posture"])
 def test_a_period_whose_detections_the_old_rules_made_shows_no_count_and_says_why(ctx, report_type):
     """6.19.3: the old rules' detections are left out; a count of 0 would read "nothing found" (lab .106: the lateral
     report's most serious finding was a gateway's port 88 to a cloud server, which the 6.18.0 rules do not detect)."""
@@ -313,7 +314,7 @@ def test_a_period_whose_detections_the_old_rules_made_shows_no_count_and_says_wh
     assert "47.93.146.247" not in str(doc.model_dump())
 
 
-@pytest.mark.parametrize("report_type", ["lateral_posture", "detections"])
+@pytest.mark.parametrize("report_type", ["lateral_posture"])
 def test_the_chains_the_old_pivot_rule_made_are_left_out_and_said_apart(ctx, report_type):
     """6.19.6: lab .106 had a high pivot chain of two standing connections found every day; the new rule needs a new
     leg. The old rule's chains are left out of the count and the list, and the note says which change and why."""

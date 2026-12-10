@@ -1,7 +1,7 @@
-"""The security risk report (P5b-1 Task 4): maturity from the inventory and the period's connections, the
-uncovered traffic by app pair and by port with what to do about it, enforcement progress by app, and the rule
-engine's findings. Stage 3b: ransomware and lateral movement are a number and a sentence that name their own
-reports; users and processes are a chapter of the traffic report (test_traffic)."""
+"""Security risk: maturity from inventory and period connections, uncovered traffic by app and port, enforcement
+progress by app, rule findings, and ransomware protection chapters. Lateral movement is named in a sentence; users
+and processes are a chapter of the traffic report (test_traffic)."""
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -9,6 +9,8 @@ import pytest
 from illumio_ops.domain.filter import EndpointFilter, FlowCondition, LabelCond
 from illumio_ops.domain.report import TableBlock, TextBlock
 from illumio_ops.domain.values import Language, ReportType, Severity
+from illumio_ops.services.analysis.ransomware import HostRansomware
+from illumio_ops.services.reports import ransomware_report
 from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
 from illumio_ops.services.reports.render_html import render_html
 from illumio_ops.store.flowdb import analysis, labels, ransomware, workloads
@@ -144,38 +146,100 @@ def test_every_fired_rule_is_a_finding_and_the_number_still_counts_critical_and_
 def _ransomware_result(c):
     with c.flows().connect() as conn:
         analysis.write_result(conn, "ransomware", params={}, at=NOW, result={
-            "unsupported": False, "contradictions": 0, "safe_to_block": [], "suspicious": [],
+            "unsupported": False, "contradictions": 0,
+            "safe_to_block": [{"host": "/orgs/1/workloads/db", "hostname": "db", "name": "RDP", "port": 3389,
+                               "proto": 6, "severity": "high", "weight": 30, "recent_sources": 0}],
+            "suspicious": [{"host": "/orgs/1/workloads/db", "hostname": "db", "name": "WinRM", "port": 5985,
+                            "proto": 6, "severity": "high", "weight": 30, "recent_sources": 1}],
             "priority": [{"host": "/orgs/1/workloads/db", "hostname": "db", "name": "SMB", "port": 445, "proto": 6,
                           "severity": "critical", "weight": 40, "recent_sources": 3}],
             "hosts": [{"href": "/orgs/1/workloads/db", "services": [
                 {"severity": "critical", "protection_state": "unprotected"},
                 {"severity": "high", "protection_state": "protected_open"},
-                {"severity": "low", "protection_state": "unprotected"}]}]})
+                {"severity": "low", "protection_state": "unprotected"},
+                {"name": "SMB", "port": 445, "proto": 6, "severity": "low", "coverage": 0.0,
+                 "protection_state": "unprotected", "traffic": "unknown", "recent_sources": 0,
+                 "port_status": "inactive"}]}]})
+        conn.execute("INSERT INTO ransomware_snapshot_daily (day, workload_href, name, port, proto, severity, "
+                     "protection_state, port_status) VALUES ('2026-10-25', '/orgs/1/workloads/db', 'SMB', "
+                     "445, 6, 'critical', 'protected_open', 'listening')")
         conn.commit()
 
 
-def test_ransomware_is_one_number_that_names_its_report(tmp_path):
-    """Stage 3b: the chapter is gone. What stays is the number (and the maturity score's part), with one fixed
-    sentence that says where each host and service is listed."""
+def test_ransomware_chapters_and_number_are_part_of_security_risk(tmp_path):
+    """The local ransomware share remains the only ransomware KPI, and the former report content moves here."""
     a = configured_ctx(tmp_path / "a")
     _write(a, [flow(port=443)])
     doc = _build(a)  # 6.6.0: not computed yet — no number, one data note; the note names no chapter
-    assert "ransomware" not in {s.id for s in doc.sections}
+    assert not {"rw_priority", "rw_hosts", "rw_trend"} & {s.id for s in doc.sections}
     assert "ransomware_protected_pct" not in {k.key for k in doc.kpis}
+    # one note names the number and the chapters it takes with it (6.20.0)
     (note,) = [q for q in doc.data_quality if "ransomware analysis has not been computed" in q]
-    assert "section" not in note and "ransomware-risk services protected" in note
+    assert "ransomware-risk services protected" in note and "no ransomware chapters" in note
     b = configured_ctx(tmp_path / "b")
     _write(b, [flow(port=443)])
     _ransomware_result(b)
     doc = _build(b)
-    assert "ransomware" not in {s.id for s in doc.sections}
+    assert {"rw_priority", "rw_hosts", "rw_trend"} <= {s.id for s in doc.sections}
+    assert "org_percent" not in {k.key for k in doc.kpis}
     kpi = {k.key: k for k in doc.kpis}["ransomware_protected_pct"]
-    assert kpi.value == 50.0 and kpi.note == "Every host and service is in the “Ransomware protection” report."
+    assert kpi.value == 50.0 and kpi.note is None
+    # no PCE organisation figure: no sentence about it (6.20.0: "reported none for either period" was noise)
+    assert "organisation ransomware protection coverage" not in (_section(doc, "rw_priority").intro or "")
+    # each chapter of the part says it is about ransomware (6.20.0: "Priority" and "Trend" read as the report's own)
+    assert all(s.title.startswith("Ransomware: ") for s in doc.sections if s.id.startswith("rw_"))
     # the score still counts the part: 1 of the 2 critical and high services is protected, 5 of its 10 points
     part = next(r for r in _tables(doc, "how")[0].rows if r[0] == "Ransomware-risk services protected")
     assert part[4].startswith("5 of 10")
     zh = {k.key: k for k in _build(b, lang=Language.ZH_TW).kpis}["ransomware_protected_pct"]
-    assert zh.note == "各主機與服務的明細見〈勒索防護〉報表。"
+    assert zh.note is None
+
+
+def test_ransomware_kpis_follow_security_risk_order_and_are_omitted_under_a_filter(ctx):
+    _inventory(ctx, [("db", "full", "Finance", "Prod")])
+    _write(ctx, [flow(port=445, dst_app="Finance")])
+    _ransomware_result(ctx)
+    unfiltered = _build(ctx)
+    unfiltered_keys = [k.key for k in unfiltered.kpis]
+    assert unfiltered_keys[-5:] == [
+        "rw_rated_hosts", "rw_priority", "rw_safe_to_block", "rw_suspicious", "rw_contradictions"]
+    filtered = _build(ctx, cond=FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("Finance",)),))))
+    assert [k.key for k in filtered.kpis] == unfiltered_keys[:-5]
+    assert {k.key: k for k in filtered.kpis}["ransomware_protected_pct"].value is not None
+    assert not any(k.key.startswith("rw_") for k in filtered.kpis)
+    assert not any(s.id.startswith("rw_") for s in filtered.sections)
+    assert sum("report is filtered" in q for q in filtered.data_quality) == 1
+
+
+@pytest.mark.parametrize(("rows", "expected"), [
+    ([ ("2026-10-26", 42.5), ("2026-10-15", 31.0) ],
+     ("this period 42.5% (2026-10-26)", "previous period 31.0% (2026-10-15)")),
+    ([ ("2026-10-26", 42.5) ], ("this period 42.5% (2026-10-26)",)),
+    ([ ("2026-10-15", 31.0) ], ("previous period 31.0% (2026-10-15)", "no value for this period")),
+    ([], ()),
+])
+def test_pce_organisation_coverage_is_a_sentence_with_only_available_values(ctx, rows, expected):
+    _ransomware_result(ctx)
+    with ctx.flows().connect() as conn:
+        for day, value in rows:
+            conn.execute("INSERT INTO org_risk_snapshot_daily (day, summary_json) VALUES (?, ?)",
+                         (day, json.dumps({"ransomware": {"ransomware_protection_coverage_percent": value}})))
+        conn.commit()
+    sentence = _section(_build(ctx), "rw_priority").intro or ""
+    assert all(part in sentence for part in expected)
+    if not expected:  # nothing from the PCE: nothing said about it
+        assert "organisation ransomware protection coverage" not in sentence
+    assert "None" not in sentence and "{now}" not in sentence and "{before}" not in sentence
+
+
+def test_ransomware_findings_do_not_change_the_rule_findings_kpi(ctx):
+    _write(ctx, [flow(port=445, src_app="Finance", dst_app="DB")])
+    _ransomware_result(ctx)
+    doc = _build(ctx)
+    assert any((f.action_code or "").startswith("rw_") for f in doc.findings)
+    rule_high = sum(f.severity in (Severity.CRITICAL, Severity.HIGH) and
+                    not (f.action_code or "").startswith("rw_") for f in doc.findings)
+    assert {k.key: k for k in doc.kpis}["critical_high_findings"].value == rule_high
 
 
 def test_lateral_movement_is_one_sentence_that_names_its_report(ctx):
@@ -184,9 +248,9 @@ def test_lateral_movement_is_one_sentence_that_names_its_report(ctx):
     doc = _build(ctx)
     assert "lateral" not in {s.id for s in doc.sections}
     assert "lateral_detections" not in {k.key for k in doc.kpis}
-    assert ("Lateral-movement detections and what can be reached are in the “Lateral movement posture” report."
+    assert ("Lateral-movement detections and what can be reached are in the “Lateral movement and detections” report."
             in _texts(doc, "coverage"))
-    assert "橫向移動的偵測與可觸及範圍見〈橫向移動態勢〉報表。" in _texts(_build(ctx, lang=Language.ZH_TW), "coverage")
+    assert "橫向移動的偵測與可觸及範圍見〈橫向移動與偵測〉報表。" in _texts(_build(ctx, lang=Language.ZH_TW), "coverage")
     # the exposure analysis is not this report's to wait for any more: no data note about it
     assert not [q for q in doc.data_quality if "exposure" in q.lower()]
 
@@ -210,17 +274,22 @@ def _everything(c):
     _ransomware_result(c)
 
 
-def test_the_chapters_in_reading_order(ctx):
+def test_the_chapters_in_reading_order(ctx, monkeypatch):
     from illumio_ops.services.reports.finish import finish
     from tests.services.reports.dom import dom
+    monkeypatch.setattr(ransomware_report, "host_ransomware", lambda *_args, **_kwargs:
+                        HostRansomware.model_construct(breakdown=None, allow_rules={"445/6": []},
+                                                       allow_status={"445/6": "ok"}))
     _everything(ctx)
     doc = finish(_build(ctx))
     # the builder puts "how" first; the page moves it to the closing part, before the data notes
-    assert [s.id for s in doc.sections] == ["how", "coverage", "uncovered", "enforcement", "pb", "monitor_only",
-                                            "findings"]
+    assert [s.id for s in doc.sections] == ["how", "coverage", "uncovered", "enforcement", "rw_priority",
+                                            "rw_safe", "rw_suspicious", "rw_idle", "rw_hosts", "rw_allow",
+                                            "rw_trend", "pb", "monitor_only", "findings"]
     page = dom(render_html(doc, tz=UTC))
     assert [n.attrs["id"] for n in page.find_attr("class", "chapter")] == [
-        "coverage", "uncovered", "enforcement", "pb", "monitor_only", "findings", "how", "terms", "notes"]
+        "coverage", "uncovered", "enforcement", "rw_priority", "rw_safe", "rw_suspicious", "rw_idle", "rw_hosts",
+        "rw_allow", "rw_trend", "pb", "monitor_only", "findings", "how", "terms", "notes"]
     assert not {"ransomware", "lateral", "users", "ports"} & {s.id for s in doc.sections}
 
 

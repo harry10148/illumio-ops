@@ -148,7 +148,8 @@ class _Builder:
                 Column(key="last", label=self.t("rpt_col_last_seen"), kind="time"),
                 Column(key="decision", label=self.t("rpt_col_last_decision")))
 
-    def findings(self, admin_rows: Sequence[sqlite3.Row]) -> tuple[Finding, ...]:
+    def findings(self, admin_rows: Sequence[sqlite3.Row], *, unmanaged_sources: frozenset[str] = frozenset()
+                 ) -> tuple[Finding, ...]:
         """New management connections into critical assets first, then from unmanaged sources: one finding per
         service of each kind (at most 5), with how many connections and up to FINDING_PAIRS of them named — a
         finding per connection filled the summary with five lines about the same port (6.6.0)."""
@@ -157,7 +158,7 @@ class _Builder:
             dst = self.lc.hosts.get(r["dst_key"])
             if dst is not None and dst.critical:
                 groups.setdefault((0, r["port"], r["proto"]), []).append(r)
-            elif str(r["src_key"]).startswith("ip:"):
+            elif str(r["src_key"]).startswith("ip:") and str(r["src_key"]) not in unmanaged_sources:
                 groups.setdefault((1, r["port"], r["proto"]), []).append(r)
         ordered = sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]), kv[0][1], kv[0][2]))
         out = []
@@ -266,14 +267,21 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
         quality.append(accumulating)
     if left_out:
         quality.append(b.t("rpt_new_left_out", n=f"{left_out:,}", port=DYNAMIC_FROM))
+    from illumio_ops.services.reports.unmanaged import build_unmanaged_content
+    unmanaged = build_unmanaged_content(inp)
+    all_findings = (*b.findings(admin_rows, unmanaged_sources=unmanaged.finding_sources), *unmanaged.findings)
+    severity_rank = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3}
+    all_findings = tuple(sorted(all_findings, key=lambda finding: severity_rank[finding.severity])[:8])
+    data_quality = tuple(dict.fromkeys((*quality, *unmanaged.data_quality)))
     return ReportDocument(
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_new_connections"),
-        period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
-        findings=b.findings(admin_rows), data_quality=tuple(quality), caveats=cov.caveats,
+        period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
+        kpis=(*kpis, *unmanaged.kpis), findings=all_findings, data_quality=data_quality, caveats=cov.caveats,
         sections=(Section(id="by_service", title=b.t("rpt_new_sec_by_service"), intro=b.t("rpt_new_intro"),
                           blocks=(service_table,)),
                   Section(id="by_destination", title=b.t("rpt_new_sec_by_destination"), blocks=(dst_table,)),
                   Section(id="admin", title=b.t("rpt_new_sec_admin"), blocks=(admin_table,)),
                   Section(id="all", title=b.t("rpt_new_sec_all"), blocks=(all_table,)),
                   Section(id="disappeared", title=b.t("rpt_new_sec_disappeared"),
-                          intro=b.t("rpt_new_disappeared_intro", port=DYNAMIC_FROM), blocks=gone_blocks)))
+                          intro=b.t("rpt_new_disappeared_intro", port=DYNAMIC_FROM), blocks=gone_blocks),
+                  *unmanaged.sections))

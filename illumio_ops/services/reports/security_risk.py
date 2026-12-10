@@ -2,9 +2,8 @@
 is — the maturity score, policy coverage, traffic no rule covers (by app pair and by port) and what to do about it,
 enforcement progress by app, potentially blocked traffic with the rule it needs, and every rule finding. Flow
 numbers are the flow store's primary rows under the report's filter.
-What other reports hold is named, not repeated (UI redesign spec §9.2): ransomware protection is one number whose
-note names the ransomware report, lateral movement one sentence that names the lateral posture report, and users
-and processes are a chapter of the traffic report (flowsections.users_section).
+Ransomware protection is part of this report. Lateral movement is named, not repeated, and users and processes are a
+chapter of the traffic report (flowsections.users_section).
 The maturity score and the enforced share of hosts are today's inventory; their previous-period values come from the
 daily snapshots of the previous period's last day (the hosts' modes, the ransomware services), when that day can be
 compared with (see build_security_risk)."""
@@ -63,7 +62,9 @@ from illumio_ops.services.reports.generate import (
     traffic_covered,
 )
 from illumio_ops.services.reports.hints import hint
+from illumio_ops.services.reports.ransomware_report import ransomware_content
 from illumio_ops.services.reports.registry import BuildInput
+from illumio_ops.services.reports.visibility import visibility_sections
 from illumio_ops.store.flowdb import analysis, ransomware, workloads
 from illumio_ops.store.flowdb.db import db_day
 
@@ -164,6 +165,7 @@ def _by_category(outcomes: list[RuleOutcome]) -> list[RuleOutcome]:
 
 def build_security_risk(inp: BuildInput) -> ReportDocument:
     lang = inp.lang
+    base = inp.install or inp.ctx
 
     def t(msg: str, /, **params: object) -> str:
         return tr(lang, msg, **params)
@@ -195,7 +197,7 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     hosts_before: workloads.ModeCounts | None = None
     rw_before: tuple[int, int] | None = None
     rw_snapshot_before = False
-    with reads.reading(inp.ctx) as conn:
+    with reads.reading(base) as conn:
         rw_row = analysis.read_result(conn, "ransomware")
         if cond is None and ends_now:
             hosts_before = workloads.mode_counts_on(conn, day_before)
@@ -270,8 +272,7 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         enforced_hosts_pct=(t("rpt_sec_no_hosts") if not hosts
                             else t("rpt_sec_selective_beside", n=modes["selective"]) if modes["selective"] else None),
         critical_high_findings=None if totals.flows else no_flows,
-        # the one number this report keeps of ransomware protection: where each host and service is listed
-        ransomware_protected_pct=t("rpt_sec_see_ransomware", report=t("rpt_title_ransomware")))
+    )
     percent = {"enforced_hosts_pct", "allowed_pct", "ransomware_protected_pct"}
     higher = {"maturity", "enforced_hosts_pct", "allowed_pct", "ransomware_protected_pct"}
     # more connections blocked is no worse: hosts moved to Full block what no rule allows, as they should (6.19.1;
@@ -414,12 +415,21 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
 
     # ── what is not there ───────────────────────────────────────────────────
     # The ransomware number rests on another analysis: it is left out until that analysis has a result, and one
-    # data note says why (hints.py). The ransomware report holds the hosts and services.
+    # data note says why (hints.py).
+    # Without a filter the ransomware chapters are left out with it: the one note names both (6.20.0).
     missing: tuple[str, ...] = ()
     if rw is None:
-        missing = (hint(lang, "rpt_hint_pending_sec_rw"),)
+        missing = (hint(lang, "rpt_hint_pending_sec_rw_all" if cond is None else "rpt_hint_pending_sec_rw"),)
     elif rw.get("unsupported"):
-        missing = (hint(lang, "rpt_hint_unsupported_sec_rw"),)
+        missing = (hint(lang, "rpt_hint_unsupported_sec_rw_all" if cond is None else "rpt_hint_unsupported_sec_rw"),)
+
+    # Ransomware content is organisation-wide and unavailable under a report filter. The helper reads its stored
+    # analysis from the install and deliberately omits visibility sections; this report adds those once below.
+    rw_doc = ransomware_content(inp) if cond is None else None
+    rw_sections = rw_doc.sections if rw_doc is not None else ()
+    rw_how = next((s for s in rw_sections if s.id == "how"), None)
+    rw_sections = tuple(s for s in rw_sections if s.id != "how")
+    rw_quality = rw_doc.data_quality if rw_doc is not None else ()
 
     filter_line = flowsections.filter_text(cond, lang)
     cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz, flows=True)
@@ -427,16 +437,17 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     # is about rankings by those fields, and the ones this report had are the traffic report's now.
     quality = (*cov.lines,
                *((t("rpt_quality_filter", filter=filter_line),) if filter_line else ()),
-               t("rpt_trf_quality_counts"))
+               t("rpt_trf_quality_counts"),
+               *((t("rpt_sec_rw_filter_excluded"),) if cond is not None else ()), *rw_quality)
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_security_risk"), period_start=inp.start,
-        period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
-        findings=findings.as_findings(outcomes, lang),
+        period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
+        kpis=(*kpis, *(rw_doc.kpis if rw_doc is not None else ())),
+        findings=(*findings.as_findings(outcomes, lang), *(rw_doc.findings if rw_doc is not None else ())),
         caveats=caveats_in_order(gaps=cov.caveats, undecided=flowsections.undecided_caveat(lang, saw)),
-        data_quality=(*quality, *missing, *flowsections.no_links_note(inp)),
         sections=(
             Section(id="how", title=t("rpt_sec_sec_how"), intro=t("rpt_sec_how_intro"),
-                    blocks=(parts_table, parts_rule, grades_table)),
+                    blocks=(parts_table, parts_rule, grades_table, *(rw_how.blocks if rw_how else ()))),
             Section(id="coverage", title=t("rpt_sec_sec_coverage"), intro=t("rpt_sec_coverage_intro"),
                     blocks=coverage_blocks),
             # by app pair, then the same connections by port (its own chapter, "Ports with gaps", until 6.10.0);
@@ -446,10 +457,13 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
                     blocks=(uncovered, port_gaps), workbench_link=link(UNCOVERED, by_app_src, by_app_dst)),
             Section(id="enforcement", title=t("rpt_sec_sec_enforcement"), intro=t("rpt_sec_enforcement_intro"),
                     blocks=(enforcement,)),
+            *rw_sections,
             Section(id="pb", title=t("rpt_sec_sec_pb"), intro=t("rpt_sec_pb_intro"),
                     blocks=(pb, *((TextBlock(paragraphs=(pb_deny_said,)),) if pb_deny_said else ())),
                     workbench_link=link(PB_ONLY, by_app_dst, by_service)),
             *flowsections.monitor_only_section(inp, spec, saw, hosts=lc.hosts),
             *findings.unevaluated_section(_by_category(outcomes), lang,
                                           title=t("rpt_rules_sec_unevaluated"), intro=t("rpt_trf_findings_intro"),
-                                          table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(totals.flows))))
+                                          table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(totals.flows)),
+            *visibility_sections(inp)),
+        data_quality=(*quality, *missing, *flowsections.no_links_note(inp)))

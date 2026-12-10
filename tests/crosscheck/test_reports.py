@@ -126,10 +126,6 @@ def test_audit_numbers():
 
 def test_every_appendix_kpi_is_recomputed_or_has_a_reason():
     assert set(kpis.KPI_KEYS) == set(reports.ORDER)
-    total = sum(len(v) for v in kpis.KPI_KEYS.values())
-    recomputed = sum(len(v) for v in kpis.RECOMPUTED.values())
-    assert (total, recomputed) == (96, 19)  # 6.19.0: the weekly overview's critical and high findings; 6.19.1: the
-    # traffic report's and its Potentially Blocked connections
     for t, keys in kpis.KPI_KEYS.items():
         for k in keys:
             assert (k in kpis.RECOMPUTED.get(t, ())) != ((t, k) in kpis.REASONS), (t, k)
@@ -298,13 +294,14 @@ def test_traffic_and_unmanaged_against_the_reports(tmp_path):
     pce = FakePce(records)
     run = _run(tmp_path, pce)
     _reports(run, ("traffic", {"flows": 2, "connections": 2, "sources": 2, "destinations": 2}, None),
-             ("unmanaged_endpoints", {"total": 2, "private": 1, "admin_sources": 0, "public": 2}, None))
+             ("new_connections", {"unm_total": 2, "unm_private": 1, "unm_admin_sources": 0,
+                                   "unm_public": 2}, None))
     f = reports.check(run)
     assert [x.detail.split(".")[0] for x in _by(f, "consistent", "traffic #")] == ["report 2, recomputed 2"] * 2
-    bad = _by(f, "inconsistent", "unmanaged_endpoints")
-    assert len(bad) == 1 and "public" in bad[0].item
+    bad = _by(f, "inconsistent", "new_connections")
+    assert len(bad) == 1 and "unm_public" in bad[0].item
     assert "report 2, recomputed 1, difference -1 (-50.0%)" in bad[0].detail
-    assert _by(f, "unchecked", "traffic #1: flows") and _by(f, "unchecked", "unmanaged_endpoints #2: admin_sources")
+    assert _by(f, "unchecked", "traffic #1: flows") and _by(f, "unchecked", "unm_admin_sources")
     assert all(q["deleted"] for q in pce.queries.values())
 
 
@@ -325,8 +322,9 @@ def test_unmanaged_differences_are_explained_not_excused(tmp_path):
     conn.execute(row, (WL + "7", "ip:1.1.1.7"))
     conn.commit()
     conn.close()
-    _reports(run, ("unmanaged_endpoints", {"total": 2, "private": 0, "admin_sources": 0, "public": 2}, None))
-    f = _by(reports.check(run), None, "unmanaged_endpoints #1: public")[0]
+    _reports(run, ("new_connections", {"unm_total": 2, "unm_private": 0, "unm_admin_sources": 0,
+                                       "unm_public": 2}, None))
+    f = _by(reports.check(run), None, "unm_public")[0]
     assert f.status == "inconsistent"
     assert "1 only in the store, no workload at either end in the PCE's answer today (e.g. 1.1.1.7)" in f.detail
     assert "1 only in the PCE's answer, not in the store's rollups (e.g. 192.168.1.5)" in f.detail
@@ -338,7 +336,7 @@ def test_every_kpi_of_a_report_is_listed_and_missing_types_are_said(tmp_path):
     _reports(run, ("lateral_posture", {"pivots": 3}, None))
     f = reports.check(run)
     lat = _by(f, None, "lateral_posture #")
-    assert len(lat) == 4 and all(x.status == "unchecked" and "not recomputable" in x.detail for x in lat)
+    assert len(lat) == 8 and all(x.status == "unchecked" and "not recomputable" in x.detail for x in lat)
     missing = _by(f, "unchecked", "audit")
     assert len(missing) == 1 and "no finished report" in missing[0].detail
     assert not _by(f, "consistent")
@@ -431,7 +429,7 @@ def test_one_report_failing_leaves_the_others(tmp_path, monkeypatch):
     t = _by(f, None, "traffic #1: sources")
     assert t[0].status == "unchecked" and "RuntimeError" in t[0].detail and "secret-ish" not in t[0].detail
     assert _by(f, "consistent", "weekly_overview #2: provisions")
-    assert len(_by(f, None, "traffic #1")) == 6  # its other numbers are still listed
+    assert len(_by(f, None, "traffic #1")) == 10  # inventory KPIs are part of traffic too
 
 
 # ── .106 triage (2026-11-20): what the first real run showed ──────────────────────

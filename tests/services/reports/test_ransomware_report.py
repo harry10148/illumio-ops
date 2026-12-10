@@ -10,7 +10,7 @@ from illumio_ops.domain.report import BarBlock, TableBlock, TextBlock
 from illumio_ops.domain.values import Language, ReportType, Severity
 from illumio_ops.services.analysis.ransomware import HostRansomware
 from illumio_ops.services.reports import ransomware_report
-from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
+from illumio_ops.services.reports.registry import BuildInput, ReportParams
 from illumio_ops.store.flowdb import analysis
 from tests.services.collect.conftest import configured_ctx
 
@@ -63,8 +63,8 @@ def ctx(tmp_path, monkeypatch):
 
 
 def _build(ctx, lang=Language.EN):
-    return specs()[ReportType.RANSOMWARE].build(BuildInput(
-        ctx=ctx, params=ReportParams(report_type=ReportType.RANSOMWARE), start=START, end=END, lang=lang, tz=UTC,
+    return ransomware_report.ransomware_content(BuildInput(
+        ctx=ctx, params=ReportParams(report_type=ReportType.SECURITY_RISK), start=START, end=END, lang=lang, tz=UTC,
         now=NOW, pce_label="pce"))
 
 
@@ -77,22 +77,23 @@ def _tables(doc, sid):
 
 
 def _texts(doc):
-    return " ".join(p for s in doc.sections for b in s.blocks if isinstance(b, TextBlock) for p in b.paragraphs)
+    return " ".join([*(s.intro or "" for s in doc.sections),
+                      *(p for s in doc.sections for b in s.blocks if isinstance(b, TextBlock) for p in b.paragraphs)])
 
 
 def test_three_lists_from_analysis(ctx):
     _std(ctx)
     doc = _build(ctx)
-    assert _tables(doc, "priority")[0].rows[0][:3] == ("p0", "SMB", "445/TCP")
-    assert _tables(doc, "safe")[0].rows[0][:2] == ("idle", "RDP")
-    assert _tables(doc, "suspicious")[0].rows[0][:2] == ("odd", "WinRM")
+    assert _tables(doc, "rw_priority")[0].rows[0][:3] == ("p0", "SMB", "445/TCP")
+    assert _tables(doc, "rw_safe")[0].rows[0][:2] == ("idle", "RDP")
+    assert _tables(doc, "rw_suspicious")[0].rows[0][:2] == ("odd", "WinRM")
     k = {x.key: x.value for x in doc.kpis}
-    assert (k["priority"], k["safe_to_block"], k["suspicious"], k["contradictions"], k["rated_hosts"]) == (1, 1, 1, 1, 3)
+    assert (k["rw_priority"], k["rw_safe_to_block"], k["rw_suspicious"], k["rw_contradictions"], k["rw_rated_hosts"]) == (1, 1, 1, 1, 3)
 
 
 def test_contradiction_flagged_not_ranked(ctx):
     _std(ctx)
-    rows = _tables(_build(ctx), "hosts")[0].rows
+    rows = _tables(_build(ctx), "rw_hosts")[0].rows
     assert [r[0] for r in rows] == ["bad", "good", "liar"]  # ranked by computed share; the contradiction last
     assert rows[2][-2] and not rows[0][-2]  # the flag; the explanation is last
 
@@ -117,13 +118,13 @@ def test_allow_lookup_error_not_clean(ctx, monkeypatch):
     _std(ctx)
     monkeypatch.setattr(ransomware_report, "host_ransomware", lambda ctx_, href, **kw: HostRansomware.model_construct(
         breakdown=None, allow_rules={"445/6": []}, allow_status={"445/6": "error"}))
-    row = _tables(_build(ctx), "allow")[0].rows[0]
+    row = _tables(_build(ctx), "rw_allow")[0].rows[0]
     assert "could not" in row[-1].lower()
 
     def boom(*a, **k):
         raise RuntimeError("PCE down")
     monkeypatch.setattr(ransomware_report, "host_ransomware", boom)
-    row = _tables(_build(ctx), "allow")[0].rows[0]
+    row = _tables(_build(ctx), "rw_allow")[0].rows[0]
     assert "could not" in row[-1].lower()
 
 
@@ -138,44 +139,41 @@ def test_trend_from_snapshots(ctx):
                      (json.dumps({"ransomware": {"ransomware_protection_coverage_percent": 42.5}}),))
         conn.commit()
     doc = _build(ctx)
-    bars = dict(next(b for b in _section(doc, "trend").blocks if isinstance(b, BarBlock)).points)
+    bars = dict(next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock)).points)
     assert bars["2026-10-21"] == 0.0 and bars["2026-10-22"] == 100.0 and bars["2026-10-20"] is None
-    assert {k.key: k.value for k in doc.kpis}["org_percent"] == 42.5
+    assert "42.5%" in " ".join([*doc.data_quality, _texts(doc)])
 
 
 def test_not_computed_and_unsupported_say_so(tmp_path, ctx):
-    """6.6.0: nothing computed — the report is its title and the reason, not six panels repeating it; the two
-    reasons are worded apart."""
-    from illumio_ops.domain.conclusion import incomplete
+    """6.6.0: nothing computed — no chapter and no number. Since 6.20.0 the security risk report says why, once,
+    naming its number and these chapters (test_security_risk): the part itself adds no line."""
     doc = _build(ctx)
-    assert doc.sections == () and [k.key for k in doc.kpis if k.value is None] == []
-    assert sum("has not been computed" in q for q in doc.data_quality) == 1 and not incomplete(doc)
+    assert doc.sections == () and doc.kpis == () and doc.data_quality == ()
     assert doc.findings_pending == ("ransomware analysis",)
     _result(ctx, {"unsupported": True})
     doc = _build(ctx)
-    assert doc.sections == () and sum("gives no ransomware risk rating" in q for q in doc.data_quality) == 1
-    assert not any("has not been computed" in q for q in doc.data_quality)
+    assert doc.sections == () and doc.kpis == () and doc.data_quality == ()
     assert doc.findings_pending == ("ransomware analysis",)
 
 
 def test_without_kept_traffic_the_unprotected_services_are_one_list(ctx):
     """6.6.0 (.135, lightweight mode): no traffic sorts the unprotected services, so the three lists were three empty
     panels and three zeros. They are one list and one number; with traffic the three lists are back."""
-    from illumio_ops.domain.conclusion import incomplete
     unknown = {**svc("SMB", 445), "traffic": "unknown"}
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": [hostrow("a", computed=5.0, services=[unknown, {**svc("RDP", 3389), "traffic": "unknown"}]),
                             hostrow("b", computed=90.0, services=[svc("RDP", 3389, state="protected_closed", coverage=1.0)])]})
     doc = _build(ctx)
     ids = [s.id for s in doc.sections]
-    assert "unprotected" in ids and not {"priority", "safe", "suspicious"} & set(ids)
-    assert [r[:3] for r in _tables(doc, "unprotected")[0].rows] == [("RDP", "3389/TCP", "Critical"),
+    assert "rw_unprotected" in ids and not {"rw_priority", "rw_safe", "rw_suspicious"} & set(ids)
+    assert "rw_allow" not in ids  # no fix-first list to look allow rules up for (6.20.0, .135)
+    assert [r[:3] for r in _tables(doc, "rw_unprotected")[0].rows] == [("RDP", "3389/TCP", "Critical"),
                                                                     ("SMB", "445/TCP", "Critical")]
     keys = {k.key: k.value for k in doc.kpis}
-    assert keys["unprotected"] == 2 and not {"priority", "safe_to_block", "suspicious"} & set(keys)
-    assert not incomplete(doc)
+    assert keys["rw_unprotected"] == 2 and "rw_contradictions" in keys
+    assert not {"rw_priority", "rw_safe_to_block", "rw_suspicious"} & set(keys)
     _std(ctx)
-    assert {"priority", "safe", "suspicious"} <= {s.id for s in _build(ctx).sections}
+    assert {"rw_priority", "rw_safe", "rw_suspicious"} <= {s.id for s in _build(ctx).sections}
 
 
 def test_the_one_list_is_by_service_and_nothing_speaks_of_three_lists(ctx):
@@ -189,7 +187,7 @@ def test_the_one_list_is_by_service_and_nothing_speaks_of_three_lists(ctx):
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": hosts})
     doc = _build(ctx)
-    table = _tables(doc, "unprotected")[0]
+    table = _tables(doc, "rw_unprotected")[0]
     assert list(table.rows) == [("SMB", "445/TCP", "Critical", 3), ("RPC", "135/TCP", "Critical", 1),
                                 ("VNC", "5900/TCP", "High", 1), ("Telnet", "23/TCP", "Medium", 3)]
     assert table.total_rows == 4 and table.limit_note is None
@@ -217,7 +215,7 @@ def test_how_to_read_explains_the_numbers(ctx):
 
 def test_each_host_says_what_its_numbers_mean(ctx):
     _std(ctx)
-    rows = {r[0]: r for r in _tables(_build(ctx), "hosts")[0].rows}
+    rows = {r[0]: r for r in _tables(_build(ctx), "rw_hosts")[0].rows}
     assert "1 ransomware-risk service(s) unprotected" in rows["bad"][-1] and "SMB" in rows["bad"][-1]
     assert "protected" in rows["good"][-1].lower()
     assert "Selective" in rows["liar"][-1] and "Deny Rule" in rows["liar"][-1]  # why, and how to raise it
@@ -225,7 +223,7 @@ def test_each_host_says_what_its_numbers_mean(ctx):
 
 def test_protection_states_in_words(ctx):
     _std(ctx)
-    states = {r[5] for r in _tables(_build(ctx), "hosts")[1].rows}
+    states = {r[5] for r in _tables(_build(ctx), "rw_hosts")[1].rows}
     assert states <= {"Unprotected", "Protected", "Unknown"}
 
 
@@ -242,7 +240,7 @@ def test_host_explanation_names_few_services_once(ctx):
     many = [svc(f"S-{i}", 1000 + i) for i in range(8)] + [svc("S-0", 2000)]
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": [hostrow("big", services=many)]})
-    text = _tables(_build(ctx), "hosts")[0].rows[0][-1]
+    text = _tables(_build(ctx), "rw_hosts")[0].rows[0][-1]
     assert text.count("S-0") == 1 and "S-7" not in text and "and 3 more" in text
 
 
@@ -250,12 +248,12 @@ def test_exposure_in_words(ctx):
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": [{**hostrow("ok", services=[svc("RDP", 3389, state="protected_closed")]),
                              "pce_exposure": "fully_protected"}]})
-    assert _tables(_build(ctx), "hosts")[0].rows[0][3] == "Fully protected"
+    assert _tables(_build(ctx), "rw_hosts")[0].rows[0][3] == "Fully protected"
 
 
 def test_contradiction_with_nothing_unprotected_reads(ctx):
     _std(ctx)
-    liar = {r[0]: r for r in _tables(_build(ctx), "hosts")[0].rows}["liar"][-1]
+    liar = {r[0]: r for r in _tables(_build(ctx), "rw_hosts")[0].rows}["liar"][-1]
     assert "—" not in liar and "go by the pce score" in liar.lower()
 
 
@@ -275,7 +273,7 @@ def test_host_explanation_does_not_point_to_empty_lists(ctx):
     reader to "Fix first"."""
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": [hostrow("dev", services=[svc("SMB", 445, traffic="unknown", sources=None)])]})
-    text = _tables(_build(ctx), "hosts")[0].rows[0][-1]
+    text = _tables(_build(ctx), "rw_hosts")[0].rows[0][-1]
     assert "Fix first" not in text and "traffic" in text
 
 
@@ -284,7 +282,7 @@ def test_unenforced_host_says_the_vendor_counts_nothing(ctx):
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": [hostrow("vis", pce=0.0, computed=0.0, mode="visibility_only",
                                     services=[svc("RDP", 3389, state="protected_closed")])]})
-    text = _tables(_build(ctx), "hosts")[0].rows[0][-1]
+    text = _tables(_build(ctx), "rw_hosts")[0].rows[0][-1]
     assert "Visibility Only" in text and "Selective or Full" in text
 
 
@@ -293,7 +291,7 @@ def test_full_host_gap_not_explained_as_selective(ctx):
     _result(ctx, {"unsupported": False, "contradictions": 1, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": [hostrow("f", pce=0.0, computed=100.0, contradiction=True, mode="full",
                                     services=[svc("RDP", 3389, state="protected_closed")])]})
-    text = _tables(_build(ctx), "hosts")[0].rows[0][-1]
+    text = _tables(_build(ctx), "rw_hosts")[0].rows[0][-1]
     assert "move it to Full" not in text and "PCE console" in text
 
 
@@ -306,14 +304,14 @@ def test_services_that_take_nothing_off_a_score_are_left_to_the_xlsx(ctx):
                   "suspicious": [], "hosts": [hostrow("a", computed=5.0, services=[svc("RDP", 3389), lowering,
                                                                                     svc("WinRM", 5985)])]})
     doc = _build(ctx)
-    table = _tables(doc, "hosts")[1]
+    table = _tables(doc, "rw_hosts")[1]
     assert [r[1] for r in table.rows] == ["SMB", "RDP", "WinRM"] and table.html_rows == 1
     html = render_html(doc, tz=UTC)
     assert "the other 2 contribute 0" in html and "5985/TCP" not in html  # the row is in the XLSX only
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("a", "SMB", 445)], "safe_to_block": [],
                   "suspicious": [], "hosts": [hostrow("a", computed=5.0, services=[svc("RDP", 3389)])]})
     doc = _build(ctx)
-    table = _tables(doc, "hosts")[1]
+    table = _tables(doc, "rw_hosts")[1]
     assert len(table.rows) == 1 and table.html_rows == 0
     html = render_html(doc, tz=UTC)
     assert "None of the 1 services" in html and 'data-role="xlsx-only"' in html
@@ -333,11 +331,12 @@ def test_a_port_nothing_runs_on_and_nobody_reached_is_not_in_use_not_unknown(ctx
                             hostrow("odd", services=[no_status])]})
     doc = _build(ctx)
     by_code = {f.action_code: f for f in doc.findings}
-    assert by_code["rw_idle"].title == "2 unprotected ransomware-risk service(s) are not in use"
+    assert by_code["rw_idle"].title == ("2 PCE-rated ransomware-risk services are unprotected, with no program "
+                                        "running on the port")
     assert by_code["rw_idle"].severity is Severity.LOW
     assert "1" in by_code["rw_unsorted"].title  # only the one with no port status cannot be told
-    assert [r[0] for r in _tables(doc, "idle")[0].rows] == ["RDP", "SMB"]  # same severity and hosts: by name
-    explained = {r[0]: r[-1] for r in _tables(doc, "hosts")[0].rows}
+    assert [r[0] for r in _tables(doc, "rw_idle")[0].rows] == ["RDP", "SMB"]  # same severity and hosts: by name
+    explained = {r[0]: r[-1] for r in _tables(doc, "rw_hosts")[0].rows}
     assert "nothing runs on the ports" in explained["quiet"] and "no traffic kept" not in explained["quiet"]
     # still in no list, for the reason the data gives: no port status (6.18.3; 6.18.2 said "no traffic kept")
     assert "the PCE did not say whether anything runs on the ports" in explained["odd"]
@@ -353,7 +352,7 @@ def test_a_host_with_some_idle_services_names_the_ones_in_use(ctx):
                                    for i in range(3))]
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("mixed", "SSH", 22)],
                   "safe_to_block": [], "suspicious": [], "hosts": [hostrow("mixed", services=services)]})
-    text = _tables(_build(ctx), "hosts")[0].rows[0][-1]
+    text = _tables(_build(ctx), "rw_hosts")[0].rows[0][-1]
     assert text == ("4 ransomware-risk service(s) unprotected, 3 of them not in use (see “Unprotected but not in "
                     "use”); find the others (SSH) for this host in “Fix first”, “Safe to block now” and “Suspicious”.")
 
@@ -365,7 +364,7 @@ def test_all_services_idle_on_a_full_install_is_not_the_lightweight_one_list(ctx
                   "hosts": [hostrow("quiet", services=[svc("SMB", 445, status="inactive", traffic="unknown",
                                                            sources=0)])]})
     doc = _build(ctx)
-    assert "unprotected" not in {s.id for s in doc.sections} and "idle" in {s.id for s in doc.sections}
+    assert "unprotected" not in {s.id for s in doc.sections} and "rw_idle" in {s.id for s in doc.sections}
     assert [f.action_code for f in doc.findings] == ["rw_idle"]
     assert "keeps no traffic" not in " ".join(doc.data_quality)
 
@@ -387,7 +386,7 @@ def test_why_a_service_is_in_no_list_is_the_reason_the_data_gives(tmp_path, monk
         breakdown=None, allow_rules={}, allow_status={}))
     _result(c, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                 "hosts": [hostrow("dev", services=services)]})
-    text = _tables(_build(c), "hosts")[0].rows[0][-1]
+    text = _tables(_build(c), "rw_hosts")[0].rows[0][-1]
     assert says in text
     if mode == "full":
         assert "no traffic kept" not in text
@@ -401,3 +400,31 @@ def test_no_sentence_counts_the_lists(ctx):
         words = " ".join([*doc.data_quality, *(s.intro or "" for s in doc.sections),
                           *(str(c) for r in _tables(doc, "how")[0].rows for c in r)])
         assert "three lists" not in words and "三份清單" not in words and "四份清單" not in words
+
+
+def test_empty_allow_and_trend_say_what_the_data_shows(ctx):
+    """6.20.0, .106 and .135: every service's decision was "blocked_no_rule", so no allow rule was looked up, and the
+    allow-rule table said "No service on the fix-first list" beside a list of services; every day's snapshot gave 0%,
+    and the trend said "No daily snapshot". Each empty block now says what the data shows."""
+    _std(ctx)
+    with ctx.flows().connect() as conn:
+        for day in ("2026-10-21", "2026-10-22"):
+            conn.execute("INSERT INTO ransomware_snapshot_daily (day, workload_href, name, port, proto, severity, "
+                         "protection_state, port_status) VALUES (?, '/orgs/1/workloads/bad', 'SMB', 445, 6, 'critical', "
+                         "'unprotected', 'listening')", (day,))
+        conn.commit()
+    doc = _build(ctx)
+    allow = next(b for b in _section(doc, "rw_allow").blocks if isinstance(b, TableBlock))
+    assert not allow.rows and "neither Allowed nor Potentially Blocked" in (allow.empty_text or "")
+    trend = next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock))
+    assert trend.empty_text == "On every day with a snapshot, 0% of critical and high ransomware-risk services were protected."
+    # no fix-first list, no snapshot: the plain reasons
+    _std(ctx, n_priority=0)
+    with ctx.flows().connect() as conn:
+        conn.execute("DELETE FROM ransomware_snapshot_daily")
+        conn.commit()
+    doc = _build(ctx)
+    allow = next(b for b in _section(doc, "rw_allow").blocks if isinstance(b, TableBlock))
+    assert allow.empty_text == "No service on the fix-first list."
+    trend = next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock))
+    assert trend.empty_text == "No daily snapshot in this period."

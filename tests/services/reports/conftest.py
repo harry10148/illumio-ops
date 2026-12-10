@@ -10,7 +10,8 @@ END = datetime(2026, 10, 27, tzinfo=UTC)
 
 
 def make_doc(**over):
-    base = {"report_type": ReportType.LATERAL_POSTURE, "lang": Language.EN, "title": "Lateral movement posture",
+    base = {"report_type": ReportType.LATERAL_POSTURE, "lang": Language.EN,
+            "title": "Lateral movement and detections",
                 "period_start": START, "period_end": END, "generated_at": END, "pce_label": "pce.lab.local",
                 "kpis": (Kpi(key="k1", label="Pivot hosts", value=3, previous=1, better="lower"),),
                 "findings": (), "data_quality": ("Traffic covers the whole period.",), "sections": ()}

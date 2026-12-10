@@ -5,8 +5,14 @@ from datetime import UTC, datetime
 
 import pytest
 
+from illumio_ops.domain.filter import (
+    EndpointFilter,
+    FlowCondition,
+    LabelCond,
+    PortProto,
+)
 from illumio_ops.domain.report import TableBlock, TextBlock
-from illumio_ops.domain.values import Language, ReportType
+from illumio_ops.domain.values import Language, PolicyDecision, ReportType
 from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
 from illumio_ops.store.flowdb import labels, workloads
 from tests.services.collect.conftest import configured_ctx
@@ -17,9 +23,9 @@ NOW = datetime(2026, 10, 27, 1, 0, tzinfo=UTC)
 START, END = datetime(2026, 10, 20, tzinfo=UTC), datetime(2026, 10, 27, tzinfo=UTC)
 
 
-def _build(ctx, lang=Language.EN):
-    return specs()[ReportType.NETWORK_INVENTORY].build(BuildInput(
-        ctx=ctx, params=ReportParams(report_type=ReportType.NETWORK_INVENTORY), start=START, end=END, lang=lang,
+def _build(ctx, lang=Language.EN, condition=None):
+    return specs()[ReportType.TRAFFIC].build(BuildInput(
+        ctx=ctx, params=ReportParams(report_type=ReportType.TRAFFIC, filter=condition), start=START, end=END, lang=lang,
         tz=UTC, now=NOW, pce_label="pce"))
 
 
@@ -56,10 +62,35 @@ def test_label_hygiene_from_inventory(ctx):
                      ("bare", {}, 1), ("unmanaged", {}, 0)])
     _write(ctx, [flow(port=443), flow(port=443, src_app="", dst_app="")])
     doc = _build(ctx)
-    missing = {r[0]: r[1] for r in _tables(doc, "hygiene")[0].rows}
+    missing = {r[0]: r[1] for r in _tables(doc, "label_hygiene")[0].rows}
     assert missing == {"noapp": "app", "bare": "app, env, loc, role"}
     assert {k.key: k.value for k in doc.kpis}["hosts_missing_labels"] == 2
-    assert "1 flows" in _texts(doc, "hygiene")
+    assert "1 flows" in _texts(doc, "label_hygiene")
+
+
+@pytest.mark.parametrize(("condition", "shown"), [
+    (None, True),
+    (FlowCondition(src=EndpointFilter(labels=(LabelCond(key="app", values=("Web",)),))), True),
+    (FlowCondition(ports=(PortProto(port=443, proto=6),)), False),
+    (FlowCondition(src=EndpointFilter(ips=("10.0.0.1",))), False),
+    (FlowCondition(decisions=(PolicyDecision.ALLOWED,)), False),
+])
+def test_host_inventory_figures_only_show_for_host_side_filters(ctx, condition, shown):
+    _inventory(ctx, [("web", {"app": "Web"}, 1)])
+    doc = _build(ctx, condition=condition)
+    kpis = {k.key: k for k in doc.kpis}
+    assert (kpis["managed_hosts"].value, kpis["hosts_missing_labels"].value) == (
+        (1, 1) if shown else (None, None))
+    section = _section(doc, "label_hygiene")
+    hygiene_table = next((b for b in section.blocks if isinstance(b, TableBlock)
+                          and b.title == "Managed hosts missing labels"), None)
+    if shown:
+        assert hygiene_table is not None and hygiene_table.rows
+        assert kpis["managed_hosts"].note is None and kpis["hosts_missing_labels"].note is None
+    else:
+        assert hygiene_table is None and isinstance(section.blocks[0], TextBlock)
+        assert "host list does not contain" in section.blocks[0].paragraphs[0]
+        assert kpis["managed_hosts"].note and kpis["hosts_missing_labels"].note
 
 
 def test_app_pairs_same_and_cross_env(ctx):
@@ -75,7 +106,7 @@ def test_app_pairs_same_and_cross_env(ctx):
 def test_services_per_app(ctx):
     _write(ctx, [flow(port=5432, src_app="Web", dst_app="DB", conns=5), flow(port=22, src_app="Ops", dst_app="DB", conns=3),
                  flow(port=443, src_app="Web", dst_app="DB", conns=2), flow(port=80, src_app="Web", dst_app="DB", conns=1)])
-    row = _tables(_build(ctx), "services")[0].rows[0]
+    row = _tables(_build(ctx), "services")[2].rows[0]
     assert row[0] == "DB" and row[1] == 11 and row[2] == "5432/TCP, 22/TCP, 443/TCP" and row[3] == 2
 
 
@@ -112,7 +143,7 @@ def test_label_conflicts_same_endpoint_two_combinations(ctx):
     _write(ctx, [flow(src="a", port=443, src_app="Web"), flow(src="a", port=443, src_app="Old"),
                  flow(src="a", port=22, src_app="Web"), flow(src="b", port=443, src_app="Web")])
     doc = _build(ctx)
-    table = _tables(doc, "hygiene")[1]
+    table = _tables(doc, "label_hygiene")[1]
     assert [r[0] for r in table.rows] == ["a"] and table.total_rows == 1
     row = dict(zip([c.key for c in table.columns], table.rows[0], strict=True))
     assert row["n"] == 2 and row["sets"] == "app=Old, env=Dev | app=Web, env=Dev"
@@ -121,5 +152,5 @@ def test_label_conflicts_same_endpoint_two_combinations(ctx):
 
 def test_label_conflicts_none_says_so(ctx):
     _write(ctx, [flow(src="a", port=443), flow(src="a", port=22)])
-    table = _tables(_build(ctx), "hygiene")[1]
+    table = _tables(_build(ctx), "label_hygiene")[1]
     assert table.rows == () and "one label combination" in table.empty_text

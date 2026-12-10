@@ -21,6 +21,7 @@ from pathlib import Path
 from illumio_ops import __version__
 from illumio_ops.paths import InstallPaths
 from illumio_ops.settings.store import SettingsInvalid, validate_settings
+from illumio_ops.settings.upgrade import change_text, schedule_changes
 from illumio_ops.store.db import APP_MIGRATIONS, _migrations
 from illumio_ops.store.flowdb.db import MIGRATIONS_PACKAGE as FLOW_MIGRATIONS
 
@@ -38,6 +39,7 @@ class Plan:
     bundle: str
     app_pending: int   # migrations this program applies to data/app.sqlite at its first start
     flow_pending: int  # the same for data/flows.sqlite
+    schedules: tuple[str, ...] = ()  # what the settings upgrade changes of the report schedules (change_text lines)
 
 
 def _parse(version: str) -> tuple[int, int, int]:
@@ -89,8 +91,11 @@ def plan(root: Path) -> Plan:
     except SettingsInvalid as exc:
         fields = ", ".join(loc for loc, _ in exc.errors)
         raise Refused(f"{paths.settings_file} would not start with {__version__} (fields: {fields})") from None
+    # The schedules the settings upgrade rewrites or removes at the first start (a merged or retired report type):
+    # said here before the upgrade, not only in the log after it (6.20.0)
+    schedules = tuple(change_text(c).removeprefix("settings upgraded: ") for c in schedule_changes(data))
     return Plan(installed=installed, bundle=__version__, app_pending=_pending(paths.app_db, APP_MIGRATIONS),
-                flow_pending=_pending(paths.flows_db, FLOW_MIGRATIONS))
+                flow_pending=_pending(paths.flows_db, FLOW_MIGRATIONS), schedules=schedules)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -109,7 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     same = " (the same version: its files are installed again)" if p.installed == p.bundle else ""
     lines = ([f"Upgrade {args.root} from {p.installed} to {p.bundle}{same}."] if p.installed else
              [f"Install {p.bundle} into {args.root} again, with the settings and data an uninstall kept there."])
-    lines.append("Kept as they are: settings, data, reports, logs and certificates.")
+    if p.schedules:
+        lines.append("Kept as they are: data, reports, logs and certificates; settings too, but for these report "
+                     "schedules, changed at the first start (the same lines go to the log then):")
+        lines += [f"  - {line}" for line in p.schedules]
+    else:
+        lines.append("Kept as they are: settings, data, reports, logs and certificates.")
     lines += [f"data/{name}: {n} schema change(s) at the first start; a copy is kept first so the previous version "
               "can come back." for name, n in (("app.sqlite", p.app_pending), ("flows.sqlite", p.flow_pending)) if n]
     sys.stdout.write("".join(f"{line}\n" for line in lines))

@@ -12,63 +12,71 @@ from illumio_ops.domain.values import ReportType
 
 Translate = Callable[[str, dict[str, str]], str]
 
+# Report titles are translated from these keys wherever a type's title is needed, including stored-history notes.
+REPORT_TITLE_KEYS: Mapping[ReportType, str] = {
+    ReportType.LATERAL_POSTURE: "rpt_title_lateral_posture",
+    ReportType.NEW_CONNECTIONS: "rpt_title_new_connections",
+    ReportType.UNMANAGED_ENDPOINTS: "rpt_title_unmanaged",
+    ReportType.TRAFFIC: "rpt_title_traffic",
+    ReportType.SECURITY_RISK: "rpt_title_security_risk",
+    ReportType.NETWORK_INVENTORY: "rpt_title_network_inventory",
+    ReportType.APP_SUMMARY: "rpt_title_app_summary",
+    ReportType.VEN_STATUS: "rpt_title_ven_status",
+    ReportType.AUDIT: "rpt_title_audit",
+    ReportType.RANSOMWARE: "rpt_title_ransomware",
+    ReportType.READINESS: "rpt_title_readiness",
+    ReportType.POLICY_USAGE: "rpt_title_policy_usage",
+    ReportType.POLICY_DIFF: "rpt_title_policy_diff",
+    ReportType.CUSTOM: "rpt_title_custom",
+    ReportType.WEEKLY_OVERVIEW: "rpt_title_weekly_overview",
+    ReportType.DETECTIONS: "rpt_title_detections",
+    ReportType.RULE_HIT_COUNT: "rpt_title_rule_hit_count",
+}
+
 CONCLUSION_KEYS: Mapping[ReportType, str] = {
     ReportType.LATERAL_POSTURE: "rpt_conclusion_lateral_posture",
-    ReportType.NEW_CONNECTIONS: "rpt_conclusion_new_connections",
-    ReportType.UNMANAGED_ENDPOINTS: "rpt_conclusion_unmanaged_endpoints",
+    ReportType.NEW_CONNECTIONS: "rpt_conclusion_new_connections_merged",
     ReportType.TRAFFIC: "rpt_conclusion_traffic",
     ReportType.SECURITY_RISK: "rpt_conclusion_security_risk",
-    ReportType.NETWORK_INVENTORY: "rpt_conclusion_network_inventory",
     ReportType.APP_SUMMARY: "rpt_conclusion_app_summary",
     ReportType.VEN_STATUS: "rpt_conclusion_ven_status",
     ReportType.AUDIT: "rpt_conclusion_audit",
-    ReportType.RANSOMWARE: "rpt_conclusion_ransomware",
     ReportType.READINESS: "rpt_conclusion_readiness",
     ReportType.POLICY_USAGE: "rpt_conclusion_policy_usage_hits",
     ReportType.POLICY_DIFF: "rpt_conclusion_policy_diff",
-    ReportType.POLICY_RESOLVER: "rpt_conclusion_policy_resolver",
     ReportType.CUSTOM: "rpt_conclusion_custom",
     ReportType.WEEKLY_OVERVIEW: "rpt_conclusion_weekly_overview",
-    ReportType.DETECTIONS: "rpt_conclusion_detections",
 }
 CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
-    ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "cross_env", "new_detections"),
-    ReportType.NEW_CONNECTIONS: ("new", "admin", "critical", "unmanaged_source"),
-    ReportType.UNMANAGED_ENDPOINTS: ("total", "private", "public", "admin_sources"),
+    ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "cross_env", "new_detections",
+                                 "high_critical_detections", "detection_alerts", "failed_deliveries", "known_alerts"),
+    ReportType.NEW_CONNECTIONS: ("new", "admin", "critical", "unmanaged_source", "unm_total", "unm_private",
+                                "unm_public", "unm_admin_sources"),
     ReportType.TRAFFIC: ("critical_high_findings", "flows", "connections", "pb_connections", "sources", "destinations"),
     ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "critical_high_findings"),
-    ReportType.NETWORK_INVENTORY: ("managed_hosts", "hosts_missing_labels", "apps", "cross_env_connections"),
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "intra_connections", "allowed_pct"),
     ReportType.VEN_STATUS: ("managed", "online", "long_offline", "status_unknown", "sync_problems"),
     ReportType.AUDIT: ("total", "high_risk", "auth_failed", "authz_denied", "policy_provisions"),
-    ReportType.RANSOMWARE: ("rated_hosts", "priority", "safe_to_block"),
     ReportType.READINESS: ("apps", "ready", "held_back", "predicted_blocked"),
     ReportType.POLICY_USAGE: ("rules", "used", "unused", "disabled", "no_rule", "rhc_hit", "rhc_zero"),
     ReportType.POLICY_DIFF: ("total", "rule_sets", "rules", "objects", "high"),
-    ReportType.POLICY_RESOLVER: ("rules", "rulesets", "rows", "not_expanded", "no_address"),
     ReportType.CUSTOM: ("sections", "period"),
     ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "new_alerts", "vens_not_online", "pb_connections",
                                  "provisions"),
-    ReportType.DETECTIONS: ("new_detections", "high_critical_detections", "detection_alerts", "failed_deliveries",
-                            "known_alerts"),
 }
 
 # The three numbers a report's first page leads with (stage 3a), in the order shown. The closing step (finish) moves
-# the ones the report has to the front; a missing one is filled from the numbers after. policy_resolver and custom
+# the ones the report has to the front; a missing one is filled from the numbers after. custom
 # have no row of numbers on a first page.
 LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "vens_not_online", "pb_connections"),
-    ReportType.DETECTIONS: ("new_detections", "high_critical_detections", "detection_alerts"),
     ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "pb_flows"),
     ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "new_detections"),
-    ReportType.NEW_CONNECTIONS: ("new", "admin", "unmanaged_source"),
-    ReportType.UNMANAGED_ENDPOINTS: ("total", "admin_sources", "public"),
+    ReportType.NEW_CONNECTIONS: ("new", "admin", "unm_admin_sources"),
     ReportType.TRAFFIC: ("critical_high_findings", "connections", "pb_connections"),
-    ReportType.NETWORK_INVENTORY: ("managed_hosts", "hosts_missing_labels", "apps"),
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "allowed_pct"),
     ReportType.VEN_STATUS: ("managed", "long_offline", "sync_problems"),
     ReportType.AUDIT: ("high_risk", "auth_failed", "policy_provisions"),
-    ReportType.RANSOMWARE: ("rated_hosts", "priority", "safe_to_block"),
     ReportType.READINESS: ("apps", "ready", "predicted_blocked"),
     ReportType.POLICY_USAGE: ("rules", "unused", "no_rule"),
     ReportType.POLICY_DIFF: ("total", "rules", "high"),
@@ -82,12 +90,8 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
     **{t: ((CONCLUSION_KPIS[t], CONCLUSION_KEYS[t]),) for t in CONCLUSION_KEYS},
     ReportType.NEW_CONNECTIONS: (
         (CONCLUSION_KPIS[ReportType.NEW_CONNECTIONS], CONCLUSION_KEYS[ReportType.NEW_CONNECTIONS]),
-        (("new", "admin", "unmanaged_source"), "rpt_conclusion_new_connections_no_critical"),
-    ),
-    ReportType.RANSOMWARE: (
-        (CONCLUSION_KPIS[ReportType.RANSOMWARE], CONCLUSION_KEYS[ReportType.RANSOMWARE]),
-        (("rated_hosts", "unprotected"), "rpt_conclusion_ransomware_unsorted"),  # no kept traffic to sort by
-        ((), "rpt_conclusion_ransomware_none"),  # the analysis not run, or the PCE gives no rating
+        (("new", "admin", "unmanaged_source", "unm_total", "unm_private", "unm_public", "unm_admin_sources"),
+         "rpt_conclusion_new_connections_no_critical_merged"),
     ),
     ReportType.APP_SUMMARY: (
         (CONCLUSION_KPIS[ReportType.APP_SUMMARY], CONCLUSION_KEYS[ReportType.APP_SUMMARY]),
@@ -102,10 +106,15 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
     ),
     ReportType.LATERAL_POSTURE: (
         (CONCLUSION_KPIS[ReportType.LATERAL_POSTURE], CONCLUSION_KEYS[ReportType.LATERAL_POSTURE]),
-        (("pivots", "cross_env", "new_detections"), "rpt_conclusion_lateral_posture_no_assets"),  # none chosen
-        (("new_detections",), "rpt_conclusion_lateral_posture_detections"),  # the exposure not computed yet
-        (("assets_reachable", "pivots", "cross_env"), "rpt_conclusion_lateral_posture_no_detections"),
-        (("pivots", "cross_env"), "rpt_conclusion_lateral_posture_no_assets_no_detections"),
+        (("pivots", "cross_env", "new_detections", "high_critical_detections", "detection_alerts",
+          "failed_deliveries", "known_alerts"), "rpt_conclusion_lateral_posture_no_assets"),  # none chosen
+        (("new_detections", "high_critical_detections", "detection_alerts", "failed_deliveries", "known_alerts"),
+         "rpt_conclusion_lateral_posture_detections"),  # the exposure not computed yet
+        (("assets_reachable", "pivots", "cross_env", "detection_alerts", "failed_deliveries", "known_alerts"),
+         "rpt_conclusion_lateral_posture_exposure_alerts"),  # lightweight mode: no detection count to report
+        (("pivots", "cross_env", "detection_alerts", "failed_deliveries", "known_alerts"),
+         "rpt_conclusion_lateral_posture_no_assets_alerts"),  # no critical assets, lightweight mode
+        (("detection_alerts", "failed_deliveries", "known_alerts"), "rpt_conclusion_lateral_posture_alerts"),
     ),
     ReportType.WEEKLY_OVERVIEW: (
         (CONCLUSION_KPIS[ReportType.WEEKLY_OVERVIEW], CONCLUSION_KEYS[ReportType.WEEKLY_OVERVIEW]),
@@ -116,11 +125,6 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("new_alerts", "vens_not_online", "provisions"), "rpt_conclusion_weekly_overview_no_flows"),
         # (the findings are counted whenever there are flows, so the forms without them have no traffic number)
         (("new_alerts", "vens_not_online"), "rpt_conclusion_weekly_overview_alerts_vens"),
-    ),
-    ReportType.DETECTIONS: (
-        (("new_detections", "high_critical_detections", "detection_alerts", "failed_deliveries", "known_alerts"),
-         CONCLUSION_KEYS[ReportType.DETECTIONS]),
-        (("detection_alerts", "failed_deliveries", "known_alerts"), "rpt_conclusion_detections_lightweight"),
     ),
 }
 

@@ -14,14 +14,12 @@ from illumio_ops.domain.findings_rules import RULES
 from illumio_ops.domain.values import DataOrigin, Language, ReportType, RhcState
 from illumio_ops.i18n import translate
 from illumio_ops.pce.policy import PendingItem, PolicyNames
-from illumio_ops.services.analysis.policy_resolver import Resolved
 from illumio_ops.services.analysis.predicted_block import (
     PredictedGroup,
     PredictedSummary,
 )
 from illumio_ops.services.analysis.ransomware import HostRansomware
 from illumio_ops.services.reports import policy_diff as policy_diff_report
-from illumio_ops.services.reports import policy_resolver as policy_resolver_report
 from illumio_ops.services.reports import ransomware_report, rule_hit_count
 from illumio_ops.services.reports import readiness as readiness_report
 from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
@@ -53,15 +51,19 @@ PCE_TERMS = frozenset({"Rule Hit Count", "Override Deny", "Potentially Blocked",
 APP_DB = FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("DB",)),)))
 EN = json.loads((Path(__file__).resolve().parents[3] / "illumio_ops/i18n/en.json")
                 .read_text(encoding="utf-8"))
-# The types this build generates, written out. rule_hit_count stays in ReportType for the reports made before its
-# counts became a chapter of policy usage (stage 3b) and has no builder; that this is exactly the registry's set is
-# pinned in test_retired_type.py.
-GENERATED = [t for t in ReportType if t is not ReportType.RULE_HIT_COUNT]
+# The types this build generates, written out. Retired types stay in ReportType for old stored reports and have no
+# builder; that this is exactly the registry's set is pinned in test_retired_type.py.
+GENERATED = list(specs())
 
 
 @pytest.fixture(scope="module")
 def ctx(tmp_path_factory):
     c = configured_ctx(tmp_path_factory.mktemp("i18n"))
+    from illumio_ops.domain.values import IngestSource
+    from illumio_ops.store.flowdb import ingest_state
+    with c.flows().connect() as conn:
+        ingest_state.add_coverage(conn, IngestSource.TRAFFIC, START, END)
+        conn.commit()
     c.settings.update(c.settings.current().revision,
                       lambda d: d["lateral"].update(critical_assets=[{"key": "app", "value": "Finance"}]))
     _hosts(c)
@@ -85,12 +87,6 @@ def ctx(tmp_path_factory):
         computed_at=NOW, unsupported=False, missing_rules=["/orgs/1/sec_policy/draft/rule_sets/1/deny_rules/2"]))
     _rhc_sample(mp)
     _pdf_sample(mp)
-    mp.setattr(policy_resolver_report, "resolve", lambda ctx, **kw: Resolved(
-        rows=[{"ruleset_name": "Web", "rule_href": "/r/1", "action": "allow", "src_ip": "<5001 hosts: expansion capped>",
-               "dst_ip": "10.0.0.2", "port": 1433, "protocol": "TCP", "truncated": "src"}],
-        per_ruleset={"Web": 1}, rule_count=1, rules_capped=1, truncated_rulesets=["Web"], rows_omitted=3,
-        not_expanded=[("Web", "/r/2", "virtual_services"), ("Web", "/r/3", "unknown_reference")], rules_no_address=1,
-        computed_at=NOW))
     mp.setattr(ransomware_report, "host_ransomware", lambda ctx, href, **kw: HostRansomware.model_construct(
         breakdown=None, allow_rules={"445/6": []}, allow_status={"445/6": "error"}))
     yield c
@@ -313,7 +309,8 @@ def test_every_rule_rendered(ctx):
             ctx=ctx, params=ReportParams(report_type=ReportType.SECURITY_RISK), start=START, end=END, lang=lang,
             tz=UTC, now=NOW, pce_label="pce"))
         # stage 3a: every rule that fired is a finding; all were evaluated, so there is no closing section
-        assert len(doc.findings) == len(RULES) and "findings" not in {s.id for s in doc.sections}
+        rule_findings = [f for f in doc.findings if not (f.action_code or "").startswith("rw_")]
+        assert len(rule_findings) == len(RULES) and "findings" not in {s.id for s in doc.sections}
 
 
 def test_every_finding_names_a_registered_thing_to_do(ctx):
@@ -336,13 +333,13 @@ def test_every_finding_names_a_registered_thing_to_do(ctx):
                     assert f.action_code in ACTION_ORDER and f.action_short.strip(), (report_type, f.title)
                     assert not RAW_KEY.findall(f.what + f.why + f.action_short + f.action_focus), (report_type, f.title)
                     coded.setdefault(report_type, set()).add(f.action_code)
-            if report_type not in (ReportType.POLICY_RESOLVER, ReportType.CUSTOM):
+            if report_type is not ReportType.CUSTOM:
                 assert all(f.action_code for f in doc.findings), report_type
     with_findings = {t for t, codes in coded.items() if codes}
     assert with_findings >= {
-        ReportType.SECURITY_RISK, ReportType.TRAFFIC, ReportType.APP_SUMMARY, ReportType.NETWORK_INVENTORY,
-        ReportType.POLICY_USAGE, ReportType.POLICY_DIFF, ReportType.AUDIT, ReportType.NEW_CONNECTIONS, ReportType.UNMANAGED_ENDPOINTS, ReportType.VEN_STATUS,
-        ReportType.RANSOMWARE}, sorted(t.value for t in with_findings)
+        ReportType.SECURITY_RISK, ReportType.TRAFFIC, ReportType.APP_SUMMARY,
+        ReportType.POLICY_USAGE, ReportType.POLICY_DIFF, ReportType.AUDIT, ReportType.NEW_CONNECTIONS, ReportType.VEN_STATUS,
+    }, sorted(t.value for t in with_findings)
     assert coded[ReportType.POLICY_DIFF] == {"risky_change", "pending_other"}
     # the allow rules at 0 hits, from the chapter that was the Rule Hit Count report (its "waiting to be provisioned"
     # finding did not come along: policy usage has its own, from the draft recompute)
@@ -361,8 +358,8 @@ def test_injected_missing_key_is_caught(ctx, monkeypatch):
 
 
 COVERAGE_BUILDERS = (ReportType.APP_SUMMARY, ReportType.SECURITY_RISK, ReportType.READINESS,
-                     ReportType.NETWORK_INVENTORY, ReportType.LATERAL_POSTURE, ReportType.NEW_CONNECTIONS,
-                     ReportType.UNMANAGED_ENDPOINTS, ReportType.TRAFFIC, ReportType.CUSTOM,
+                     ReportType.LATERAL_POSTURE, ReportType.NEW_CONNECTIONS,
+                     ReportType.TRAFFIC, ReportType.CUSTOM,
                      ReportType.WEEKLY_OVERVIEW)
 
 
@@ -419,18 +416,17 @@ def test_every_host_column_knows_which_host_each_row_names(ctx, report_type):
 
 HOST_TABLES = {  # report type -> (section, column, the part of the host page its links open at)
     ReportType.LATERAL_POSTURE: {("assets", "asset", "connections"), ("reach", "host", "connections"),
-                                 ("pivots", "host", "connections"), ("detections", "subject", "connections"),
+                                 ("pivots", "host", "connections"), ("detection_list", "host", "connections"),
                                  ("cross_env", "src", "connections"), ("cross_env", "dst", "connections"),
                                  ("directory", "subject", "connections")},  # its other two: test_lateral_posture
     ReportType.NEW_CONNECTIONS: {("by_destination", "dst", "connections"), ("admin", "src", "connections"),
                                  ("admin", "dst", "connections"), ("all", "src", "connections"),
-                                 ("all", "dst", "connections")},
-    ReportType.UNMANAGED_ENDPOINTS: {("admin", "address", "connections"),  # candidates: test_unmanaged
-                                     ("public", "address", "connections"), ("all", "address", "connections")},
+                                 ("all", "dst", "connections"), ("unm_admin", "address", "connections"),
+                                 ("unm_public", "address", "connections"), ("unm_all", "address", "connections")},
     ReportType.VEN_STATUS: {("offline", "host", "status"), ("online", "host", "status"), ("sync", "host", "status"),
                             ("tamper", "host", "tamper")},
-    ReportType.RANSOMWARE: {("hosts", "host", "ransomware")},
-    ReportType.NETWORK_INVENTORY: {("hygiene", "host", None)},
+    ReportType.SECURITY_RISK: {("rw_hosts", "host", "ransomware")},
+    ReportType.TRAFFIC: {("label_hygiene", "host", None)},
     ReportType.WEEKLY_OVERVIEW: {("alerts", "host", "alerts"), ("vens", "host", "status")},
 }
 
@@ -442,7 +438,7 @@ def test_the_tables_that_name_hosts_carry_their_keys(ctx, report_type):
     assert got >= HOST_TABLES[report_type], HOST_TABLES[report_type] - got
 
 
-@pytest.mark.parametrize("report_type", [ReportType.TRAFFIC, ReportType.SECURITY_RISK, ReportType.NETWORK_INVENTORY,
+@pytest.mark.parametrize("report_type", [ReportType.TRAFFIC, ReportType.SECURITY_RISK,
                                          ReportType.APP_SUMMARY])
 def test_a_period_without_traffic_is_not_said_as_nothing_to_do(ctx, report_type):
     """The rules did not run (a period no flow falls in): through finish() and the renderer, the first page says so
@@ -454,6 +450,10 @@ def test_a_period_without_traffic_is_not_said_as_nothing_to_do(ctx, report_type)
     doc = finish(specs()[report_type].build(BuildInput(
         ctx=ctx, params=ReportParams(report_type=report_type, filter=cond), start=START - early, end=END - early,
         lang=Language.EN, tz=UTC, now=NOW, pce_label="pce")))
+    if report_type is ReportType.SECURITY_RISK:
+        assert doc.findings and all((f.action_code or "").startswith("rw_") for f in doc.findings)
+        assert "findings" in [s.id for s in doc.sections]
+        return
     assert doc.findings == () and "findings" in [s.id for s in doc.sections]
     page = dom(render_html(doc, tz=UTC))
     top = page.one("data-role", "top-actions")
@@ -476,9 +476,8 @@ def test_no_chapter_repeats_the_heading_of_the_closing_part(ctx, report_type, la
 
 
 @pytest.mark.parametrize("lang", [Language.EN, Language.ZH_TW])
-def test_what_left_the_security_risk_report_has_its_place(ctx, lang):
-    """Stage 3b: ransomware is a number whose note names the ransomware report, lateral movement a sentence that
-    names its report, users and processes a chapter of the traffic report. Nothing moved without landing."""
+def test_security_risk_contains_ransomware_and_names_lateral_and_traffic(ctx, lang):
+    """Ransomware content joins this report; lateral movement and users/processes retain their cross-references."""
     from illumio_ops.domain.report import TableBlock, TextBlock
 
     def build(report_type):
@@ -486,10 +485,15 @@ def test_what_left_the_security_risk_report_has_its_place(ctx, lang):
             ctx=ctx, params=ReportParams(report_type=report_type), start=START, end=END, lang=lang, tz=UTC, now=NOW,
             pce_label="pce"))
     risk, traffic = build(ReportType.SECURITY_RISK), build(ReportType.TRAFFIC)
-    assert not {"ransomware", "lateral", "users", "ports"} & {s.id for s in risk.sections}
+    assert {"rw_priority", "rw_hosts", "rw_trend"} <= {s.id for s in risk.sections}
+    assert not {"lateral", "users", "ports"} & {s.id for s in risk.sections}
     kpis = {k.key: k for k in risk.kpis}
     assert "lateral_detections" not in kpis
-    assert translate(lang, "rpt_title_ransomware", {}) in (kpis["ransomware_protected_pct"].note or "")
+    assert kpis["ransomware_protected_pct"].note is None and "org_percent" not in kpis
+    rw_priority = next(section for section in risk.sections if section.id == "rw_priority")
+    rw_text = " ".join([rw_priority.intro or "", *(p for block in rw_priority.blocks
+                                                   if isinstance(block, TextBlock) for p in block.paragraphs)])
+    assert "12.5%" in rw_text
     coverage = next(s for s in risk.sections if s.id == "coverage")
     assert any(translate(lang, "rpt_title_lateral_posture", {}) in p for b in coverage.blocks
                if isinstance(b, TextBlock) for p in b.paragraphs)

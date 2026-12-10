@@ -10,7 +10,6 @@ import pytest
 
 from illumio_ops.domain.conclusion import incomplete
 from illumio_ops.domain.values import Language, ReportType
-from illumio_ops.services.reports import policy_resolver as policy_resolver_report
 from illumio_ops.services.reports import policy_usage, ransomware_report
 from illumio_ops.services.reports import readiness as readiness_report
 from illumio_ops.services.reports.finish import finish, holds_nothing
@@ -48,10 +47,6 @@ def bare(tmp_path_factory):
     mp.setattr(policy_usage, "rule_usage", lambda ctx, **kw: usage())
     rich._rhc_sample(mp)
     rich._pdf_sample(mp)
-    mp.setattr(policy_resolver_report, "resolve", lambda ctx, **kw: rich.Resolved(
-        rows=[{"ruleset_name": "Web", "rule_href": "/r/1", "action": "allow", "src_ip": "10.0.0.1", "dst_ip": "10.0.0.2",
-               "port": 1433, "protocol": "TCP"}], per_ruleset={"Web": 1}, rule_count=1, rules_capped=0,
-        truncated_rulesets=[], rows_omitted=0, not_expanded=[], rules_no_address=0, computed_at=NOW))
     mp.setattr(ransomware_report, "host_ransomware", lambda ctx, href, **kw: rich.HostRansomware.model_construct(
         breakdown=None, allow_rules={}, allow_status={}))
     yield c
@@ -150,7 +145,7 @@ def test_a_custom_report_keeps_every_section_it_was_given():
     assert [s.id for s in out.sections] == ["s1", "s2"] and out.sections[1].workbench_link
 
 
-OWN_ANALYSIS = [ReportType.LATERAL_POSTURE, ReportType.RANSOMWARE, ReportType.SECURITY_RISK, ReportType.VEN_STATUS]
+OWN_ANALYSIS = [ReportType.LATERAL_POSTURE, ReportType.SECURITY_RISK, ReportType.VEN_STATUS]
 
 
 @pytest.fixture(scope="module")

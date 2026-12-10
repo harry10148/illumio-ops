@@ -4,7 +4,8 @@ sample installs the report tests already have: the one with every setting and an
 with none of the optional ones (test_reads_without_optional_settings). The order of the numbers is not pinned (the
 lead three move to the front); which numbers there are, their values and their types are.
 
-No task of stage 3a may edit an expected value in this file.
+No task may edit an expected value here unless the report's numbers changed by design. Segment 5 moves the ransomware
+state numbers into security risk without changing their values; its PCE organisation figure is prose, not a KPI.
 
 Stage 3b, Task 5: Rule Hit Count became a chapter of the policy usage report. Its own entry is gone (the type is no
 longer built) and policy usage has three numbers more — rhc_hit, rhc_zero, rhc_no_record, the values that entry had
@@ -40,27 +41,26 @@ PINNED: dict[str, dict[str, Numbers]] = {
     "full": {
         "lateral_posture": {
             "assets_reachable": (1, None), "pivots": (1, None), "new_detections": (2, None),
-            "cross_env": (3, None),
+            "cross_env": (3, None), "high_critical_detections": (1, None), "detection_alerts": (2, None),
+            "failed_deliveries": (0, None), "known_alerts": (0, None),
         },
         "new_connections": {
             "new": (39, None), "admin": (15, None), "critical": (0, None), "unmanaged_source": (3, None),
-        },
-        "unmanaged_endpoints": {
-            "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),
+            "unm_total": (2, None), "unm_private": (1, None), "unm_admin_sources": (1, None),
+            "unm_public": (1, None),
         },
         "traffic": {
             "critical_high_findings": (12, None), "flows": (37, None), "connections": (37, None),
             "sources": (36, None), "destinations": (25, None), "pb_connections": (1, None),
+            "managed_hosts": (3, None), "hosts_missing_labels": (3, None), "apps": (1, None),
+            "cross_env_connections": (2, None),
         },
         "security_risk": {
             "maturity": (66, None), "enforced_hosts_pct": (0.0, None), "allowed_pct": (94.6, None),
             "pb_flows": (1, None), "blocked_flows": (1, None), "unmanaged_connections": (2, None),
             "admin_open_connections": (5, None), "critical_high_findings": (12, None),
-            "ransomware_protected_pct": (50.0, None),
-        },
-        "network_inventory": {
-            "managed_hosts": (3, None), "hosts_missing_labels": (3, None), "apps": (1, None),
-            "cross_env_connections": (2, None),
+            "ransomware_protected_pct": (50.0, None), "rw_rated_hosts": (2, None), "rw_priority": (1, None),
+            "rw_safe_to_block": (1, None), "rw_suspicious": (1, None), "rw_contradictions": (1, None),
         },
         "app_summary": {
             "inbound_connections": (36, None), "outbound_connections": (0, None), "intra_connections": (0, None),
@@ -76,10 +76,6 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "policy_provisions": (1, None), "draft_changes": (1, None), "agent_security": (1, None),
             "actors": (2, None), "source_ips": (1, None),
         },
-        "ransomware": {
-            "rated_hosts": (2, None), "org_percent": (12.5, None), "priority": (1, None),
-            "safe_to_block": (1, None), "suspicious": (1, None), "contradictions": (1, None),
-        },
         "readiness": {
             "apps": (2, None), "ready": (1, None), "held_back": (0, None), "overall": (71, None),
             "predicted_blocked": (7, None),
@@ -93,43 +89,32 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "total": (21, None), "high": (10, None), "rule_sets": (2, None), "rules": (1, None),
             "objects": (3, None), "other_pending": (1, None),
         },
-        "policy_resolver": {
-            "rulesets": (1, None), "rules": (1, None), "rows": (-2, None), "capped": (1, None),
-            "omitted": (3, None), "not_expanded": (2, None), "no_address": (1, None),
-        },
         "custom": {},
         "weekly_overview": {
             "critical_high_findings": (13, None),
             "new_alerts": (4, 1), "vens_not_online": (1, None), "pb_connections": (1, None),
             "critical_high_alerts": (3, 0), "new_connections": (39, None), "provisions": (1, None),
         },
-        "detections": {
-            "new_detections": (2, None), "high_critical_detections": (1, None), "detection_alerts": (2, None),
-            "failed_deliveries": (0, None), "known_alerts": (0, None),
-        },
     },
     "bare": {
         "lateral_posture": {
-            "new_detections": (0, None),
+            "new_detections": (0, None), "high_critical_detections": (0, None), "detection_alerts": (0, None),
+            "failed_deliveries": (0, None), "known_alerts": (0, None),
         },
         "new_connections": {
-            "new": (39, None), "admin": (15, None), "unmanaged_source": (3, None),
-        },
-        "unmanaged_endpoints": {
-            "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),
+            "new": (39, None), "admin": (15, None), "unmanaged_source": (3, None), "unm_total": (2, None),
+            "unm_private": (1, None), "unm_admin_sources": (1, None), "unm_public": (1, None),
         },
         "traffic": {
             "critical_high_findings": (11, None), "flows": (37, None), "connections": (37, None),
             "sources": (36, None), "destinations": (25, None), "pb_connections": (1, None),
+            "managed_hosts": (3, None), "hosts_missing_labels": (3, None), "apps": (1, None),
+            "cross_env_connections": (2, None),
         },
         "security_risk": {
             "maturity": (68, None), "enforced_hosts_pct": (0.0, None), "allowed_pct": (94.6, None),
             "pb_flows": (1, None), "blocked_flows": (1, None), "unmanaged_connections": (2, None),
             "admin_open_connections": (5, None), "critical_high_findings": (11, None),
-        },
-        "network_inventory": {
-            "managed_hosts": (3, None), "hosts_missing_labels": (3, None), "apps": (1, None),
-            "cross_env_connections": (2, None),
         },
         "app_summary": {
             "inbound_connections": (36, None), "outbound_connections": (0, None), "intra_connections": (0, None),
@@ -144,9 +129,6 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "policy_provisions": (1, None), "draft_changes": (1, None), "agent_security": (1, None),
             "actors": (2, None), "source_ips": (1, None),
         },
-        "ransomware": {
-            "org_percent": (12.5, None),
-        },
         "readiness": {
             "apps": (2, None), "ready": (1, None), "held_back": (0, None), "overall": (71, None),
             "predicted_blocked": (0, None),
@@ -160,19 +142,11 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "total": (21, None), "high": (10, None), "rule_sets": (2, None), "rules": (1, None),
             "objects": (3, None), "other_pending": (1, None),
         },
-        "policy_resolver": {
-            "rulesets": (1, None), "rules": (1, None), "rows": (1, None), "capped": (0, None),
-            "omitted": (0, None), "not_expanded": (0, None), "no_address": (0, None),
-        },
         "custom": {},
         "weekly_overview": {
             "critical_high_findings": (11, None),
             "new_alerts": (0, None), "vens_not_online": (1, None), "pb_connections": (1, None),
             "critical_high_alerts": (0, None), "new_connections": (39, None), "provisions": (1, None),
-        },
-        "detections": {
-            "new_detections": (0, None), "high_critical_detections": (0, None), "detection_alerts": (0, None),
-            "failed_deliveries": (0, None), "known_alerts": (0, None),
         },
     },
 }

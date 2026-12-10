@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from playwright.sync_api import expect
 
-from illumio_ops.services.reports import generate
+from illumio_ops.services.reports import generate, registry
 from tests.e2e.conftest import sign_in
 
 SHOTS = Path(__file__).resolve().parents[2] / "tmp" / "v6-p5-verification"
@@ -21,7 +21,7 @@ def _reports(page, base):
 def test_generate_wait_download(context, live_app):
     page = context.new_page()
     _reports(page, live_app.url)
-    entry = page.locator("[data-report-type=unmanaged_endpoints]")
+    entry = page.locator("[data-report-type=new_connections]")
     entry.get_by_role("button", name="Generate…").click()
     form = page.locator("[data-role=generate-form]")
     form.locator("select[name=lookback_days]").select_option("14")
@@ -34,7 +34,7 @@ def test_generate_wait_download(context, live_app):
     with page.expect_download() as dl:
         row.get_by_role("link", name="HTML").click()
     text = Path(dl.value.path()).read_text(encoding="utf-8")
-    assert "非受管端點" in text and "rpt_" not in text
+    assert "新連線與非受管位址" in text and "rpt_" not in text
     SHOTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(SHOTS / "reports-1280.png"), full_page=True)
     page.set_viewport_size({"width": 390, "height": 844})
@@ -405,20 +405,22 @@ def test_templates_are_the_common_ones_then_the_rest(browser, live_app, width, c
     assert [common.nth(i).get_attribute("data-report-type") for i in range(common.count())] == COMMON
     topic = page.locator("[data-tier=topic] .rpt-card")
     kinds = [topic.nth(i).get_attribute("data-report-type") for i in range(topic.count())]
-    # Rule Hit Count has no card since it became a chapter of policy usage; the detections report is by topic.
+    # Retired report types have no card; detections are now a chapter of lateral posture.
     assert "rule_hit_count" not in kinds and "policy_usage" in kinds
-    assert "detections" in kinds
-    assert not set(kinds) & set(COMMON) and len(kinds) + len(COMMON) == 17
+    assert "detections" not in kinds and "lateral_posture" in kinds
+    # one card per report type the registry builds (6.20.0 merged several): the count follows the registry
+    built = len(registry.specs())
+    assert not set(kinds) & set(COMMON) and len(kinds) + len(COMMON) == built
     cards = page.locator("[data-role=report-catalog] .rpt-card")
     tags = page.locator("[data-role=report-catalog] .rpt-card [data-role=rpt-group]")
-    assert tags.count() == cards.count() == 17
-    detection_card = page.locator('[data-report-type="detections"]')
-    assert detection_card.locator("strong").inner_text() == "Detections and alerts"
-    assert "Stored detections" in detection_card.inner_text()
+    assert tags.count() == cards.count() == built
+    lateral_card = page.locator('[data-report-type="lateral_posture"]')
+    assert lateral_card.locator("strong").inner_text() == "Lateral movement and detections"
+    assert "this period's detections" in lateral_card.inner_text()
     assert set(tags.all_text_contents()) == {"Security assessment", "Traffic analysis", "Policy", "Operations and audit"}
     assert page.locator("[data-report-type=audit] [data-role=rpt-group]").inner_text() == "Operations and audit"
     # cards of one row share a top: the widest row of each part is as many columns as the width allows
-    for tier, n in (("common", 5), ("topic", 12)):
+    for tier, n in (("common", len(COMMON)), ("topic", len(kinds))):
         tops = page.evaluate(
             "(t) => [...document.querySelectorAll(`[data-tier=${t}] .rpt-card`)].map((c) => Math.round(c.getBoundingClientRect().top))",
             tier)
@@ -443,13 +445,13 @@ def test_recent_shows_conclusion(context, live_app):
 
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports.registry import ReportParams
-    generate.enqueue(live_app.ctx, ReportParams(report_type=ReportType.UNMANAGED_ENDPOINTS), trigger="manual",
+    generate.enqueue(live_app.ctx, ReportParams(report_type=ReportType.NEW_CONNECTIONS), trigger="manual",
                      schedule_id=None, now=datetime.now(UTC))
     generate.run_queued(live_app.ctx)
     page = context.new_page()
     _reports(page, live_app.url)
     cell = page.locator("[data-role=report-list] [data-role=report-conclusion]").first
-    expect(cell).to_contain_text("Unmanaged addresses:")
+    expect(cell).to_contain_text("New connections this period:")
 
 
 def test_schedules_tab_holds_the_settings(context, live_app):
@@ -472,7 +474,7 @@ def _made(live_app, n=1):
 
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports.registry import ReportParams
-    ids = [generate.enqueue(live_app.ctx, ReportParams(report_type=ReportType.UNMANAGED_ENDPOINTS), trigger="manual",
+    ids = [generate.enqueue(live_app.ctx, ReportParams(report_type=ReportType.NEW_CONNECTIONS), trigger="manual",
                             schedule_id=None, now=datetime.now(UTC)) for _ in range(n)]
     generate.run_queued(live_app.ctx)
     return ids
@@ -612,15 +614,18 @@ def test_a_produced_report_is_titled_by_its_kind_and_when_it_was_made(context, l
 
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports.registry import ReportParams
-    generate.enqueue(live_app.ctx, ReportParams(report_type=ReportType.UNMANAGED_ENDPOINTS), trigger="manual",
+    generate.enqueue(live_app.ctx, ReportParams(report_type=ReportType.NEW_CONNECTIONS), trigger="manual",
                      schedule_id=None, now=datetime.now(UTC))
     generate.run_queued(live_app.ctx)
     page = context.new_page()
     _reports(page, live_app.url)
     row = page.locator("[data-role=report-list] tbody tr").first
-    expect(row.locator("[data-role=report-title]")).to_have_text("Unmanaged endpoints")
+    from illumio_ops.domain.values import Language
+    from illumio_ops.i18n import translate
+    expect(row.locator("[data-role=report-title]")).to_have_text(
+        translate(Language.EN, "rpt_title_new_connections"))
     expect(row.locator("[data-role=report-made]")).to_contain_text("Made ")
-    expect(row.locator("[data-role=report-conclusion]")).to_contain_text("Unmanaged addresses:")
+    expect(row.locator("[data-role=report-conclusion]")).to_contain_text("New connections this period:")
     assert row.locator(".badge").evaluate("(b) => b.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(b).lineHeight) + 8")
 
 
@@ -694,7 +699,7 @@ def test_an_email_a_restart_interrupted_says_so_and_the_page_stops_waiting(conte
     from illumio_ops.services.reports.registry import ReportParams
     from illumio_ops.store import reports as store
     ctx = live_app.ctx
-    rid = generate.enqueue(ctx, ReportParams(report_type=ReportType.UNMANAGED_ENDPOINTS), trigger="manual",
+    rid = generate.enqueue(ctx, ReportParams(report_type=ReportType.NEW_CONNECTIONS), trigger="manual",
                            schedule_id=None, now=datetime.now(UTC))
     generate.run_queued(ctx)
     with ctx.db() as conn:
@@ -703,3 +708,27 @@ def test_an_email_a_restart_interrupted_says_so_and_the_page_stops_waiting(conte
     page = context.new_page()
     _reports(page, live_app.url)
     expect(page.locator("[data-role=report-list]")).to_contain_text("Not known: the service stopped while sending")
+
+
+def test_a_report_of_a_retired_type_says_where_it_went(context, live_app):
+    """6.20.0: the reports made before a type was merged or retired stay listed, each row saying what became of its
+    type, read as a separate phrase after the report's name (the label first ran into the name)."""
+    from datetime import UTC, datetime, timedelta
+
+    from illumio_ops.domain.values import ReportStatus
+    from illumio_ops.store import reports as store
+    now = datetime.now(UTC)
+    ids = {}
+    with live_app.ctx.db() as conn:
+        for kind in ("ransomware", "policy_resolver"):
+            rid = store.insert(conn, report_type=kind, params_json=json.dumps({"report_type": kind}),
+                               status=ReportStatus.QUEUED, trigger="manual", schedule_id=None, pce_label="pce",
+                               period_start=now - timedelta(days=7), period_end=now, created_at=now)
+            store.finish(conn, rid, status=ReportStatus.DONE, at=now, files=[], kpis=[], conclusion="Old report.")
+            ids[kind] = rid
+    page = context.new_page()
+    _reports(page, live_app.url)
+    title = page.locator(f"[data-report-id='{ids['ransomware']}'] [data-role=report-title]")
+    expect(title).to_have_text("Ransomware protection · Now part of “Security risk”")
+    title = page.locator(f"[data-report-id='{ids['policy_resolver']}'] [data-role=report-title]")
+    expect(title).to_have_text("Policy in force, expanded to IP addresses · No longer produced")

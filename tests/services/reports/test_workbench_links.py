@@ -22,9 +22,8 @@ BASE = "https://ops.example.com:5001"
 APP = FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("erp",)),)))
 # report type -> (its filter, the sections that must link)
 FLOW_REPORTS = {
-    ReportType.TRAFFIC: (None, {"labels", "services", "users"}),  # users: from the security risk report (3b)
+    ReportType.TRAFFIC: (None, {"labels", "dependencies", "services", "users"}),
     ReportType.SECURITY_RISK: (None, set()),
-    ReportType.NETWORK_INVENTORY: (None, set()),
     ReportType.APP_SUMMARY: (APP, set()),
 }
 

@@ -10,6 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+from illumio_ops.services.reports.registry import MERGED_INTO, RETIRED, specs
 from illumio_ops.web.app import PASSWORD_CHANGE_OPS, PUBLIC_OPS
 from illumio_ops.web.contract import REGISTRY
 
@@ -58,7 +59,17 @@ def render() -> str:
     for op_id in sorted(REGISTRY):
         groups.setdefault(op_id.split(".", 1)[0], []).append(op_id)
     for group, op_ids in groups.items():
-        out.append(f"\n## {group}\n\n| 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |\n|---|---|---|---|---|\n")
+        out.append(f"\n## {group}\n\n")
+        if group == "reports":
+            made = ", ".join(f"`{kind.value}`" for kind in specs())
+            retired = ", ".join(f"`{kind.value}`" for kind in RETIRED)
+            merged = ", ".join(f"`{source.value}` → `{target.value}`" for source, target in MERGED_INTO.items())
+            out.append(f"\nThe catalog's `entries` are the {len(specs())} report types this build can generate: "
+                       f"{made}. `retired` identifies the types kept for old reports: {retired}. "
+                       "A retired entry's `merged_into` is the replacement type, or `null` when no report replaces it. "
+                       f"Replacements: {merged}. JSON and CSV are not generated for new reports; "
+                       "files recorded on old reports remain downloadable.\n\n")
+        out.append("| 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |\n|---|---|---|---|---|\n")
         for op_id in op_ids:
             op = REGISTRY[op_id]
             req = f"`{op.request.__name__}`" if op.request else "—"

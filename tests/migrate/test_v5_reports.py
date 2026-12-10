@@ -74,12 +74,28 @@ def test_app_summary_needs_app():
 
 
 def test_formats_and_lookback_per_type():
-    reports, _ = _run(_raw(schedules=[_sched(format=["csv", "all"]), _sched(id=2, report_type="policy_resolver"),
-                                      _sched(id=3, report_type="policy_usage", lookback_days=60)]))
-    t, r, u = reports.schedules
+    reports, items = _run(_raw(schedules=[_sched(format=["csv", "all"]), _sched(id=2, report_type="policy_resolver"),
+                                          _sched(id=3, report_type="policy_usage", lookback_days=60)]))
+    t, u = reports.schedules
     assert t.formats == ("html", "xlsx")
-    assert r.formats == ("json", "csv") and r.lookback_days == 1
     assert u.lookback_days == 30
+    skipped = items["report_schedules[1] Weekly"]
+    assert skipped.action == "unsupported" and skipped.reason_key == "migrate_policy_resolver_retired"
+
+
+def test_network_inventory_schedule_becomes_traffic_and_uses_its_formats():
+    reports, items = _run(_raw(schedules=[_sched(report_type="network_inventory", format=["csv"])]))
+    [schedule] = reports.schedules
+    assert schedule.report_type.value == "traffic" and schedule.formats == ("xlsx",)
+    assert items["report_schedules[0] Weekly"].reason_key == "migrate_schedule_rewritten"
+    assert items["report_schedules[0] Weekly"].params["what"] == "formats"
+
+
+def test_detections_schedule_becomes_lateral_posture():
+    reports, items = _run(_raw(schedules=[_sched(report_type="detections", lookback_days=90)]))
+    [schedule] = reports.schedules
+    assert schedule.report_type.value == "lateral_posture" and schedule.lookback_days == 90
+    assert items["report_schedules[0] Weekly"].action == "carried"
 
 
 def test_recipients_and_keep():

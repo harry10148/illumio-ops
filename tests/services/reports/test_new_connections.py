@@ -104,7 +104,10 @@ def test_admin_section_lists_only_admin(ctx):
 
 def test_accumulating_baseline_note(ctx):
     doc = build_new_connections(_inp(ctx))
-    assert all(k.note and "Baseline" in k.note for k in doc.kpis)  # no traffic coverage: baseline 0 days
+    by_key = {k.key: k for k in doc.kpis}
+    assert all(by_key[k].note and "Baseline" in by_key[k].note
+               for k in ("new", "admin", "critical", "unmanaged_source"))  # baseline 0 days
+    assert all(by_key[k].note is None for k in ("unm_total", "unm_private", "unm_admin_sources", "unm_public"))
 
 
 def test_limit_disclosed(ctx, monkeypatch):

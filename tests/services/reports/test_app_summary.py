@@ -78,8 +78,10 @@ def test_app_match_is_exact_everywhere(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="Finance", port=443, conns=3),
                  flow(src_app="Web", dst_app="finance", port=443, conns=5)])
     assert _table(_build(ctx, _app("Finance")), "inbound").rows == (("Web", "443/TCP", 3),)
-    inv = _build(ctx, None, report_type=ReportType.NETWORK_INVENTORY)
-    assert {r[0] for r in _table(inv, "services").rows} == {"Finance", "finance"}
+    traffic = _build(ctx, None, report_type=ReportType.TRAFFIC)
+    provided = next(b for b in next(s for s in traffic.sections if s.id == "services").blocks
+                    if isinstance(b, TableBlock) and {row[0] for row in b.rows} == {"Finance", "finance"})
+    assert {r[0] for r in provided.rows} == {"Finance", "finance"}
 
 
 def test_env_narrows_the_app(ctx):

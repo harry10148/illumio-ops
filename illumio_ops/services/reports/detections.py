@@ -1,6 +1,7 @@
 """The period's stored detections and detection-category alert history; this report never queries the PCE."""
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
@@ -90,8 +91,15 @@ def _local_day(at: str, tz: Any) -> date:
     return datetime.fromisoformat(at).astimezone(tz).date()
 
 
-def build_detections(inp: BuildInput) -> ReportDocument:
-    ctx, lang = inp.ctx, inp.lang
+def detection_content(inp: BuildInput, base: AppContext | None = None) -> ReportDocument:
+    """Build the detection sections and their KPIs for a report which owns these chapters.
+
+    Detection records, alert history and their collection mode always belong to the install, even when the
+    containing report has pulled a temporary traffic store for its exposure chapters.
+    """
+    ctx = base or inp.install or inp.ctx
+    inp = dataclasses.replace(inp, ctx=ctx)
+    lang = inp.lang
     settings = ctx.settings.current()
     pce = settings.pce
     detection_mode = collects(settings, IngestSource.TRAFFIC)
@@ -269,11 +277,12 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         rows=tuple(failed_rows), total_rows=len(failed_rows), empty_text=tr(lang, "rpt_det_failed_none"))
 
     limits = [tr(lang, "rpt_det_limits_suppressed")]
+    event_days = settings.collection.retention.event_days
+    if detection_mode and inp.start < inp.now - timedelta(days=event_days):
+        limits.append(tr(lang, "rpt_det_event_retention", days=event_days))
     # Lightweight mode runs no detector: its detection numbers and lists were never measured, so none is shown as
     # 0 or as "none" (the alerts and their deliveries were, and stay).
-    unmeasured = None if detection_mode else tr(lang, "rpt_hint_needs_collection", what=tr(lang, "rpt_what_detections"))
-    if unmeasured is not None:
-        limits.insert(0, unmeasured)
+    unmeasured = not detection_mode
     if known_from is None:
         limits.append(tr(lang, "rpt_det_alert_floor_unknown"))
     elif inp.start < known_from:
@@ -281,7 +290,7 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     ch = method.change(inp.ctx)
     limits.extend(method.set_aside_notes(ch, set_aside, lang, inp.tz))  # the old rules' detections, left out
     # The detectors that wait for the baseline did not judge: their 0 is not "none happened" (6.19.6 added the pivot
-    # chain to them). The lateral report says it among its own notes (rpt_lat_baseline_accumulating).
+    # chain to them). This is the merged report's one line on it (6.20.0 removed lateral's own).
     # While the first backfill runs the days may already reach the requirement: "30 of 30, not full" says nothing.
     if detection_mode and lateral.baseline_backfilling:
         limits.append(tr(lang, "rpt_det_baseline_backfilling", section=tr(lang, "rpt_det_sec_how")))
@@ -303,28 +312,30 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     if kpi_note is not None:  # none counted: no number, not a 0 read as "nothing found"
         kpis = tuple(k.model_copy(update={"value": k.value if total_detections else None, "note": kpi_note})
                      if k.key in ("new_detections", "high_critical_detections") else k for k in kpis)
-    if not detection_mode:
-        kpis = (kpis[0].model_copy(update={"value": None, "note": tr(lang, "lat_detections_need_mode")}),
-                kpis[1].model_copy(update={"value": None, "note": tr(lang, "lat_detections_need_mode")}), *kpis[2:])
+    if not detection_mode:  # never measured: not listed (a lead cell read "no data" under the caveat saying why)
+        kpis = tuple(k for k in kpis if k.key not in ("new_detections", "high_critical_detections"))
 
-    def measured(*blocks: Any) -> tuple[Any, ...]:  # the why is told once, in the data notes
-        return blocks if unmeasured is None else (TextBlock(paragraphs=(
-            tr(lang, "rpt_det_none_lightweight", section=tr(lang, "rpt_data_quality_title")),)),)
+    # Lightweight mode runs no detector: the detection chapters were never measured, so they are left out rather
+    # than kept empty (an empty chapter is listed as "computed, nothing this period"). The report's first page says
+    # once why (rpt_lat_caveat_no_detections); the alerts and their deliveries were measured and stay.
+    measured_sections = () if unmeasured else (
+        Section(id="by_kind", title=tr(lang, "rpt_det_sec_by_kind"),
+                blocks=tuple(b for b in (none_line, by_kind) if b is not None)),
+        Section(id="detection_list", title=tr(lang, "rpt_det_sec_list"), blocks=(detail,)),
+        Section(id="how_judged", title=tr(lang, "rpt_det_sec_how"), intro=tr(lang, "rpt_det_how_intro"),
+                blocks=(how_judged(lang, [k for k in all_kinds if kind_counts.get(k, (0, 0))[0]]),)),
+        Section(id="hosts", title=tr(lang, "rpt_det_sec_hosts"), blocks=(host_table,)),
+    )
 
     return ReportDocument(
-        report_type=ReportType.DETECTIONS, lang=lang, title=tr(lang, "rpt_title_detections"),
+        report_type=ReportType.LATERAL_POSTURE, lang=lang, title=tr(lang, "rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
-        findings=(), findings_off=() if unmeasured is None else (tr(lang, "rpt_what_detections"),),
+        findings=(), findings_off=() if not unmeasured else (tr(lang, "rpt_what_detections"),),
+        # the limits are said once, among the report's data notes (a chapter of them repeated every line)
         data_quality=tuple(limits),
         sections=(
-            Section(id="by_kind", title=tr(lang, "rpt_det_sec_by_kind"), blocks=measured(*(
-                b for b in (none_line, by_kind) if b is not None))),
-            Section(id="how_judged", title=tr(lang, "rpt_det_sec_how"), intro=tr(lang, "rpt_det_how_intro"),
-                    blocks=measured(how_judged(lang, [k for k in all_kinds if kind_counts.get(k, (0, 0))[0]]))),
-            Section(id="detection_list", title=tr(lang, "rpt_det_sec_list"), blocks=measured(detail)),
-            Section(id="hosts", title=tr(lang, "rpt_det_sec_hosts"), blocks=measured(host_table)),
+            *measured_sections,
             Section(id="alert_history", title=tr(lang, "rpt_det_sec_alerts"),
                     blocks=(history, day_spread, TextBlock(paragraphs=(tr(lang, "rpt_det_delivery_unit"),)))),
             Section(id="failed_deliveries", title=tr(lang, "rpt_det_sec_failed"), blocks=(failed_table,)),
-            Section(id="data_limits", title=tr(lang, "rpt_det_sec_limits"), blocks=(TextBlock(paragraphs=tuple(limits)),)),
         ))

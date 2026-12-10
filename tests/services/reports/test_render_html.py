@@ -107,7 +107,7 @@ def test_detections_no_findings_uses_its_own_counts_in_every_renderer(new, high,
     from illumio_ops.domain.report import Kpi
 
     doc = make_doc(
-        report_type=ReportType.DETECTIONS,
+        report_type=ReportType.LATERAL_POSTURE,
         kpis=(Kpi(key="new_detections", label="New detections", value=new, previous=None),
               Kpi(key="high_critical_detections", label="High or critical", value=high, previous=None)),
         sections=(Section(id="detection_list", title="New detections", blocks=()),),

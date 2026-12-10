@@ -138,10 +138,48 @@ RHC_UNAVAILABLE: dict[RhcState, str | None] = {
     RhcState.ENABLED: None, RhcState.PARTIAL: "rpt_unavailable_rhc_off", RhcState.DISABLED: "rpt_unavailable_rhc_off",
     RhcState.UNSUPPORTED: "rpt_unavailable_rhc_unsupported", RhcState.UNKNOWN: "rpt_unavailable_rhc_unknown"}
 
-# Types that are no longer a report of their own, each with the message saying where it went (UI redesign spec
-# §9.2: Rule Hit Count is a chapter of the policy usage report). They stay in ReportType so the reports made and the
-# schedules saved before still read; they are not in specs(), so none is offered, queued or built (generate.refusal).
-RETIRED: Mapping[ReportType, str] = {ReportType.RULE_HIT_COUNT: "rpt_err_rhc_merged"}
+# Types that are no longer a report of their own, each with the message saying where it went. They stay in
+# ReportType so the reports made and the schedules saved before still read; they are not in specs(), so none is
+# offered, queued or built (generate.refusal).
+RETIRED: Mapping[ReportType, str] = {
+    ReportType.RULE_HIT_COUNT: "rpt_err_rhc_merged",
+    ReportType.NETWORK_INVENTORY: "rpt_err_merged_traffic",
+    ReportType.UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections",
+    ReportType.DETECTIONS: "rpt_err_merged_lateral",
+    ReportType.RANSOMWARE: "rpt_err_merged_security_risk",
+    ReportType.POLICY_RESOLVER: "rpt_err_retired_policy_resolver",
+}
+
+# Old reports remain readable; this map tells the reports page where each retired type went.
+MERGED_INTO: Mapping[ReportType, ReportType] = {
+    ReportType.RULE_HIT_COUNT: ReportType.POLICY_USAGE,
+    ReportType.NETWORK_INVENTORY: ReportType.TRAFFIC,
+    ReportType.UNMANAGED_ENDPOINTS: ReportType.NEW_CONNECTIONS,
+    ReportType.DETECTIONS: ReportType.LATERAL_POSTURE,
+    ReportType.RANSOMWARE: ReportType.SECURITY_RISK,
+}
+
+# For each surviving type, KPI keys absent from its own stored record may come from these retired types, in order.
+# Each mapping is new KPI key -> KPI key stored by the retired type. The saved rows remain read-only.
+PREVIOUS_FROM: Mapping[ReportType, tuple[tuple[ReportType, Mapping[str, str]], ...]] = {
+    ReportType.TRAFFIC: ((ReportType.NETWORK_INVENTORY, {
+        "managed_hosts": "managed_hosts", "hosts_missing_labels": "hosts_missing_labels",
+        "apps": "apps", "cross_env_connections": "cross_env_connections",
+    }),),
+    ReportType.NEW_CONNECTIONS: ((ReportType.UNMANAGED_ENDPOINTS, {
+        "unm_total": "total", "unm_private": "private", "unm_admin_sources": "admin_sources",
+        "unm_public": "public",
+    }),),
+    ReportType.LATERAL_POSTURE: ((ReportType.DETECTIONS, {
+        "high_critical_detections": "high_critical_detections", "detection_alerts": "detection_alerts",
+        "failed_deliveries": "failed_deliveries", "known_alerts": "known_alerts",
+    }),),
+    ReportType.SECURITY_RISK: ((ReportType.RANSOMWARE, {
+        "rw_rated_hosts": "rated_hosts", "rw_priority": "priority", "rw_safe_to_block": "safe_to_block",
+        "rw_suspicious": "suspicious", "rw_contradictions": "contradictions",
+        "rw_unprotected": "unprotected",
+    }),),
+}
 
 
 def flow_retention(settings: Settings) -> int:
@@ -171,48 +209,38 @@ def _builtin() -> dict[ReportType, ReportSpec]:
     from illumio_ops.services.reports.app_summary import build_app_summary
     from illumio_ops.services.reports.audit import build_audit
     from illumio_ops.services.reports.custom import build_custom
-    from illumio_ops.services.reports.detections import build_detections
     from illumio_ops.services.reports.lateral_posture import build_lateral_posture
-    from illumio_ops.services.reports.network_inventory import build_network_inventory
     from illumio_ops.services.reports.new_connections import build_new_connections
     from illumio_ops.services.reports.policy_diff import build_policy_diff
-    from illumio_ops.services.reports.policy_resolver import build_policy_resolver
     from illumio_ops.services.reports.policy_usage import build_policy_usage
-    from illumio_ops.services.reports.ransomware_report import build_ransomware
     from illumio_ops.services.reports.readiness import build_readiness
     from illumio_ops.services.reports.security_risk import build_security_risk
     from illumio_ops.services.reports.traffic import build_traffic
-    from illumio_ops.services.reports.unmanaged import build_unmanaged
     from illumio_ops.services.reports.ven_status import build_ven_status
     from illumio_ops.services.reports.weekly_overview import build_weekly_overview
     return {
         # First: the reports page leads with it. It reads alerts, the inventory and events in every mode and gets
         # its traffic itself (own_traffic), so a failed pull costs it two chapters, not the report. Its lookback is
         # a flow report's; no `retention`: it does not read traffic from the archive, so the archive reaching
-        # further back does not let its period start earlier.
+        # further back does not let its period start earlier. Lateral posture follows this pattern: detections can
+        # outlive traffic, so it has no traffic retention or max-lookback floor and its exposure chapters pull.
         ReportType.WEEKLY_OVERVIEW: ReportSpec(ReportType.WEEKLY_OVERVIEW, "operations", False, build_weekly_overview,
                                                max_lookback=flow_days, reads_events=True, own_traffic=True),
-        ReportType.DETECTIONS: ReportSpec(ReportType.DETECTIONS, "lateral", False, build_detections),
-        ReportType.LATERAL_POSTURE: ReportSpec(ReportType.LATERAL_POSTURE, "lateral", True, build_lateral_posture,
-                                               ondemand_lead=baseline_lead, ondemand_prepare=_prepare_exposure),
+        ReportType.LATERAL_POSTURE: ReportSpec(ReportType.LATERAL_POSTURE, "lateral", False, build_lateral_posture,
+                                               own_traffic=True),
         ReportType.NEW_CONNECTIONS: ReportSpec(ReportType.NEW_CONNECTIONS, "analysis", True, build_new_connections,
                                                ondemand_lead=baseline_lead),
-        ReportType.UNMANAGED_ENDPOINTS: ReportSpec(ReportType.UNMANAGED_ENDPOINTS, "inventory", True, build_unmanaged),
         ReportType.TRAFFIC: ReportSpec(ReportType.TRAFFIC, "analysis", True, build_traffic,
                                        max_lookback=flow_days, accepts_filter=True,
                                        retention=flow_retention),
         ReportType.SECURITY_RISK: ReportSpec(ReportType.SECURITY_RISK, "assessment", True, build_security_risk,
                                              max_lookback=flow_days, accepts_filter=True,
                                        retention=flow_retention),
-        ReportType.NETWORK_INVENTORY: ReportSpec(ReportType.NETWORK_INVENTORY, "inventory", True,
-                                                 build_network_inventory, max_lookback=flow_days, accepts_filter=True,
-                                       retention=flow_retention),
         ReportType.APP_SUMMARY: ReportSpec(ReportType.APP_SUMMARY, "analysis", True, build_app_summary,
                                            max_lookback=flow_days, requires_app=True,
                                            accepts_filter=True, retention=flow_retention),
         ReportType.VEN_STATUS: ReportSpec(ReportType.VEN_STATUS, "operations", False, build_ven_status),
         ReportType.AUDIT: ReportSpec(ReportType.AUDIT, "operations", False, build_audit, reads_events=True),
-        ReportType.RANSOMWARE: ReportSpec(ReportType.RANSOMWARE, "assessment", False, build_ransomware),
         # Reads the PCE's draft recompute, not the install's traffic: the same in every collection mode; a day per
         # recompute, so a month at most. Its chapter of the provisioned rules' hits is the PCE's own Rule Hit Count
         # report (rule_hit_count.py); the report is made with or without it.
@@ -221,10 +249,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
         # Draft against active, read when the report runs; the period bounds the events used for attribution.
         ReportType.POLICY_DIFF: ReportSpec(ReportType.POLICY_DIFF, "policy", False, build_policy_diff,
                                            max_lookback=lambda settings: POLICY_DIFF_MAX_DAYS),
-        # The policy in force when it runs, as rows for other tools: JSON and CSV only (spec §6.5, user).
-        ReportType.POLICY_RESOLVER: ReportSpec(ReportType.POLICY_RESOLVER, "policy", False, build_policy_resolver,
-                                               max_lookback=lambda settings: 1,
-                                               formats=(ReportFormat.JSON, ReportFormat.CSV)),
         # Sections saved from the workbench (P6e): the period a flow report offers; traffic only with a flow section.
         ReportType.CUSTOM: ReportSpec(ReportType.CUSTOM, "custom", True, build_custom, max_lookback=flow_days,
                                       retention=flow_retention,

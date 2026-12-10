@@ -1,10 +1,12 @@
 """Reports API (P5a Task 8): catalog, generate, list, one report, delete, and the file download."""
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlencode
 
 from illumio_ops.domain.values import ReportStatus, ReportType
 from illumio_ops.services.reports import generate
-from illumio_ops.services.reports.registry import ReportParams
+from illumio_ops.services.reports.registry import ReportParams, specs
 from illumio_ops.store import reports as store
 
 from .conftest import LOCAL, csrf, login, post
@@ -25,7 +27,7 @@ def _done_report(ctx):
 
 
 def post_report(ctx):
-    return generate.enqueue(ctx, ReportParams(report_type=ReportType.UNMANAGED_ENDPOINTS), trigger="manual",
+    return generate.enqueue(ctx, ReportParams(report_type=ReportType.NEW_CONNECTIONS), trigger="manual",
                             schedule_id=None, now=datetime.now(UTC))
 
 
@@ -50,9 +52,11 @@ def test_catalog_lists_built_types(client, ctx):
     login(client)
     data = get(client, "/api/reports/catalog").get_json()["data"]
     types = {e["report_type"]: e for e in data["entries"]}
-    # rule_hit_count is a chapter of policy_usage since stage 3b: no card of its own
-    assert set(types) == {"lateral_posture", "new_connections", "unmanaged_endpoints", "traffic", "security_risk", "network_inventory", "app_summary", "ven_status", "audit", "ransomware", "readiness", "policy_usage", "policy_diff", "policy_resolver", "custom", "weekly_overview", "detections"}
+    # Retired report types remain readable but are absent from the generated catalog.
+    assert set(types) == {report_type.value for report_type in specs()}
     assert all(e["available"] for e in types.values()) and data["smtp_enabled"] is False
+    retired = {item["report_type"]: item["merged_into"] for item in data["retired"]}
+    assert retired["policy_resolver"] is None and retired["network_inventory"] == "traffic"
 
 
 def test_catalog_lightweight_available(client, ctx):
@@ -66,7 +70,7 @@ def test_catalog_lightweight_available(client, ctx):
 def test_generate_then_list_and_get(client, ctx):
     _configure(ctx)
     login(client)
-    r = post(client, "/api/reports", {"report_type": "unmanaged_endpoints", "lookback_days": 3, "lang": "zh_TW"})
+    r = post(client, "/api/reports", {"report_type": "new_connections", "lookback_days": 3, "lang": "zh_TW"})
     item = r.get_json()["data"]
     assert r.status_code == 200 and item["status"] == "queued" and item["trigger"] == "manual"
     assert item["lookback_days"] == 3 and item["lang"] == "zh_TW"
@@ -100,6 +104,30 @@ def test_download_only_own_files(client, ctx):
     assert get(client, f"/reports/files/{rid + 1}/{html}").status_code == 404
     (ctx.paths.reports_dir / str(rid) / "other.html").write_text("x")
     assert get(client, f"/reports/files/{rid}/other.html").status_code == 404
+
+
+def test_old_policy_resolver_json_and_csv_reports_stay_listed_and_downloadable(client, ctx):
+    """Retiring a generator does not change the allow list for files already recorded on a report row."""
+    now = datetime.now(UTC)
+    names = ["policy_resolver-20261201-1.json", "policy_resolver-20261201-1.csv"]
+    with ctx.db() as conn:
+        rid = store.insert(conn, report_type="policy_resolver", params_json='{"report_type":"policy_resolver"}',
+                           status=ReportStatus.QUEUED, trigger="manual", schedule_id=None, pce_label="pce",
+                           period_start=now - timedelta(days=1), period_end=now, created_at=now)
+        names = [name.replace("-1.", f"-{rid}.") for name in names]
+        store.finish(conn, rid, status=ReportStatus.DONE, at=now, files=names, kpis=[], conclusion="Old report.")
+    out = ctx.paths.reports_dir / str(rid)
+    out.mkdir(parents=True)
+    for name in names:
+        (out / name).write_text("old stored file", encoding="utf-8")
+    login(client)
+
+    listing = get(client, "/api/reports").get_json()["data"]
+    item = next(row for row in listing["items"] if row["id"] == rid)
+    assert item["report_type"] == "policy_resolver" and item["files"] == names
+    for name in names:
+        downloaded = get(client, f"/reports/files/{rid}/{name}")
+        assert downloaded.status_code == 200 and downloaded.data == b"old stored file"
 
 
 def test_delete(client, ctx):
@@ -155,12 +183,13 @@ def test_generate_refusals_name_the_field(client, ctx):
 
 
 def test_lightweight_types_available(client, ctx):
-    """VEN status, audit and ransomware protection read no traffic: they stay available in lightweight mode."""
+    """VEN status and audit read no traffic: they stay available in lightweight mode; the others pull theirs."""
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["collection"].update(mode="lightweight"))
     login(client)
     entries = {e["report_type"]: e for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
-    assert all(entries[t]["available"] for t in ("ven_status", "audit", "ransomware"))
-    assert entries["readiness"]["available"] and entries["traffic"]["available"]  # pulled on demand
+    assert all(entries[t]["available"] for t in ("ven_status", "audit"))
+    # pulled on demand; security risk holds ransomware protection since 6.20.0
+    assert all(entries[t]["available"] for t in ("readiness", "traffic", "security_risk"))
 
 
 # ── the reports page (UI redesign spec §4.7) ────────────────────────────────
@@ -198,7 +227,7 @@ def test_copies_count_done_reports(client, ctx):
     login(client)
     _done_report(ctx)
     entries = {e["report_type"]: e for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
-    assert entries["unmanaged_endpoints"]["copies"] == 1
+    assert entries["new_connections"]["copies"] == 1
 
 
 def test_open_html_inline_sandboxed(client, ctx):
@@ -307,6 +336,16 @@ def test_the_common_templates_are_these_five(client, ctx):
     assert sorted(e["report_type"] for e in entries if e.get("tier") == "common") == [
         "audit", "new_connections", "security_risk", "ven_status", "weekly_overview"]
     assert entries[0]["report_type"] == "weekly_overview" and entries[0]["mode"] == "on_demand"
+
+
+def test_frontend_common_order_matches_the_catalog_definition():
+    from illumio_ops.services.reports.views import COMMON
+
+    source = (Path(__file__).resolve().parents[2] / "web/src/pages/reports/Reports.tsx").read_text(encoding="utf-8")
+    match = re.search(r"const COMMON_ORDER = \[(.*?)\];", source, re.DOTALL)
+    assert match is not None
+    frontend = re.findall(r'"([a-z_]+)"', match.group(1))
+    assert frontend == [report_type.value for report_type in COMMON]
 
 
 # ── Rule Hit Count joined the policy usage report (stage 3b): nothing new of the type, the old ones still read ──

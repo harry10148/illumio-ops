@@ -411,7 +411,7 @@ class ReportType(StrEnum):
 class ReportFormat(StrEnum):
     HTML = "html"
     XLSX = "xlsx"
-    JSON = "json"  # flat rows for other tools (policy_resolver)
+    JSON = "json"  # retained for previously stored report files and schedules
     CSV = "csv"
 
 

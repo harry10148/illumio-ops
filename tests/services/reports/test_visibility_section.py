@@ -21,7 +21,7 @@ from tests.services.reports.test_readiness import summary
 
 NOW = datetime(2026, 10, 27, 1, 0, tzinfo=UTC)
 START, END = datetime(2026, 10, 20, tzinfo=UTC), datetime(2026, 10, 27, tzinfo=UTC)
-TYPES = [ReportType.READINESS, ReportType.RANSOMWARE, ReportType.LATERAL_POSTURE, ReportType.POLICY_USAGE,
+TYPES = [ReportType.READINESS, ReportType.SECURITY_RISK, ReportType.LATERAL_POSTURE, ReportType.POLICY_USAGE,
          ReportType.CUSTOM]
 
 

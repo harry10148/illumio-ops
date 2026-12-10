@@ -28,7 +28,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SkipValidation,
     model_validator,
 )
 
@@ -159,14 +158,6 @@ class Section(_Model):
     workbench_link: str | None = None  # the section's analysis segment opened in the workbench (custom reports)
 
 
-class RowsExport(_Model):
-    """A report's flat rows for the JSON and CSV formats (policy_resolver: rows for other tools, spec §6.5). The rows
-    are not validated one by one: half a million of them would cost seconds for nothing."""
-    columns: tuple[str, ...]
-    rows: SkipValidation[list[tuple[str | int | float | None, ...]]]
-    meta: dict[str, str | int | float | bool | None] = {}
-
-
 class ReportDocument(_Model):
     report_type: ReportType
     lang: Language
@@ -189,7 +180,6 @@ class ReportDocument(_Model):
     # as findings (6.19.1: the lateral report's 5 findings beside its 388 new detections read as a contradiction).
     findings_note: str = ""
     gui_link: str | None = None
-    export: RowsExport | None = None  # the JSON / CSV content, for types that make those formats
     conclusion: str = ""  # the one opening sentence (domain/conclusion.py), filled by the generator
     # "Know this before reading the numbers", right under the opening sentence: two sentences at most.
     caveats: tuple[str, ...] = Field(default=(), max_length=CAVEATS_MAX)

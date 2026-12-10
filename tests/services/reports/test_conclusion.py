@@ -39,7 +39,9 @@ def test_every_type_has_template(lang):
     words = dictionary(lang)
     # every type that is generated, and only those: rule_hit_count has no report of its own to open with a sentence
     assert set(CONCLUSION_KEYS) == set(CONCLUSION_KPIS) == set(CONCLUSIONS) == set(GENERATED)
-    assert set(GENERATED) == set(ReportType) - {ReportType.RULE_HIT_COUNT}
+    assert set(GENERATED) == set(ReportType) - {ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
+                                                  ReportType.UNMANAGED_ENDPOINTS, ReportType.DETECTIONS,
+                                                  ReportType.RANSOMWARE, ReportType.POLICY_RESOLVER}
     assert all(CONCLUSION_KEYS[t] in words for t in GENERATED)
     assert "rpt_conclusion_incomplete" in words
 
@@ -176,7 +178,7 @@ def test_policy_usage_says_its_rules_are_the_drafts(lang, word):
     assert word in translate(lang, "rpt_pu_kpi_rules", {})
 
 
-@pytest.mark.parametrize("report_type", [ReportType.TRAFFIC, ReportType.NETWORK_INVENTORY, ReportType.APP_SUMMARY,
+@pytest.mark.parametrize("report_type", [ReportType.TRAFFIC, ReportType.APP_SUMMARY,
                                          ReportType.READINESS, ReportType.POLICY_USAGE])
 def test_a_sum_of_connection_counts_is_counted_in_times(report_type):
     """lab .106 2026-11-03: traffic's 「連線 9,201,239 條」 (the PCE's per-flow connection counts added up) beside new

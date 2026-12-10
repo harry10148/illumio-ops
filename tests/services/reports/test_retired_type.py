@@ -1,8 +1,7 @@
-"""Rule Hit Count is no longer a report of its own (UI redesign spec §9.2, stage 3b): its counts are a chapter of the
-policy usage report. The type stays in ReportType so that what was made and scheduled before still reads; nothing
-new is made of it. Every path that takes the type of a stored report or of a schedule and asks the registry about it
-is walked here with an old report and a schedule of that type in place: none may raise."""
+"""Retired report types stay readable in ReportType, while the registry and catalog point to replacements."""
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -15,21 +14,47 @@ from tests.services.collect.conftest import configured_ctx
 
 NOW = datetime(2026, 11, 13, 10, tzinfo=UTC)
 RHC = ReportType.RULE_HIT_COUNT
+NETWORK_INVENTORY = ReportType.NETWORK_INVENTORY
+UNMANAGED_ENDPOINTS = ReportType.UNMANAGED_ENDPOINTS
+DETECTIONS = ReportType.DETECTIONS
+RANSOMWARE = ReportType.RANSOMWARE
+POLICY_RESOLVER = ReportType.POLICY_RESOLVER
 SID = "c" * 32
 SCHEDULE = {"id": SID, "name": "Weekly hits", "enabled": True, "report_type": "rule_hit_count", "lookback_days": 90,
             "frequency": "daily", "day_of_week": None, "day_of_month": None, "hour": 9, "minute": 30,
             "formats": ["html", "xlsx"], "email": False, "recipients": [], "lang": None, "keep": 1}
 
 
-def test_every_type_but_this_one_is_generated():
-    """Written out, not derived: a type that dropped out of the registry by mistake would otherwise go unseen."""
-    assert set(specs()) == set(ReportType) - {RHC}
-    assert registry.RETIRED == {RHC: "rpt_err_rhc_merged"}
+def test_retired_types_are_not_generated_and_merges_target_generated_types():
+    """Every retired type remains readable but has no builder."""
+    assert set(specs()) == set(ReportType) - {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS, RANSOMWARE,
+                                              POLICY_RESOLVER}
+    assert registry.RETIRED == {RHC: "rpt_err_rhc_merged", NETWORK_INVENTORY: "rpt_err_merged_traffic",
+                                UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections",
+                                DETECTIONS: "rpt_err_merged_lateral", RANSOMWARE: "rpt_err_merged_security_risk",
+                                POLICY_RESOLVER: "rpt_err_retired_policy_resolver"}
+    assert set(registry.RETIRED) - {POLICY_RESOLVER} == set(registry.MERGED_INTO)
+    assert set(registry.MERGED_INTO.values()) <= set(specs())
+
+
+def test_every_retired_message_is_a_no_argument_refusal_translation():
+    base = Path(__file__).resolve().parents[3] / "illumio_ops" / "i18n"
+    dictionaries = [json.loads((base / f"{lang}.json").read_text(encoding="utf-8"))
+                    for lang in ("en", "zh_TW")]
+    for message in registry.RETIRED.values():
+        assert generate.REFUSAL_FIELDS[message] == "report_type"
+        for dictionary in dictionaries:
+            assert message in dictionary
+            assert "{" not in dictionary[message]
 
 
 @pytest.mark.parametrize("lang", list(Language))
 def test_the_reason_names_the_report_it_joined(lang):
     assert translate(lang, "rpt_title_policy_usage", {}) in translate(lang, "rpt_err_rhc_merged", {})
+    assert translate(lang, "rpt_title_traffic", {}) in translate(lang, "rpt_err_merged_traffic", {})
+    assert translate(lang, "rpt_title_new_connections", {}) in translate(lang, "rpt_err_merged_new_connections", {})
+    assert translate(lang, "rpt_title_lateral_posture", {}) in translate(lang, "rpt_err_merged_lateral", {})
+    assert translate(lang, "rpt_err_retired_policy_resolver", {})
 
 
 @pytest.fixture
@@ -53,6 +78,26 @@ def test_asking_for_one_is_refused_with_where_it_went(ctx):
     row = _row(ctx, rid)
     assert (row.status, row.error_key, row.files) == (ReportStatus.FAILED, "rpt_err_rhc_merged", [])
     assert generate.run_queued(ctx, now=NOW) is None  # nothing was queued
+
+
+def test_network_inventory_is_refused_and_kept_in_report_type_for_old_rows(ctx):
+    params = ReportParams(report_type=NETWORK_INVENTORY)
+    assert NETWORK_INVENTORY in ReportType
+    assert generate.refusal(ctx.settings.current(), params) == "rpt_err_merged_traffic"
+    assert NETWORK_INVENTORY not in generate.availability(ctx)
+    rid = generate.enqueue(ctx, params, trigger="manual", schedule_id=None, now=NOW)
+    row = _row(ctx, rid)
+    assert (row.status, row.error_key, row.files) == (ReportStatus.FAILED, "rpt_err_merged_traffic", [])
+
+
+def test_unmanaged_endpoints_is_refused_and_kept_for_old_rows(ctx):
+    params = ReportParams(report_type=UNMANAGED_ENDPOINTS)
+    assert UNMANAGED_ENDPOINTS in ReportType
+    assert generate.refusal(ctx.settings.current(), params) == "rpt_err_merged_new_connections"
+    assert UNMANAGED_ENDPOINTS not in generate.availability(ctx)
+    rid = generate.enqueue(ctx, params, trigger="manual", schedule_id=None, now=NOW)
+    row = _row(ctx, rid)
+    assert (row.status, row.error_key, row.files) == (ReportStatus.FAILED, "rpt_err_merged_new_connections", [])
 
 
 def test_one_queued_before_the_upgrade_fails_with_where_it_went(ctx):
@@ -99,7 +144,10 @@ def old(ctx):
 def test_the_catalog_lists_no_card_for_it_and_does_not_stumble_on_its_schedule(old):
     ctx, _, _ = old
     cat = views.catalog(ctx)
-    assert RHC not in {e.report_type for e in cat.entries} and len(cat.entries) == len(ReportType) - 1
+    assert not {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS, RANSOMWARE, POLICY_RESOLVER} & {
+        e.report_type for e in cat.entries}
+    assert {r.report_type: r.merged_into for r in cat.retired} == registry.MERGED_INTO | {POLICY_RESOLVER: None}
+    assert len(cat.entries) == len(specs())
     assert all(e.available and e.reason_key is None for e in cat.entries)
     usage = next(e for e in cat.entries if e.report_type is ReportType.POLICY_USAGE)
     assert (usage.schedules, usage.copies) == (0, 0)  # the old type's schedule and copies are not this card's

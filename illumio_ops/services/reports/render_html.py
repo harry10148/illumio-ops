@@ -294,6 +294,9 @@ _MEANING_KEYS: dict[tuple[ReportType, str], str] = {
     (ReportType.LATERAL_POSTURE, "pivots"): "rpt_kpi_meaning_lat_pivots",
     (ReportType.LATERAL_POSTURE, "new_detections"): "rpt_kpi_meaning_lat_detections",
     (ReportType.LATERAL_POSTURE, "cross_env"): "rpt_kpi_meaning_lat_cross_env",
+    (ReportType.NEW_CONNECTIONS, "new"): "rpt_kpi_meaning_new_connections_new",
+    (ReportType.NEW_CONNECTIONS, "admin"): "rpt_kpi_meaning_new_connections_admin",
+    (ReportType.NEW_CONNECTIONS, "unm_admin_sources"): "rpt_kpi_meaning_new_unm_admin",
 }
 
 
@@ -733,9 +736,8 @@ def to_do(doc: ReportDocument) -> ToDo | None:
 
 
 def detection_counts(doc: ReportDocument) -> tuple[int, int] | None:
-    """(new, high or critical) detections of a detections report: it has no findings, its detections are what it
-    asks the reader to look at. None for any other report."""
-    if doc.report_type is not ReportType.DETECTIONS:
+    """(new, high or critical) detections in lateral posture, for an email with no findings."""
+    if doc.report_type is not ReportType.LATERAL_POSTURE:
         return None
     kpis = {k.key: k.value for k in doc.kpis}
     new, high = kpis.get("new_detections"), kpis.get("high_critical_detections")

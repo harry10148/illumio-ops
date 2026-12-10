@@ -38,7 +38,7 @@ function GenerateForm({ entry, catalog, onDone, customId }: {
   const [filter, setFilter] = useState<FlowCondition | null>(null);
   const [filterValid, setFilterValid] = useState(true);
   const [lang, setLang] = useState("");
-  // The formats this type makes, all on by default (policy_resolver: JSON and CSV only).
+  // The formats this type makes, all on by default.
   const [formats, setFormats] = useState<CatalogEntry["formats"]>(entry.formats);
   const [email, setEmail] = useState(false);
   const [recipients, setRecipients] = useState("");
@@ -152,9 +152,8 @@ const UI_GROUP_KEYS: Record<string, string> = {
 };
 const TIERS = ["common", "topic"] as const;
 const TIER_KEYS: Record<string, string> = { common: "rpt_tier_common", topic: "rpt_tier_topic" };
-// The common templates in the order they are read (UI redesign spec §9.1); which types are common is the catalog's.
+// The common templates in the order they are read (UI redesign spec §9.1); a test compares this with views.COMMON.
 const COMMON_ORDER = ["weekly_overview", "security_risk", "ven_status", "new_connections", "audit"];
-
 function tierEntries(catalog: Catalog, tier: string): CatalogEntry[] {
   const found = catalog.entries.filter((e) => e.tier === tier);
   if (tier !== "common") return found;
@@ -163,6 +162,14 @@ function tierEntries(catalog: Catalog, tier: string): CatalogEntry[] {
     return i < 0 ? COMMON_ORDER.length : i;
   };
   return [...found].sort((x, y) => place(x) - place(y));
+}
+
+function retiredLabel(type: string, retired: Catalog["retired"]): string | null {
+  const old = retired.find((item) => item.report_type === type);
+  if (!old) return null;
+  return old.merged_into
+    ? t("gui_reports_retired_merged", { title: word(TYPE_KEYS, old.merged_into) })
+    : t("gui_reports_retired_stopped");
 }
 
 /** Templates in two parts — the common ones, then the ones by topic — each a grid of cards. A card names its kind
@@ -265,7 +272,9 @@ function TierGrid({ entries, catalog, open, setOpen, onGenerated }: {
   );
 }
 
-function History({ data, highlight, onChanged }: { data: ReportPage; highlight: number | null; onChanged: () => void }) {
+function History({ data, highlight, onChanged, retired }: {
+  data: ReportPage; highlight: number | null; onChanged: () => void; retired: Catalog["retired"];
+}) {
   const lang = useLang();
   const marked = useRef<HTMLTableRowElement | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -393,6 +402,9 @@ function History({ data, highlight, onChanged }: { data: ReportPage; highlight: 
                 <td>
                   <div className="rpt-row-title" data-role="report-title">
                     <strong>{word(TYPE_KEYS, r.report_type)}{r.custom_name ? `：${r.custom_name}` : ""}</strong>
+                    {retiredLabel(r.report_type, retired) && (
+                      <span className="hint" data-role="retired-report-label"> · {retiredLabel(r.report_type, retired)}</span>
+                    )}
                     {r.trigger === "schedule" && r.schedule_name && <span className="hint"> · {r.schedule_name}</span>}
                   </div>
                   <div className="hint" data-role="report-made">
@@ -494,6 +506,7 @@ export function Reports() {
   const list = data && (
     <>
       <History data={linked ? { ...data, items: [linked, ...data.items] } : data} highlight={highlight}
+        retired={catalog?.retired ?? []}
         onChanged={() => void load()} />
       {pages > 1 && (
         <div className="row">

@@ -19,9 +19,11 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
+from illumio_ops.domain.conclusion import REPORT_TITLE_KEYS
 from illumio_ops.domain.report import ReportDocument
+from illumio_ops.domain.values import ReportType
 from illumio_ops.services.context import AppContext
-from illumio_ops.services.reports import method
+from illumio_ops.services.reports import method, registry
 from illumio_ops.services.reports.common import tr
 from illumio_ops.services.reports.generate import comparable, pce_target
 from illumio_ops.services.reports.registry import BuildInput, ReportParams
@@ -53,11 +55,13 @@ def reads_traffic(ctx: AppContext, params: ReportParams) -> bool:
     how those are counted (method.py)."""
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports.registry import specs
+    if params.report_type is ReportType.NETWORK_INVENTORY:
+        return True  # kept historical KPI rows were counted from traffic
     spec = specs().get(params.report_type)
     if spec is None:
         return False
     # rule usage counts the same records; ransomware's exposure and the detections are made from them
-    return (params.report_type in (ReportType.POLICY_USAGE, ReportType.RANSOMWARE, ReportType.DETECTIONS)
+    return (params.report_type is ReportType.POLICY_USAGE
             or spec.own_traffic
             or (spec.needs_traffic and (spec.needs_traffic_for is None or spec.needs_traffic_for(ctx, params))))
 
@@ -66,52 +70,100 @@ def _counted_alike(ctx: AppContext, params: ReportParams, found: store.KpiRecord
     return found.counting == method.COUNTING or not reads_traffic(ctx, params)
 
 
+def _kpi_values(found: store.KpiRecord) -> dict[str, float | int | None]:
+    return {str(k["key"]): k.get("value") for k in found.kpis if "key" in k}
+
+
+def _previous_aliases(ctx: AppContext, *, params: ReportParams, target: str, start: datetime, end: datetime,
+                      tz: tzinfo | None, whole_only: bool = False
+                      ) -> list[tuple[ReportType, store.KpiRecord, Mapping[str, str],
+                                      dict[str, float | int | None]]]:
+    aliases = registry.PREVIOUS_FROM.get(params.report_type, ())
+    used = []
+    for source_type, key_map in aliases:
+        found = _previous(ctx, report_type=source_type.value, target=target, params=params.model_dump(mode="json"),
+                          start=start, end=end, tz=tz, whole_only=whole_only)
+        if found is None or not _counted_alike(ctx, params, found):
+            continue
+        values = _kpi_values(found)
+        if any(old_key in values for old_key in key_map.values()):
+            used.append((source_type, found, key_map, values))
+    return used
+
+
 def previous_values(inp: BuildInput) -> dict[str, float | int | None] | None:
     install = inp.install or inp.ctx  # the records are the install's, also when the report reads a throwaway store
     found = _previous(install, report_type=inp.params.report_type.value,
                       target=pce_target(install.settings.current().pce), params=inp.params.model_dump(mode="json"),
                       start=inp.start, end=inp.end, tz=inp.tz)
-    if found is None or not _counted_alike(install, inp.params, found):  # with_stored_previous says why
-        return None
-    return {str(k["key"]): k.get("value") for k in found.kpis if "key" in k}
+    values = _kpi_values(found) if found is not None and _counted_alike(install, inp.params, found) else {}
+    for _, _, key_map, alias_values in _previous_aliases(
+            install, params=inp.params, target=pce_target(install.settings.current().pce), start=inp.start,
+            end=inp.end, tz=inp.tz):
+        for key, old_key in key_map.items():
+            if key not in values and old_key in alias_values:
+                values[key] = alias_values[old_key]
+    return values or None
 
 
 def with_stored_previous(ctx: AppContext, doc: ReportDocument, row: store.ReportRow, params: ReportParams, *,
                          tz: tzinfo | None) -> ReportDocument:
     """The key numbers that have a value and no previous one get the previous period's recorded value, when there is
     one; one data note then says they are the numbers of the report made at that time."""
-    if all(k.value is None or k.previous is not None for k in doc.kpis):
+    needs_previous = any(k.value is not None and k.previous is None for k in doc.kpis)
+    if not needs_previous:
         return doc
     other = _previous(ctx, report_type=row.report_type, target=row.pce_target, params=row.params,
                       start=row.period_start, end=row.period_end, tz=tz)
-    if other is not None and not _counted_alike(ctx, params, other):
+    allow_own = other is None or _counted_alike(ctx, params, other)
+    if other is not None and not allow_own:
         # the previous report counted traffic records otherwise (method.py): say so, unless the data notes already
         # say when the counting changed
         ch = method.change(ctx)
         if ch is not None and method.changed_note(ch, doc.lang, tz) in doc.data_quality:
-            return doc
-        note = tr(doc.lang, "rpt_quality_previous_other_counting", version=method.COUNTING,
-                  at=fmt_time(other.recorded_at.isoformat(), tz))
-        return doc.model_copy(update={"data_quality": (*doc.data_quality, note)})
+            pass
+        else:
+            note = tr(doc.lang, "rpt_quality_previous_other_counting", version=method.COUNTING,
+                      at=fmt_time(other.recorded_at.isoformat(), tz))
+            doc = doc.model_copy(update={"data_quality": (*doc.data_quality, note)})
+            other = None
     # Only a report that read its whole period: a count over a period with time missing is no number to measure
     # this period against (the builder itself gives no previous number then — spec §4.3).
-    found = _previous(ctx, report_type=row.report_type, target=row.pce_target, params=row.params,
-                      start=row.period_start, end=row.period_end, tz=tz, whole_only=True)
-    if found is None:
+    found = (_previous(ctx, report_type=row.report_type, target=row.pce_target, params=row.params,
+                       start=row.period_start, end=row.period_end, tz=tz, whole_only=True)
+             if allow_own else None)
+    kpis = list(doc.kpis)
+    notes = list(doc.data_quality)
+    own_keys: set[str] = set()
+    if found is not None:
+        before = _kpi_values(found)
+        own_keys = set(before)
+        filled = 0
+        for i, k in enumerate(kpis):
+            value = before.get(k.key)
+            if k.value is not None and k.previous is None and isinstance(value, (int, float)) and not isinstance(value, bool):
+                kpis[i] = k.model_copy(update={"previous": value})
+                filled += 1
+        if filled:
+            notes.append(tr(doc.lang, "rpt_quality_previous_stored", at=fmt_time(found.recorded_at.isoformat(), tz)))
+    alias_records = _previous_aliases(ctx, params=params, target=row.pce_target, start=row.period_start,
+                                     end=row.period_end, tz=tz, whole_only=True)
+    for source_type, alias, key_map, values in alias_records:
+        source_filled = False
+        for i, k in enumerate(kpis):
+            old_key = key_map.get(k.key)
+            value = values.get(old_key) if old_key is not None else None
+            if (k.key not in own_keys and k.value is not None and k.previous is None and old_key in values and
+                    isinstance(value, (int, float)) and not isinstance(value, bool)):
+                kpis[i] = k.model_copy(update={"previous": value})
+                source_filled = True
+        if source_filled:
+            title = tr(doc.lang, REPORT_TITLE_KEYS[source_type])
+            notes.append(tr(doc.lang, "rpt_quality_previous_stored_from", report=title,
+                            at=fmt_time(alias.recorded_at.isoformat(), tz)))
+    if tuple(kpis) == doc.kpis and tuple(notes) == doc.data_quality:
         return doc
-    before = {str(k["key"]): k.get("value") for k in found.kpis if "key" in k}
-    filled = 0
-    kpis = []
-    for k in doc.kpis:
-        value = before.get(k.key)
-        if k.value is not None and k.previous is None and isinstance(value, (int, float)) and not isinstance(value, bool):
-            k = k.model_copy(update={"previous": value})
-            filled += 1
-        kpis.append(k)
-    if not filled:
-        return doc
-    note = tr(doc.lang, "rpt_quality_previous_stored", at=fmt_time(found.recorded_at.isoformat(), tz))
-    return doc.model_copy(update={"kpis": tuple(kpis), "data_quality": (*doc.data_quality, note)})
+    return doc.model_copy(update={"kpis": tuple(kpis), "data_quality": tuple(notes)})
 
 
 def record_kept(ctx: AppContext, *, now: datetime | None = None) -> None:

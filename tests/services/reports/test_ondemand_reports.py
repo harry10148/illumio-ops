@@ -125,7 +125,7 @@ def test_quality_states_pce_earliest(tmp_path, pce):
     assert "The PCE returned traffic from" in html  # the first record is 10-22, the period starts 10-20
 
 
-def test_inventory_seeded(tmp_path, pce):
+def test_traffic_inventory_seeded(tmp_path, pce):
     """Reports join the flows with the inventory (enforcement modes, labels): the throwaway store has it too."""
     ctx = configured_ctx(tmp_path, mode="lightweight")
     with ctx.flows().connect() as conn:
@@ -135,7 +135,7 @@ def test_inventory_seeded(tmp_path, pce):
             label_set=labels.label_set_id(conn, (("app", "DB"), ("env", "Dev"))), online=1, risk_exposure=None,
             risk_percent=None, risk_updated_at=None, fetched_at="x")])
         conn.commit()
-    row = _run(ctx, ReportType.NETWORK_INVENTORY)
+    row = _run(ctx, ReportType.TRAFFIC)
     assert row.status is ReportStatus.DONE, row.error_key
     assert "db" in _html(ctx, row)
 

@@ -1,6 +1,5 @@
-"""The unmanaged endpoints report (spec §6.5.5 盤點, split out of 5.x traffic): addresses without a VEN that
-managed hosts talk to, from the daily rollups — which could get a VEN, which use management ports, which are on
-the internet."""
+"""Unmanaged-address content for the new-connections report (spec §6.5.5 盤點): addresses without a VEN that
+managed hosts talk to, from daily rollups — which could get a VEN, which use management ports, which are public."""
 from __future__ import annotations
 
 import ipaddress
@@ -18,14 +17,19 @@ from illumio_ops.domain.report import (
     Column,
     Finding,
     Kpi,
-    ReportDocument,
     Section,
     TableBlock,
 )
 from illumio_ops.domain.values import Severity
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.reports import reads
-from illumio_ops.services.reports.common import DECISION_KEYS, host_keys, port_text, tr
+from illumio_ops.services.reports.common import (
+    DECISION_KEYS,
+    host_keys,
+    port_text,
+    tr,
+    utc_days_note,
+)
 from illumio_ops.services.reports.generate import (
     coverage_text,
     previous_period,
@@ -128,7 +132,16 @@ def _endpoints(conn: sqlite3.Connection, days: tuple[str, str],
     return out
 
 
-def build_unmanaged(inp: BuildInput) -> ReportDocument:
+@dataclass(frozen=True)
+class UnmanagedContent:
+    kpis: tuple[Kpi, ...]
+    sections: tuple[Section, ...]
+    findings: tuple[Finding, ...]
+    finding_sources: frozenset[str]
+    data_quality: tuple[str, ...]
+
+
+def build_unmanaged_content(inp: BuildInput) -> UnmanagedContent:
     lang = inp.lang
 
     def t(msg: str, /, **params: object) -> str:
@@ -149,10 +162,13 @@ def build_unmanaged(inp: BuildInput) -> ReportDocument:
                 "public": sum(1 for e in eps.values() if is_public(e.address))}
 
     now_c, before_c = counts(now_eps), counts(before_eps)
-    labels = {"total": "rpt_unm_kpi_total", "private": "rpt_unm_kpi_private",
-              "admin_sources": "rpt_unm_kpi_admin_sources", "public": "rpt_unm_kpi_public"}
-    kpis = tuple(Kpi(key=k, label=t(labels[k]), value=now_c[k], previous=before_c[k] if prev_known else None,
-                     better="lower") for k in labels)
+    labels = {"total": ("unm_total", "rpt_unm_kpi_total"),
+              "private": ("unm_private", "rpt_unm_kpi_private"),
+              "admin_sources": ("unm_admin_sources", "rpt_unm_kpi_admin_sources"),
+              "public": ("unm_public", "rpt_unm_kpi_public")}
+    kpis = tuple(Kpi(key=key, label=t(label), value=now_c[source],
+                     previous=before_c[source] if prev_known else None, better="lower")
+                 for source, (key, label) in labels.items())
 
     def direction(e: _Endpoint) -> str:
         if e.dirs >= {"in", "out"}:
@@ -230,13 +246,15 @@ def build_unmanaged(inp: BuildInput) -> ReportDocument:
                              action_focus=t("rpt_unm_focus", address=e.address, peers=e.admin_peers))
                      for e in flagged)
     cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz)
-    quality = cov.lines
-    return ReportDocument(
-        report_type=inp.params.report_type, lang=lang, title=t("rpt_title_unmanaged"), period_start=inp.start,
-        period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=findings,
-        data_quality=quality, caveats=cov.caveats,
-        sections=(Section(id="candidates", title=t("rpt_unm_sec_candidates"),
-                          intro=t("rpt_unm_candidates_intro", n=CANDIDATE_MIN_PEERS), blocks=(cand_table,)),
-                  Section(id="admin", title=t("rpt_unm_sec_admin"), blocks=(admin_table,)),
-                  Section(id="public", title=t("rpt_unm_sec_public"), blocks=(public_table,)),
-                  Section(id="all", title=t("rpt_unm_sec_all"), intro=t("rpt_unm_intro"), blocks=(all_table,))))
+    quality = (*cov.lines, *utc_days_note(inp.start, inp.end, lang))
+    intro = " ".join((t("rpt_unm_intro"), t("rpt_unm_candidates_intro", n=CANDIDATE_MIN_PEERS)))
+    return UnmanagedContent(
+        kpis=kpis,
+        findings=findings,
+        finding_sources=frozenset(e.key for e in flagged),
+        data_quality=quality,
+        sections=(Section(id="unm_candidates", title=t("rpt_unm_sec_candidates"), intro=intro,
+                          blocks=(cand_table,)),
+                  Section(id="unm_admin", title=t("rpt_unm_sec_admin"), blocks=(admin_table,)),
+                  Section(id="unm_public", title=t("rpt_unm_sec_public"), blocks=(public_table,)),
+                  Section(id="unm_all", title=t("rpt_unm_sec_all"), blocks=(all_table,))))

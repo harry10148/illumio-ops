@@ -36,19 +36,14 @@ from illumio_ops.services.reports.common import (
     tr,
 )
 from illumio_ops.services.reports.generate import previous_period
-from illumio_ops.services.reports.hints import hint
 from illumio_ops.services.reports.history import previous_values
 from illumio_ops.services.reports.registry import BuildInput
 from illumio_ops.services.reports.render_html import fmt_time
-from illumio_ops.services.reports.visibility import visibility_sections
 from illumio_ops.store.flowdb import analysis, ransomware
 from illumio_ops.store.flowdb.db import db_day
 
 LIST_ROWS = 100
 ALLOW_HOSTS = 20  # hosts of the fix-first list whose allow rules are looked up (one Rule Search per service)
-_KPI_KEYS = {"rated_hosts": "rpt_rw_kpi_rated_hosts", "org_percent": "rpt_rw_kpi_org_percent",
-             "priority": "rpt_rw_kpi_priority", "safe_to_block": "rpt_rw_kpi_safe", "suspicious": "rpt_rw_kpi_suspicious",
-             "contradictions": "rpt_rw_kpi_contradictions"}
 _LISTS = (("priority", "priority", "rpt_rw_sec_priority", "rpt_rw_priority_intro", "rpt_rw_none_priority"),
           ("safe", "safe_to_block", "rpt_rw_sec_safe", "rpt_rw_safe_intro", "rpt_rw_none_safe"),
           ("suspicious", "suspicious", "rpt_rw_sec_suspicious", "rpt_rw_suspicious_intro", "rpt_rw_none_suspicious"))
@@ -95,7 +90,7 @@ def _org_percent(summary: Mapping[str, Any]) -> float | None:
     return float(pct) if isinstance(pct, (int, float)) and not isinstance(pct, bool) else None
 
 
-def build_ransomware(inp: BuildInput) -> ReportDocument:
+def ransomware_content(inp: BuildInput) -> ReportDocument:
     lang = inp.lang
 
     def t(msg: str, /, **params: object) -> str:
@@ -103,7 +98,8 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
 
     first_day, last_day = db_day(inp.start), db_day(inp.end - timedelta(microseconds=1))
     keeps_traffic = collects((inp.install or inp.ctx).settings.current(), IngestSource.TRAFFIC)
-    with reads.reading(inp.ctx) as conn:
+    base = inp.install or inp.ctx
+    with reads.reading(base) as conn:
         row = analysis.read_result(conn, "ransomware")
         by_day = ransomware.protected_by_day(conn, first_day, last_day)
         orgs = ransomware.org_summaries(conn, last_day)
@@ -115,14 +111,16 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
     # The organisation summary of the period (its latest day), and of the period before: never an older reading.
     prev_first = db_day(previous_period(inp.start, inp.end, inp.tz)[0])
     readings = [(d, p) for d, s in orgs if (p := _org_percent(s)) is not None]
-    org_now = next((p for d, p in readings if d >= first_day), None)
-    org_before = next((p for d, p in readings if prev_first <= d < first_day), None)
-    org_last = readings[0][0] if readings and org_now is None else None
+    org_reading = next(((d, p) for d, p in readings if d >= first_day), None)
+    org_now = org_reading[1] if org_reading else None
+    org_now_day = org_reading[0] if org_reading else None
+    org_before_reading = next(((d, p) for d, p in readings if prev_first <= d < first_day), None)
+    org_before = org_before_reading[1] if org_before_reading else None
     before = previous_values(inp)
     values: dict[str, float | int | None] = {
-        "rated_hosts": len(hosts), "org_percent": org_now, "priority": len(lists["priority"]),
-        "safe_to_block": len(lists["safe_to_block"]), "suspicious": len(lists["suspicious"]),
-        "contradictions": sum(1 for h in hosts if h.get("contradiction"))}
+        "rw_rated_hosts": len(hosts), "rw_priority": len(lists["priority"]),
+        "rw_safe_to_block": len(lists["safe_to_block"]), "rw_suspicious": len(lists["suspicious"]),
+        "rw_contradictions": sum(1 for h in hosts if h.get("contradiction"))}
     ok = status == "ok"
     # Unprotected services nothing sorts: no traffic is kept for them (lightweight mode), so the three lists — which
     # sort by who used the port — stay empty. They are then shown as one list and counted as one number (6.6.0).
@@ -131,17 +129,26 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
     idle_rows = [(h, s) for h in hosts for s in h.get("services") or () if _open(s) and _idle(s)]
     sorted_any = any(_open(s) and s.get("traffic") != "unknown" for h in hosts for s in h.get("services") or ())
     one_list = ok and bool(unsorted_rows) and not idle_rows and not sorted_any and not any(lists.values())
-    values["unprotected"] = len(unsorted_rows)
-    shown = (("rated_hosts", "org_percent", "unprotected", "contradictions") if one_list else tuple(_KPI_KEYS))
-    labels = {**_KPI_KEYS, "unprotected": "rpt_rw_kpi_unprotected"}
-    # A number that is not there is left out (6.6.0): the analysis not run or not supported takes all but the PCE's
-    # own organisation figure; that figure is left out when the PCE gave none for the period.
-    kpis = tuple(Kpi(key=k, label=t(labels[k]), value=values[k],
-                     previous=org_before if k == "org_percent" else (before or {}).get(k),
-                     unit="percent" if k == "org_percent" else "count",
-                     better="higher" if k in ("org_percent", "rated_hosts") else "lower",
-                     note=t("rpt_rw_org_last_known", day=org_last) if k == "org_percent" and org_last else None)
-                 for k in shown if values[k] is not None and (ok or k == "org_percent"))
+    values["rw_unprotected"] = len(unsorted_rows)
+    shown = (("rw_rated_hosts", "rw_unprotected", "rw_contradictions") if one_list else
+             ("rw_rated_hosts", "rw_priority", "rw_safe_to_block", "rw_suspicious", "rw_contradictions"))
+    labels = {"rw_rated_hosts": "rpt_rw_kpi_rated_hosts", "rw_priority": "rpt_rw_kpi_priority",
+              "rw_safe_to_block": "rpt_rw_kpi_safe", "rw_suspicious": "rpt_rw_kpi_suspicious",
+              "rw_contradictions": "rpt_rw_kpi_contradictions", "rw_unprotected": "rpt_rw_kpi_unprotected"}
+    # Only state numbers from a completed PCE analysis are KPIs. The PCE's organisation figure is prose below.
+    kpis = tuple(Kpi(key=k, label=t(labels[k]), value=values[k], previous=(before or {}).get(k), unit="count",
+                     better="higher" if k == "rw_rated_hosts" else "lower")
+                 for k in shown if values[k] is not None and ok)
+    # The PCE's own organisation figure, said once in the part's opening; nothing when the PCE gave neither
+    pce_sentence_key = ("rpt_rw_org_both" if org_now is not None and org_before is not None else
+                        "rpt_rw_org_now" if org_now is not None else
+                        "rpt_rw_org_before" if org_before is not None else None)
+    pce_sentence = "" if pce_sentence_key is None else t(
+        pce_sentence_key, now=f"{org_now:.1f}%" if org_now is not None else "", now_day=org_now_day or "",
+        before=f"{org_before:.1f}%" if org_before is not None else "",
+        before_day=org_before_reading[0] if org_before_reading else "")
+    part_intro_key = "rpt_rw_part_intro_at" if computed_at else "rpt_rw_part_intro"
+    part_intro = t(part_intro_key, at=fmt_time(computed_at, inp.tz) if computed_at else "")
 
     def name(r: Mapping[str, Any]) -> str:
         return str(r.get("hostname") or str(r.get("host") or r.get("href") or "").rsplit("/", 1)[-1])
@@ -312,38 +319,39 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
                  Column(key="port", label=t("rpt_col_service")), Column(key="rules", label=t("rpt_rw_col_rules"))),
         rows=tuple(allow_rows), total_rows=len(allow_rows), host_keys=host_keys(host=allow_keys),
         host_section="ransomware",
-        empty_text=t("rpt_rw_none_allow"),
+        # empty with a fix-first list: no service of its top hosts has a decision that lets sources in, so there is
+        # no allow rule to look up (6.20.0, .106 and .135: every service "blocked_no_rule", read as "no service")
+        empty_text=t("rpt_rw_none_allow") if not top_hosts else t("rpt_rw_none_allow_no_allowing"),
         limit_note=t("rpt_rw_allow_top", n=ALLOW_HOSTS) if len(top_hosts) > ALLOW_HOSTS else None)
 
     # ── trend ───────────────────────────────────────────────────────────────
     # The snapshots are per UTC day: every UTC day the period touches, both ends included.
     first, last = date.fromisoformat(first_day), date.fromisoformat(last_day)
     days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
-    trend = BarBlock(title=t("rpt_rw_bar_trend"),
-                     points=tuple((d, round(100 * by_day[d][1] / by_day[d][0], 1) if d in by_day and by_day[d][0]
-                                   else None) for d in days),
-                     empty_text=t("rpt_rw_none_trend"))
+    points = tuple((d, round(100 * by_day[d][1] / by_day[d][0], 1) if d in by_day and by_day[d][0] else None)
+                   for d in days)
+    # a chart of zeros is folded as empty (finish.holds_nothing): its line then says the days were 0%, not that
+    # there was no snapshot (6.20.0, .106 and .135: 7 snapshots at 0% read as "no daily snapshot"). No count of days:
+    # the snapshots are per UTC day, so a 7-day period reads as 8 of them.
+    trend = BarBlock(title=t("rpt_rw_bar_trend"), points=points,
+                     empty_text=t("rpt_rw_trend_all_zero") if any(v is not None for _, v in points)
+                     else t("rpt_rw_none_trend"))
 
-    quality = [t("rpt_rw_quality_source_one" if one_list else "rpt_rw_quality_source"), t("rpt_rw_quality_approx")]
-    if org_now is None:
-        quality.append(hint(lang, "rpt_hint_pending_rw_org", day=org_last) if org_last
-                       else hint(lang, "rpt_hint_pending_rw_org_none"))
+    quality = [t("rpt_rw_quality_source_one" if one_list else "rpt_rw_quality_source"), t("rpt_rw_quality_approx", section=t("rpt_rw_part_title", title=t("rpt_rw_sec_hosts")))]
     if not ok:  # nothing was computed: the title, the reason, and nothing dressed up as a result
-        quality = quality[2:]  # the notes on how the lists and scores are made describe what is not here
-        quality.append(hint(lang, "rpt_hint_pending_rw_analysis") if status is None
-                       else hint(lang, "rpt_hint_unsupported_rw"))
+        # the notes on how the lists and scores are made describe what is not here, and why it is not is the security
+        # risk report's own note (it names the number and the chapters left out): only a failed run is said here
+        quality = []
         if run_error:
             quality.append(t("rpt_quality_analysis_failed", error=run_error[:200]))
         return ReportDocument(
             report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ransomware"), period_start=inp.start,
             period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=(),
             findings_pending=(t("rpt_analysis_ransomware"),), data_quality=tuple(quality), sections=())
-    if computed_at:
-        quality.append(t("rpt_quality_analysis_at", at=fmt_time(computed_at, inp.tz)))
     if run_error:
         quality.append(t("rpt_quality_analysis_failed", error=run_error[:200]))
-    if values["contradictions"]:
-        quality.append(t("rpt_rw_quality_contradictions", n=values["contradictions"]))
+    if values["rw_contradictions"]:
+        quality.append(t("rpt_rw_quality_contradictions", n=values["rw_contradictions"]))
     # With one list there are no three lists to explain: their rows and every mention of them stay out (6.6.1).
     shown_terms = (*_TERMS[:4], ("rpt_rw_col_state", "rpt_rw_term_state_means", "rpt_rw_term_state_use_one")) \
         if one_list else (*_TERMS, *((_IDLE_TERM,) if idle_rows else ()))
@@ -355,32 +363,50 @@ def build_ransomware(inp: BuildInput) -> ReportDocument:
         empty_text="")
     findings: list[Finding] = []
     if ok and lists["priority"]:
-        findings.append(Finding(severity=Severity.HIGH, title=t("rpt_rw_finding_priority", n=len(lists["priority"])),
+        findings.append(Finding(severity=Severity.HIGH, title=t("rpt_rw_finding_priority", n=f"{len(lists['priority']):,}"),
                                 why=t("rpt_rw_finding_priority_why"), action=t("rpt_rw_finding_priority_action"),
                                 action_code="rw_priority", action_short=t("rpt_act_rw_priority")))
     unsorted = len(unsorted_rows)
     if ok and unsorted:  # lightweight mode keeps no traffic: the lists stay empty, the services do not go away
-        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_unsorted", n=unsorted),
+        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_unsorted", n=f"{unsorted:,}"),
                                 why=t("rpt_rw_finding_unsorted_why"), action=t("rpt_rw_finding_unsorted_action"),
                                 action_code="rw_unsorted", action_short=t("rpt_act_rw_unsorted")))
     if ok and lists["safe_to_block"]:
-        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_safe", n=len(lists["safe_to_block"])),
+        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_safe", n=f"{len(lists['safe_to_block']):,}"),
                                 why=t("rpt_rw_finding_safe_why"), action=t("rpt_rw_finding_safe_action"),
                                 action_code="rw_safe", action_short=t("rpt_act_rw_safe")))
     if ok and idle_rows:  # no risk today, exposed as soon as something starts on the port
-        findings.append(Finding(severity=Severity.LOW, title=t("rpt_rw_finding_idle", n=len(idle_rows)),
+        findings.append(Finding(severity=Severity.LOW, title=t("rpt_rw_finding_idle", n=f"{len(idle_rows):,}"),
                                 why=t("rpt_rw_finding_idle_why"), action=t("rpt_rw_finding_idle_action"),
                                 action_code="rw_idle", action_short=t("rpt_act_rw_idle")))
+    part_intro = " ".join(x for x in (part_intro, pce_sentence) if x)
+    chapters: list[Section] = []
+    if one_list:
+        chapters.append(unprotected_section.model_copy(update={
+            "id": "rw_unprotected", "intro": " ".join((part_intro, unprotected_section.intro or ""))}))
+    else:
+        for section in list_sections:
+            intro = " ".join((part_intro, section.intro or "")) if section.id == "priority" else section.intro
+            chapters.append(section.model_copy(update={"id": f"rw_{section.id}", "intro": intro}))
+    if idle_section is not None and not one_list:
+        chapters.append(idle_section.model_copy(update={"id": "rw_idle"}))
+    chapters.extend((
+        Section(id="rw_hosts", title=t("rpt_rw_sec_hosts"), intro=t("rpt_rw_hosts_intro"),
+                blocks=(host_table, service_table)),
+        # with one list there is no fix-first list to look up allow rules for: no chapter, not an empty one that reads
+        # as "computed, nothing found" (6.20.0, .135 lightweight: "no service on the fix-first list")
+        *(() if one_list else (Section(id="rw_allow", title=t("rpt_rw_sec_allow"), intro=t("rpt_rw_allow_intro"),
+                                       blocks=(allow_table,)),)),
+        Section(id="rw_trend", title=t("rpt_rw_sec_trend"), intro=t("rpt_rw_trend_intro"), blocks=(trend,)),
+    ))
+    # In the security risk report these chapters sit among others: each title names the part ("Priority" alone read
+    # as the report's, and so did "Trend" in the list of chapters with nothing this period)
+    chapters = [c.model_copy(update={"title": t("rpt_rw_part_title", title=c.title)}) for c in chapters]
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ransomware"), period_start=inp.start,
         period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(findings),
         data_quality=tuple(quality),
-        sections=(Section(id="how", title=t("rpt_rdy_sec_how"), intro=t("rpt_rw_how_intro_one" if one_list else "rpt_rw_how_intro"),
+        # only the terms table is used: the security risk report's own "how" section has the intro
+        sections=(Section(id="how", title=t("rpt_rdy_sec_how"),
                           blocks=(terms,)),
-                  *((unprotected_section,) if one_list else list_sections),
-                  *((idle_section,) if idle_section is not None and not one_list else ()),
-                  Section(id="hosts", title=t("rpt_rw_sec_hosts"), intro=t("rpt_rw_hosts_intro"),
-                          blocks=(host_table, service_table)),
-                  Section(id="allow", title=t("rpt_rw_sec_allow"), intro=t("rpt_rw_allow_intro"), blocks=(allow_table,)),
-                  Section(id="trend", title=t("rpt_rw_sec_trend"), intro=t("rpt_rw_trend_intro"), blocks=(trend,)),
-                  *visibility_sections(inp)))
+                  *chapters))

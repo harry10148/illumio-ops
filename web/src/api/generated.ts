@@ -2308,11 +2308,20 @@ ui_group: ("assessment" | "traffic" | "policy" | "operations")
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "RetiredReport".
+ */
+export interface RetiredReport {
+merged_into: (ReportType | null)
+report_type: ReportType
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "Catalog".
  */
 export interface Catalog {
 entries: CatalogEntry[]
 gui_external_url_set: boolean
+retired: RetiredReport[]
 smtp_enabled: boolean
 }
 /**

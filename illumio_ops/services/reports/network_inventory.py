@@ -1,36 +1,26 @@
-"""The network inventory report (spec §6.5 報表, 5.x network_inventory): how the estate is labelled and how its apps
-depend on each other — label hygiene in the inventory and the flows, app-to-app dependencies within and across
-environments, the services each app provides, unmanaged sources reaching apps, and the rule findings."""
+"""Chapter builders kept from the retired network inventory report."""
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 
-from illumio_ops.domain.report import (
-    Column,
-    Kpi,
-    ReportDocument,
-    Section,
-    TableBlock,
-    TextBlock,
-)
+from illumio_ops.domain.filter import EndpointFilter, FlowCondition
+from illumio_ops.domain.report import Column, Kpi, Section, TableBlock, TextBlock
 from illumio_ops.domain.segment import FlowSegment, GroupBy
 from illumio_ops.domain.values import SegmentDimension, SegmentMetric, SegmentView
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.analysis.segments import run_segment
 from illumio_ops.services.flowsource import label_conflicts, label_mix
 from illumio_ops.services.hosts import display_names
-from illumio_ops.services.reports import findings, flowsections
+from illumio_ops.services.reports import flowsections
 from illumio_ops.services.reports.common import host_key, host_keys, port_text, tr
-from illumio_ops.services.reports.generate import (
-    coverage_text,
-    previous_period,
-    traffic_covered,
-)
+from illumio_ops.services.reports.generate import previous_period, traffic_covered
 from illumio_ops.services.reports.registry import BuildInput
 
 TOP = 20
 TOP_SERVICES = 3
 PAIR_LIMIT = 1000  # app x service and app x source-app pairs read for the per-app table
+APP_LIMIT = 1000  # destination apps read for the per-app totals (a segment's most)
 APP = "app"
 HYGIENE_KEYS = (APP, "loc", "role")  # with the configured environment key
 SETS_SHOWN = 5  # label combinations listed per endpoint; more are counted
@@ -41,7 +31,32 @@ def _service(key: object) -> str:
     return port_text(int(port), int(proto)) if port.lstrip("-").isdigit() and proto.isdigit() else str(key)
 
 
-def build_network_inventory(inp: BuildInput) -> ReportDocument:
+@dataclass(frozen=True)
+class InventoryContent:
+    kpis: tuple[Kpi, ...]
+    dependencies: Section
+    services: TableBlock
+    hygiene: Section
+    unmanaged: TableBlock
+    quality: tuple[str, ...]
+
+
+def host_filter_supported(cond: FlowCondition | None) -> bool:
+    """Whether the inventory can apply every filter condition to managed hosts."""
+    if cond is None:
+        return True
+    allowed = {"src", "dst", "src_exclude", "dst_exclude", "either", "either_exclude"}
+    if any(value not in (None, (), False, "") for key, value in cond if key not in allowed):
+        return False
+    for _key, endpoint in cond:
+        if not isinstance(endpoint, EndpointFilter):
+            continue
+        if endpoint.ips or endpoint.ip_lists or endpoint.public:
+            return False
+    return True
+
+
+def build_inventory_content(inp: BuildInput, *, no_flows: str, filter_note: str) -> InventoryContent:
     lang = inp.lang
 
     def t(msg: str, /, **params: object) -> str:
@@ -55,13 +70,15 @@ def build_network_inventory(inp: BuildInput) -> ReportDocument:
 
     # ── label hygiene ───────────────────────────────────────────────────────
     keys = (APP, env_key, *HYGIENE_KEYS[1:])
+    host_numbers_supported = host_filter_supported(inp.params.filter)
     scope_groups = flowsections.label_groups_of(inp.ctx, inp.params.filter)
-    managed = [h for h in lc.hosts.values()
-               if flowsections.host_in_scope(h, inp.params.filter, label_groups=scope_groups)]
+    managed = ([h for h in lc.hosts.values()
+                if flowsections.host_in_scope(h, inp.params.filter, label_groups=scope_groups)]
+               if host_numbers_supported else [])
     missing = sorted(((h.hostname or h.key, [k for k in keys if not h.labels.get(k)], h.key) for h in managed),
                      key=lambda r: (-len(r[1]), r[0]))
     missing = [(name, ks, key) for name, ks, key in missing if ks]
-    hygiene = TableBlock(
+    hygiene_table = TableBlock(
         title=t("rpt_inv_tbl_hygiene"),
         columns=(Column(key="host", label=t("rpt_col_host"), kind="host"),
                  Column(key="missing", label=t("rpt_col_missing_labels"))),
@@ -94,10 +111,14 @@ def build_network_inventory(inp: BuildInput) -> ReportDocument:
         return [(r.keys[0], r.keys[1], int(r.value or 0)) for r in res.ranking or []], res.limit_hit
     by_service, hit_a = pairs_of(GroupBy(dimension=SegmentDimension.SERVICE))
     by_source, hit_b = pairs_of(GroupBy(dimension=SegmentDimension.SRC_LABEL, label_key=APP))
-    totals: dict[object, int] = defaultdict(int)
+    # each app's connections from one ranking by destination app (not the capped app × service pairs summed, which
+    # gave one app two totals when the pairs' limit was hit); the most a ranking reads is APP_LIMIT apps
+    aggregate = run_segment(inp.ctx, FlowSegment(
+        filter=spec, metric=SegmentMetric.CONNECTIONS, view=SegmentView.RANKING, limit=APP_LIMIT,
+        group_by=(GroupBy(dimension=SegmentDimension.DST_LABEL, label_key=APP),)), now=inp.now)
+    totals = {r.keys[0]: int(r.value or 0) for r in aggregate.ranking or []}
     services: dict[object, list[tuple[int, str]]] = defaultdict(list)
     for app, svc, n in by_service:
-        totals[app] += n
         services[app].append((n, _service(svc)))
     sources: dict[object, int] = defaultdict(int)
     for app, src, _n in by_source:
@@ -115,7 +136,8 @@ def build_network_inventory(inp: BuildInput) -> ReportDocument:
                    for a in apps[:TOP]),
         total_rows=len(apps), empty_text=no_flows,
         limit_note=" ".join(n for n in (t("rpt_limit_top_n", n=TOP) if len(apps) > TOP else "",
-                                        t("rpt_inv_pairs_limit", n=f"{PAIR_LIMIT:,}") if hit_a or hit_b else "")
+                                        t("rpt_inv_pairs_limit", n=f"{PAIR_LIMIT:,}", services=t("rpt_col_top_services"),
+                                          sources=t("rpt_col_source_apps")) if hit_a or hit_b else "")
                             if n) or None)
 
     # ── unmanaged sources into apps ─────────────────────────────────────────
@@ -148,41 +170,33 @@ def build_network_inventory(inp: BuildInput) -> ReportDocument:
         host_keys=host_keys(host=(host_key({}, c.key) for c in found.rows)),
         limit_note=t("rpt_limit_top_n", n=TOP) if found.total > TOP else None)
 
-    outcomes = findings.run_rules(inp.ctx, spec, inp.ctx.settings.current().reports.rule_thresholds, lang,
-                                  now=inp.now, scoped=inp.params.filter is not None) if totals else []
     kpis = (
-        Kpi(key="managed_hosts", label=t("rpt_inv_kpi_managed_hosts"), value=len(managed), previous=None),
-        Kpi(key="hosts_missing_labels", label=t("rpt_inv_kpi_missing_labels"), value=len(missing), previous=None,
+        Kpi(key="managed_hosts", label=t("rpt_inv_kpi_managed_hosts"),
+            value=len(managed) if host_numbers_supported else None, previous=None,
+            note=None if host_numbers_supported else filter_note),
+        Kpi(key="hosts_missing_labels", label=t("rpt_inv_kpi_missing_labels"),
+            value=len(missing) if host_numbers_supported else None, previous=None,
+            note=None if host_numbers_supported else filter_note,
             better="lower"),
         Kpi(key="apps", label=t("rpt_inv_kpi_apps"), value=sum(1 for a in apps if a not in (None, "")) if apps else None,
-            previous=None, note=None if apps else no_flows),
+            previous=None, note=no_flows if not apps else t("rpt_inv_apps_limit", n=f"{APP_LIMIT:,}")
+            if aggregate.limit_hit else None),
         Kpi(key="cross_env_connections", label=t("rpt_inv_kpi_cross_env"),
             value=mix.cross_env_connections if apps else None, previous=prev_cross, better="lower",
             note=None if apps else no_flows),
     )
-    filter_line = flowsections.filter_text(inp.params.filter, lang)
-    cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz, flows=True)
-    quality = (*cov.lines,
-               *((t("rpt_quality_filter", filter=filter_line),) if filter_line else ()),
-               t("rpt_trf_quality_counts"), t("rpt_inv_quality_inventory"))
-    return ReportDocument(
-        report_type=inp.params.report_type, lang=lang, title=t("rpt_title_network_inventory"),
-        period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
-        findings=findings.as_findings(outcomes, lang), caveats=cov.caveats,
-        data_quality=(*quality, *flowsections.no_links_note(inp)),
-        sections=(
-            Section(id="hygiene", title=t("rpt_inv_sec_hygiene"), intro=t("rpt_inv_hygiene_intro", keys=", ".join(keys)),
-                    blocks=(hygiene, TextBlock(paragraphs=(t("rpt_inv_unlabeled_flows",
-                                                             n=f"{mix.unlabeled_app_flows:,}"),)),
-                            conflicts, TextBlock(paragraphs=(t("rpt_inv_conflicts_note"),)))),
-            Section(id="dependencies", title=t("rpt_inv_sec_dependencies"), blocks=(pairs, env_text),
+    hygiene_intro = t("rpt_inv_hygiene_intro", keys=", ".join(keys))
+    hygiene_blocks = ((TextBlock(paragraphs=(filter_note,)),) if not host_numbers_supported else (hygiene_table,))
+    hygiene = Section(id="label_hygiene", title=t("rpt_inv_sec_hygiene"), intro=hygiene_intro,
+                      blocks=(*hygiene_blocks, TextBlock(paragraphs=(t("rpt_inv_unlabeled_flows",
+                                                                         n=f"{mix.unlabeled_app_flows:,}"),)),
+                              conflicts,
+                              # what the table means only when it has rows: under "none" it pointed at nothing
+                              *((TextBlock(paragraphs=(t("rpt_inv_conflicts_note"),)),) if found.rows else ())))
+    dependencies = Section(id="dependencies", title=t("rpt_inv_sec_dependencies"), blocks=(pairs, env_text),
                     workbench_link=flowsections.link(
                         inp, metric=SegmentMetric.CONNECTIONS, limit=TOP,
                         group_by=(GroupBy(dimension=SegmentDimension.SRC_LABEL, label_key=APP),
-                                  GroupBy(dimension=SegmentDimension.DST_LABEL, label_key=APP)))),
-            Section(id="services", title=t("rpt_inv_sec_services"), intro=t("rpt_inv_services_intro"),
-                    blocks=(provided,)),
-            Section(id="unmanaged", title=t("rpt_inv_sec_unmanaged"), blocks=(unmanaged,)),
-            *findings.unevaluated_section(outcomes, lang,
-                                          title=t("rpt_rules_sec_unevaluated"), intro=t("rpt_trf_findings_intro"),
-                                          table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(totals))))
+                                  GroupBy(dimension=SegmentDimension.DST_LABEL, label_key=APP))))
+    return InventoryContent(kpis=kpis, dependencies=dependencies, services=provided, hygiene=hygiene,
+                            unmanaged=unmanaged, quality=(t("rpt_inv_quality_inventory"),))
