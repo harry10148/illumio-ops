@@ -277,6 +277,8 @@ def test_lightweight_mode_says_once_that_detectors_did_not_run(ctx, tmp_path, mo
                    if "no detection of suspicious spreading ran" in s]
     assert len(no_detector) == 1
     assert not {"by_kind", "detection_list", "how_judged", "hosts"} & {s.id for s in doc.sections}
+    # nor a "no data" number for them (6.20.0, .135: the third lead cell)
+    assert not {"new_detections", "high_critical_detections"} & {k.key for k in doc.kpis}
     from illumio_ops.domain.conclusion import conclusion
     from illumio_ops.i18n import translate
     sentence = conclusion(doc, lambda key, params: translate(doc.lang, key, params))

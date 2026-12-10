@@ -139,8 +139,8 @@ def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
     _host_inventory(ctx)
     doc = detections.detection_content(_input(ctx), ctx)
     kpis = {k.key: k for k in doc.kpis}
-    assert kpis["new_detections"].value is None and kpis["high_critical_detections"].value is None
-    assert kpis["new_detections"].note is None
+    # never measured: not listed, not "no data" (6.20.0, .135: a lead cell under the caveat saying why)
+    assert not {"new_detections", "high_critical_detections"} & set(kpis)
     # The containing report says this once on its first page; the chapter content does not repeat it.
     assert not any("lightweight mode" in q.lower() for q in doc.data_quality)
     sections = {s.id: s for s in doc.sections}

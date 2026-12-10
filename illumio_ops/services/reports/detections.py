@@ -312,9 +312,8 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
     if kpi_note is not None:  # none counted: no number, not a 0 read as "nothing found"
         kpis = tuple(k.model_copy(update={"value": k.value if total_detections else None, "note": kpi_note})
                      if k.key in ("new_detections", "high_critical_detections") else k for k in kpis)
-    if not detection_mode:
-        kpis = (kpis[0].model_copy(update={"value": None, "note": None}),
-                kpis[1].model_copy(update={"value": None, "note": None}), *kpis[2:])
+    if not detection_mode:  # never measured: not listed (a lead cell read "no data" under the caveat saying why)
+        kpis = tuple(k for k in kpis if k.key not in ("new_detections", "high_critical_detections"))
 
     # Lightweight mode runs no detector: the detection chapters were never measured, so they are left out rather
     # than kept empty (an empty chapter is listed as "computed, nothing this period"). The report's first page says
