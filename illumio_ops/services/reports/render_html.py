@@ -454,7 +454,7 @@ def _table(t: TableBlock, sheet: str, tz: tzinfo | None, lang: Language, *, base
         if not beside:
             return head + limit + f'<p class="note" data-role="rows-summarized">{_esc(t.html_note or "")}</p>'
         return (head + limit + f'<p class="note" data-role="xlsx-only">{_esc(t.html_note or "")} '
-                f'{_esc(tr(lang, "rpt_rows_in_sheet", total=len(t.rows), sheet=sheet))}</p>')
+                f'{_esc(tr(lang, "rpt_rows_in_sheet", total=f"{len(t.rows):,}", sheet=sheet))}</p>')
     once = _said_once(t, tz)
     if once:  # the sentence every row repeats, said once; the column is left out of the HTML table
         head += "".join(f'<p class="note" data-role="said-once"><strong>{_esc(t.columns[i].label)}</strong> '
@@ -513,8 +513,8 @@ def _table(t: TableBlock, sheet: str, tz: tzinfo | None, lang: Language, *, base
     cap = ""
     if len(t.rows) > len(shown):
         said = f"{t.html_note} " if t.html_note and own is not None else ""
-        words = (tr(lang, "rpt_rows_capped", shown=len(shown), total=len(t.rows), sheet=sheet) if beside
-                 else tr(lang, "rpt_rows_capped_no_xlsx", shown=len(shown), total=meant) if len(shown) < meant
+        words = (tr(lang, "rpt_rows_capped", shown=f"{len(shown):,}", total=f"{len(t.rows):,}", sheet=sheet) if beside
+                 else tr(lang, "rpt_rows_capped_no_xlsx", shown=f"{len(shown):,}", total=f"{meant:,}") if len(shown) < meant
                  else "")
         # sorting orders the rows the page holds, not the ones left out: said on screen (paper cannot be sorted)
         sorts = (f'<span class="screen-only" data-role="sort-capped"> {_esc(tr(lang, "rpt_sort_capped", shown=len(shown)))}'
@@ -522,8 +522,8 @@ def _table(t: TableBlock, sheet: str, tz: tzinfo | None, lang: Language, *, base
         cap = f'<p class="note">{_esc((said + words).strip())}{sorts}</p>'
     on_paper = ""
     if print_cap and len(shown) > PRINT_ROW_CAP:  # paper only: the first rows, how many there are and where
-        words = (tr(lang, "rpt_print_capped", cap=PRINT_ROW_CAP, total=len(t.rows), sheet=sheet) if beside
-                 else tr(lang, "rpt_print_capped_no_xlsx", cap=PRINT_ROW_CAP, shown=len(shown), total=meant))
+        words = (tr(lang, "rpt_print_capped", cap=PRINT_ROW_CAP, total=f"{len(t.rows):,}", sheet=sheet) if beside
+                 else tr(lang, "rpt_print_capped_no_xlsx", cap=PRINT_ROW_CAP, shown=f"{len(shown):,}", total=f"{meant:,}"))
         on_paper = f'<p class="note print-only" data-role="print-capped">{_esc(words)}</p>'
     table = (f'<div class="{panel}"><div class="report-table-wrap"><table class="report-table'
              f'{" report-table--interactive" if len(t.columns) >= 2 else ""}" data-column-count="{len(t.columns)}"'

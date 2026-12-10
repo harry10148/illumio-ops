@@ -444,3 +444,14 @@ def test_empty_allow_and_trend_say_what_the_data_shows(ctx):
     assert allow.empty_text == "No service on the fix-first list."
     trend = next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock))
     assert trend.empty_text == "No daily snapshot in this period."
+
+
+def test_the_row_counts_the_html_gives_for_a_long_table_have_thousands_separators(ctx):
+    """6.20.1 (.106): "1,122 services take nothing off a score ... 1122 rows, in the XLSX file's sheet": one note, two
+    ways of writing one number."""
+    from illumio_ops.services.reports.render_html import render_html
+    _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
+                  "hosts": [hostrow("a", computed=5.0, services=[svc(f"S{i}", 1000 + i) for i in range(1122)])]})
+    body = render_html(_build(ctx), tz=UTC).split("</style>")[-1]
+    note = body.split('data-role="xlsx-only">')[1].split("</p>")[0]
+    assert "None of the 1,122 services" in note and "1,122 rows, in the XLSX" in note and "1122" not in note
