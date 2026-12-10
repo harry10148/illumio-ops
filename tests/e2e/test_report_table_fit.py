@@ -150,7 +150,7 @@ def test_a_short_report_prints_on_one_page(context, tmp_path):
     assert page.evaluate("document.querySelector('.sheet').getBoundingClientRect().height") < PAPER_H - 100  # it fits
     pages = _pdf_pages(page, tmp_path)
     assert len(pages) == 1, [len(t) for t in pages]
-    for word in ("Lateralmovementposture", "Nothinginthisreportneedsaction", "CONTENTS", "QZROWA", "QZROWB",
+    for word in (doc.title.replace(" ", ""), "Nothinginthisreportneedsaction", "CONTENTS", "QZROWA", "QZROWB",
                  "Howtoreadthisreport", "QZNOTE"):
         assert word in pages[0], word
 

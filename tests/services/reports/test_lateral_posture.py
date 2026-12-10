@@ -189,7 +189,7 @@ def test_outside_kept_traffic_pulls_for_exposure_but_reads_detections_from_insta
     doc = build_lateral_posture(_inp(ctx))
     kpis = {k.key: k for k in doc.kpis}
     assert len(calls) == 1 and calls[0][0] < START and calls[0][1] == END
-    assert prepared == [(pulled, NOW)]
+    assert prepared == [(pulled, END)]  # as of the period's end: the pulled traffic ends there
     assert kpis["new_detections"].value == 1
     assert kpis["pivots"].value == 1
     assert "queried from the PCE" in " ".join(doc.data_quality)
@@ -908,3 +908,52 @@ def test_the_baseline_note_says_the_first_backfill_is_running_not_that_its_days_
                      {"days": "4", "required": "30", "section": how}) in short
     assert len([q for q in short if "基準期" in q]) == 1  # one line, not one per part
     assert not [q for q in built(30.0, False) if "回填" in q or q.startswith("基準期")]
+
+
+def test_a_pulled_periods_exposure_is_its_own_not_a_stale_latest_analysis(ctx, tmp_path, monkeypatch):
+    """6.20.0, .106: a pulled period's exposure is recomputed as of the period's end; its numbers are the period's,
+    not "the latest analysis … not the period's last day", and an analysis made at the period's end is not stale."""
+    from illumio_ops.services.ondemand import OnDemandResult
+
+    pulled = configured_ctx(tmp_path / "pulled-own", mode="full")
+    _hosts(pulled)
+    _exposure(pulled, at=END)
+    result = OnDemandResult(ctx=pulled, rows=10, windows=1, truncated=[], earliest=START - timedelta(days=2),
+                            capped_total=False, unread_from=None)
+
+    @contextmanager
+    def pull(*_args, **_kwargs):
+        yield result
+
+    later = replace(_inp(ctx), now=END + timedelta(days=40))
+    monkeypatch.setattr(lateral_module, "keeps_traffic", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(lateral_module, "pull_period", pull)
+    monkeypatch.setattr(lateral_module, "_prepare_exposure", lambda *_args, **_kwargs: None)
+    doc = build_lateral_posture(later)
+    note = {k.key: k for k in doc.kpis}["pivots"].note or ""
+    assert "recomputed from the traffic up to the period's end" in note.lower() and "latest analysis" not in note
+    assert not any("hours ago" in q for q in doc.data_quality)
+
+
+def test_a_focus_list_made_long_after_the_period_makes_none_of_its_findings(ctx):
+    """6.20.0, .106: a 10/26–11/01 report listed December's 13 cross-environment pairs (the focus list, the state
+    now) beside its own exposure's 0. A list made more than a period after the period ended is left out, said once,
+    and an empty list then reads as "not produced", not as "nothing to act on"."""
+    later = END + timedelta(days=40)
+    _exposure(ctx, at=later)
+    with ctx.flows().connect() as conn:
+        analysis.write_result(conn, "focus", params={}, at=later, result={
+            "items": [{"kind": "pivot_host", "severity": "high", "title_key": "focus_title_pivot_host",
+                       "why_key": "focus_why_pivot", "params": {"host": B}}],
+            "sources_status": {"exposure": "ok"}})
+        conn.commit()
+    doc = build_lateral_posture(replace(_inp(ctx), now=later + timedelta(hours=1)))
+    assert not doc.findings
+    notes = [q for q in doc.data_quality if q.startswith("The focus list is the analysis of")]
+    assert len(notes) == 1
+    assert "focus list" in doc.findings_pending
+    # a current period keeps its focus findings
+    _focus(ctx, [{"kind": "pivot_host", "severity": "high", "title_key": "focus_title_pivot_host",
+                  "why_key": "focus_why_pivot", "params": {"host": B}}], "ok")
+    _exposure(ctx)
+    assert build_lateral_posture(_inp(ctx)).findings

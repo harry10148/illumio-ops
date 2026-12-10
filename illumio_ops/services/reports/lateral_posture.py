@@ -161,6 +161,8 @@ class _Builder:
         self.named: dict[str, str] = {}
         self.lc: LateralContext = load_lateral_context(inp.ctx, now=inp.now)
         self.critical_set = bool(self.lc.settings.critical_assets)
+        # the exposure was computed for this report from the period's pulled traffic, as of the period's end
+        self.exposure_pulled = False
         # On-demand pulls build against a throwaway traffic store, but detection availability belongs to the
         # install's configured collection mode, just as it does in run_detection().
         install = inp.install or inp.ctx
@@ -247,8 +249,11 @@ class _Builder:
             # first alone it read as about that one (6.19.5 preview and review)
             sep = "、" if self.lang is Language.ZH_TW else ", "
             # the first number's name leads the line its note is printed on ("<name>: <note>"): the others named
-            parts = [self.t("rpt_lat_kpi_latest_with", names=sep.join(k.label for k in graph[1:]), at=at)
-                     if len(graph) > 1 else self.t("rpt_lat_kpi_latest", at=at)]
+            # a pulled period's exposure is its own, recomputed up to its end: not "the latest analysis"
+            with_key, alone_key = (("rpt_lat_kpi_period_with", "rpt_lat_kpi_period") if self.exposure_pulled
+                                   else ("rpt_lat_kpi_latest_with", "rpt_lat_kpi_latest"))
+            parts = [self.t(with_key, names=sep.join(k.label for k in graph[1:]), at=at)
+                     if len(graph) > 1 else self.t(alone_key, at=at)]
             if not of_period:
                 parts.append(self.t("rpt_lat_kpi_not_of_period"))
             else:
@@ -569,13 +574,20 @@ class _Builder:
         elif exposure_row is not None:
             computed = datetime.fromisoformat(exposure_row["computed_at"])
             age_hours = (inp.now - computed).total_seconds() / 3600
-            if inp.now - computed > STALE_AFTER:
+            # a pulled period's exposure is computed as of the period's end on purpose: not a stale analysis
+            if inp.now - computed > STALE_AFTER and not self.exposure_pulled:
                 lines.append(self.t("rpt_lat_exposure_stale", hours=f"{age_hours:.0f}"))
             result = json.loads(exposure_row["result_json"])
             if result.get("limits_hit"):
                 lines.append(self.t("rpt_lat_limits_hit", what=", ".join(result["limits_hit"])))
         # the baseline still filling is said by the detection notes (detections.detection_content), once
         return tuple(lines)
+
+
+def _made_after(row: Any, end: datetime, period: timedelta) -> bool:
+    """The analysis in `row` was made more than a period after `end`: it describes a later state."""
+    made = datetime.fromisoformat(str(row["computed_at"]))
+    return (made if made.tzinfo is not None else made.replace(tzinfo=UTC)) - end > period
 
 
 def _unavailable_section(b: _Builder, reason: str) -> Section:
@@ -610,7 +622,9 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
             if res.earliest is None:
                 reason = tr(inp.lang, "rpt_wk_reason_none")
                 return _build_lateral_posture(inp, base, None, reason, notes, detection_doc)
-            _prepare_exposure(res.ctx, inp.now)
+            # as of the period's end: the pulled traffic ends there, and a graph read back from now found none of
+            # it for an older period (6.20.0, .106: a 10/26–11/01 report showed 0 hosts beside 118 admin flows)
+            _prepare_exposure(res.ctx, inp.end)
             return _build_lateral_posture(inp, base, res.ctx, None, notes, detection_doc)
     except OnDemandFailed:
         reason = tr(inp.lang, "rpt_wk_reason_failed")
@@ -621,6 +635,7 @@ def _build_lateral_posture(inp: BuildInput, base: Any, exposure_ctx: Any | None,
                            pull_notes: tuple[str, ...], detection_doc: ReportDocument) -> ReportDocument:
     build_inp = dataclasses.replace(inp, ctx=exposure_ctx or base, install=base)
     b = _Builder(build_inp)
+    b.exposure_pulled = exposure_ctx is not None and exposure_ctx is not base
     period = inp.end - inp.start
     with reads.reading(build_inp.ctx) as conn:
         exposure_row = analysis.read_result(conn, "exposure")
@@ -659,14 +674,25 @@ def _build_lateral_posture(inp: BuildInput, base: Any, exposure_ctx: Any | None,
     quality = list(dict.fromkeys(quality))
     if focus_row is None:
         quality.append(hint(inp.lang, "rpt_hint_pending_focus", what=b.t("rpt_analysis_focus")))
-    if exposure_reason is not None and focus is not None:
+    # The focus list and an install's exposure are the latest analysis: the state now. A period that ended more than
+    # a period before they were made is not described by them, so they make none of its findings (6.20.0, .106: a
+    # 10/26–11/01 report listed December's 13 cross-environment pairs beside its own 0); a pulled period's exposure
+    # is its own and still does.
+    focus_old = focus_row is not None and _made_after(focus_row, inp.end, period)
+    if focus_row is not None and focus_old:
+        focus = {"items": []}
+        quality.append(b.t("rpt_lat_focus_not_of_period", at=fmt_time(str(focus_row["computed_at"]), inp.tz)))
+    elif exposure_reason is not None and focus is not None:
         focus = {**focus, "items": [item for item in focus.get("items", ())
                                     if item.get("kind") == FocusKind.DETECTION.value]}
-    finding_exposure = None if exposure_reason is not None else exposure
+    exposure_old = exposure_row is not None and _made_after(exposure_row, inp.end, period)
+    finding_exposure = None if exposure_reason is not None or exposure_old else exposure
     found = _findings(_with_exposure(focus, finding_exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
                       b.lc.address_hosts, b.named)
     pending = tuple(b.t(key) for key, row in (("rpt_analysis_exposure", exposure_row),
                                                ("rpt_analysis_focus", focus_row)) if row is None)
+    if focus_old and not found:  # none listed because the list is not of this period: not "nothing to act on"
+        pending = (*pending, b.t("rpt_analysis_focus"))
     return ReportDocument(
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_lateral_posture"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
