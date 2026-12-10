@@ -406,6 +406,7 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ransomware"), period_start=inp.start,
         period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(findings),
         data_quality=tuple(quality),
-        sections=(Section(id="how", title=t("rpt_rdy_sec_how"), intro=t("rpt_rw_how_intro_one" if one_list else "rpt_rw_how_intro"),
+        # only the terms table is used: the security risk report's own "how" section has the intro
+        sections=(Section(id="how", title=t("rpt_rdy_sec_how"),
                           blocks=(terms,)),
                   *chapters))
