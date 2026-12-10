@@ -7,7 +7,7 @@ touching disk, atomic (temp file + fsync + rename) and 0600.
 A file at an older schema is upgraded in memory on every load (settings/upgrade.py)
 and reaches disk at the first write after it: an update(), or persist_upgrade() at
 the service start. That write is the one place that says what the upgrade changed of
-the operator's own (report schedules, schema 13 → 14), once.
+the operator's own report schedules, once.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from illumio_ops.settings.upgrade import (
     NewerSchema,
     ScheduleChange,
     change_text,
-    rhc_schedule_changes,
+    schedule_changes,
     upgrade,
 )
 
@@ -98,7 +98,7 @@ class SettingsStore:
         with self._lock:
             self._current = s
             self._disk_digest = hashlib.sha256(raw).hexdigest()
-            self._unwritten = rhc_schedule_changes(data)
+            self._unwritten = schedule_changes(data)
         return s
 
     def current(self) -> Settings:
@@ -165,7 +165,7 @@ class SettingsStore:
         stale = self.current().revision
         self._current = disk
         self._disk_digest = hashlib.sha256(raw).hexdigest()
-        self._unwritten = rhc_schedule_changes(data)
+        self._unwritten = schedule_changes(data)
         raise SettingsConflict(stale, disk.revision)
 
     def create(self, s: Settings) -> Settings:

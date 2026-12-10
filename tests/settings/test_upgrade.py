@@ -8,7 +8,7 @@ import pytest
 from illumio_ops.domain.filter import EndpointFilter
 from illumio_ops.settings.schema import SCHEMA_VERSION, default_settings
 from illumio_ops.settings.store import SettingsInvalid, SettingsStore, validate_settings
-from illumio_ops.settings.upgrade import upgrade
+from illumio_ops.settings.upgrade import change_text, schedule_changes, upgrade
 
 from .conftest import HASH, KEY
 
@@ -34,7 +34,7 @@ def test_v1_file_loads_as_v2_in_memory(tmp_path):
     p = _v1(tmp_path)
     before, mtime = p.read_bytes(), os.stat(p).st_mtime_ns
     s = SettingsStore(p).load()
-    assert s.schema_version == SCHEMA_VERSION == 16
+    assert s.schema_version == SCHEMA_VERSION == 17
     assert s.collection.traffic_interval_seconds == 600
     assert s.collection.retention.baseline_days == 30
     assert p.read_bytes() == before and os.stat(p).st_mtime_ns == mtime
@@ -136,7 +136,7 @@ def _v4_dict():
 
 def test_v4_file_upgrades_to_v5_keeping_values():
     s = validate_settings(upgrade(_v4_dict()))
-    assert s.schema_version == SCHEMA_VERSION == 16
+    assert s.schema_version == SCHEMA_VERSION == 17
     lat = s.lateral
     assert lat.detectors.fanout_targets == 12
     assert lat.extra_admin_ports[0].category == "remote" and lat.removed_admin_ports[0].port == 23
@@ -184,7 +184,7 @@ def test_v5_file_upgrades_to_v6_with_reports():
     d["schema_version"] = 5
     del d["reports"]
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 16
+    assert s.schema_version == SCHEMA_VERSION == 17
     assert s.reports.retention_days == 90
 
 
@@ -195,7 +195,7 @@ def test_v6_file_upgrades_to_v7_with_rule_thresholds():
     del d["reports"]["rule_thresholds"]
     d["reports"]["retention_days"] = 30
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 16
+    assert s.schema_version == SCHEMA_VERSION == 17
     assert s.reports.retention_days == 30 and s.reports.rule_thresholds.unmanaged_connection == 50
 
 
@@ -206,7 +206,7 @@ def test_upgrade_keeps_mode(mode):
     d["schema_version"] = 7
     d["collection"]["mode"] = mode
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 16 and s.collection.mode.value == mode
+    assert s.schema_version == SCHEMA_VERSION == 17 and s.collection.mode.value == mode
 
 
 def test_events_only_becomes_lightweight():
@@ -260,7 +260,7 @@ def test_v12_settings_gain_batch2_detector_defaults():
         d["lateral"]["detectors"].pop(key, None)
     d["lateral"]["detectors"]["volume_min_connections"] = 4321
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 16
+    assert s.schema_version == SCHEMA_VERSION == 17
     assert {k: getattr(s.lateral.detectors, k) for k in BATCH2_DETECTORS} == BATCH2_DETECTORS
     assert s.lateral.detectors.volume_min_connections == 4321
 
@@ -388,23 +388,117 @@ def test_running_the_step_again_on_its_own_output_changes_nothing():
 
 
 def test_the_step_says_which_schedules_it_changed():
-    from illumio_ops.settings.upgrade import ScheduleChange, rhc_schedule_changes
+    from illumio_ops.settings.upgrade import ScheduleChange, schedule_changes
     usage = _schedule("b", report_type="policy_usage", lookback_days=30, name="Policy usage weekly")
     d = _v13(_schedule("c"), usage, _schedule("a", lookback_days=7), _schedule("d", report_type="traffic"))
-    assert rhc_schedule_changes(d) == [
+    assert schedule_changes(d) == [
         ScheduleChange(id="c" * 32, name="schedule c", converted=True, lookback_before=90, lookback_after=30,
                        same_as=("b" * 32, "Policy usage weekly")),
         ScheduleChange(id="a" * 32, name="schedule a", converted=True, lookback_before=7, lookback_after=7,
                        same_as=None)]
     # a schedule of another type removed because the changed one has the smaller id is named too
-    assert rhc_schedule_changes(_v13(_schedule("a"), usage)) == [
+    assert schedule_changes(_v13(_schedule("a"), usage)) == [
         ScheduleChange(id="a" * 32, name="schedule a", converted=True, lookback_before=90, lookback_after=30,
                        same_as=None),
         ScheduleChange(id="b" * 32, name="Policy usage weekly", converted=False, lookback_before=30,
                        lookback_after=30, same_as=("a" * 32, "schedule a"))]
-    assert rhc_schedule_changes(_v13(_schedule("d", report_type="traffic"))) == []
-    assert rhc_schedule_changes(upgrade(d)) == []  # a file at the current schema: nothing left to change
-    assert rhc_schedule_changes(["not", "a", "dict"]) == [] and rhc_schedule_changes({"schema_version": 13}) == []
+    assert schedule_changes(_v13(_schedule("d", report_type="traffic"))) == []
+    assert schedule_changes(upgrade(d)) == []  # a file at the current schema: nothing left to change
+    assert schedule_changes(["not", "a", "dict"]) == [] and schedule_changes({"schema_version": 13}) == []
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("network_inventory", "traffic"),
+    ("unmanaged_endpoints", "new_connections"),
+    ("detections", "lateral_posture"),
+    ("ransomware", "security_risk"),
+])
+def test_v16_schedule_types_are_rewritten_without_changing_other_fields(old, new):
+    from illumio_ops.settings.upgrade import UPGRADES
+    schedule = _schedule("a", report_type=old, lookback_days=90, minute=41, formats=["html"])
+    d = default_settings(password_hash=HASH, secret_key=KEY).model_dump(mode="json")
+    d["schema_version"] = 16
+    d["reports"]["schedules"] = [schedule]
+    before = json.loads(json.dumps(d))
+    once = UPGRADES[16](d)
+    assert d == before
+    assert once["reports"]["schedules"] == [{**schedule, "report_type": new}]
+    assert UPGRADES[16](once) == once
+    complete = upgrade(d)
+    assert upgrade(complete) == complete
+
+
+def test_v16_removes_policy_resolver_and_keeps_missing_or_empty_schedules_valid():
+    d = default_settings(password_hash=HASH, secret_key=KEY).model_dump(mode="json")
+    d["schema_version"] = 16
+    d["reports"]["schedules"] = [_schedule("a", report_type="policy_resolver")]
+    assert upgrade(d)["reports"]["schedules"] == []
+    assert "schedules" not in upgrade(d | {"reports": {"retention_days": 90}})["reports"]
+    d["reports"]["schedules"] = []
+    assert upgrade(d)["reports"]["schedules"] == []
+
+
+def test_v16_malformed_schedule_entries_are_left_for_validation():
+    from illumio_ops.settings.upgrade import UPGRADES
+    malformed = [None, "not a schedule", {"id": 42, "report_type": "network_inventory"}]
+    d = {"schema_version": 16, "reports": {"schedules": malformed}}
+    assert UPGRADES[16](d)["reports"]["schedules"] == malformed
+    assert d["reports"]["schedules"] == malformed
+
+
+@pytest.mark.parametrize("converted_first", [True, False])
+def test_v16_deduplicates_after_conversion_and_keeps_the_smaller_id(converted_first):
+    converted = _schedule("a", report_type="network_inventory", name="Converted")
+    existing = _schedule("b", report_type="traffic", name="Existing")
+    schedules = [converted, existing] if converted_first else [existing, converted]
+    d = default_settings(password_hash=HASH, secret_key=KEY).model_dump(mode="json")
+    d["schema_version"] = 16
+    d["reports"]["schedules"] = schedules
+    result = upgrade(d)["reports"]["schedules"]
+    assert len(result) == 1 and result[0]["id"] == "a" * 32
+    changes = schedule_changes(d)
+    assert len(changes) == 2
+    removed = next(c for c in changes if c.same_as is not None)
+    assert removed.id == "b" * 32 and removed.same_as == ("a" * 32, "Converted")
+
+
+def test_schedule_changes_collects_v13_and_v16_steps_in_order():
+    d = _v13(_schedule("a"), _schedule("b", report_type="ransomware"),
+             _schedule("c", report_type="policy_resolver", name="Old IP list", frequency="daily", formats=["csv"]))
+    changes = schedule_changes(d)
+    assert [(c.id[0], c.old_type, c.new_type, c.retired) for c in changes] == [
+        ("a", None, None, False), ("b", "ransomware", "security_risk", False), ("c", "policy_resolver", None, True)]
+    retired_line = change_text(changes[-1])
+    assert "'Old IP list'" in retired_line and "daily" in retired_line and "('csv',)" in retired_line
+    assert "the reports it made are kept (listed as from a deleted schedule)" in retired_line
+    assert schedule_changes(upgrade(d)) == []
+    assert schedule_changes(["not", "a", "dict"]) == []
+
+
+def test_v16_file_loads_and_persists_as_schema_17(tmp_path):
+    d = default_settings(password_hash=HASH, secret_key=KEY).model_dump(mode="json")
+    d["schema_version"] = 16
+    d["reports"]["schedules"] = [
+        _schedule("a", report_type="network_inventory"),
+        _schedule("b", report_type="policy_resolver", frequency="daily", formats=["csv"], name="IP list"),
+    ]
+    p = _file(tmp_path, d)
+    store = SettingsStore(p)
+    s = store.load()
+    assert s.schema_version == 17 and [x.report_type.value for x in s.reports.schedules] == ["traffic"]
+    lines = _said(store.persist_upgrade)
+    assert len(lines) == 2 and _said(store.persist_upgrade) == []
+    converted = next(line for line in lines if "network_inventory" in line)
+    retired = next(line for line in lines if "policy_resolver" in line)
+    assert "'schedule a'" in converted and "'network_inventory'" in converted and "'traffic'" in converted
+    assert "'IP list'" in retired and "daily" in retired and "('csv',)" in retired
+    assert "the reports it made are kept (listed as from a deleted schedule)" in retired
+    assert json.loads(p.read_text())["schema_version"] == 17
+
+
+def test_v17_file_has_no_schedule_changes():
+    d = default_settings(password_hash=HASH, secret_key=KEY).model_dump(mode="json")
+    assert d["schema_version"] == 17 and schedule_changes(d) == []
 
 
 def test_the_step_neither_logs_nor_writes(tmp_path):
@@ -543,7 +637,7 @@ def _v14_with_heartbeat(**changed):
 def test_the_built_in_heartbeat_rule_fires_on_each_occurrence_after_the_upgrade():
     """Lab, 2026-11-15: the PCE sends one event for a VEN that stops answering; "3 in 30 minutes" never fired."""
     s = validate_settings(upgrade(_v14_with_heartbeat()))
-    assert s.schema_version == SCHEMA_VERSION == 16
+    assert s.schema_version == SCHEMA_VERSION == 17
     hb, login = s.alerts.rules[:2]  # then the system check 6.16.0 adds
     assert (hb.threshold.value, hb.threshold_count, hb.window_minutes) == ("immediate", 1, 10)
     assert (hb.cooldown_minutes, hb.throttle.count, hb.throttle.period_minutes, hb.enabled) == (60, 1, 30, True)

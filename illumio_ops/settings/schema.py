@@ -41,7 +41,7 @@ from illumio_ops.domain.values import (
     SiemTransport,
 )
 
-SCHEMA_VERSION: Literal[16] = 16
+SCHEMA_VERSION: Literal[17] = 17
 _UTC_OFFSET = re.compile(r"UTC([+-])(\d+)(?::([0-5]\d)|\.(\d+))?")
 
 
@@ -653,7 +653,7 @@ class SiemSettings(StrictModel):
 
 
 class Settings(StrictModel):
-    schema_version: Literal[16]
+    schema_version: Literal[17]
     revision: int = Field(ge=0)
     pce: PceSettings
     web: WebSettings

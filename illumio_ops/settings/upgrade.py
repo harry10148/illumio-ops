@@ -153,7 +153,7 @@ USAGE_MAX_DAYS = 30
 
 @dataclass(frozen=True)
 class ScheduleChange:
-    """What the v13 → v14 step does to one report schedule."""
+    """What a schedule-changing settings upgrade did to one report schedule."""
     id: str
     name: str
     converted: bool  # it made the Rule Hit Count report and makes the policy usage report now
@@ -161,6 +161,12 @@ class ScheduleChange:
     lookback_after: int
     # (id, name) of the schedule it was the same as once converted, which stays in its place; None: this one stays
     same_as: tuple[str, str] | None
+    old_type: str | None = None
+    new_type: str | None = None
+    retired: bool = False
+    frequency: str | None = None
+    formats: tuple[str, ...] = ()
+    new_style: bool = False
 
 
 def change_text(c: ScheduleChange) -> str:
@@ -168,6 +174,19 @@ def change_text(c: ScheduleChange) -> str:
     same as another — and that the reports a removed one made stay its own. Names are printed escaped (repr)."""
     who = f"report schedule {c.name!r} ({c.id})"
     days = f"lookback {c.lookback_before} -> {c.lookback_after} days"
+    kept = "the reports it made are kept (listed as from a deleted schedule)"
+    if c.retired:
+        return (f"settings upgraded: {who} for retired report {c.old_type!r} was removed; frequency {c.frequency!r}, "
+                f"formats {c.formats!r}; {kept}")
+    if c.new_style and c.same_as is not None and not c.converted:
+        other = f"{c.same_as[1]!r} ({c.same_as[0]})"
+        return f"settings upgraded: {who} was removed as the same as {other}; {kept}"
+    if c.old_type is not None:
+        if c.same_as is not None:
+            other = f"{c.same_as[1]!r} ({c.same_as[0]})"
+            return (f"settings upgraded: {who} changed from {c.old_type!r} to {c.new_type!r}, {days}; "
+                    f"it is the same as {other}, so it was removed; {kept}")
+        return f"settings upgraded: {who} changed from {c.old_type!r} to {c.new_type!r}, {days}"
     if c.same_as is None:
         return (f"settings upgraded: {who} made the Rule Hit Count report, now a chapter of the policy usage report; "
                 f"it makes the policy usage report now, {days}")
@@ -184,6 +203,28 @@ def _same(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """The same schedule but for its id and its name (a key one of them lacks reads as null)."""
     keys = (set(a) | set(b)) - {"id", "name"}
     return all(a.get(k) == b.get(k) for k in keys)
+
+
+def _dedupe_schedules(out: list[Any], changed_ids: list[str]) -> tuple[list[Any], dict[str, tuple[str, str]]]:
+    """Compare schedules changed by one step with the file's schedules, preserving the smaller id.
+
+    Existing duplicates are not compared with one another. Malformed entries and duplicate ids are left for
+    validation, as in the RHC migration.
+    """
+    removed: dict[str, tuple[str, str]] = {}
+    for cid in changed_ids:
+        if cid in removed:
+            continue
+        mine = next(s for s in out if isinstance(s, dict) and s.get("id") == cid)
+        for other in out:
+            if other is mine or not isinstance(other, dict) or not isinstance(other.get("id"), str) \
+                    or other["id"] == cid or other["id"] in removed or not _same(mine, other):
+                continue
+            loser, winner = (mine, other) if other["id"] < cid else (other, mine)
+            removed[loser["id"]] = (winner["id"], str(winner.get("name", "")))
+            if loser is mine:
+                break
+    return [s for s in out if not (isinstance(s, dict) and s.get("id") in removed)], removed
 
 
 def _merge_rhc_schedules(schedules: list[Any]) -> tuple[list[Any], list[ScheduleChange]]:
@@ -205,21 +246,7 @@ def _merge_rhc_schedules(schedules: list[Any]) -> tuple[list[Any], list[Schedule
             before[s["id"]] = days if isinstance(days, int) else 0
         else:
             out.append(s)
-    removed: dict[str, tuple[str, str]] = {}  # id -> (id, name) of the one kept in its place
-    for cid in converted:
-        if cid in removed:
-            continue
-        mine = next(s for s in out if isinstance(s, dict) and s.get("id") == cid)
-        for other in out:
-            # a second schedule under the same id is an invalid file: left for validation to refuse, not tidied away
-            if other is mine or not isinstance(other, dict) or not isinstance(other.get("id"), str) \
-                    or other["id"] == cid or other["id"] in removed or not _same(mine, other):
-                continue
-            loser, winner = (mine, other) if other["id"] < cid else (other, mine)
-            removed[loser["id"]] = (winner["id"], str(winner.get("name", "")))
-            if loser is mine:
-                break
-    kept = [s for s in out if not (isinstance(s, dict) and s.get("id") in removed)]
+    kept, removed = _dedupe_schedules(out, converted)
     changes = []
     for s in out:
         if not isinstance(s, dict) or not (s.get("id") in before or s.get("id") in removed):
@@ -237,6 +264,77 @@ def _v13_to_v14(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(reports, dict) and isinstance(reports.get("schedules"), list):
         reports["schedules"] = _merge_rhc_schedules(reports["schedules"])[0]
     return data
+
+
+_MERGED_REPORT_TYPES = {
+    "network_inventory": "traffic",
+    "unmanaged_endpoints": "new_connections",
+    "detections": "lateral_posture",
+    "ransomware": "security_risk",
+}
+_RETIRED_REPORT_TYPE = "policy_resolver"
+
+
+def _merge_retired_report_schedules(schedules: list[Any]) -> tuple[list[Any], list[ScheduleChange]]:
+    """Rewrite schedules for reports merged in v17; leave malformed entries to schema validation."""
+    out: list[Any] = []
+    changed: list[str] = []
+    removed: list[ScheduleChange] = []
+    originals: dict[str, tuple[str, str]] = {}
+    for schedule in schedules:
+        if not isinstance(schedule, dict) or not isinstance(schedule.get("id"), str):
+            out.append(schedule)
+            continue
+        report_type = schedule.get("report_type")
+        sid = schedule["id"]
+        if report_type == _RETIRED_REPORT_TYPE:
+            removed.append(ScheduleChange(
+                id=sid, name=str(schedule.get("name", "")), converted=False,
+                lookback_before=0, lookback_after=0, same_as=None, old_type=report_type, retired=True,
+                frequency=str(schedule.get("frequency", "")),
+                formats=tuple(str(x) for x in schedule.get("formats", []))
+                if isinstance(schedule.get("formats"), list) else (),
+                new_style=True,
+            ))
+            continue
+        new_type = _MERGED_REPORT_TYPES.get(report_type) if isinstance(report_type, str) else None
+        if new_type is None:
+            out.append(schedule)
+            continue
+        # Stored lookbacks are at most 90 days, and every destination accepts 90; no cap is needed here.
+        out.append({**schedule, "report_type": new_type})
+        changed.append(sid)
+        originals[sid] = (str(report_type), new_type)
+    kept, duplicates = _dedupe_schedules(out, changed)
+    by_id = {s.get("id"): s for s in out if isinstance(s, dict) and isinstance(s.get("id"), str)}
+    changes: list[ScheduleChange] = []
+    retired_by_id = {c.id: c for c in removed}
+    for schedule in schedules:
+        if not isinstance(schedule, dict) or not isinstance(schedule.get("id"), str):
+            continue
+        sid = schedule["id"]
+        if sid in retired_by_id:
+            changes.append(retired_by_id[sid])
+        elif sid in originals or sid in duplicates:
+            before, after = originals.get(sid, (str(schedule.get("report_type", "")),
+                                                 str(by_id.get(sid, {}).get("report_type", ""))))
+            lookback = schedule.get("lookback_days")
+            days = lookback if isinstance(lookback, int) and not isinstance(lookback, bool) else 0
+            changes.append(ScheduleChange(
+                id=sid, name=str(schedule.get("name", "")), converted=sid in originals,
+                lookback_before=days, lookback_after=days, same_as=duplicates.get(sid),
+                old_type=before, new_type=after, new_style=True,
+            ))
+    return kept, changes
+
+
+def _v16_to_v17(data: dict[str, Any]) -> dict[str, Any]:
+    """Upgrade merged report schedules without mutating the caller's settings tree."""
+    out = copy.deepcopy(data)
+    reports = out.get("reports")
+    if isinstance(reports, dict) and isinstance(reports.get("schedules"), list):
+        reports["schedules"] = _merge_retired_report_schedules(reports["schedules"])[0]
+    return out
 
 
 # The built-in "VEN missed heartbeats" rule as the pack made it up to 6.12.0 (domain/alertpack.py).
@@ -288,6 +386,7 @@ UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     13: _v13_to_v14,
     14: _v14_to_v15,
     15: _v15_to_v16,
+    16: _v16_to_v17,
 }
 
 
@@ -320,17 +419,20 @@ def _upto(data: dict[str, Any], version: int, target: int) -> dict[str, Any] | N
     return out
 
 
-def rhc_schedule_changes(data: Any) -> list[ScheduleChange]:
-    """The report schedules upgrade() changes in this file because Rule Hit Count joined the policy usage report
-    (the v13 → v14 step): nothing for a file already at schema 14 or later, or one upgrade() does not take. Pure:
-    the step itself says nothing, and the service start says this once when it writes the upgraded file back."""
+def schedule_changes(data: Any) -> list[ScheduleChange]:
+    """Collect schedule changes at each schedule-changing step the file will pass, in step order."""
     if not isinstance(data, dict):
         return []
     version = data.get("schema_version")
-    if not isinstance(version, int) or isinstance(version, bool) or version > 13:
+    if not isinstance(version, int) or isinstance(version, bool) or version > SCHEMA_VERSION:
         return []
-    at_13 = _upto(data, version, 13)
-    reports = at_13.get("reports") if at_13 is not None else None
-    if not isinstance(reports, dict) or not isinstance(reports.get("schedules"), list):
-        return []
-    return _merge_rhc_schedules(reports["schedules"])[1]
+    changes: list[ScheduleChange] = []
+    for step_version, collect in ((13, _merge_rhc_schedules), (16, _merge_retired_report_schedules)):
+        if version > step_version:
+            continue
+        at_step = _upto(data, version, step_version)
+        reports = at_step.get("reports") if at_step is not None else None
+        schedules = reports.get("schedules") if isinstance(reports, dict) else None
+        if isinstance(schedules, list):
+            changes.extend(collect(schedules)[1])
+    return changes
