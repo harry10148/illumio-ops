@@ -79,7 +79,8 @@ def test_app_match_is_exact_everywhere(ctx):
                  flow(src_app="Web", dst_app="finance", port=443, conns=5)])
     assert _table(_build(ctx, _app("Finance")), "inbound").rows == (("Web", "443/TCP", 3),)
     traffic = _build(ctx, None, report_type=ReportType.TRAFFIC)
-    provided = next(s for s in traffic.sections if s.id == "services").blocks[2]
+    provided = next(b for b in next(s for s in traffic.sections if s.id == "services").blocks
+                    if isinstance(b, TableBlock) and {row[0] for row in b.rows} == {"Finance", "finance"})
     assert {r[0] for r in provided.rows} == {"Finance", "finance"}
 
 

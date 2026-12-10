@@ -37,7 +37,7 @@ POLL_START, POLL_FACTOR, POLL_MAX = 2.0, 1.5, 10.0
 QUERY_NAME = "illumio-ops crosscheck"
 LEFTOVERS = "reports.leftovers"  # Run.cache key: hrefs of queries that could not be deleted
 ONE_SECOND = timedelta(seconds=1)
-ORDER = ("weekly_overview", "lateral_posture", "new_connections", "unmanaged_endpoints", "traffic", "security_risk",
+ORDER = ("weekly_overview", "lateral_posture", "new_connections", "traffic", "security_risk",
          "app_summary", "ven_status", "audit", "ransomware", "policy_usage", "policy_diff",
          "policy_resolver", "custom", "readiness")
 
@@ -349,7 +349,9 @@ def _unmanaged(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
     primaries = [p for p, _ in kpis.pair(flows)]
     note = f"{f.describe(frozenset())}; UTC days {first_day} to {last_day}"
     why = _unmanaged_why(run, primaries, first_day, last_day)
-    return Recomputed(kpis.unmanaged_values(primaries, first_day, last_day), f"{note}{'; ' + why if why else ''}")
+    values = kpis.unmanaged_values(primaries, first_day, last_day)
+    return Recomputed({f"unm_{key}": value for key, value in values.items()},
+                      f"{note}{'; ' + why if why else ''}")
 
 
 _ROLLUP_ADDRESSES = ("SELECT substr(src_key, 4) FROM flow_rollup_daily WHERE day >= ? AND day <= ? "
@@ -476,7 +478,7 @@ def _readiness(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
                       "window for the whole period)")
 
 
-RECOMPUTE = {"audit": _audit, "weekly_overview": _weekly, "traffic": _traffic, "unmanaged_endpoints": _unmanaged,
+RECOMPUTE = {"audit": _audit, "weekly_overview": _weekly, "traffic": _traffic, "new_connections": _unmanaged,
              "policy_usage": _policy_usage, "readiness": _readiness}
 
 

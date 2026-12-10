@@ -36,8 +36,7 @@ REPORT_TITLE_KEYS: Mapping[ReportType, str] = {
 
 CONCLUSION_KEYS: Mapping[ReportType, str] = {
     ReportType.LATERAL_POSTURE: "rpt_conclusion_lateral_posture",
-    ReportType.NEW_CONNECTIONS: "rpt_conclusion_new_connections",
-    ReportType.UNMANAGED_ENDPOINTS: "rpt_conclusion_unmanaged_endpoints",
+    ReportType.NEW_CONNECTIONS: "rpt_conclusion_new_connections_merged",
     ReportType.TRAFFIC: "rpt_conclusion_traffic",
     ReportType.SECURITY_RISK: "rpt_conclusion_security_risk",
     ReportType.APP_SUMMARY: "rpt_conclusion_app_summary",
@@ -54,8 +53,8 @@ CONCLUSION_KEYS: Mapping[ReportType, str] = {
 }
 CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "cross_env", "new_detections"),
-    ReportType.NEW_CONNECTIONS: ("new", "admin", "critical", "unmanaged_source"),
-    ReportType.UNMANAGED_ENDPOINTS: ("total", "private", "public", "admin_sources"),
+    ReportType.NEW_CONNECTIONS: ("new", "admin", "critical", "unmanaged_source", "unm_total", "unm_private",
+                                "unm_public", "unm_admin_sources"),
     ReportType.TRAFFIC: ("critical_high_findings", "flows", "connections", "pb_connections", "sources", "destinations"),
     ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "critical_high_findings"),
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "intra_connections", "allowed_pct"),
@@ -81,8 +80,7 @@ LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.DETECTIONS: ("new_detections", "high_critical_detections", "detection_alerts"),
     ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "pb_flows"),
     ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "new_detections"),
-    ReportType.NEW_CONNECTIONS: ("new", "admin", "unmanaged_source"),
-    ReportType.UNMANAGED_ENDPOINTS: ("total", "admin_sources", "public"),
+    ReportType.NEW_CONNECTIONS: ("new", "admin", "unm_admin_sources"),
     ReportType.TRAFFIC: ("critical_high_findings", "connections", "pb_connections"),
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "allowed_pct"),
     ReportType.VEN_STATUS: ("managed", "long_offline", "sync_problems"),
@@ -101,7 +99,8 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
     **{t: ((CONCLUSION_KPIS[t], CONCLUSION_KEYS[t]),) for t in CONCLUSION_KEYS},
     ReportType.NEW_CONNECTIONS: (
         (CONCLUSION_KPIS[ReportType.NEW_CONNECTIONS], CONCLUSION_KEYS[ReportType.NEW_CONNECTIONS]),
-        (("new", "admin", "unmanaged_source"), "rpt_conclusion_new_connections_no_critical"),
+        (("new", "admin", "unmanaged_source", "unm_total", "unm_private", "unm_public", "unm_admin_sources"),
+         "rpt_conclusion_new_connections_no_critical_merged"),
     ),
     ReportType.RANSOMWARE: (
         (CONCLUSION_KPIS[ReportType.RANSOMWARE], CONCLUSION_KEYS[ReportType.RANSOMWARE]),
@@ -146,6 +145,8 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
 
 def _form(doc: ReportDocument) -> tuple[tuple[str, ...], str] | None:
     have = {k.key for k in doc.kpis if k.value is not None}
+    if doc.report_type is ReportType.NEW_CONNECTIONS:
+        return next((form for form in CONCLUSIONS[ReportType.NEW_CONNECTIONS] if set(form[0]) <= have), None)
     return next((form for form in CONCLUSIONS[doc.report_type] if set(form[0]) <= have), None)
 
 
@@ -166,6 +167,18 @@ def conclusion(doc: ReportDocument, tr: Translate, *, tz: tzinfo | None = None) 
     if doc.report_type is ReportType.CUSTOM:
         return tr(CONCLUSION_KEYS[ReportType.CUSTOM], {"sections": f"{len(doc.sections):,}",
                                                       "period": period_text(doc.period_start, doc.period_end, tz)})
+    if doc.report_type is ReportType.NEW_CONNECTIONS:
+        kpis = {k.key: k for k in doc.kpis}
+        form = _form(doc)
+        if form is None:
+            needed = CONCLUSIONS[ReportType.NEW_CONNECTIONS][0][0]
+            missing = [kpis[k] for k in needed if k in kpis and kpis[k].value is None]
+            names = "、" if doc.lang.value == "zh_TW" else ", "
+            missing_text = names.join(k.label for k in missing) or tr("rpt_conclusion_its_numbers", {})
+            return tr("rpt_conclusion_incomplete_see_notes", {"title": doc.title,
+                      "missing": missing_text,
+                      "section": tr("rpt_data_quality_title", {})})
+        return tr(form[1], {key: _value(kpis[key]) for key in form[0]})
     kpis = {k.key: k for k in doc.kpis}
     form = _form(doc)
     if form is None:

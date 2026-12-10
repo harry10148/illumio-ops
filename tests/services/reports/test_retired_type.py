@@ -18,6 +18,7 @@ from tests.services.collect.conftest import configured_ctx
 NOW = datetime(2026, 11, 13, 10, tzinfo=UTC)
 RHC = ReportType.RULE_HIT_COUNT
 NETWORK_INVENTORY = ReportType.NETWORK_INVENTORY
+UNMANAGED_ENDPOINTS = ReportType.UNMANAGED_ENDPOINTS
 SID = "c" * 32
 SCHEDULE = {"id": SID, "name": "Weekly hits", "enabled": True, "report_type": "rule_hit_count", "lookback_days": 90,
             "frequency": "daily", "day_of_week": None, "day_of_month": None, "hour": 9, "minute": 30,
@@ -26,8 +27,9 @@ SCHEDULE = {"id": SID, "name": "Weekly hits", "enabled": True, "report_type": "r
 
 def test_every_type_but_this_one_is_generated():
     """Written out, not derived: a type that dropped out of the registry by mistake would otherwise go unseen."""
-    assert set(specs()) == set(ReportType) - {RHC, NETWORK_INVENTORY}
-    assert registry.RETIRED == {RHC: "rpt_err_rhc_merged", NETWORK_INVENTORY: "rpt_err_merged_traffic"}
+    assert set(specs()) == set(ReportType) - {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS}
+    assert registry.RETIRED == {RHC: "rpt_err_rhc_merged", NETWORK_INVENTORY: "rpt_err_merged_traffic",
+                                UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections"}
 
 
 def test_every_retired_message_is_a_no_argument_refusal_translation():
@@ -45,6 +47,7 @@ def test_every_retired_message_is_a_no_argument_refusal_translation():
 def test_the_reason_names_the_report_it_joined(lang):
     assert translate(lang, "rpt_title_policy_usage", {}) in translate(lang, "rpt_err_rhc_merged", {})
     assert translate(lang, "rpt_title_traffic", {}) in translate(lang, "rpt_err_merged_traffic", {})
+    assert translate(lang, "rpt_title_new_connections", {}) in translate(lang, "rpt_err_merged_new_connections", {})
 
 
 @pytest.fixture
@@ -78,6 +81,16 @@ def test_network_inventory_is_refused_and_kept_in_report_type_for_old_rows(ctx):
     rid = generate.enqueue(ctx, params, trigger="manual", schedule_id=None, now=NOW)
     row = _row(ctx, rid)
     assert (row.status, row.error_key, row.files) == (ReportStatus.FAILED, "rpt_err_merged_traffic", [])
+
+
+def test_unmanaged_endpoints_is_refused_and_kept_for_old_rows(ctx):
+    params = ReportParams(report_type=UNMANAGED_ENDPOINTS)
+    assert UNMANAGED_ENDPOINTS in ReportType
+    assert generate.refusal(ctx.settings.current(), params) == "rpt_err_merged_new_connections"
+    assert UNMANAGED_ENDPOINTS not in generate.availability(ctx)
+    rid = generate.enqueue(ctx, params, trigger="manual", schedule_id=None, now=NOW)
+    row = _row(ctx, rid)
+    assert (row.status, row.error_key, row.files) == (ReportStatus.FAILED, "rpt_err_merged_new_connections", [])
 
 
 def test_one_queued_before_the_upgrade_fails_with_where_it_went(ctx):
@@ -124,8 +137,8 @@ def old(ctx):
 def test_the_catalog_lists_no_card_for_it_and_does_not_stumble_on_its_schedule(old):
     ctx, _, _ = old
     cat = views.catalog(ctx)
-    assert not {RHC, NETWORK_INVENTORY} & {e.report_type for e in cat.entries}
-    assert len(cat.entries) == len(ReportType) - 2
+    assert not {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS} & {e.report_type for e in cat.entries}
+    assert len(cat.entries) == len(ReportType) - 3
     assert all(e.available and e.reason_key is None for e in cat.entries)
     usage = next(e for e in cat.entries if e.report_type is ReportType.POLICY_USAGE)
     assert (usage.schedules, usage.copies) == (0, 0)  # the old type's schedule and copies are not this card's

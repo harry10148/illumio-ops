@@ -144,6 +144,7 @@ RHC_UNAVAILABLE: dict[RhcState, str | None] = {
 RETIRED: Mapping[ReportType, str] = {
     ReportType.RULE_HIT_COUNT: "rpt_err_rhc_merged",
     ReportType.NETWORK_INVENTORY: "rpt_err_merged_traffic",
+    ReportType.UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections",
 }
 
 # For each surviving type, KPI keys absent from its own stored record may come from these retired types, in order.
@@ -152,6 +153,10 @@ PREVIOUS_FROM: Mapping[ReportType, tuple[tuple[ReportType, Mapping[str, str]], .
     ReportType.TRAFFIC: ((ReportType.NETWORK_INVENTORY, {
         "managed_hosts": "managed_hosts", "hosts_missing_labels": "hosts_missing_labels",
         "apps": "apps", "cross_env_connections": "cross_env_connections",
+    }),),
+    ReportType.NEW_CONNECTIONS: ((ReportType.UNMANAGED_ENDPOINTS, {
+        "unm_total": "total", "unm_private": "private", "unm_admin_sources": "admin_sources",
+        "unm_public": "public",
     }),),
 }
 
@@ -193,7 +198,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
     from illumio_ops.services.reports.readiness import build_readiness
     from illumio_ops.services.reports.security_risk import build_security_risk
     from illumio_ops.services.reports.traffic import build_traffic
-    from illumio_ops.services.reports.unmanaged import build_unmanaged
     from illumio_ops.services.reports.ven_status import build_ven_status
     from illumio_ops.services.reports.weekly_overview import build_weekly_overview
     return {
@@ -208,7 +212,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
                                                ondemand_lead=baseline_lead, ondemand_prepare=_prepare_exposure),
         ReportType.NEW_CONNECTIONS: ReportSpec(ReportType.NEW_CONNECTIONS, "analysis", True, build_new_connections,
                                                ondemand_lead=baseline_lead),
-        ReportType.UNMANAGED_ENDPOINTS: ReportSpec(ReportType.UNMANAGED_ENDPOINTS, "inventory", True, build_unmanaged),
         ReportType.TRAFFIC: ReportSpec(ReportType.TRAFFIC, "analysis", True, build_traffic,
                                        max_lookback=flow_days, accepts_filter=True,
                                        retention=flow_retention),

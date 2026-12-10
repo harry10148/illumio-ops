@@ -55,7 +55,8 @@ EN = json.loads((Path(__file__).resolve().parents[3] / "illumio_ops/i18n/en.json
                 .read_text(encoding="utf-8"))
 # The types this build generates, written out. Retired types stay in ReportType for old stored reports and have no
 # builder; that this is exactly the registry's set is pinned in test_retired_type.py.
-GENERATED = [t for t in ReportType if t not in (ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY)]
+GENERATED = [t for t in ReportType if t not in (ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
+                                                  ReportType.UNMANAGED_ENDPOINTS)]
 
 
 @pytest.fixture(scope="module")
@@ -340,7 +341,7 @@ def test_every_finding_names_a_registered_thing_to_do(ctx):
     with_findings = {t for t, codes in coded.items() if codes}
     assert with_findings >= {
         ReportType.SECURITY_RISK, ReportType.TRAFFIC, ReportType.APP_SUMMARY,
-        ReportType.POLICY_USAGE, ReportType.POLICY_DIFF, ReportType.AUDIT, ReportType.NEW_CONNECTIONS, ReportType.UNMANAGED_ENDPOINTS, ReportType.VEN_STATUS,
+        ReportType.POLICY_USAGE, ReportType.POLICY_DIFF, ReportType.AUDIT, ReportType.NEW_CONNECTIONS, ReportType.VEN_STATUS,
         ReportType.RANSOMWARE}, sorted(t.value for t in with_findings)
     assert coded[ReportType.POLICY_DIFF] == {"risky_change", "pending_other"}
     # the allow rules at 0 hits, from the chapter that was the Rule Hit Count report (its "waiting to be provisioned"
@@ -361,7 +362,7 @@ def test_injected_missing_key_is_caught(ctx, monkeypatch):
 
 COVERAGE_BUILDERS = (ReportType.APP_SUMMARY, ReportType.SECURITY_RISK, ReportType.READINESS,
                      ReportType.LATERAL_POSTURE, ReportType.NEW_CONNECTIONS,
-                     ReportType.UNMANAGED_ENDPOINTS, ReportType.TRAFFIC, ReportType.CUSTOM,
+                     ReportType.TRAFFIC, ReportType.CUSTOM,
                      ReportType.WEEKLY_OVERVIEW)
 
 
@@ -423,9 +424,8 @@ HOST_TABLES = {  # report type -> (section, column, the part of the host page it
                                  ("directory", "subject", "connections")},  # its other two: test_lateral_posture
     ReportType.NEW_CONNECTIONS: {("by_destination", "dst", "connections"), ("admin", "src", "connections"),
                                  ("admin", "dst", "connections"), ("all", "src", "connections"),
-                                 ("all", "dst", "connections")},
-    ReportType.UNMANAGED_ENDPOINTS: {("admin", "address", "connections"),  # candidates: test_unmanaged
-                                     ("public", "address", "connections"), ("all", "address", "connections")},
+                                 ("all", "dst", "connections"), ("unm_admin", "address", "connections"),
+                                 ("unm_public", "address", "connections"), ("unm_all", "address", "connections")},
     ReportType.VEN_STATUS: {("offline", "host", "status"), ("online", "host", "status"), ("sync", "host", "status"),
                             ("tamper", "host", "tamper")},
     ReportType.RANSOMWARE: {("hosts", "host", "ransomware")},

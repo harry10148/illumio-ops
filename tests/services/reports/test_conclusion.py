@@ -39,7 +39,8 @@ def test_every_type_has_template(lang):
     words = dictionary(lang)
     # every type that is generated, and only those: rule_hit_count has no report of its own to open with a sentence
     assert set(CONCLUSION_KEYS) == set(CONCLUSION_KPIS) == set(CONCLUSIONS) == set(GENERATED)
-    assert set(GENERATED) == set(ReportType) - {ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY}
+    assert set(GENERATED) == set(ReportType) - {ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
+                                                  ReportType.UNMANAGED_ENDPOINTS}
     assert all(CONCLUSION_KEYS[t] in words for t in GENERATED)
     assert "rpt_conclusion_incomplete" in words
 

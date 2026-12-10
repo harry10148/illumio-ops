@@ -73,7 +73,7 @@ BY_ID = {t.id: t for t in TERMS}
 
 # The types whose pages explain their words (6.19.0: the four most read first; the rest after the reader test).
 GLOSSARY_TYPES = frozenset({ReportType.WEEKLY_OVERVIEW, ReportType.TRAFFIC, ReportType.SECURITY_RISK,
-                            ReportType.LATERAL_POSTURE})
+                            ReportType.LATERAL_POSTURE, ReportType.NEW_CONNECTIONS})
 # The words the first page's box explains when the first page uses them: those its sentences hang on (the cover
 # names the PCE on every report; the 6.19.0 baseline reader test stopped at it and at lateral movement). A word a
 # lead number is named by is left to that number's cell, which says what it counts (render_html._first_page).

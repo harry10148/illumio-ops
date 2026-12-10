@@ -44,9 +44,8 @@ PINNED: dict[str, dict[str, Numbers]] = {
         },
         "new_connections": {
             "new": (39, None), "admin": (15, None), "critical": (0, None), "unmanaged_source": (3, None),
-        },
-        "unmanaged_endpoints": {
-            "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),
+            "unm_total": (2, None), "unm_private": (1, None), "unm_admin_sources": (1, None),
+            "unm_public": (1, None),
         },
         "traffic": {
             "critical_high_findings": (12, None), "flows": (37, None), "connections": (37, None),
@@ -111,10 +110,8 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "new_detections": (0, None),
         },
         "new_connections": {
-            "new": (39, None), "admin": (15, None), "unmanaged_source": (3, None),
-        },
-        "unmanaged_endpoints": {
-            "total": (2, None), "private": (1, None), "admin_sources": (1, None), "public": (1, None),
+            "new": (39, None), "admin": (15, None), "unmanaged_source": (3, None), "unm_total": (2, None),
+            "unm_private": (1, None), "unm_admin_sources": (1, None), "unm_public": (1, None),
         },
         "traffic": {
             "critical_high_findings": (11, None), "flows": (37, None), "connections": (37, None),

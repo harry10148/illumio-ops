@@ -21,7 +21,8 @@ TYPES = {"traffic": ReportType.TRAFFIC, "security_risk": ReportType.SECURITY_RIS
          "audit_summary": ReportType.AUDIT, "ven_status": ReportType.VEN_STATUS,
          "policy_usage": ReportType.POLICY_USAGE, "policy_diff": ReportType.POLICY_DIFF,
          "policy_resolver": ReportType.POLICY_RESOLVER, "app_summary": ReportType.APP_SUMMARY,
-         "rule_hit_count": ReportType.POLICY_USAGE, "readiness": ReportType.READINESS}
+         "rule_hit_count": ReportType.POLICY_USAGE, "readiness": ReportType.READINESS,
+         "unmanaged_endpoints": ReportType.NEW_CONNECTIONS}
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 REPORT_KEYS: dict[str, tuple[str | None, str, str]] = {  # report.<key> -> (target, action, reason)
     "retention_days": ("reports.retention_days", "carried", "migrate_carried"),

@@ -294,6 +294,9 @@ _MEANING_KEYS: dict[tuple[ReportType, str], str] = {
     (ReportType.LATERAL_POSTURE, "pivots"): "rpt_kpi_meaning_lat_pivots",
     (ReportType.LATERAL_POSTURE, "new_detections"): "rpt_kpi_meaning_lat_detections",
     (ReportType.LATERAL_POSTURE, "cross_env"): "rpt_kpi_meaning_lat_cross_env",
+    (ReportType.NEW_CONNECTIONS, "new"): "rpt_kpi_meaning_new_connections_new",
+    (ReportType.NEW_CONNECTIONS, "admin"): "rpt_kpi_meaning_new_connections_admin",
+    (ReportType.NEW_CONNECTIONS, "unm_admin_sources"): "rpt_kpi_meaning_new_unm_admin",
 }
 
 

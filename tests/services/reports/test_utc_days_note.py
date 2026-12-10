@@ -32,7 +32,7 @@ def _zone(ctx, name):
 def test_every_report_that_counts_traffic_says_it_in_a_zone_that_is_not_utc(tmp_path, pce):
     ctx = _zone(configured_ctx(tmp_path, mode="lightweight"), "Asia/Taipei")
     for rtype in (ReportType.TRAFFIC, ReportType.SECURITY_RISK,
-                  ReportType.UNMANAGED_ENDPOINTS, ReportType.WEEKLY_OVERVIEW):
+                  ReportType.NEW_CONNECTIONS, ReportType.WEEKLY_OVERVIEW):
         row = od._run(ctx, rtype)
         assert row.status is ReportStatus.DONE, (rtype, row.error_key)
         assert od._html(ctx, row).count(NOTE) == 1, rtype  # once: a builder's own and the generator's are one

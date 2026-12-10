@@ -13,7 +13,7 @@ from tests.services.collect.conftest import configured_ctx
 START = datetime(2026, 10, 20, tzinfo=UTC)
 END = START + timedelta(days=7)
 ALIAS = ReportType.UNMANAGED_ENDPOINTS
-SURVIVOR = ReportType.TRAFFIC
+SURVIVOR = ReportType.NEW_CONNECTIONS
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def _row(ctx, params):
     return row
 
 
-def _doc(params, keys=("managed_hosts",)):
+def _doc(params, keys=("unm_total",)):
     return ReportDocument(report_type=SURVIVOR, lang=Language.EN, title="Traffic", period_start=START,
                           period_end=END, generated_at=END, pce_label="pce",
                           kpis=tuple(Kpi(key=key, label=key, value=20, previous=None) for key in keys),
@@ -53,13 +53,13 @@ def _doc(params, keys=("managed_hosts",)):
 
 
 def _alias(monkeypatch, mapping=None):
-    monkeypatch.setattr(registry, "PREVIOUS_FROM", {SURVIVOR: ((ALIAS, mapping or {"managed_hosts": "unm_total"}),)})
+    monkeypatch.setattr(registry, "PREVIOUS_FROM", {SURVIVOR: ((ALIAS, mapping or {"unm_total": "total"}),)})
 
 
 def test_missing_own_kpi_is_filled_from_alias_and_names_its_report(ctx, monkeypatch):
     params = _params()
     _alias(monkeypatch)
-    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": 9}])
+    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "total", "value": 9}])
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous == 9
     assert len(out.data_quality) == 1
@@ -69,19 +69,19 @@ def test_missing_own_kpi_is_filled_from_alias_and_names_its_report(ctx, monkeypa
 def test_own_null_is_present_and_is_not_replaced(ctx, monkeypatch):
     params = _params()
     _alias(monkeypatch)
-    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "managed_hosts", "value": None}])
-    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": 9}])
+    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": None}])
+    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "total", "value": 9}])
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous is None and out.data_quality == ()
 
 
 def test_own_values_win_and_alias_fills_only_other_kpis(ctx, monkeypatch):
     params = _params()
-    _alias(monkeypatch, {"managed_hosts": "old_hosts", "apps": "old_apps"})
-    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "managed_hosts", "value": 7}])
+    _alias(monkeypatch, {"unm_total": "old_total", "unm_private": "old_private"})
+    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": 7}])
     _record(ctx, ALIAS, params=params.model_dump(mode="json"),
-            kpis=[{"key": "old_hosts", "value": 99}, {"key": "old_apps", "value": 4}])
-    doc = _doc(params, keys=("managed_hosts", "apps"))
+            kpis=[{"key": "old_total", "value": 99}, {"key": "old_private", "value": 4}])
+    doc = _doc(params, keys=("unm_total", "unm_private"))
     out = history.with_stored_previous(ctx, doc, _row(ctx, params), params, tz=UTC)
     assert [k.previous for k in out.kpis] == [7, 4]
     assert len(out.data_quality) == 2
@@ -93,7 +93,7 @@ def test_alias_with_a_different_filter_or_custom_id_is_not_used(ctx, monkeypatch
     _alias(monkeypatch)
     prior_match = {"filter": None, "custom_id": None}
     prior_match[changed] = {"different": True} if changed == "filter" else 123
-    _record(ctx, ALIAS, params=prior_match, kpis=[{"key": "unm_total", "value": 9}])
+    _record(ctx, ALIAS, params=prior_match, kpis=[{"key": "total", "value": 9}])
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous is None and out.data_quality == ()
 
@@ -101,7 +101,7 @@ def test_alias_with_a_different_filter_or_custom_id_is_not_used(ctx, monkeypatch
 def test_alias_with_a_different_counting_method_or_period_is_not_used(ctx, monkeypatch):
     params = _params()
     _alias(monkeypatch)
-    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": 9}],
+    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "total", "value": 9}],
             counting="older-counting")
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous is None
@@ -109,7 +109,7 @@ def test_alias_with_a_different_counting_method_or_period_is_not_used(ctx, monke
         conn.execute("DELETE FROM report_kpi_history")
         conn.commit()
     _record(ctx, ALIAS, params=params.model_dump(mode="json"), end=START - timedelta(days=1),
-            start=START - timedelta(days=8), kpis=[{"key": "unm_total", "value": 9}])
+            start=START - timedelta(days=8), kpis=[{"key": "total", "value": 9}])
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous is None
 
@@ -117,18 +117,18 @@ def test_alias_with_a_different_counting_method_or_period_is_not_used(ctx, monke
 def test_alias_works_without_an_own_record_and_for_previous_values(ctx, monkeypatch):
     params = _params()
     _alias(monkeypatch)
-    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": 9}])
+    _record(ctx, ALIAS, params=params.model_dump(mode="json"), kpis=[{"key": "total", "value": 9}])
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous == 9
     inp = BuildInput(ctx=ctx, params=params, start=START, end=END, lang=Language.EN, tz=UTC, now=END,
                      pce_label="pce")
-    assert history.previous_values(inp) == {"managed_hosts": 9}
+    assert history.previous_values(inp) == {"unm_total": 9}
 
 
 def test_empty_alias_declaration_preserves_own_record_path(ctx, monkeypatch):
     params = _params()
     monkeypatch.setattr(registry, "PREVIOUS_FROM", {})
-    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "managed_hosts", "value": 7}])
+    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": 7}])
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous == 7
 

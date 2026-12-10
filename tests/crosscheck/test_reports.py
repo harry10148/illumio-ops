@@ -298,13 +298,14 @@ def test_traffic_and_unmanaged_against_the_reports(tmp_path):
     pce = FakePce(records)
     run = _run(tmp_path, pce)
     _reports(run, ("traffic", {"flows": 2, "connections": 2, "sources": 2, "destinations": 2}, None),
-             ("unmanaged_endpoints", {"total": 2, "private": 1, "admin_sources": 0, "public": 2}, None))
+             ("new_connections", {"unm_total": 2, "unm_private": 1, "unm_admin_sources": 0,
+                                   "unm_public": 2}, None))
     f = reports.check(run)
     assert [x.detail.split(".")[0] for x in _by(f, "consistent", "traffic #")] == ["report 2, recomputed 2"] * 2
-    bad = _by(f, "inconsistent", "unmanaged_endpoints")
-    assert len(bad) == 1 and "public" in bad[0].item
+    bad = _by(f, "inconsistent", "new_connections")
+    assert len(bad) == 1 and "unm_public" in bad[0].item
     assert "report 2, recomputed 1, difference -1 (-50.0%)" in bad[0].detail
-    assert _by(f, "unchecked", "traffic #1: flows") and _by(f, "unchecked", "unmanaged_endpoints #2: admin_sources")
+    assert _by(f, "unchecked", "traffic #1: flows") and _by(f, "unchecked", "unm_admin_sources")
     assert all(q["deleted"] for q in pce.queries.values())
 
 
@@ -325,8 +326,9 @@ def test_unmanaged_differences_are_explained_not_excused(tmp_path):
     conn.execute(row, (WL + "7", "ip:1.1.1.7"))
     conn.commit()
     conn.close()
-    _reports(run, ("unmanaged_endpoints", {"total": 2, "private": 0, "admin_sources": 0, "public": 2}, None))
-    f = _by(reports.check(run), None, "unmanaged_endpoints #1: public")[0]
+    _reports(run, ("new_connections", {"unm_total": 2, "unm_private": 0, "unm_admin_sources": 0,
+                                       "unm_public": 2}, None))
+    f = _by(reports.check(run), None, "unm_public")[0]
     assert f.status == "inconsistent"
     assert "1 only in the store, no workload at either end in the PCE's answer today (e.g. 1.1.1.7)" in f.detail
     assert "1 only in the PCE's answer, not in the store's rollups (e.g. 192.168.1.5)" in f.detail

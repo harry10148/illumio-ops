@@ -31,7 +31,7 @@ def test_every_traffic_report_accounts_for_the_records(ctx, rt):  # noqa: F811 -
 
 
 def test_the_types_read_are_the_ones_expected():
-    assert {t.value for t in TRAFFIC_TYPES} >= {"traffic", "unmanaged_endpoints", "new_connections", "lateral_posture",
+    assert {t.value for t in TRAFFIC_TYPES} >= {"traffic", "new_connections", "lateral_posture",
                                                  "weekly_overview", "custom", "readiness"}
 
 

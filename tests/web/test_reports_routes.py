@@ -25,7 +25,7 @@ def _done_report(ctx):
 
 
 def post_report(ctx):
-    return generate.enqueue(ctx, ReportParams(report_type=ReportType.UNMANAGED_ENDPOINTS), trigger="manual",
+    return generate.enqueue(ctx, ReportParams(report_type=ReportType.NEW_CONNECTIONS), trigger="manual",
                             schedule_id=None, now=datetime.now(UTC))
 
 
@@ -50,8 +50,8 @@ def test_catalog_lists_built_types(client, ctx):
     login(client)
     data = get(client, "/api/reports/catalog").get_json()["data"]
     types = {e["report_type"]: e for e in data["entries"]}
-    # rule_hit_count and network_inventory are chapters of surviving reports: neither has a card.
-    assert set(types) == {"lateral_posture", "new_connections", "unmanaged_endpoints", "traffic", "security_risk", "app_summary", "ven_status", "audit", "ransomware", "readiness", "policy_usage", "policy_diff", "policy_resolver", "custom", "weekly_overview", "detections"}
+    # rule_hit_count, network_inventory and unmanaged_endpoints are chapters of surviving reports.
+    assert set(types) == {"lateral_posture", "new_connections", "traffic", "security_risk", "app_summary", "ven_status", "audit", "ransomware", "readiness", "policy_usage", "policy_diff", "policy_resolver", "custom", "weekly_overview", "detections"}
     assert all(e["available"] for e in types.values()) and data["smtp_enabled"] is False
 
 
@@ -66,7 +66,7 @@ def test_catalog_lightweight_available(client, ctx):
 def test_generate_then_list_and_get(client, ctx):
     _configure(ctx)
     login(client)
-    r = post(client, "/api/reports", {"report_type": "unmanaged_endpoints", "lookback_days": 3, "lang": "zh_TW"})
+    r = post(client, "/api/reports", {"report_type": "new_connections", "lookback_days": 3, "lang": "zh_TW"})
     item = r.get_json()["data"]
     assert r.status_code == 200 and item["status"] == "queued" and item["trigger"] == "manual"
     assert item["lookback_days"] == 3 and item["lang"] == "zh_TW"
@@ -198,7 +198,7 @@ def test_copies_count_done_reports(client, ctx):
     login(client)
     _done_report(ctx)
     entries = {e["report_type"]: e for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
-    assert entries["unmanaged_endpoints"]["copies"] == 1
+    assert entries["new_connections"]["copies"] == 1
 
 
 def test_open_html_inline_sandboxed(client, ctx):
