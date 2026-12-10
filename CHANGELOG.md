@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.8] - 2026-12-10
+
+A Potentially Blocked connection is not always one no rule allows. On a host in Visibility Only a Deny Rule only
+records what it would block, so the PCE reports such a connection as Potentially Blocked too; its GUI shows nothing
+more. The PCE's API marks it (`boundary_decision`). Lab, 2026-12-10: a Deny Rule on podman's tcp/3000 made dev's
+connections to it Potentially Blocked, marked "blocked". The reports said "no rule allows it, write the rule".
+
+### Added
+
+- Each flow record keeps the PCE's reason (migration 0023). Records stored before are not recorded, which is not
+  "no Deny Rule"; a record pulled again after the upgrade gets it.
+- Beside the Potentially Blocked number of the traffic, weekly overview and security risk reports, in the security
+  risk report's Potentially Blocked chapter, and in the findings that count Potentially Blocked flows (B001, B003,
+  L008): how many of them the PCE marked as ones a Deny Rule or an Override Deny is set to block. A rule already
+  says to block them: they are not rules still to be written, and Selective blocks them as Full does. With records
+  of no known reason in the same count, the sentence says "at least". Nothing is added where the PCE marked none:
+  NFR's 3,433 Potentially Blocked records of 2026-12-09 carried no reason.
+
+### Changed
+
+- The words that said a Deny Rule cannot cover a Potentially Blocked flow: B003's name and description ("no rule
+  allows", not "no rule covers"), the security risk chapter title ("Traffic not allowed"), its introduction (no
+  longer "the traffic data cannot tell"), and the glossary entry for Potentially Blocked.
+
 ## [6.19.7] - 2026-12-10
 
 ### Fixed

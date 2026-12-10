@@ -37,6 +37,7 @@ from illumio_ops.domain.filter import (
     to_sql,
 )
 from illumio_ops.domain.flows import (
+    DENY_REASONS,
     FlowRecord,
     FlowShapeError,
     group_pairs,
@@ -117,6 +118,14 @@ FILL_MAX_RESULTS = 200_000
 # Records one query reads from the PCE over all its gaps, held in memory (~6 KB each once parsed).
 FILL_BUDGET = 50_000
 FILL_DEADLINE_SECONDS = 900
+
+
+# Why the PCE did not allow a flow (domain/flows.py: DENY_REASONS), on a flows row `f`, as 1 or 0: a Deny Rule or an
+# Override Deny decided it; or the reason is not known — the row was stored before 6.19.8 (NULL), or the PCE gave a
+# value not known here. '' is the PCE giving none: no allow rule matched it.
+_DENY_LIST = ", ".join(f"'{v}'" for v in DENY_REASONS)
+DENY_REASON_SQL = f"COALESCE(f.boundary_decision IN ({_DENY_LIST}), 0)"
+UNSURE_REASON_SQL = f"(f.boundary_decision IS NULL OR f.boundary_decision NOT IN ('', {_DENY_LIST}))"
 
 
 class FlowRow(BaseModel):
@@ -273,7 +282,7 @@ _RECORD_COLUMNS = ("record_key, direction, src_ip, dst_ip, src_href, dst_href, s
                    "initiator_process, initiator_user, service_process, service_user, windows_service, "
                    "policy_decision, first_detected, last_detected, num_connections, "
                    "own_bytes_in AS own_in, own_bytes_out AS own_out, "
-                   "state, transmission, network_href, client_type")
+                   "state, transmission, network_href, client_type, boundary_decision")
 
 
 def _stored_records(conn: Any, tuples: set[tuple[str, str, int | None, int]]) -> dict[str, FlowRecord]:
@@ -297,7 +306,7 @@ def _stored_records(conn: Any, tuples: set[tuple[str, str, int | None, int]]) ->
             policy_decision=r["policy_decision"], first_detected=datetime.fromisoformat(r["first_detected"]),
             last_detected=datetime.fromisoformat(r["last_detected"]), num_connections=r["num_connections"],
             bytes_in=r["own_in"], bytes_out=r["own_out"], state=r["state"], transmission=r["transmission"],
-            network_href=r["network_href"], client_type=r["client_type"])
+            network_href=r["network_href"], client_type=r["client_type"], boundary_decision=r["boundary_decision"])
     return out
 
 
@@ -553,7 +562,8 @@ def group_for_findings(conn: Any, spec: FilterSpec | Sequence[FilterSpec], *, en
         "SUM(COALESCE(f.bytes_in, 0) + COALESCE(f.bytes_out, 0)) AS bytes, "
         "SUM(f.bytes_in IS NOT NULL OR f.bytes_out IS NOT NULL) AS bytes_rows, "
         # a public address no workload holds (domain.netaddr.outside): one per dst_key
-        "MAX(is_outside(f.dst_ip, f.dst_href)) AS dst_outside "
+        "MAX(is_outside(f.dst_ip, f.dst_href)) AS dst_outside, "
+        f"SUM({DENY_REASON_SQL}) AS deny_flows, SUM({UNSURE_REASON_SQL}) AS unsure_flows "
         f"FROM flows f WHERE {where} GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13",
         ["app", env_key, "app", env_key, *params])
 
@@ -564,6 +574,12 @@ class DecisionTotals(BaseModel):
     connections: int
     into_managed: int  # flows whose destination is a managed host: the one definition of inbound
     from_managed: int  # flows whose source is a managed host
+    # Of these, the ones the PCE said a Deny Rule (or an Override Deny) decided (DENY_REASON_SQL), and the ones whose
+    # reason is not known (UNSURE_REASON_SQL: stored before 6.19.8, or a value not known here).
+    deny_flows: int = 0
+    deny_connections: int = 0
+    unsure_flows: int = 0
+    unsure_connections: int = 0
 
 
 def connections_by_day(ctx: AppContext, spec: FilterSpec) -> dict[str, int]:
@@ -663,10 +679,15 @@ def flow_totals(ctx: AppContext, spec: FilterSpec, *,
             conn.create_function(name, -1, fn, deterministic=True)
         where, params = to_sql(spec, wide=wide_window(conn, spec))
         decisions = [DecisionTotals(decision=r[0], flows=r[1], connections=r[2] or 0, into_managed=r[3] or 0,
-                                    from_managed=r[4] or 0)
+                                    from_managed=r[4] or 0, deny_flows=r[5] or 0, deny_connections=r[6] or 0,
+                                    unsure_flows=r[7] or 0, unsure_connections=r[8] or 0)
                      for r in conn.execute(
                          "SELECT f.policy_decision, COUNT(*), SUM(f.num_connections), SUM(f.dst_managed = 1), "
-                         f"SUM(f.src_managed = 1) FROM flows f WHERE {where} GROUP BY 1 ORDER BY 2 DESC", params)]
+                         f"SUM(f.src_managed = 1), SUM({DENY_REASON_SQL}), "
+                         f"SUM(CASE WHEN {DENY_REASON_SQL} THEN f.num_connections ELSE 0 END), "
+                         f"SUM({UNSURE_REASON_SQL}), "
+                         f"SUM(CASE WHEN {UNSURE_REASON_SQL} THEN f.num_connections ELSE 0 END) "
+                         f"FROM flows f WHERE {where} GROUP BY 1 ORDER BY 2 DESC", params)]
         r = conn.execute("SELECT COUNT(DISTINCT f.src_key), COUNT(DISTINCT f.dst_key), SUM(f.src_managed = 0), "
                          "SUM(f.dst_managed = 0), "
                          f"SUM(CASE WHEN f.src_managed = 0 AND {decision_sql('f.policy_decision')} "

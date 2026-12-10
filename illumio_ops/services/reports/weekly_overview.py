@@ -66,6 +66,7 @@ from illumio_ops.services.reports.common import (
     host_key,
     host_keys,
     mode_word,
+    pb_deny_sentence,
     severity_name,
     tr,
     utc_days_note,
@@ -418,7 +419,9 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         by_now = {d.decision: d for d in decided}
         pb = by_now["potentially_blocked"].connections if totals.flows else None
         pb_before = by_before["potentially_blocked"].connections if by_before is not None and totals.flows else None
-        pb_note = None if totals.flows else t("rpt_no_flows")
+        pb_note = (pb_deny_sentence(lang, by_now["potentially_blocked"].deny_connections,
+                                    by_now["potentially_blocked"].unsure_connections, connections=True)
+                   if totals.flows else t("rpt_no_flows"))
         new = traffic.new
         new_now, new_before, new_note = dict(new.now), dict(new.before), new.note
         new_table = TableBlock(

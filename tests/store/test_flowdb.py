@@ -24,7 +24,7 @@ def test_flowdb_migrates_on_first_connect(tmp_path):
     fdb = FlowDb(tmp_path / "data" / "flows.sqlite")
     with fdb.connect() as conn:
         assert FLOWDB_TABLES <= _tables(conn)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 23
         assert "networks_json" in {r[1] for r in conn.execute("PRAGMA table_info(workloads)")}
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
@@ -41,7 +41,7 @@ def test_workload_networks_migrate_from_0020(tmp_path, monkeypatch):
         assert "networks_json" not in {r[1] for r in conn.execute("PRAGMA table_info(workloads)")}
     monkeypatch.setattr(storedb, "_migrations", original)
     with FlowDb(path).connect() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 23
         assert "networks_json" in {r[1] for r in conn.execute("PRAGMA table_info(workloads)")}
 
 

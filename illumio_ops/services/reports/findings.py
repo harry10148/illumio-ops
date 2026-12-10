@@ -62,6 +62,7 @@ from illumio_ops.services.reports.common import (
     analysis_window,
     earlier_record,
     host_name,
+    pb_deny_sentence,
     port_text,
     severity_name,
     tr,
@@ -104,6 +105,12 @@ class _Run:
         self.hosts: list[str] = []  # the hosts the current rule's rankings named (RuleOutcome.hosts)
         self.hosts_top = False
 
+    def pb_reasons(self, cond: str, params: list[Any]) -> tuple[int, int]:
+        """Of the Potentially Blocked flows `cond` matches: how many the PCE said a Deny Rule decided, and how many
+        carry no known reason (RuleOutcome.pb_deny, pb_unsure)."""
+        pb = f"({cond}) AND decision = 'potentially_blocked'"
+        return self.sum(pb, params, "deny_flows"), self.sum(pb, params, "unsure_flows")
+
     def sum(self, cond: str, params: list[Any], column: str = "flows") -> int:
         return int(self.conn.execute(f"SELECT COALESCE(SUM({column}), 0) FROM {_AGG} WHERE {cond}",
                                      params).fetchone()[0])
@@ -139,6 +146,7 @@ def _b001(r: _Run) -> RuleOutcome | None:
     cross = r.sum(f"{base} AND {CROSS_ENV}", pp)
     cross_allowed = r.sum(f"{base} AND {CROSS_ENV} AND decision = 'allowed'", pp)
     top, first = r.top(f"SELECT dst_key, SUM(flows) n FROM {_AGG} WHERE {base} GROUP BY dst_key ORDER BY n DESC", pp)
+    deny, unsure = r.pb_reasons(base, pp)
     params = {"n_total": total, "n_allowed": allowed, "n_pb": pb, "n_cross_env": cross,
               "named_ports": r.ports_text(base, pp), "top_destinations": top}
     if cross:
@@ -150,11 +158,13 @@ def _b001(r: _Run) -> RuleOutcome | None:
             f"SELECT dst_key, SUM(flows) n FROM {_AGG} WHERE {crossing} GROUP BY dst_key ORDER BY n DESC LIMIT {TOP}",
             pp))  # not r.top: these hosts are among the finding's already
         rec = "rpt_rule_b001_rec_critical_cross_env" if cross_allowed else "rpt_rule_b001_rec_pb_cross_env"
-        return RuleOutcome("B001", Severity.CRITICAL, "rpt_rule_b001_desc", rec, params, focus=first)
+        return RuleOutcome("B001", Severity.CRITICAL, "rpt_rule_b001_desc", rec, params, focus=first,
+                           pb_deny=deny, pb_unsure=unsure)
     if allowed:
         return RuleOutcome("B001", Severity.HIGH, "rpt_rule_b001_desc", "rpt_rule_b001_rec_allowed", params,
-                           focus=first)
-    return RuleOutcome("B001", Severity.MEDIUM, "rpt_rule_b001_desc", "rpt_rule_b001_rec_pb", params, focus=first)
+                           focus=first, pb_deny=deny, pb_unsure=unsure)
+    return RuleOutcome("B001", Severity.MEDIUM, "rpt_rule_b001_desc", "rpt_rule_b001_rec_pb", params, focus=first,
+                       pb_deny=deny, pb_unsure=unsure)
 
 
 def _simple(rule_id: str, ports: Collection[tuple[int, int | None]], decision: str, severity: Severity,
@@ -167,10 +177,11 @@ def _simple(rule_id: str, ports: Collection[tuple[int, int | None]], decision: s
             return None
         top, first = r.top(f"SELECT dst_key, SUM(flows) n FROM {_AGG} WHERE {cond} GROUP BY dst_key ORDER BY n DESC",
                            pp)
+        deny, unsure = r.pb_reasons(cond, pp)
         return RuleOutcome(rule_id, severity, desc, rec, {
             "n_flows": n, "named_ports": r.ports_text(cond, pp),
             "unique_src": r.conn.execute(f"SELECT COUNT(DISTINCT src_key) FROM {_AGG} WHERE {cond}", pp).fetchone()[0],
-            "top_destinations": top}, focus=first)
+            "top_destinations": top}, focus=first, pb_deny=deny, pb_unsure=unsure)
     return rule
 
 
@@ -398,12 +409,14 @@ def _l008(r: _Run) -> RuleOutcome | None:
     apps = r.conn.execute(
         f"SELECT dst_app, SUM(flows) n FROM {_AGG} WHERE {cond} GROUP BY dst_app ORDER BY n DESC LIMIT {TOP}",
         pp).fetchall()
+    deny, unsure = r.pb_reasons(cond, pp)
     # most of it going to hosts with no app label is not a "who": the focus stays empty. An app label named alone read
     # as a host ("the most is infra": 6.19.2 reader test, .135)
     return RuleOutcome("L008", Severity.HIGH, "rpt_rule_l008_desc", "rpt_rule_l008_rec", {
         "n_flows": n, "threshold": r.t.pb_lateral,
         "top_apps": ", ".join(f"{a or '—'} ({n_:,})" for a, n_ in apps)},
-        focus=tr(r.lang, "rpt_focus_dst_app", app=apps[0][0]) if apps and apps[0][0] else "")
+        focus=tr(r.lang, "rpt_focus_dst_app", app=apps[0][0]) if apps and apps[0][0] else "",
+        pb_deny=deny, pb_unsure=unsure)
 
 
 def _l009(r: _Run) -> RuleOutcome | None:
@@ -499,6 +512,13 @@ def _params(o: RuleOutcome) -> dict[str, Any]:
     return {k: f"{v:,}" if isinstance(v, int) and not isinstance(v, bool) else v for k, v in o.params.items()}
 
 
+def _found(o: RuleOutcome, lang: Language) -> str:
+    """What a rule found, with the Potentially Blocked flows among them the PCE said a Deny Rule decided (the rules
+    counting Potentially Blocked flows tell them apart: B001, B003, L008)."""
+    deny = pb_deny_sentence(lang, o.pb_deny, o.pb_unsure, connections=False)
+    return " ".join(x for x in (tr(lang, o.desc_key, **_params(o)), deny) if x)
+
+
 def as_findings(outcomes: list[RuleOutcome], lang: Language) -> tuple[Finding, ...]:
     """Every rule that fired, in the order given (outcomes are ranked): what it found (the fact), why that matters
     (the rule's fixed sentence), what the rule recommends, and the thing to do it belongs to (ACTION_CODES)."""
@@ -510,7 +530,7 @@ def as_findings(outcomes: list[RuleOutcome], lang: Language) -> tuple[Finding, .
         code = ACTION_CODES[(o.rule_id, o.rec_key)]
         name = tr(lang, info.name_key)
         out.append(Finding(
-            severity=o.severity, title=name, what=tr(lang, o.desc_key, **_params(o)), why=tr(lang, o.why_key or info.why_key, **_params(o)),
+            severity=o.severity, title=name, what=_found(o, lang), why=tr(lang, o.why_key or info.why_key, **_params(o)),
             action=tr(lang, o.rec_key, **_params(o)), techniques=info.techniques, action_code=code,
             hosts=o.hosts[:FINDING_HOSTS_MAX], hosts_more=max(0, len(o.hosts) - FINDING_HOSTS_MAX),
             hosts_top=o.hosts_top,
@@ -546,7 +566,7 @@ def outcomes_table(outcomes: list[RuleOutcome], lang: Language, *, title: str,
         mitre = techniques_text(info.techniques)
         if o.severity is None:
             return (*head, tr(lang, "rpt_rule_not_evaluated"), tr(lang, "rpt_rule_error", error=o.error), "", mitre)
-        return (*head, severity_name(lang, o.severity.value), tr(lang, o.desc_key, **_params(o)),
+        return (*head, severity_name(lang, o.severity.value), _found(o, lang),
                 tr(lang, o.rec_key, **_params(o)), mitre)
     columns = (Column(key="rule", label=tr(lang, "rpt_col_rule")), Column(key="name", label=tr(lang, "rpt_col_name")),
                Column(key="category", label=tr(lang, "rpt_col_category")),

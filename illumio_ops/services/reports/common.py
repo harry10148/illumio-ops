@@ -68,6 +68,24 @@ def tr(lang: Language, msg: str, /, **params: object) -> str:
     return translate(lang, msg, {k: "" if v is None else str(v) for k, v in params.items()})
 
 
+# The sentence beside a Potentially Blocked number some of whose flows the PCE said a Deny Rule decided: by unit, and
+# with the number a floor when some of them carry no reason (stored before 6.19.8).
+_PB_DENY_KEYS = {(False, False): "rpt_pb_deny_records", (False, True): "rpt_pb_deny_records_floor",
+                 (True, False): "rpt_pb_deny_connections", (True, True): "rpt_pb_deny_connections_floor"}
+
+
+def pb_deny_sentence(lang: Language, deny: int, unsure: int, *, connections: bool) -> str | None:
+    """What a Potentially Blocked number holds besides flows no rule allows yet: the ones the PCE marked as stopped
+    by a Deny Rule (or an Override Deny), whom "write the rule" does not fit — a rule already says to block them, and
+    Selective blocks them as Full does. None when the PCE marked none: the number's own wording (no rule allows them)
+    stands, as it did before the PCE's reason was kept. `unsure`, of the same number, the ones without a known reason
+    (flowsource.UNSURE_REASON_SQL): then `deny` is at least. Lab 2026-12-10: a Deny Rule on a Visibility Only host's
+    inbound port made its connections Potentially Blocked; the PCE's GUI said nothing more."""
+    if deny <= 0:
+        return None
+    return tr(lang, _PB_DENY_KEYS[(connections, unsure > 0)], n=f"{deny:,}", unsure=f"{unsure:,}")
+
+
 def utc_days_note(start: datetime, end: datetime, lang: Language) -> tuple[str, ...]:
     """The data note of a report that counts traffic over a period whose days are not UTC days: the PCE keeps
     traffic by UTC day (services/collect/windows.py), so the first and the last day are counted whole. Nothing when

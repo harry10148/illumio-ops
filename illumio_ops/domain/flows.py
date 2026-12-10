@@ -24,6 +24,11 @@ PAIRING_MAX_GAP_SECONDS = 600
 # exporter sends) does not: it has a record for each direction of a connection (domain/echo.py), and a copy of what a
 # VEN at either end reported. Any other value is taken as reported, as a VEN's is.
 INGEST_CLIENT = "flowlink"
+# The PCE's boundary_decision values that say a Deny Rule (or an Override Deny) is why the flow is not allowed
+# (REST API 25.2/26.1: traffic query boundary_decisions). A flow not allowed without the field: no allow rule matched it.
+# blocked_non_illumio_rule (a firewall rule Illumio did not write) and any value not known here are no Deny Rule of
+# the policy: a report counts them among the reasons it cannot name (services/flowsource.py: UNSURE_REASON_SQL).
+DENY_REASONS = ("blocked", "override_deny_rule")
 
 
 class FlowShapeError(ValueError):
@@ -60,6 +65,9 @@ class FlowRecord:
     transmission: str | None
     network_href: str | None
     client_type: str | None = None  # None: the PCE did not say (a record stored before 6.18.0 has none)
+    # The PCE's boundary_decision: '' when it gave none (no allow rule matched); None: not recorded (a record stored
+    # before 6.19.8 has none), which is not "no Deny Rule".
+    boundary_decision: str | None = None
 
     @property
     def ingest(self) -> bool:
@@ -162,12 +170,22 @@ def normalize_flow(raw: Mapping[str, Any]) -> FlowRecord:
         transmission=raw.get("transmission") or None,
         network_href=network.get("href") or None,
         client_type=_client_type(raw),
+        boundary_decision=_boundary_decision(raw),
     )
 
 
 def _client_type(raw: Mapping[str, Any]) -> str | None:
     value = raw.get("client_type")
     return value.strip().lower() or None if isinstance(value, str) else None
+
+
+def _boundary_decision(raw: Mapping[str, Any]) -> str | None:
+    """'' when the record carries none (the PCE leaves the field out when no Deny Rule decided: lab and NFR,
+    2026-12-10); a value of another type is not read as one, and stays not recorded."""
+    value = raw.get("boundary_decision")
+    if value is None:
+        return ""
+    return value.strip().lower() if isinstance(value, str) else None
 
 
 def record_key(r: FlowRecord) -> str:

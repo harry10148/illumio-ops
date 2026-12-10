@@ -164,6 +164,10 @@ class RuleOutcome:
     hosts: tuple[str, ...] = ()  # the hosts its rankings named, as shown; hosts_top: those rankings were cut at their top
     hosts_top: bool = False
     why_key: str = ""  # in place of the rule's fixed sentence, one about what the period showed (its params apply)
+    # Of the Potentially Blocked flows the finding counts: the ones the PCE said a Deny Rule decided, and the ones with
+    # no known reason (services/reports/common.pb_deny_sentence)
+    pb_deny: int = 0
+    pb_unsure: int = 0
 
 
 def ranked(outcomes: list[RuleOutcome]) -> list[RuleOutcome]:
