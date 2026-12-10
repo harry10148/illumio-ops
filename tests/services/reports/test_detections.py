@@ -226,15 +226,20 @@ def test_until_the_baseline_is_full_the_report_says_its_kinds_have_not_judged(tm
     real = detections.load_lateral_context
     ctx = configured_ctx(tmp_path, mode="full")
 
-    def build(days):
+    def build(days, backfilling=False):
         monkeypatch.setattr(detections, "load_lateral_context", lambda c, now=None: replace(
-            real(c, now=now), baseline_days=days, baseline_required=30, baseline_backfilling=False))
+            real(c, now=now), baseline_days=days, baseline_required=30, baseline_backfilling=backfilling))
         return specs()[ReportType.DETECTIONS].build(_input(ctx, Language.ZH_TW))
 
     said = translate(Language.ZH_TW, "rpt_det_baseline_accumulating", {
         "days": "4", "required": "30", "section": translate(Language.ZH_TW, "rpt_det_sec_how")})
     assert said in build(4.2).data_quality
     assert not [q for q in build(30.0).data_quality if "基準期目前" in q]
+    # the first backfill: the days may already reach 30 while it runs; "30／30, not full" is not said
+    during = build(30.0, backfilling=True).data_quality
+    assert translate(Language.ZH_TW, "rpt_det_baseline_backfilling", {
+        "section": translate(Language.ZH_TW, "rpt_det_sec_how")}) in during
+    assert not [q for q in during if "基準期目前" in q]
     lightweight = configured_ctx(tmp_path / "lw", mode="lightweight")  # no detector runs: said once, as unmeasured
     monkeypatch.setattr(detections, "load_lateral_context", lambda c, now=None: replace(
         real(c, now=now), baseline_days=4.2, baseline_required=30))

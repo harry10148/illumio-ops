@@ -282,7 +282,10 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     limits.extend(method.set_aside_notes(ch, set_aside, lang, inp.tz))  # the old rules' detections, left out
     # The detectors that wait for the baseline did not judge: their 0 is not "none happened" (6.19.6 added the pivot
     # chain to them). The lateral report says it among its own notes (rpt_lat_baseline_accumulating).
-    if detection_mode and not lateral.baseline_full():
+    # While the first backfill runs the days may already reach the requirement: "30 of 30, not full" says nothing.
+    if detection_mode and lateral.baseline_backfilling:
+        limits.append(tr(lang, "rpt_det_baseline_backfilling", section=tr(lang, "rpt_det_sec_how")))
+    elif detection_mode and not lateral.baseline_full():
         limits.append(tr(lang, "rpt_det_baseline_accumulating", days=f"{lateral.baseline_days:.0f}",
                          required=lateral.baseline_required, section=tr(lang, "rpt_det_sec_how")))
 
