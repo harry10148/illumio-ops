@@ -348,3 +348,20 @@ def test_the_chains_the_old_pivot_rule_made_are_left_out_and_said_apart(ctx, rep
     text = str(doc.model_dump())
     assert said in text and "6.18.0" not in text
     assert "ftp-standing" not in text
+
+
+def test_every_detector_a_migration_marks_changed_has_its_sentence():
+    """A migration that marks a detector changed (detector_change) without a sentence for it in DETECTOR_CHANGE_KEYS
+    would fail every report of a period holding that detector's old detections."""
+    import re
+    from pathlib import Path
+
+    from illumio_ops.domain.values import DetectorKind
+    from illumio_ops.store import flowdb
+
+    sql = "\n".join(p.read_text() for p in Path(flowdb.__file__).parent.joinpath("migrations").glob("*.sql"))
+    marked = set(re.findall(r"INSERT INTO detector_change[^;]*?SELECT\s+'([a-z_]+)'", sql))
+    assert marked == {"pivot_chain"}
+    assert {DetectorKind(k) for k in marked} <= set(method.DETECTOR_CHANGE_KEYS)
+    for k in method.DETECTOR_CHANGE_KEYS.values():
+        assert translate(Language.ZH_TW, k) != k and translate(Language.EN, k) != k

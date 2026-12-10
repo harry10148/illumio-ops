@@ -11,9 +11,10 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 
-from illumio_ops.domain.values import Language
+from illumio_ops.domain.values import DetectorKind, Language
 from illumio_ops.i18n import translate
 from illumio_ops.services.context import AppContext
+from illumio_ops.services.reports.common import DETECTOR_NAME_KEYS
 from illumio_ops.store.flowdb import analysis
 from illumio_ops.store.flowdb import echo as echo_store
 from illumio_ops.store.flowdb.analysis import DetectorSetAside
@@ -86,6 +87,11 @@ def set_aside(conn: sqlite3.Connection, start: datetime, end: datetime) -> SetAs
                     tuple(analysis.detections_set_aside_by_detector(conn, start, end)))
 
 
+# What changed in a detector's judgment, for each detector a migration marks changed (detector_change): a migration
+# that marks another detector adds its sentence here (tests/services/reports/test_counting_method.py checks both).
+DETECTOR_CHANGE_KEYS: dict[str, str] = {DetectorKind.PIVOT_CHAIN: "rpt_det_changed_pivot_chain"}
+
+
 def set_aside_notes(ch: CountingChange | None, sa: SetAside, lang: Language, tz: tzinfo | None) -> list[str]:
     """The data notes on the detections of a period the reads left out: made by the rules before ch (or before
     their detector's own change), not found again since. From the upgrade (changed_at), not from when the traffic
@@ -96,8 +102,9 @@ def set_aside_notes(ch: CountingChange | None, sa: SetAside, lang: Language, tz:
                                                            "date": _when(ch.changed_at, tz)}))
     for d in sa.by_detector:
         notes.append(translate(lang, "rpt_det_set_aside_detector", {
-            "n": f"{d.n:,}", "kind": translate(lang, f"detector_name_{d.detector}"), "version": d.version,
-            "date": _when(d.changed_at, tz), "why": translate(lang, f"rpt_det_changed_{d.detector}")}))
+            "n": f"{d.n:,}", "kind": translate(lang, DETECTOR_NAME_KEYS[DetectorKind(d.detector)]),
+            "version": d.version, "date": _when(d.changed_at, tz),
+            "why": translate(lang, DETECTOR_CHANGE_KEYS[DetectorKind(d.detector)])}))
     return notes
 
 
