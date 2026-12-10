@@ -4276,7 +4276,7 @@
   "rpt_hosts_told_apart": "名稱相同的不同主機，名稱後面括號內是它的位址或 PCE 編號末六碼，用來區分。",
   "rpt_lat_kpi_latest_with": "和{names}一樣，是最近一次分析（{at}）的結果，和報表其他段落一致，不是本期最後一天的數字。",
   "rpt_pb_deny_records": "這些 Potentially Blocked 流量中，有 {n} 筆 PCE 標出是 Deny Rule 要擋的：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
-  "rpt_pb_deny_records_floor": "這些 Potentially Blocked 流量中，至少有 {n} 筆 PCE 標出是 Deny Rule 要擋的（另有 {unsure} 筆收進來時沒有記錄原因）：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
+  "rpt_pb_deny_records_floor": "這些 Potentially Blocked 流量中，至少有 {n} 筆 PCE 標出是 Deny Rule 要擋的（另有 {unsure} 筆是本系統開始記下這項原因之前收進來的，分不出是哪一種）：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
   "rpt_pb_deny_connections": "這些 Potentially Blocked 連線中，有 {n} 次 PCE 標出是 Deny Rule 要擋的：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
-  "rpt_pb_deny_connections_floor": "這些 Potentially Blocked 連線中，至少有 {n} 次 PCE 標出是 Deny Rule 要擋的（另有 {unsure} 次收進來時沒有記錄原因）：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。"
+  "rpt_pb_deny_connections_floor": "這些 Potentially Blocked 連線中，至少有 {n} 次 PCE 標出是 Deny Rule 要擋的（另有 {unsure} 次是本系統開始記下這項原因之前收進來的，分不出是哪一種）：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。"
 }
