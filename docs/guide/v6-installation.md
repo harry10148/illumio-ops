@@ -1,6 +1,6 @@
 ---
 title: v6 安裝、升級與回退
-last_verified: 2026-12-09
+last_verified: 2026-12-10
 verified_against:
   - illumio_ops/services/reports/method.py
   - illumio_ops/services/collect/reset.py
@@ -16,6 +16,7 @@ verified_against:
   - illumio_ops/migrate/v5.py
   - illumio_ops/migrate/v5_write.py
   - illumio_ops/migrate/v5_handover.py
+  - illumio_ops/store/flowdb/migrations/0023_boundary_decision.sql
 ---
 
 # v6 安裝、升級與回退
@@ -196,6 +197,24 @@ NetFlow 的回聲要有約 3 天的流量歷史才分得出來（lab 實測：�
 使用 Flowlink 時，不要把閘道器（防火牆）的 WAN IP 放進 PCE 的 unmanaged workload。Flowlink 只留下至少一端命中 workload 的
 NetFlow 紀錄；WAN IP 放進 workload 之後，網際網路往返閘道器的流量都會被收進來，回聲與公網紀錄會大量增加。網際網路方向的
 流量應該在閘道器上看。
+
+### 升級到 6.19.8：Potentially Blocked 裡由 Deny Rule 要擋的部分
+
+主機在 Visibility Only 時，Deny Rule 只記錄、不擋，被它命中的連線在 PCE 的畫面上一樣只顯示 Potentially Blocked，
+跟「沒有規則允許」的連線看不出差別。PCE 的 API 會在這種紀錄上另外標出原因（`boundary_decision`），6.19.8 起會存下來：
+
+```
+Potentially Blocked 的紀錄           報表怎麼說
+┌──────────────────────────────┐
+│ 沒有標原因                     │  沒有規則允許（原本的說法）
+│ 標為 Deny Rule／Override Deny │  在數字旁寫出有幾筆：已經有規則要擋，不是還沒寫規則；
+│                                │  那一端切到 Selective 或 Full 就會擋下
+│ 升級前存的（沒有記錄原因）      │  分不出來：有標出的筆數只算得到下限，句子寫「至少」
+└──────────────────────────────┘
+```
+
+- 只有 PCE 標出 Deny Rule 的紀錄時才會多這一句；環境裡沒有這種連線時，報表和之前一樣。
+- 升級前存的紀錄不會回頭補；升級後約 30 分鐘內重新拉到的紀錄會補上原因。報表期間完全落在升級後，就不會再出現「至少」。
 
 ### 回到升級前的版本
 

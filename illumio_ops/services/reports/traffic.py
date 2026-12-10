@@ -30,7 +30,12 @@ from illumio_ops.services.flowsource import (
     traffic_volume,
 )
 from illumio_ops.services.reports import findings, flowsections
-from illumio_ops.services.reports.common import DECISION_KEYS, port_text, tr
+from illumio_ops.services.reports.common import (
+    DECISION_KEYS,
+    pb_deny_sentence,
+    port_text,
+    tr,
+)
 from illumio_ops.services.reports.generate import (
     caveats_in_order,
     coverage_text,
@@ -72,9 +77,13 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
         update={"start": prev_start, "end": inp.start}))) if prev_known else None)
     no_flows = t("rpt_no_flows_filtered" if inp.params.filter is not None else "rpt_no_flows")
     now_v = _kpi_values(totals)
+    pb = next((d for d in totals.by_decision if d.decision == "potentially_blocked"), None)
+    # beside the number: of its connections, the ones the PCE said a Deny Rule decided (no rule to write for them)
+    notes = {"pb_connections": pb_deny_sentence(lang, pb.deny_connections, pb.unsure_connections, connections=True)
+             if pb is not None else None}
     kpis = tuple(Kpi(key=k, label=t(label), value=now_v[k] if totals.flows else None,
                      previous=before[k] if before is not None else None, better=_BETTER.get(k, "neutral"),
-                     note=None if totals.flows else no_flows) for k, label in _KPI_KEYS.items())
+                     note=notes.get(k) if totals.flows else no_flows) for k, label in _KPI_KEYS.items())
 
     def pct(n: int, d: int) -> str:  # 2 blocked records of 640,000 are no "0.0%" (6.19.3 acceptance)
         return flowsections.share_text(lang, n, d)

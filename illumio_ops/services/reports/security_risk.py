@@ -50,7 +50,12 @@ from illumio_ops.domain.values import (
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.flowsource import FlowTotals, flow_totals
 from illumio_ops.services.reports import findings, flowsections, reads
-from illumio_ops.services.reports.common import DECISION_KEYS, MODE_KEYS, tr
+from illumio_ops.services.reports.common import (
+    DECISION_KEYS,
+    MODE_KEYS,
+    pb_deny_sentence,
+    tr,
+)
 from illumio_ops.services.reports.generate import (
     caveats_in_order,
     coverage_text,
@@ -249,6 +254,13 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
                                     for k in _FLOW_KPIS}
     if totals.undecided.flows:  # these two count decided connections: say where the others are
         notes.update(dict.fromkeys(("unmanaged_connections", "admin_open_connections"), t("rpt_kpi_decided_only")))
+    # of the Potentially Blocked flows, the ones the PCE said a Deny Rule decided: beside the number, and beside the
+    # chapter's suggested rules, which do not fit them (a rule already says to block them)
+    pb_totals = next((d for d in totals.by_decision if d.decision == "potentially_blocked"), None)
+    if pb_totals is not None and notes.get("pb_flows") is None:
+        notes["pb_flows"] = pb_deny_sentence(lang, pb_totals.deny_flows, pb_totals.unsure_flows, connections=False)
+    pb_deny_said = (pb_deny_sentence(lang, pb_totals.deny_connections, pb_totals.unsure_connections, connections=True)
+                    if pb_totals is not None else None)
     maturity_said = no_flows if not totals.flows else maturity_note() if score.grade else t("rpt_sec_maturity_none")
     if no_ransomware_snapshot and totals.flows:
         maturity_said = " ".join((maturity_said, t("rpt_sec_no_previous_parts")))
@@ -429,11 +441,13 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
                     blocks=coverage_blocks),
             # by app pair, then the same connections by port (its own chapter, "Ports with gaps", until 6.10.0);
             # the chapter opens its first ranking in the workbench
-            Section(id="uncovered", title=t("rpt_sec_sec_uncovered"), intro=t("rpt_sec_uncovered_intro"),
+            Section(id="uncovered", title=t("rpt_sec_sec_uncovered"),
+                    intro=t("rpt_sec_uncovered_intro", section=t("rpt_sec_sec_pb")),
                     blocks=(uncovered, port_gaps), workbench_link=link(UNCOVERED, by_app_src, by_app_dst)),
             Section(id="enforcement", title=t("rpt_sec_sec_enforcement"), intro=t("rpt_sec_enforcement_intro"),
                     blocks=(enforcement,)),
-            Section(id="pb", title=t("rpt_sec_sec_pb"), intro=t("rpt_sec_pb_intro"), blocks=(pb,),
+            Section(id="pb", title=t("rpt_sec_sec_pb"), intro=t("rpt_sec_pb_intro"),
+                    blocks=(pb, *((TextBlock(paragraphs=(pb_deny_said,)),) if pb_deny_said else ())),
                     workbench_link=link(PB_ONLY, by_app_dst, by_service)),
             *flowsections.monitor_only_section(inp, spec, saw, hosts=lc.hosts),
             *findings.unevaluated_section(_by_category(outcomes), lang,

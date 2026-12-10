@@ -64,7 +64,8 @@ _REFRESH = (
     "service_user = CASE WHEN direction = 'inbound' THEN COALESCE(service_user, ?) ELSE service_user END, "
     "origin = CASE WHEN origin = 'ingest' THEN 'ingest' ELSE ? END, "
     "ingested_at = CASE WHEN ? = 'ingest' THEN ? ELSE ingested_at END, "
-    "client_type = COALESCE(client_type, ?) "  # once said, kept: one record has one reporter
+    "client_type = COALESCE(client_type, ?), "  # once said, kept: one record has one reporter
+    "boundary_decision = COALESCE(boundary_decision, ?) "  # a row stored before 6.19.8 learns it when pulled again
     "WHERE id = ?"
 )
 
@@ -74,9 +75,9 @@ _INSERT = (
     "src_label_set, dst_label_set, port, proto, initiator_process, initiator_user, service_process, "
     "service_user, windows_service, policy_decision, first_detected, last_detected, num_connections, "
     "bytes_in, bytes_out, own_bytes_in, own_bytes_out, state, transmission, network_href, origin, ingested_at, "
-    "client_type, ingest, counted_connections, counted_bytes) "  # a new record: no count recorded as growth yet
+    "client_type, ingest, boundary_decision, counted_connections, counted_bytes) "  # a new record: no growth yet
     "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-    "?, ?, 0, 0)"
+    "?, ?, ?, 0, 0)"
 )
 
 # Whether flow ingest reported a row (domain/flows.py: ingested), for a row whose client_type or own process changed.
@@ -97,7 +98,7 @@ def _insert(conn: sqlite3.Connection, r: FlowRecord, key: str, conn_key: str, or
         None if outbound else r.own_process, None if outbound else r.own_user,
         r.windows_service, r.policy_decision, db_time(r.first_detected), db_time(r.last_detected),
         r.num_connections, r.bytes_in, r.bytes_out, r.bytes_in, r.bytes_out, r.state, r.transmission, r.network_href,
-        origin.value, stamp, r.client_type, int(r.ingest),
+        origin.value, stamp, r.client_type, int(r.ingest), r.boundary_decision,
     ))
 
 
@@ -109,7 +110,7 @@ def _refresh(conn: sqlite3.Connection, row_id: int, r: FlowRecord, origin: DataO
         r.bytes_in, r.bytes_in, r.bytes_in, r.bytes_out, r.bytes_out, r.bytes_out,
         last, r.state,
         r.own_process, r.own_user, r.own_process, r.own_user,
-        origin.value, origin.value, stamp, r.client_type, row_id,
+        origin.value, origin.value, stamp, r.client_type, r.boundary_decision, row_id,
     ))
     conn.execute(f"UPDATE flows SET ingest = {INGEST_SQL} WHERE id = ?", (row_id,))
 
@@ -117,7 +118,8 @@ def _refresh(conn: sqlite3.Connection, row_id: int, r: FlowRecord, origin: DataO
 # The record's own counts (a primary row's bytes_* are its connection's).
 _STORED = ("SELECT id, conn_key, direction, last_detected, num_connections, own_bytes_in AS bytes_in, "
            "own_bytes_out AS bytes_out, initiator_process, "
-           "initiator_user, service_process, service_user, origin, counted_connections, client_type, ingest FROM flows "
+           "initiator_user, service_process, service_user, origin, counted_connections, client_type, ingest, "
+           "boundary_decision FROM flows "
            "WHERE record_key = ?")
 
 # A VEN's record replacing an ingested one stored under the same key (domain/flows.py: merge_sightings): it is taken
@@ -131,6 +133,7 @@ _OVERWRITE = (
     "service_user = CASE WHEN direction = 'inbound' THEN ? ELSE service_user END, "
     "windows_service = ?, policy_decision = ?, last_detected = ?, num_connections = ?, bytes_in = ?, bytes_out = ?, "
     "own_bytes_in = ?, own_bytes_out = ?, state = ?, transmission = ?, network_href = ?, client_type = ?, ingest = 0, "
+    "boundary_decision = ?, "
     "origin = CASE WHEN origin = 'ingest' THEN 'ingest' ELSE ? END, "
     "ingested_at = CASE WHEN ? = 'ingest' THEN ? ELSE ingested_at END WHERE id = ?")
 
@@ -142,7 +145,8 @@ def _overwrite(conn: sqlite3.Connection, row_id: int, r: FlowRecord, origin: Dat
         label_set_id(conn, r.src_labels), label_set_id(conn, r.dst_labels),
         r.own_process, r.own_user, r.own_process, r.own_user, r.windows_service, r.policy_decision,
         db_time(r.last_detected), r.num_connections, r.bytes_in, r.bytes_out, r.bytes_in, r.bytes_out, r.state,
-        r.transmission, r.network_href, r.client_type, origin.value, origin.value, stamp, row_id,
+        r.transmission, r.network_href, r.client_type, r.boundary_decision, origin.value, origin.value, stamp,
+        row_id,
     ))
 
 
@@ -157,6 +161,7 @@ def _adds_nothing(old: sqlite3.Row, r: FlowRecord, origin: DataOrigin) -> bool:
             and not (r.own_process and old[f"{side}_process"] is None)
             and not (r.own_user and old[f"{side}_user"] is None)
             and not (r.client_type and old["client_type"] is None)
+            and not (r.boundary_decision is not None and old["boundary_decision"] is None)
             and (old["origin"] == DataOrigin.INGEST.value or old["origin"] == origin.value))
 
 
