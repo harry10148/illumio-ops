@@ -327,12 +327,31 @@ def _share_cell(col: Column, value: Cell, tz: tzinfo | None, attrs: str = "") ->
             f'<progress class="share-bar" max="100" value="{float(m.group(1)):g}" aria-hidden="true"></progress></td>')
 
 
+# A run of this many printable ASCII characters without a space (a generated process name, a hash, a long path) gets
+# a break opportunity every BREAK_EVERY characters: a table cell wraps only where the text lets it, and a column is
+# never narrower than its longest unbroken run, so one such run held the detection list 111 px wider than an A4 page
+# (lab .106, 6.19.6 preview: zoom_cm_f588…_.exe, 113 characters). <wbr> changes neither the text read nor copied.
+_LONG_RUN = re.compile(r"[!-~]{30,}")
+BREAK_EVERY = 16
+
+
+def _breakable(text: str) -> str:
+    """text escaped, with <wbr> inside every run _LONG_RUN matches."""
+    out, at = [], 0
+    for m in _LONG_RUN.finditer(text):
+        run = m.group()
+        out += [_esc(text[at:m.start()]),
+                "<wbr>".join(_esc(run[i:i + BREAK_EVERY]) for i in range(0, len(run), BREAK_EVERY))]
+        at = m.end()
+    return "".join(out) + _esc(text[at:])
+
+
 def _cell(col: Column, value: Cell, tz: tzinfo | None, lang: Language) -> str:
     text = cell_text(col, value, tz)
     if len(text) > CELL_SOFT_MAX:
-        cut = _esc(text[:CELL_SOFT_MAX])
+        cut = _breakable(text[:CELL_SOFT_MAX])
         return f'{cut}<span class="note">{_esc(tr(lang, "rpt_cell_cut", n=len(text)))}</span>'
-    return _esc(text)
+    return _breakable(text)
 
 
 _XLSX_BESIDE: ContextVar[bool] = ContextVar("xlsx_beside", default=True)  # for the length of one render_html call

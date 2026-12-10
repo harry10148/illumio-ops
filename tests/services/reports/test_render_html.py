@@ -43,8 +43,21 @@ def test_html_escapes_cells(doc_with_rows):
 
 
 def test_html_long_cell_points_to_xlsx(doc_with_rows):
-    out = render_html(doc_with_rows(1, cell="x" * 2500), tz=UTC)
+    out = render_html(doc_with_rows(1, cell="x" * 2500), tz=UTC).replace("<wbr>", "")
     assert "x" * 2001 not in out and "x" * 2000 in out and "2500" in out
+
+
+def test_a_long_run_without_spaces_may_break_and_reads_the_same():
+    """6.19.6 preview, lab .106: a 113-character process name held the detection list 111 px wider than A4."""
+    name = "zoom_cm_f588or5vz9vvrzo4_mx0sqg3mzkeizd1dhg9kj6fg+uk72nztc4ijn@2cpyqq9u7jqllzeo_kb0bad6fabbbdc5a9_.exe"
+    t = _tbl(_cols("what", "host"), [(f"新的發起程式：{name} 首次在 TP-PC 上發起連線", "a<b&c-" * 6)])
+    out = render_html(make_doc(sections=(Section(id="s", title="S", blocks=(t,)),)), tz=UTC)
+    [cell, host] = [td for td in re.findall(r"<td[^>]*>(.*?)</td>", out)]
+    assert cell.count("<wbr>") == len(name) // 16 and cell.replace("<wbr>", "") == f"新的發起程式：{name} 首次在 TP-PC 上發起連線"
+    assert "<wbr>" in host and host.replace("<wbr>", "") == "a&lt;b&amp;c-" * 6  # breaks fall between whole entities
+    short = render_html(make_doc(sections=(Section(id="s", title="S", blocks=(_tbl(_cols("h"), [("k8s-node02.lab.local",)]),)),)),
+                        tz=UTC)
+    assert "<wbr>" not in short
 
 
 def test_kpi_without_value_is_not_zero():
