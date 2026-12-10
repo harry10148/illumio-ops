@@ -398,8 +398,25 @@ def detect_pivot_chain(inp: DetectorInput) -> tuple[list[Detection], DetectorSta
     """A → B, then B → C, both on management ports and not blocked, "connected in time": B → C last seen no
     earlier than A → B was first seen, and started no later than chain_window after A → B was last seen.
     Flow times come in ten-minute reporting buckets, so the two legs may share one: the summary says the
-    legs connect in time, never that it is a proven chain."""
+    legs connect in time, never that it is a proven chain.
+
+    At least one leg is new: the baseline first saw it no earlier than chain_window before the window (a leg the
+    baseline does not hold is new). Two legs that have both run for days are a standing path, which the exposure
+    analysis shows; that one follows the other in time says nothing when the first recurs every few minutes.
+    Lab .106, December 2026: 68 of 101 chains were two standing legs, e.g. a backup into the file server every
+    ten minutes and a deploy account's SSH out of it every 45, two schedules that had never run together. Not
+    before the baseline is full: until then every leg looks new."""
+    if not inp.baseline_full:
+        return [], DetectorStatus(DetectorKind.PIVOT_CHAIN, DetectorState.ACCUMULATING,
+                                  "detector_baseline_accumulating",
+                                  {"days": round(inp.baseline_days, 1), "required": inp.baseline_required})
     cfg = inp.config
+    since = inp.window[0] - cfg.chain_window
+
+    def new(o: Obs) -> bool:
+        first = inp.baseline_first_seen.get((o.src_key, o.dst_key, o.port if o.port is not None else -1, o.proto))
+        return first is None or first > since
+
     legs = [o for o in of_class(inp, EXECUTION) if not_blocked(o)]
     from_host: dict[str, list[Obs]] = {}
     for o in legs:
@@ -409,7 +426,7 @@ def detect_pivot_chain(inp: DetectorInput) -> tuple[list[Detection], DetectorSta
         for bc in from_host.get(ab.dst_key, ()):
             if bc.dst_key == ab.src_key or not (evaluable(ab, inp) or evaluable(bc, inp)):
                 continue
-            if bc.last >= ab.first and bc.first <= ab.last + cfg.chain_window:
+            if bc.last >= ab.first and bc.first <= ab.last + cfg.chain_window and (new(ab) or new(bc)):
                 chains.setdefault((ab.src_key, ab.dst_key, bc.dst_key), (ab, bc))
     per_pivot: Counter[str] = Counter(b for _, b, _ in chains)
     out, kept = [], Counter[str]()

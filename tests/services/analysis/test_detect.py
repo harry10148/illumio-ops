@@ -244,3 +244,41 @@ def test_a_workload_numbered_in_public_space_is_still_detected(tmp_path):
     ctx = _ctx_with(tmp_path, _from_internet(workload=True))
     run_detection(ctx, now=NOW)
     assert [d["detector"] for d in _detections(ctx)] == ["fanout"]
+
+
+def _leg(src, dst, port, first, last):
+    raw = raw_flow(1, first, last, port=port)
+    for end, (key, ip) in (("src", src), ("dst", dst)):
+        raw[end]["ip"] = ip
+        raw[end]["workload"].update(href=f"/orgs/1/workloads/{key}", hostname=key)
+    return normalize_flow(raw)
+
+
+A, B, C = ("a", "10.0.1.1"), ("b", "10.0.1.2"), ("c", "10.0.1.3")
+
+
+def _chain_ctx(tmp_path, *, standing):
+    """a → b on 445 last seen before the window (lo is NOW - 90 min), b → c on 22 in it; standing: both legs
+    also seen three days ago."""
+    recs = [_leg(A, B, 445, NOW - minutes(100), NOW - minutes(95)), _leg(B, C, 22, NOW - minutes(80), NOW - minutes(10))]
+    if standing:
+        old = NOW - timedelta(days=3)
+        recs += [_leg(A, B, 445, old, old + minutes(5)), _leg(B, C, 22, old, old + minutes(5))]
+    c = configured_ctx(tmp_path)
+    with c.flows().connect() as conn:
+        upsert_flows(conn, recs, origin=DataOrigin.INGEST, now=NOW)
+        ingest_state.add_coverage(conn, IngestSource.TRAFFIC, NOW - timedelta(days=60), NOW)
+        ingest_state.mark_ok(conn, IngestSource.TRAFFIC, NOW, watermark=NOW, rows=0)
+    return c
+
+
+@pytest.mark.parametrize("standing", [False, True])
+def test_a_chain_is_judged_by_both_legs_first_seen(tmp_path, standing):
+    # The leg before the window is looked up in the baseline too: unknown, it would count as new and a chain of
+    # two standing legs would be reported again. Without the standing history a → b is new and the chain is found.
+    ctx = _chain_ctx(tmp_path, standing=standing)
+    r = run_detection(ctx, now=NOW)
+    assert r.window[0] == NOW - minutes(90)
+    assert next(s for s in r.statuses if s["detector"] == "pivot_chain")["state"] == "ok"
+    chains = [d for d in _detections(ctx) if d["detector"] == "pivot_chain"]
+    assert len(chains) == (0 if standing else 1)

@@ -107,7 +107,7 @@ def focus_view(ctx: AppContext, *, now: datetime | None = None) -> FocusView:
     at = (now or datetime.now(UTC)).astimezone(UTC)
     with ctx.flows().connect() as conn:
         require_same_pce(conn, ctx.settings.current().pce)  # a switch not yet cleared: not the previous PCE's list
-        row = analysis.read_result(conn, "focus")
+        row = analysis.read_focus(conn)
     if row is None:
         return FocusView(computed_at=None, stale=False, items=[], sources_status={})
     result = json.loads(row["result_json"])

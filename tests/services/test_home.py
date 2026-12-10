@@ -41,6 +41,20 @@ def test_focus_not_computed(ctx):
     assert v.computed_at is None and v.items == [] and not v.stale
 
 
+def test_a_focus_list_made_before_the_detection_rules_changed_is_not_shown(ctx):
+    """6.19.6: until the hourly analysis makes it again, the list still ranks the old rule's pivot chains."""
+    from illumio_ops.store.flowdb.db import db_time
+    _store(ctx, [_item("detection", "investigate")], at=NOW - timedelta(minutes=20))
+    with ctx.flows().connect() as conn:
+        conn.execute("INSERT INTO detector_change (detector, version, changed_at) VALUES ('pivot_chain', '6.19.6', ?)",
+                     (db_time(NOW - timedelta(minutes=10)),))
+        conn.commit()
+    v = home.focus_view(ctx, now=NOW)
+    assert v.computed_at is None and v.items == []  # said as not made yet, as on a new install
+    _store(ctx, [_item("detection", "investigate")], at=NOW - timedelta(minutes=5))
+    assert len(home.focus_view(ctx, now=NOW).items) == 1
+
+
 def test_focus_stale(ctx):
     _store(ctx, [], at=NOW - timedelta(hours=3))
     assert home.focus_view(ctx, now=NOW).stale

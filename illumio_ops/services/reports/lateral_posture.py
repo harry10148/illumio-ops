@@ -607,14 +607,14 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     period = inp.end - inp.start
     with reads.reading(inp.ctx) as conn:
         exposure_row = analysis.read_result(conn, "exposure")
-        focus_row = analysis.read_result(conn, "focus")
+        focus_row = analysis.read_focus(conn)
         snaps = analysis.lateral_snapshots(conn, db_day(inp.start - period - timedelta(days=1)),
                                            db_day(inp.end - timedelta(microseconds=1)))
         counts = analysis.detection_counts(conn, inp.start, inp.end)
         before = sum(n for n, _ in analysis.detection_counts(
             conn, previous_period(inp.start, inp.end, inp.tz)[0], inp.start).values())
         rows, total = analysis.detections_first_seen_between(conn, inp.start, inp.end, limit=DETECTION_ROWS)
-        set_aside = analysis.detections_set_aside(conn, inp.start, inp.end)
+        set_aside = method.set_aside(conn, inp.start, inp.end)
     prev_start, _ = previous_period(inp.start, inp.end, inp.tz)
     # Detections and daily snapshots recorded before the counting rules changed keep the old count (method.py):
     # nothing is compared with them.
@@ -639,9 +639,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     quality = list(b.quality(exposure_row, cov.lines))
     if b.detections_need_mode:
         quality.append(b.t("rpt_hint_needs_collection", what=b.t("rpt_what_lateral_detections")))
-    set_aside_note = method.set_aside_note(ch, set_aside, inp.lang, inp.tz)
-    if set_aside_note is not None:
-        quality.append(set_aside_note)
+    quality.extend(method.set_aside_notes(ch, set_aside, inp.lang, inp.tz))
     if focus_row is None:
         quality.append(hint(inp.lang, "rpt_hint_pending_focus", what=b.t("rpt_analysis_focus")))
     found = _findings(_with_exposure(focus, exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
@@ -668,6 +666,6 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
                  *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
             b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),
-            b.pivots_section(exposure), b.detections_section(counts, rows, total, set_aside), b.cross_env_section(exposure),
+            b.pivots_section(exposure), b.detections_section(counts, rows, total, set_aside.total), b.cross_env_section(exposure),
             b.initiators_section(), b.directory_section(), *visibility_sections(inp)) if s is not None))
 

@@ -327,12 +327,41 @@ def _share_cell(col: Column, value: Cell, tz: tzinfo | None, attrs: str = "") ->
             f'<progress class="share-bar" max="100" value="{float(m.group(1)):g}" aria-hidden="true"></progress></td>')
 
 
+# A run of this many printable ASCII characters without a space (a generated process name, a hash, an event type, a
+# long path) may break: a table cell wraps only where the text lets it, and a column is never narrower than its
+# longest unbroken run, so one such run held the detection list 111 px wider than an A4 page (lab .106, 6.19.6
+# preview: zoom_cm_f588…_.exe, 102 characters). The break falls after the run's own separators (system_<wbr>task.<wbr>
+# agent_<wbr>offline_<wbr>check), and a piece longer than BREAK_EVERY without one is cut every BREAK_EVERY characters.
+# <wbr> changes neither the text read nor copied, and a line breaks there only when the column is too narrow.
+_LONG_RUN = re.compile(r"[!-~]{30,}")
+_AFTER_SEPARATOR = re.compile(r"(?<=[._/:@+=,;|\\-])")
+BREAK_EVERY = 16
+
+
+def _cut(piece: str) -> list[str]:
+    """piece in BREAK_EVERY characters; a last character alone stays with the one before (f588…vzo4_, not _)."""
+    at = list(range(BREAK_EVERY, len(piece), BREAK_EVERY))
+    if at and len(piece) - at[-1] < 2:
+        at.pop()
+    return [piece[i:j] for i, j in zip([0, *at], [*at, len(piece)], strict=True)]
+
+
+def _breakable(text: str) -> str:
+    """text escaped, with <wbr> inside every run _LONG_RUN matches."""
+    out, at = [], 0
+    for m in _LONG_RUN.finditer(text):
+        pieces = [c for p in _AFTER_SEPARATOR.split(m.group()) if p for c in _cut(p)]
+        out += [_esc(text[at:m.start()]), "<wbr>".join(_esc(p) for p in pieces)]
+        at = m.end()
+    return "".join(out) + _esc(text[at:])
+
+
 def _cell(col: Column, value: Cell, tz: tzinfo | None, lang: Language) -> str:
     text = cell_text(col, value, tz)
     if len(text) > CELL_SOFT_MAX:
-        cut = _esc(text[:CELL_SOFT_MAX])
+        cut = _breakable(text[:CELL_SOFT_MAX])
         return f'{cut}<span class="note">{_esc(tr(lang, "rpt_cell_cut", n=len(text)))}</span>'
-    return _esc(text)
+    return _breakable(text)
 
 
 _XLSX_BESIDE: ContextVar[bool] = ContextVar("xlsx_beside", default=True)  # for the length of one render_html call

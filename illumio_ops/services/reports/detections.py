@@ -102,9 +102,9 @@ def build_detections(inp: BuildInput) -> ReportDocument:
             detection_rows, detection_total = analysis.detections_first_seen_between(
                 conn, inp.start, inp.end, limit=DETECTION_ROWS)
             all_detection_rows = _host_rows(conn, inp.start, inp.end)
-            set_aside = analysis.detections_set_aside(conn, inp.start, inp.end)
+            set_aside = method.set_aside(conn, inp.start, inp.end)
         else:
-            kind_counts, detection_rows, detection_total, all_detection_rows, set_aside = {}, [], 0, [], 0
+            kind_counts, detection_rows, detection_total, all_detection_rows, set_aside = {}, [], 0, [], method.SetAside(0)
     with ctx.db() as conn:
         marks = detection_annotations.for_pce(conn, pce.url, pce.org_id)
     known_from = alerts_known_from(ctx, pce, inp.now)
@@ -147,7 +147,7 @@ def build_detections(inp: BuildInput) -> ReportDocument:
             by_kind_hosts[str(row["detector"])].add(device.key)
             host_kinds[device.key][str(row["detector"])] += 1
     # none listed because every one was made by the old rules: not "none" (data notes say why)
-    none_text = tr(lang, "rpt_det_set_aside_empty" if set_aside and not detection_total else "rpt_det_none")
+    none_text = tr(lang, "rpt_det_set_aside_empty" if set_aside.total and not detection_total else "rpt_det_none")
     all_kinds = [kind.value for kind in DetectorKind]
     empty_kinds = [kind for kind in all_kinds if kind_counts.get(kind, (0, 0))[0] == 0]
     by_kind = TableBlock(
@@ -161,7 +161,7 @@ def build_detections(inp: BuildInput) -> ReportDocument:
                     sum(1 for row in all_detection_rows if row["detector"] == kind and row["critical_asset"]))
                    for kind in all_kinds),
         total_rows=len(all_kinds), empty_text=none_text)
-    kinds_key = "rpt_det_no_kinds_set_aside" if set_aside else "rpt_det_no_kinds"
+    kinds_key = "rpt_det_no_kinds_set_aside" if set_aside.total else "rpt_det_no_kinds"
     none_line = (TextBlock(paragraphs=(tr(lang, kinds_key, kinds=tr(lang, "rpt_list_sep").join(
         detector_name(lang, kind) for kind in empty_kinds)),)) if empty_kinds else None)
 
@@ -279,9 +279,12 @@ def build_detections(inp: BuildInput) -> ReportDocument:
     elif inp.start < known_from:
         limits.append(tr(lang, "rpt_det_alert_floor_partial", since=fmt_time(known_from.isoformat(), inp.tz)))
     ch = method.change(inp.ctx)
-    set_aside_note = method.set_aside_note(ch, set_aside, lang, inp.tz)  # the old rules' detections, left out
-    if set_aside_note is not None:
-        limits.append(set_aside_note)
+    limits.extend(method.set_aside_notes(ch, set_aside, lang, inp.tz))  # the old rules' detections, left out
+    # The detectors that wait for the baseline did not judge: their 0 is not "none happened" (6.19.6 added the pivot
+    # chain to them). The lateral report says it among its own notes (rpt_lat_baseline_accumulating).
+    if detection_mode and not lateral.baseline_full():
+        limits.append(tr(lang, "rpt_det_baseline_accumulating", days=f"{lateral.baseline_days:.0f}",
+                         required=lateral.baseline_required, section=tr(lang, "rpt_det_sec_how")))
 
     total_detections = sum(n for n, _ in kind_counts.values())
     high_critical = sum(high for _, high in kind_counts.values())
