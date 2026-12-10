@@ -4,7 +4,7 @@ would block it. Not stored: the answer changes with every draft edit (spec §6.4
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from illumio_ops.domain.filter import (
     FilterSpec,
+    FlowCondition,
     ip_list_hrefs,
     label_group_hrefs,
     matches,
@@ -32,7 +33,7 @@ from illumio_ops.pce.async_query import PceQueryError, run_traffic_query
 from illumio_ops.pce.policy import fetch_policy_names, fetch_rule_sets
 from illumio_ops.services.collect.windows import asked_end, day_end
 from illumio_ops.services.context import AppContext
-from illumio_ops.services.flowsource import FlowRow, pair_row
+from illumio_ops.services.flowsource import FlowRow, pair_row, records_into_workloads
 from illumio_ops.store.flowdb import capabilities, ip_lists, policy_objects
 from illumio_ops.store.flowdb.db import StaleGeneration
 
@@ -86,8 +87,15 @@ def draft_records(raws: list[dict[str, Any]]) -> tuple[list[FlowRecord], dict[st
     return records, views
 
 
+# The PCE's "All Workloads" as a traffic query's destination: managed and unmanaged workloads, Kubernetes workloads
+# among them. Lab 2026-12-03, 12 hours: the 4,132 records into a managed host all came back with it (164 of them into
+# Kubernetes workloads), out of 7,860 instead of 20,409 records, in a third of the time.
+ALL_WORKLOADS: list[list[dict[str, Any]]] = [[{"actors": "ams"}]]
+
+
 def _recompute(ctx: AppContext, spec: FilterSpec, *, max_results: int, deadline_seconds: int,
-               own_from: datetime | None = None, own_until: datetime | None = None) -> _Recompute:
+               own_from: datetime | None = None, own_until: datetime | None = None,
+               into_workloads: bool = False) -> _Recompute:
     """own_from / own_until: only the connections first seen at or after the one and before the other (one window
     of a period read in pieces: a record a day long comes back from both halves of a split day, one over midnight
     from both days, and the PCE's end is inclusive, so a sighting exactly at a split comes back from both sides —
@@ -101,6 +109,10 @@ def _recompute(ctx: AppContext, spec: FilterSpec, *, max_results: int, deadline_
     asked = spec.model_copy(update={"end": asked_end(spec.start, spec.end)})
     payload, residual = to_pce_payload(asked, max_results=max_results, query_name="illumio-ops predicted blocks",
                                        label_hrefs={})
+    # into_workloads: only the flows into a workload are of use (the readiness count, _Tally.add) — asked of the PCE
+    # when no destination condition is pushed already (one there is ANDed by the PCE's own rules, not added here)
+    if into_workloads and payload["destinations"]["include"] == [[]]:
+        payload["destinations"]["include"] = ALL_WORKLOADS
     # The PCE answered the time window (a daily flow bucket may reach past it); only the conditions it could
     # not take are checked here.
     residual = residual.model_copy(update={"start": _ALWAYS[0], "end": _ALWAYS[1]})
@@ -181,9 +193,14 @@ class PredictedSummary(BaseModel):
     missing_rules: list[str]
     queries: int = 1  # recomputes asked of the PCE: one for the whole period, more when it was read in pieces
     truncated: list[tuple[datetime, datetime]] = []  # the pieces that still came back at the row limit
+    unread: list[tuple[datetime, datetime]] = []  # the pieces not asked: the time the summary may take was up
 
 
 MAX_SPLITS = 3  # a UTC day at the row limit is halved this many times (three hours a piece), as rule_usage
+# A window the store holds more records of (into a workload: flowsource.records_into_workloads) than this share of the
+# row limit is split without asking the PCE: it would stop at the limit, and a query that does takes the longest (lab
+# .106: about 90 seconds, against 30 to 45 for one under it).
+EXPECTED_SHARE = 0.9
 
 
 class _Tally:
@@ -192,6 +209,8 @@ class _Tally:
         self.flows = self.connections = self.undetermined = self.queries = 0
         self.rules: dict[str, RuleRef] = {}
         self.truncated: list[tuple[datetime, datetime]] = []
+        self.unread: list[tuple[datetime, datetime]] = []
+        self.unsupported = False  # the PCE has no draft recompute (update_rules answered 404): nothing more is asked
 
     def add(self, rc: _Recompute, app_key: str) -> None:
         for row in rc.rows:
@@ -213,47 +232,78 @@ class _Tally:
 
 def _walk(ctx: AppContext, spec: FilterSpec, a: datetime, b: datetime, depth: int, tally: _Tally, *,
           own_from: datetime | None, own_until: datetime | None = None, app_key: str, max_results: int,
-          deadline_seconds: int, gen: int) -> None:
-    rc = _recompute(ctx, spec.model_copy(update={"start": a, "end": b}), max_results=max_results,
-                    deadline_seconds=deadline_seconds, own_from=own_from, own_until=own_until)
-    if rc.gen != gen:
-        raise StaleGeneration
-    tally.queries += 1
-    if rc.capped and depth < MAX_SPLITS:
-        del rc  # not held while the halves are read
-        mid = a + (b - a) / 2
-        _walk(ctx, spec, a, mid, depth + 1, tally, own_from=own_from, own_until=mid, app_key=app_key,
-              max_results=max_results, deadline_seconds=deadline_seconds, gen=gen)
-        _walk(ctx, spec, mid, b, depth + 1, tally, own_from=mid, own_until=own_until, app_key=app_key,
-              max_results=max_results, deadline_seconds=deadline_seconds, gen=gen)
+          deadline_seconds: int, gen: int, stop_at: float, expected: Callable[[datetime, datetime], int]) -> None:
+    if time.monotonic() >= stop_at:  # no new query once the time is up: the piece is named as not read
+        tally.unread.append((a, b))
         return
-    if rc.capped:
-        tally.truncated.append((a, b))
-    tally.add(rc, app_key)
+    split = depth < MAX_SPLITS and expected(a, b) > max_results * EXPECTED_SHARE
+    if not split:
+        rc = _recompute(ctx, spec.model_copy(update={"start": a, "end": b}), max_results=max_results,
+                        deadline_seconds=deadline_seconds, own_from=own_from, own_until=own_until,
+                        into_workloads=True)
+        if rc.gen != gen:
+            raise StaleGeneration
+        tally.queries += 1
+        if rc.unsupported:
+            tally.unsupported = True
+            return
+        if not (rc.capped and depth < MAX_SPLITS):
+            if rc.capped:
+                tally.truncated.append((a, b))
+            tally.add(rc, app_key)
+            return
+        del rc  # not held while the halves are read
+    mid = a + (b - a) / 2
+    for x, y, f, u in ((a, mid, own_from, mid), (mid, b, mid, own_until)):
+        if not tally.unsupported:
+            _walk(ctx, spec, x, y, depth + 1, tally, own_from=f, own_until=u, app_key=app_key,
+                  max_results=max_results, deadline_seconds=deadline_seconds, gen=gen, stop_at=stop_at,
+                  expected=expected)
 
 
 def predicted_summary(ctx: AppContext, spec: FilterSpec, *, app_key: str = "app", max_results: int = 200_000,
-                      deadline_seconds: int = 900) -> PredictedSummary:
+                      deadline_seconds: int = 900, budget_seconds: int | None = None) -> PredictedSummary:
     """One recompute for the whole period; when the PCE stops at `max_results` (its answer is then a part, and
     which part is the PCE's choice) the period is read again a UTC day at a time, a day at the limit halved up to
     MAX_SPLITS times, and the pieces added — each connection once, in the piece holding its first sighting. What
     still comes back at the limit is kept and named in `truncated`. `deadline_seconds` is each recompute's own.
     A connection whose two ends' records fall in different pieces (seen by one VEN just before a split and by the
-    other just after) is counted once per end: the pieces are paired apart, as in rule_usage."""
+    other just after) is counted once per end: the pieces are paired apart, as in rule_usage.
+    Only the flows into a workload are asked for (ALL_WORKLOADS): the others are not counted. A window the store
+    already holds more of than the PCE would give back is not asked but split (EXPECTED_SHARE), when the report has no
+    filter of its own. `budget_seconds`: no
+    query starts after this long (one running then finishes); the pieces left are named in `unread`, so the counts
+    are then a floor. Lab .106, 2026-12-03..12-10: every query at the limit took about 90 seconds and its afternoons came
+    back at the limit even three hours at a time; at the first day's pace the week would have taken about an hour
+    and a half (the run was stopped after its first day)."""
     tally = _Tally()
-    rc = _recompute(ctx, spec, max_results=max_results, deadline_seconds=deadline_seconds)
-    at, gen, unsupported = rc.at, rc.gen, rc.unsupported
-    tally.queries = 1
-    if rc.capped:
-        del rc  # not held while the days are read
+    stop_at = time.monotonic() + budget_seconds if budget_seconds is not None else float("inf")
+    at, gen = datetime.now(UTC), ctx.flows().generation
+
+    sized = spec.condition() == FlowCondition()  # the store's count is of every record: a filtered report is not sized by it
+
+    def expected(a: datetime, b: datetime) -> int:
+        return records_into_workloads(ctx, a, b) if sized else 0
+    walk = expected(spec.start, spec.end) > max_results * EXPECTED_SHARE
+    if not walk:
+        rc = _recompute(ctx, spec, max_results=max_results, deadline_seconds=deadline_seconds, into_workloads=True)
+        at, gen = rc.at, rc.gen
+        tally.queries = 1
+        tally.unsupported = rc.unsupported
+        if rc.capped and not rc.unsupported:
+            del rc  # not held while the days are read
+            walk = True
+        else:
+            tally.add(rc, app_key)
+    if walk:
         cur = spec.start
-        while cur < spec.end:
+        while cur < spec.end and not tally.unsupported:
             nxt = min(day_end(cur), spec.end)  # a UTC day (collect/windows.py): its records are that day's alone
             _walk(ctx, spec, cur, nxt, 0, tally, own_from=None if cur == spec.start else cur, app_key=app_key,
-                  max_results=max_results, deadline_seconds=deadline_seconds, gen=gen)
+                  max_results=max_results, deadline_seconds=deadline_seconds, gen=gen, stop_at=stop_at,
+                  expected=expected)
             cur = nxt
-    else:
-        tally.add(rc, app_key)
+    unsupported = tally.unsupported
     if ctx.flows().generation != gen:
         raise StaleGeneration
     named = {h for _, h in tally.counts if h != "?"}
@@ -264,7 +314,7 @@ def predicted_summary(ctx: AppContext, spec: FilterSpec, *, app_key: str = "app"
                             blocked_flows=tally.flows, blocked_connections=tally.connections,
                             undetermined_flows=tally.undetermined, capped=bool(tally.truncated),
                             computed_at=at, unsupported=unsupported, missing_rules=sorted(named - tally.rules.keys()),
-                            queries=tally.queries, truncated=tally.truncated)
+                            queries=tally.queries, truncated=tally.truncated, unread=tally.unread)
 
 
 def _union(hrefs: Iterable[str]) -> list[str]:

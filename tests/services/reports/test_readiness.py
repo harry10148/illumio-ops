@@ -7,6 +7,7 @@ import pytest
 from illumio_ops.domain.filter import EndpointFilter, FlowCondition, LabelCond
 from illumio_ops.domain.report import TableBlock, TextBlock
 from illumio_ops.domain.values import Language, ReportType
+from illumio_ops.i18n import translate
 from illumio_ops.pce.async_query import PceQueryError
 from illumio_ops.services.analysis.predicted_block import (
     PredictedGroup,
@@ -134,6 +135,42 @@ def test_predicted_capped_and_undetermined_both_on_the_kpi(ctx, monkeypatch):
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     note = next(k for k in _build(ctx).kpis if k.key == "predicted_blocked").note or ""
     assert "50,000" in note and "4 flows" in note
+
+
+def test_what_the_time_limit_left_unread_is_said_beside_the_number_and_under_the_table(ctx, monkeypatch):
+    """6.19.9: the predicted blocks start no query after PREDICTED_BUDGET_SECONDS (lab .106: a week took about an
+    hour and a half, and the PCE reports behind it waited); the hours not asked are named and the number is a floor."""
+    from datetime import timedelta
+    day = datetime(2026, 10, 25, tzinfo=UTC)
+    seen = {}
+
+    def predicted(ctx, spec, **kw):
+        seen.update(kw)
+        return summary(unread=[(day, day + timedelta(hours=12)), (day + timedelta(hours=12), day + timedelta(days=1))])
+    monkeypatch.setattr(readiness_report, "predicted_summary", predicted)
+    _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
+    doc = _build(ctx)
+    assert seen["budget_seconds"] == readiness_report.PREDICTED_BUDGET_SECONDS
+    kpi = next(k for k in doc.kpis if k.key == "predicted_blocked")
+    assert kpi.value == 7 and kpi.note and "24 hours" in kpi.note and "30 minutes" in kpi.note
+    assert "2026-10-25" in kpi.note
+    assert "24 hours" in (_table(doc, "predicted").limit_note or "")
+    from illumio_ops.services.reports import generate
+    assert generate._PART_MISSING.get() is True
+
+
+def test_nothing_found_in_a_period_not_read_whole_is_not_said_as_nothing_blocked(ctx, monkeypatch):
+    from datetime import timedelta
+    day = datetime(2026, 10, 25, tzinfo=UTC)
+    none = {"groups": [], "blocked_flows": 0, "blocked_connections": 0, "missing_rules": []}
+    _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
+    for partial in ({"unread": [(day, day + timedelta(hours=3))]}, {"capped": True}):
+        monkeypatch.setattr(readiness_report, "predicted_summary",
+                            lambda ctx, spec, partial=partial, **kw: summary(**none, **partial))
+        empty = _table(_build(ctx), "predicted").empty_text
+        assert empty == translate(Language.EN, "rpt_rdy_predicted_none_partial", {})
+    monkeypatch.setattr(readiness_report, "predicted_summary", lambda ctx, spec, **kw: summary(**none))
+    assert _table(_build(ctx), "predicted").empty_text == translate(Language.EN, "rpt_rdy_predicted_none", {})
 
 
 def test_predicted_kpi_has_no_note_when_complete(ctx):

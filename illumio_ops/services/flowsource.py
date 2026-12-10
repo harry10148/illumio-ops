@@ -584,6 +584,22 @@ class DecisionTotals(BaseModel):
     unsure_connections: int = 0
 
 
+def records_into_workloads(ctx: AppContext, start: datetime, end: datetime) -> int:
+    """The stored records of [start, end) into a workload, every one of them (not only the primary rows, and with no
+    filter): about what the PCE gives back for the window asked with All Workloads as the destination (lab .106,
+    2026-12-03: 1,649 against the PCE's 1,657 over two hours, 7,845 against 7,860 over twelve). The readiness
+    recompute sizes its pieces by it (services/analysis/predicted_block.py); a store holding none of the window
+    (lightweight mode) says 0, and the PCE is asked as it was."""
+    fdb, gen, settings = _store_read(ctx)
+    with fdb.connect() as conn:
+        require_same_pce(conn, settings.pce)
+        n = conn.execute("SELECT COUNT(*) FROM flows WHERE last_detected >= ? AND first_detected < ? "
+                         "AND dst_href IS NOT NULL", (db_time(start), db_time(end))).fetchone()[0]
+    if fdb.generation != gen:
+        raise StaleGeneration
+    return int(n)
+
+
 def connections_by_day(ctx: AppContext, spec: FilterSpec) -> dict[str, int]:
     """UTC day (of a record's last detection) -> connections, over the primary rows a filter matches: the same rows
     flow_totals counts, so the days add up to its connections."""

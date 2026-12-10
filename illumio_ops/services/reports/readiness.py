@@ -49,6 +49,7 @@ from illumio_ops.services.reports.generate import (
 )
 from illumio_ops.services.reports.history import previous_values
 from illumio_ops.services.reports.registry import BuildInput
+from illumio_ops.services.reports.render_html import fmt_time
 from illumio_ops.services.reports.visibility import visibility_sections
 
 APP = "app"
@@ -57,6 +58,9 @@ PREDICTED_ROWS = 50
 # row in memory), so 50,000 keeps a report within its half-gigabyte budget. A period past it is read a UTC day at a
 # time and added (predicted_summary); what still comes back at the limit is disclosed as capped.
 PREDICTED_MAX_RESULTS = 50_000
+# How long the predicted blocks may take: no query of the draft recompute starts after it (the PCE reports run one at
+# a time, and the ones behind wait). What is left is named and the number is a floor.
+PREDICTED_BUDGET_SECONDS = 30 * 60
 _FACTOR_KEYS = {"policy": "rpt_rdy_factor_policy", "ringfence": "rpt_rdy_factor_ringfence",
                 "enforcement": "rpt_rdy_factor_enforcement", "staged": "rpt_rdy_factor_staged",
                 "remote": "rpt_rdy_factor_remote"}
@@ -116,10 +120,16 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
             selective=m["selective"])), m))
 
     # ── predicted blocks ────────────────────────────────────────────────────
+    def unread_note(p: PredictedSummary) -> str:
+        """The stretches the time limit left unread: how long they are together, and from when."""
+        hours = sum((b - a).total_seconds() for a, b in p.unread) / 3600
+        return t("rpt_rdy_predicted_unread", minutes=PREDICTED_BUDGET_SECONDS // 60, hours=f"{hours:.1f}".removesuffix(".0"),
+                 first=fmt_time(min(a for a, _ in p.unread).isoformat(), inp.tz))
     predicted: PredictedSummary | None = None
     failure: str | None = None
     try:
-        predicted = predicted_summary(inp.ctx, spec, app_key=APP, max_results=PREDICTED_MAX_RESULTS)
+        predicted = predicted_summary(inp.ctx, spec, app_key=APP, max_results=PREDICTED_MAX_RESULTS,
+                                      budget_seconds=PREDICTED_BUDGET_SECONDS)
     except (PceQueryError, PceCollectionIncomplete, PceNotConfigured, *PCE_FAILURES) as exc:
         logger.warning("predicted blocks for the readiness report could not be computed: {}", exc)
         failure = f"{type(exc).__name__}: {exc}"[:200]
@@ -141,6 +151,9 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
         if predicted.capped:
             predicted_notes.append(t("rpt_rdy_predicted_capped", n=f"{PREDICTED_MAX_RESULTS:,}"))
             part_missing()  # a floor, not a count: not the next period's "previous"
+        if predicted.unread:
+            predicted_notes.append(unread_note(predicted))
+            part_missing()
         if predicted.undetermined_flows:
             predicted_notes.append(t("rpt_rdy_predicted_undetermined", n=f"{predicted.undetermined_flows:,}"))
     notes = {"overall": None if rated else no_data,
@@ -232,10 +245,12 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                        for g in groups[:PREDICTED_ROWS]),
             total_rows=len(groups),
             empty_text=t("rpt_rdy_predicted_none_unconfirmed") if predicted.undetermined_flows
+            else t("rpt_rdy_predicted_none_partial") if predicted.capped or predicted.unread
             else t("rpt_rdy_predicted_none"),
             limit_note=" ".join(x for x in (
                 t("rpt_limit_top_n", n=PREDICTED_ROWS) if len(groups) > PREDICTED_ROWS else "",
-                t("rpt_rdy_predicted_capped", n=f"{PREDICTED_MAX_RESULTS:,}") if predicted.capped else "") if x)
+                t("rpt_rdy_predicted_capped", n=f"{PREDICTED_MAX_RESULTS:,}") if predicted.capped else "",
+                unread_note(predicted) if predicted.unread else "") if x)
                 or None), *(undetermined if predicted.undetermined_flows else ()),
             *((TextBlock(paragraphs=(t("rpt_rdy_predicted_split", n=f"{PREDICTED_MAX_RESULTS:,}",
                                       queries=predicted.queries),)),) if predicted.queries > 1 else ()))

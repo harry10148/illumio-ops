@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.9] - 2026-12-10
+
+The readiness report no longer takes hours. Its predicted blocks ask the PCE to recompute the period with the draft
+policy, a piece at a time once the period passes 50,000 records. On lab .106 every query took about 90 seconds, the
+afternoons came back at the limit even three hours at a time; at the first day's pace a week would have taken
+about an hour and a half (the run was stopped after its first day), the PCE reports behind it waiting, and the
+number was still a floor. With 6.19.9 the same week (a copy of .106's data) took 13.8 minutes in 13 queries,
+none at the limit and none left unread.
+
+### Changed
+
+- Only the flows into a workload are asked for: the predicted blocks count only those into managed hosts. Lab
+  2026-12-03, 12 hours: 7,860 records instead of 20,409, the 4,132 into managed hosts all among them, and the
+  same predicted blocks asked both ways (17 flows, 659 connections, the same six groups).
+- A window the store already holds more of than the PCE would give back is split without asking (a report with no
+  filter of its own): a query the PCE stops at the limit takes the longest. The store's count is within 1% of the
+  PCE's (lab: 7,845 against 7,860).
+- No query of the predicted blocks starts after 30 minutes. The hours not asked are said beside the number and
+  under its table, and the number is then a floor, as for a capped answer. With nothing found in a period not read
+  whole, the table no longer says the draft blocks nothing.
+
 ## [6.19.8] - 2026-12-10
 
 A Potentially Blocked connection is not always one no rule allows. On a host in Visibility Only a Deny Rule only

@@ -1830,7 +1830,7 @@
   "rpt_rdy_rule_missing": "規則 {id}（已不在 Draft 中）",
   "rpt_rdy_predicted_none": "Draft 政策不會擋下期間內的任何流量。",
   "rpt_rdy_predicted_capped": "即使分段查詢，期間內仍有時段超過 PCE 每次查詢 {n} 筆的上限：實際被擋的流量可能比列出的多。",
-  "rpt_rdy_predicted_split": "整段期間一次查詢超過 PCE 的 {n} 筆上限，改為逐日（UTC）查詢再相加，共 {queries} 次查詢。",
+  "rpt_rdy_predicted_split": "整段期間的流量超過 PCE 每次查詢 {n} 筆的上限，改為逐日（UTC）分段查詢再相加，共 {queries} 次查詢。",
   "rpt_rdy_predicted_unsupported": "此 PCE 不支援依 Draft 政策重算流量。",
   "rpt_rdy_predicted_failed": "無法從 PCE 取得 Draft 政策重算結果（{error}）；報表其餘部分照常。",
   "rpt_rdy_col_next": "下一步",
@@ -4278,5 +4278,7 @@
   "rpt_pb_deny_records": "這些 Potentially Blocked 流量中，有 {n} 筆 PCE 標出是 Deny Rule 要擋的：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
   "rpt_pb_deny_records_floor": "這些 Potentially Blocked 流量中，至少有 {n} 筆 PCE 標出是 Deny Rule 要擋的（另有 {unsure} 筆是本系統開始記下這項原因之前收進來的，分不出是哪一種）：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
   "rpt_pb_deny_connections": "這些 Potentially Blocked 連線中，有 {n} 次 PCE 標出是 Deny Rule 要擋的：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
-  "rpt_pb_deny_connections_floor": "這些 Potentially Blocked 連線中，至少有 {n} 次 PCE 標出是 Deny Rule 要擋的（另有 {unsure} 次是本系統開始記下這項原因之前收進來的，分不出是哪一種）：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。"
+  "rpt_pb_deny_connections_floor": "這些 Potentially Blocked 連線中，至少有 {n} 次 PCE 標出是 Deny Rule 要擋的（另有 {unsure} 次是本系統開始記下這項原因之前收進來的，分不出是哪一種）：這些已經有規則要擋，不是還沒寫規則；現在還通，是因為裝了 VEN 的那一端還不是 Selective 或 Full，切到其中一種就會擋下。",
+  "rpt_rdy_predicted_unread": "預計阻擋每份報表最多算 {minutes} 分鐘：時間到時，還有共 {hours} 小時的期間沒有查（從 {first} 起），數字只含已查的部分，實際被擋的可能更多。",
+  "rpt_rdy_predicted_none_partial": "已查的部分沒有找到會被擋下的連線，但期間沒有查完（見表下說明）：這不代表確認「不會擋任何流量」。"
 }
