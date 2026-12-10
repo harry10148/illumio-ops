@@ -164,6 +164,14 @@ function tierEntries(catalog: Catalog, tier: string): CatalogEntry[] {
   return [...found].sort((x, y) => place(x) - place(y));
 }
 
+// A period breaks between its two dates, and only when the row has no room: unbroken, it pushed the delete button
+// out of the list's frame at 760 px (6.20.1)
+function periodLines(start: string, end: string, lang: string) {
+  const [from, to] = periodText(start, end, lang).split(" – ");
+  if (to === undefined) return from;
+  return <><span className="nowrap">{from} –</span>{" "}<span className="nowrap">{to}</span></>;
+}
+
 function retiredLabel(type: string, retired: Catalog["retired"]): string | null {
   const old = retired.find((item) => item.report_type === type);
   if (!old) return null;
@@ -412,7 +420,7 @@ function History({ data, highlight, onChanged, retired }: {
                   </div>
                   {r.conclusion && <div className="hint" data-role="report-conclusion">{r.conclusion}</div>}
                 </td>
-                <td className="nowrap">{periodText(r.period_start, r.period_end, lang)}</td>
+                <td>{periodLines(r.period_start, r.period_end, lang)}</td>
                 <td className="nowrap">
                   {r.trigger === "schedule" ? (r.schedule_name ? t("gui_reports_trigger_schedule")
                     : t("gui_reports_schedule_deleted")) : t("gui_reports_trigger_manual")}

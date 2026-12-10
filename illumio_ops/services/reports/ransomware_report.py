@@ -287,8 +287,9 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
         host_keys=host_keys(host=(host_of(h) for h, _ in services)), host_section="ransomware",
         # the HTML prints the rows that lower a score; every row is in the XLSX
         html_rows=lowering if lowering < len(services) else None,
-        html_note=(t("rpt_rw_services_rest", n=len(services) - lowering) if lowering
-                   else t("rpt_rw_none_contributing", n=len(services))) if lowering < len(services) else None)
+        html_note=(t("rpt_rw_services_rest", n=f"{len(services) - lowering:,}") if lowering
+                   else t("rpt_rw_none_contributing", n=f"{len(services):,}")) if lowering < len(services) else None,
+        html_rows_always=True)  # also without an XLSX: the rows left out are identical (contribution 0)
 
     # ── allow rules behind the deductions, for the top hosts of the fix-first list ─────
     top_hosts: list[str] = list(dict.fromkeys(str(r.get("host")) for r in lists["priority"] if r.get("host")))
