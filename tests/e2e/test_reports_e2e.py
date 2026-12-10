@@ -732,3 +732,20 @@ def test_a_report_of_a_retired_type_says_where_it_went(context, live_app):
     expect(title).to_have_text("Ransomware protection · Now part of “Security risk”")
     title = page.locator(f"[data-report-id='{ids['policy_resolver']}'] [data-role=report-title]")
     expect(title).to_have_text("Policy in force, expanded to IP addresses · No longer produced")
+
+
+def test_the_produced_list_fits_760_with_its_delete_buttons(narrow_context, live_app):
+    """6.20.1 (.106 at 760 px: the list was 780 px in a 736 px frame, each row's delete button cut at its edge): the
+    period breaks between its dates, so the list fits and every row's delete button is inside the frame."""
+    ids = _made(live_app, 2)
+    page = narrow_context.new_page()
+    sign_in(page, live_app.url)
+    page.goto(f"{live_app.url}/reports?tab=produced")
+    page.wait_for_selector(f"[data-report-id='{ids[0]}']")
+    fit = page.evaluate("""() => { const t = document.querySelector('[data-role=report-list]'); const wrap = t.parentElement;
+      const edge = wrap.getBoundingClientRect().right;
+      return {over: t.scrollWidth - wrap.clientWidth,
+              cut: [...t.querySelectorAll('tbody .btn-danger')].filter(b => b.getBoundingClientRect().right > edge + 0.5).length}; }""")
+    assert fit == {"over": 0, "cut": 0}, fit
+    period = page.locator(f"[data-report-id='{ids[0]}'] td").nth(2).inner_text()
+    assert " – " in period.replace("\n", " ")  # still one period, read as "start – end"

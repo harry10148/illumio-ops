@@ -114,6 +114,9 @@ class TableBlock(_Model):
     # html_note says, in the builder's words, what the rows left out of the HTML are.
     html_rows: int | None = Field(default=None, ge=0)
     html_note: str | None = None
+    # The rows left out are no more than html_note says of them (a count of identical rows): left out of the HTML also
+    # when no XLSX is made, where they would otherwise all be printed.
+    html_rows_always: bool = False
     # Column key -> the host key of each row's cell in that column, in the order of `rows` (None: that cell names
     # no host the console has a page for). Only the first HTML_ROW_CAP rows need one: the HTML prints no more and
     # the XLSX carries no links. Matched to columns by key, never by position (columns are dropped before printing).

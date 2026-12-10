@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.1] - 2026-12-11
+
+### Fixed
+
+- A security risk report made without an XLSX listed every ransomware service of every host in "Each host's score
+  taken apart", up to 200 rows, all with contribution 0.0 on the lab installs. As with an XLSX, the HTML now lists the
+  services that lower a score and counts the rest in one sentence.
+- At 760 px the produced reports list was wider than its frame (780 px in 736 px), and each row's delete button was
+  cut at the edge. A report's period now breaks between its two dates when the row has no room.
+
 ## [6.20.0] - 2026-12-11
 
 The 17 report types generated before this release are now 12. `ReportType` still has 18 names because Rule Hit Count

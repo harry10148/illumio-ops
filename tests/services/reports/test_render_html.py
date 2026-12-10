@@ -359,6 +359,10 @@ def test_without_an_xlsx_beside_it_the_html_keeps_its_rows():
     assert "row2" not in with_xlsx and "Left to the sheet." in with_xlsx and 'data-role="xlsx-only"' in with_xlsx
     alone = render_html(doc, tz=UTC, xlsx=False).split("</style>")[-1]
     assert "row2" in alone and "Left to the sheet." not in alone and "XLSX" not in alone
+    kept = t.model_copy(update={"html_rows": 1, "html_note": "The other 2 are the same.", "html_rows_always": True})
+    out = render_html(make_doc(sections=(Section(id="s", title="S", blocks=(kept,)),)), tz=UTC, xlsx=False)
+    out = out.split("</style>")[-1]  # 6.20.1: rows the builder only counts stay out without an XLSX too
+    assert "row0" in out and "row1" not in out and "The other 2 are the same." in out and "XLSX" not in out
     long = make_doc(sections=(Section(id="s", title="S", blocks=(_tbl(_cols("a", "b"), [(f"r{i}", i) for i in range(260)]),)),))
     cut = render_html(long, tz=UTC, xlsx=False).split("</style>")[-1]
     assert "no XLSX was made" in cut and "XLSX sheet" not in cut
