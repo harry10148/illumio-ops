@@ -140,7 +140,9 @@ def test_a_short_report_prints_on_one_page(context, tmp_path):
     a page each)."""
     # a type whose page explains no words (glossary.GLOSSARY_TYPES, 6.19.0): this is about page breaks, and the four
     # types that explain theirs are not short
-    doc = make_doc(report_type=ReportType.NEW_CONNECTIONS, kpis=(),
+    from illumio_ops.services.reports.glossary import GLOSSARY_TYPES
+    assert ReportType.AUDIT not in GLOSSARY_TYPES
+    doc = make_doc(report_type=ReportType.AUDIT, kpis=(),
                    sections=(Section(id="a", title="First", blocks=(table([("QZROWA", 1)]),)),
                              Section(id="b", title="Second", blocks=(table([("QZROWB", 2)]),))),
                    data_quality=("QZNOTE the whole period was collected.",))

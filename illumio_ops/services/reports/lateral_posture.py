@@ -574,16 +574,20 @@ class _Builder:
             result = json.loads(exposure_row["result_json"])
             if result.get("limits_hit"):
                 lines.append(self.t("rpt_lat_limits_hit", what=", ".join(result["limits_hit"])))
-        if lc.baseline_backfilling:  # the days may already reach the requirement while it runs
-            lines.append(self.t("rpt_lat_baseline_backfilling"))
-        elif not lc.baseline_full():
-            lines.append(self.t("rpt_lat_baseline_accumulating", days=f"{lc.baseline_days:.0f}",
-                                required=lc.baseline_required))
+        # the baseline still filling is said by the detection notes (detections.detection_content), once
         return tuple(lines)
 
 
-def _unavailable_section(b: _Builder, section_id: str, title_key: str, reason: str) -> Section:
-    return Section(id=section_id, title=b.t(title_key), blocks=(TextBlock(paragraphs=(reason,)),))
+def _unavailable_section(b: _Builder, reason: str) -> Section:
+    """The traffic chapters when the exposure could not be read: one chapter says why and names the ones left out
+    (the same sentence under each of them was read seven times)."""
+    keys = (*(("rpt_lat_sec_assets",) if b.critical_set else ()), "rpt_lat_sec_reach", "rpt_lat_sec_pivots",
+            "rpt_lat_sec_cross_env", "rpt_lat_sec_initiators", "rpt_lat_sec_directory")
+    zh = b.lang is Language.ZH_TW
+    names = ("、" if zh else ", ").join(f"〈{b.t(k)}〉" if zh else f"“{b.t(k)}”" for k in keys)
+    return Section(id="exposure", title=b.t("rpt_lat_sec_exposure"), blocks=(TextBlock(paragraphs=(
+        b.t("rpt_lat_exposure_unavailable", reason=reason),
+        b.t("rpt_lat_exposure_unavailable_left_out", sections=names))),))
 
 
 def build_lateral_posture(inp: BuildInput) -> ReportDocument:
@@ -686,28 +690,10 @@ def _build_lateral_posture(inp: BuildInput, base: Any, exposure_ctx: Any | None,
         caveats=(*(() if not b.detections_need_mode else (b.t("rpt_lat_caveat_no_detections"),)), *cov.caveats,
                  *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
-            *(_unavailable_section(b, "exposure", "rpt_lat_sec_exposure", tr(
-                inp.lang, "rpt_lat_exposure_unavailable", reason=exposure_reason))
-              for _ in (0,) if exposure_reason is not None),
-            b.exposure_section(exposure, snaps) if exposure_reason is None else None,
-            (_unavailable_section(b, "assets", "rpt_lat_sec_assets", tr(
-                inp.lang, "rpt_lat_exposure_unavailable", reason=exposure_reason))
-             if exposure_reason is not None and b.critical_set else b.assets_section(exposure)),
-            (_unavailable_section(b, "reach", "rpt_lat_sec_reach", tr(
-                inp.lang, "rpt_lat_exposure_unavailable", reason=exposure_reason))
-             if exposure_reason is not None else b.reach_section(exposure)),
-            (_unavailable_section(b, "pivots", "rpt_lat_sec_pivots", tr(
-                inp.lang, "rpt_lat_exposure_unavailable", reason=exposure_reason))
-             if exposure_reason is not None else b.pivots_section(exposure)),
+            *((b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),
+               b.pivots_section(exposure)) if exposure_reason is None else (_unavailable_section(b, exposure_reason),)),
             *detection_doc.sections,
-            (_unavailable_section(b, "cross_env", "rpt_lat_sec_cross_env", tr(
-                inp.lang, "rpt_lat_exposure_unavailable", reason=exposure_reason))
-             if exposure_reason is not None else b.cross_env_section(exposure)),
-            (_unavailable_section(b, "initiators", "rpt_lat_sec_initiators", tr(
-                inp.lang, "rpt_lat_exposure_unavailable", reason=exposure_reason))
-             if exposure_reason is not None else b.initiators_section()),
-            (_unavailable_section(b, "directory", "rpt_lat_sec_directory", tr(
-                inp.lang, "rpt_lat_exposure_unavailable", reason=exposure_reason))
-             if exposure_reason is not None else b.directory_section()),
+            *((b.cross_env_section(exposure), b.initiators_section(), b.directory_section())
+              if exposure_reason is None else ()),
             *visibility_sections(inp)) if s is not None))
 

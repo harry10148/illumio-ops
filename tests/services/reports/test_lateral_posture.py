@@ -214,10 +214,13 @@ def test_failed_traffic_pull_keeps_detections_and_marks_exposure_unavailable(ctx
     assert kpis["new_detections"].value == 1 and kpis["high_critical_detections"].value == 1
     for key in ("assets_reachable", "pivots", "cross_env"):
         assert kpis[key].value is None and "query to the PCE failed" in kpis[key].note
-    for sid in ("exposure", "assets", "reach", "pivots", "cross_env", "initiators", "directory"):
-        sec = _section(doc, sid)
-        assert len(sec.blocks) == 1 and isinstance(sec.blocks[0], TextBlock)
-        assert "query to the PCE failed" in sec.blocks[0].paragraphs[0]
+    # one chapter says why and names the chapters left out; the reason is not repeated under each of them
+    ids = [s.id for s in doc.sections]
+    assert not {"assets", "reach", "pivots", "cross_env", "initiators", "directory"} & set(ids)
+    sec = _section(doc, "exposure")
+    assert len(sec.blocks) == 1 and isinstance(sec.blocks[0], TextBlock)
+    assert "query to the PCE failed" in sec.blocks[0].paragraphs[0]
+    assert "“Pivot hosts”" in sec.blocks[0].paragraphs[1]
     assert _section(doc, "detection_list").blocks
     assert not doc.findings
 
@@ -273,7 +276,7 @@ def test_lightweight_mode_says_once_that_detectors_did_not_run(ctx, tmp_path, mo
     no_detector = [s for s in (*doc.caveats, *doc.data_quality)
                    if "no detection of suspicious spreading ran" in s]
     assert len(no_detector) == 1
-    assert not _section(doc, "by_kind").blocks and not _section(doc, "detection_list").blocks
+    assert not {"by_kind", "detection_list", "how_judged", "hosts"} & {s.id for s in doc.sections}
     from illumio_ops.domain.conclusion import conclusion
     from illumio_ops.i18n import translate
     sentence = conclusion(doc, lambda key, params: translate(doc.lang, key, params))
@@ -286,10 +289,9 @@ def test_old_detection_period_has_one_retention_note(ctx):
     retention = ctx.settings.current().collection.retention.event_days
     old = replace(_inp(ctx), now=END + timedelta(days=retention + 1))
     doc = build_lateral_posture(old)
-    notes = [q for q in doc.data_quality if "Detection records are kept for" in q]
+    notes = [q for q in doc.data_quality if "Detection records are kept" in q]
     assert len(notes) == 1 and str(retention) in notes[0]
-    limits = _section(doc, "data_limits")
-    assert notes[0] not in [p for block in limits.blocks if isinstance(block, TextBlock) for p in block.paragraphs]
+    assert "data_limits" not in {s.id for s in doc.sections}  # the limits are said once, among the data notes
 
 
 def test_graph_numbers_counted_another_way_are_neither_shown_nor_compared(ctx):
@@ -444,7 +446,7 @@ def test_no_exposure_result_yet(ctx):
     were five panels reading "not been computed"); one data note says so, and the sentence is still a sentence."""
     doc = build_lateral_posture(_inp(ctx))
     assert {s.id for s in doc.sections} == {"by_kind", "detection_list", "how_judged", "hosts", "alert_history",
-                                           "failed_deliveries", "data_limits", "initiators", "directory"}
+                                           "failed_deliveries", "initiators", "directory"}
     assert {k.key for k in doc.kpis} == {"new_detections", "high_critical_detections", "detection_alerts",
                                          "failed_deliveries", "known_alerts"}
     assert sum("not been computed" in q for q in doc.data_quality) == 2
@@ -506,8 +508,7 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
                         lambda d: d["collection"].update(mode="lightweight"))
     throwaway = replace(ctx, ondemand=True)
     doc = build_lateral_posture(_inp(throwaway, install=ctx))
-    sec = _section(doc, "detection_list")
-    assert not sec.blocks
+    assert "detection_list" not in {s.id for s in doc.sections}  # the install's mode: never measured, not listed
     assert not any(k.key == "new_detections" for k in doc.kpis)
     assert not any("keeps no traffic between collections" in line for line in doc.data_quality)
     assert doc.findings_off == ()
@@ -515,7 +516,6 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
     assert doc.caveats[0].startswith("This install runs in lightweight mode, so no detection of suspicious spreading")
     assert "lateral movement detections" not in doc.findings_pending
     assert not to_do(doc).off
-    assert not any(isinstance(block, TableBlock) for block in sec.blocks)
     directory = _section(doc, "directory")
     assert not any(isinstance(block, TableBlock) and block.title == "Directory detections" for block in directory.blocks)
     # the exposure is measured, the detections are not: the sentence leaves the detections out (no 0)
@@ -853,9 +853,9 @@ def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(c
     doc = build_lateral_posture(_inp(ctx))
     assert doc.findings and doc.caveats[0].startswith("This install runs in lightweight mode")
     assert doc.findings_off == () and not to_do(doc).off
-    # nor "detections that first appeared in the period" above the note that none ran (6.19.3 acceptance, .135)
-    det = _section(doc, "detection_list")
-    assert not det.intro
+    # nor "detections that first appeared in the period" above the note that none ran (6.19.3 acceptance, .135):
+    # since 6.20.0 the never-measured detection chapters are not listed at all
+    assert "detection_list" not in {s.id for s in doc.sections}
 
 
 @pytest.mark.parametrize(("now", "before", "said"), [
@@ -885,18 +885,26 @@ def test_an_analysis_long_after_the_period_is_not_compared_with_the_period_befor
 
 def test_the_baseline_note_says_the_first_backfill_is_running_not_that_its_days_are_short(ctx, monkeypatch):
     """While the first backfill runs the baseline's days may already reach the requirement: "30／30 天" beside "not
-    complete" read as a contradiction."""
+    complete" read as a contradiction. Since 6.20.0 the detection notes say it, once (the lateral report had its own
+    line on the same fact)."""
     from illumio_ops.i18n import translate
-    from illumio_ops.services.reports import lateral_posture
+    from illumio_ops.services.reports import detections, lateral_posture
     real = lateral_posture.load_lateral_context
 
     def built(days, backfilling):
-        monkeypatch.setattr(lateral_posture, "load_lateral_context", lambda c, now=None: replace(
-            real(c, now=now), baseline_days=days, baseline_required=30, baseline_backfilling=backfilling))
+        def fake(c, now=None):
+            return replace(real(c, now=now), baseline_days=days, baseline_required=30,
+                           baseline_backfilling=backfilling)
+        monkeypatch.setattr(lateral_posture, "load_lateral_context", fake)
+        monkeypatch.setattr(detections, "load_lateral_context", fake)
         return build_lateral_posture(_inp(ctx, lang=Language.ZH_TW)).data_quality
 
+    how = translate(Language.ZH_TW, "rpt_det_sec_how")
     during = built(30.0, True)
-    assert translate(Language.ZH_TW, "rpt_lat_baseline_backfilling") in during
-    assert not [q for q in during if q.startswith("基準期 ")]
-    assert translate(Language.ZH_TW, "rpt_lat_baseline_accumulating", {"days": "4", "required": "30"}) in built(4.2, False)
-    assert not [q for q in built(30.0, False) if "回填" in q or q.startswith("基準期 ")]
+    assert translate(Language.ZH_TW, "rpt_det_baseline_backfilling", {"section": how}) in during
+    assert not [q for q in during if q.startswith("基準期")]
+    short = built(4.2, False)
+    assert translate(Language.ZH_TW, "rpt_det_baseline_accumulating",
+                     {"days": "4", "required": "30", "section": how}) in short
+    assert len([q for q in short if "基準期" in q]) == 1  # one line, not one per part
+    assert not [q for q in built(30.0, False) if "回填" in q or q.startswith("基準期")]

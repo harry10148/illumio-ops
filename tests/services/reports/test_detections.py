@@ -144,8 +144,8 @@ def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
     # The containing report says this once on its first page; the chapter content does not repeat it.
     assert not any("lightweight mode" in q.lower() for q in doc.data_quality)
     sections = {s.id: s for s in doc.sections}
-    for sid in ("by_kind", "how_judged", "detection_list", "hosts"):
-        assert not sections[sid].blocks, sid
+    # never measured, so not listed (an empty chapter is folded into "computed, nothing this period")
+    assert not {"by_kind", "how_judged", "detection_list", "hosts"} & set(sections)
     assert "No detections first seen in this period." not in _text(doc)
     # never produced in this mode, not a result still to come
     assert doc.findings_off == ("detections",) and not doc.findings_pending

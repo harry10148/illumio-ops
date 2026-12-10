@@ -620,7 +620,10 @@ def test_a_produced_report_is_titled_by_its_kind_and_when_it_was_made(context, l
     page = context.new_page()
     _reports(page, live_app.url)
     row = page.locator("[data-role=report-list] tbody tr").first
-    expect(row.locator("[data-role=report-title]")).to_have_text("Unmanaged endpoints")
+    from illumio_ops.domain.values import Language
+    from illumio_ops.i18n import translate
+    expect(row.locator("[data-role=report-title]")).to_have_text(
+        translate(Language.EN, "rpt_title_new_connections"))
     expect(row.locator("[data-role=report-made]")).to_contain_text("Made ")
     expect(row.locator("[data-role=report-conclusion]")).to_contain_text("New connections this period:")
     assert row.locator(".badge").evaluate("(b) => b.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(b).lineHeight) + 8")
