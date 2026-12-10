@@ -1830,7 +1830,7 @@
   "rpt_rdy_rule_missing": "Rule {id} (no longer in the draft)",
   "rpt_rdy_predicted_none": "The draft policy blocks none of the period's traffic.",
   "rpt_rdy_predicted_capped": "Even read in pieces, some stretches of the period came back at the PCE's limit of {n} rows a query: more traffic may be blocked than shown.",
-  "rpt_rdy_predicted_split": "The whole period in one query passed the PCE's limit of {n} rows, so it was read a UTC day at a time and added ({queries} queries).",
+  "rpt_rdy_predicted_split": "The period's traffic passes the PCE's limit of {n} rows a query, so it was read a UTC day at a time, in pieces, and added ({queries} queries).",
   "rpt_rdy_predicted_unsupported": "This PCE does not recompute traffic against the draft policy.",
   "rpt_rdy_predicted_failed": "The draft recompute could not be read from the PCE ({error}); the rest of the report stands.",
   "rpt_rdy_col_next": "Next step",
@@ -4278,5 +4278,7 @@
   "rpt_pb_deny_records": "Of these Potentially Blocked flows, the PCE marked {n} as ones a Deny Rule is set to block: a rule already says to block them, so it is not a rule still to be written; they get through now only because the end with a VEN is not yet in Selective or Full, and either one blocks them.",
   "rpt_pb_deny_records_floor": "Of these Potentially Blocked flows, the PCE marked at least {n} as ones a Deny Rule is set to block ({unsure} more were collected before this system began keeping that reason, so they cannot be told apart): a rule already says to block them, so it is not a rule still to be written; they get through now only because the end with a VEN is not yet in Selective or Full, and either one blocks them.",
   "rpt_pb_deny_connections": "Of these Potentially Blocked connections, the PCE marked {n} as ones a Deny Rule is set to block: a rule already says to block them, so it is not a rule still to be written; they get through now only because the end with a VEN is not yet in Selective or Full, and either one blocks them.",
-  "rpt_pb_deny_connections_floor": "Of these Potentially Blocked connections, the PCE marked at least {n} as ones a Deny Rule is set to block ({unsure} more were collected before this system began keeping that reason, so they cannot be told apart): a rule already says to block them, so it is not a rule still to be written; they get through now only because the end with a VEN is not yet in Selective or Full, and either one blocks them."
+  "rpt_pb_deny_connections_floor": "Of these Potentially Blocked connections, the PCE marked at least {n} as ones a Deny Rule is set to block ({unsure} more were collected before this system began keeping that reason, so they cannot be told apart): a rule already says to block them, so it is not a rule still to be written; they get through now only because the end with a VEN is not yet in Selective or Full, and either one blocks them.",
+  "rpt_rdy_predicted_unread": "The predicted blocks may take {minutes} minutes a report: when the time was up, {hours} hours of the period had not been asked (from {first}); the numbers hold only what was, and more may be blocked.",
+  "rpt_rdy_predicted_none_partial": "Nothing that would be blocked was found in what was read, but the period was not read whole (see the note under the table): this is no confirmation that nothing would be blocked."
 }

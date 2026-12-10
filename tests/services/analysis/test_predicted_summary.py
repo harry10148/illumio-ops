@@ -116,3 +116,90 @@ def test_a_sighting_exactly_at_a_split_is_counted_in_one_piece(tmp_path, fake, m
     _pieces(monkeypatch, answer)
     s = predicted_summary(configured_ctx(tmp_path), spec, max_results=50_000)
     assert (s.blocked_flows, s.blocked_connections, s.truncated) == (2, 5, [])
+
+
+# ── 6.19.9: only the flows into a workload, and a time limit ─────────────────
+
+def test_the_summary_asks_only_for_flows_into_a_workload_and_the_workbench_for_all(tmp_path, fake):  # noqa: F811
+    # the summary counts only the flows into managed hosts: the rest need not be read (lab: 20,409 records against
+    # 7,860, the 4,132 into managed hosts all among them); the workbench lists blocks out of the estate too
+    predicted_summary(configured_ctx(tmp_path), SPEC)
+    asked = [p["destinations"]["include"] for p, _ in fake["queries"]]
+    assert asked and all(d == predicted_block.ALL_WORKLOADS for d in asked)
+    fake["queries"].clear()
+    predicted_block.predict_blocks(configured_ctx(tmp_path / "workbench"), SPEC)
+    assert [p["destinations"]["include"] for p, _ in fake["queries"]] == [[[]]]
+
+
+def test_no_query_starts_once_the_time_is_up_and_the_pieces_left_are_named(tmp_path, fake, monkeypatch):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from illumio_ops.domain.filter import FilterSpec
+    d1, d2, d3, d4 = (datetime(2026, 10, d, tzinfo=UTC) for d in (20, 21, 22, 23))
+    hour = timedelta(hours=1)
+    clock = [0.0]
+    monkeypatch.setattr(predicted_block, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def answer(a, b):
+        clock[0] += 60  # each query a minute
+        if b - a > timedelta(days=1):
+            return [], True
+        return [_flow(int(a.day), a + hour, a + 2 * hour, conns=a.day)], False
+    asked = _pieces(monkeypatch, answer)
+    s = predicted_summary(configured_ctx(tmp_path), FilterSpec(start=d1, end=d4), max_results=50_000,
+                          budget_seconds=100)
+    # the whole period (a minute), the 20th (the time not up yet when it started), then nothing more
+    assert [a for a, _ in asked] == [d1, d1]
+    assert s.unread == [(d2, d3), (d3, d4)] and s.queries == 2
+    assert (s.blocked_flows, s.blocked_connections) == (1, 20)  # the 20th's alone: a floor, which unread says
+
+
+def test_without_a_time_limit_every_piece_is_read(tmp_path, fake, monkeypatch):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+
+    from illumio_ops.domain.filter import FilterSpec
+    d1, d3 = datetime(2026, 10, 20, tzinfo=UTC), datetime(2026, 10, 22, tzinfo=UTC)
+    _pieces(monkeypatch, lambda a, b: ([], b - a > timedelta(days=1)))
+    s = predicted_summary(configured_ctx(tmp_path), FilterSpec(start=d1, end=d3), max_results=50_000)
+    assert s.unread == [] and s.queries == 3
+
+
+def test_a_window_the_store_holds_more_of_than_the_limit_is_split_without_asking(tmp_path, fake, monkeypatch):  # noqa: F811
+    # lab .106: a query the PCE stops at the limit takes the longest, and the store says beforehand which would
+    from datetime import UTC, datetime, timedelta
+
+    from illumio_ops.domain.filter import FilterSpec
+    from illumio_ops.domain.values import DataOrigin
+    from illumio_ops.store.flowdb.flows import upsert_flows
+    from tests.services.reports.test_findings import flow
+    ctx = configured_ctx(tmp_path)
+    with ctx.flows().connect() as conn:  # ten records into a workload, all on 2026-10-22 between 03:00 and 03:05
+        upsert_flows(conn, [flow(port=5000 + i) for i in range(10)], origin=DataOrigin.INGEST,
+                     now=datetime(2026, 10, 25, tzinfo=UTC))
+    d1, d2, d3 = (datetime(2026, 10, d, tzinfo=UTC) for d in (22, 23, 24))
+    asked = _pieces(monkeypatch, lambda a, b: ([], False))
+    s = predicted_summary(ctx, FilterSpec(start=d1, end=d3), max_results=10)
+    h = timedelta(hours=1)
+    # not the whole period, nor the 22nd, its first half or quarter: each holds 10 of a limit of 10 (over 90%); the
+    # eighths are asked whatever they hold (MAX_SPLITS), and every piece holding none is asked as it comes
+    assert [a for a, _ in asked] == [d1, d1 + 3 * h, d1 + 6 * h, d1 + 12 * h, d2]  # where each piece asked starts
+    assert s.queries == 5 and s.unread == [] and s.truncated == []
+
+
+def test_a_filtered_report_is_not_sized_by_the_store(tmp_path, fake, monkeypatch):  # noqa: F811
+    # the store's count is of every record: a report filtered to one port that fits in one query is asked as one
+    from datetime import UTC, datetime
+
+    from illumio_ops.domain.filter import FilterSpec
+    from illumio_ops.domain.values import DataOrigin
+    from illumio_ops.store.flowdb.flows import upsert_flows
+    from tests.services.reports.test_findings import flow
+    ctx = configured_ctx(tmp_path)
+    with ctx.flows().connect() as conn:
+        upsert_flows(conn, [flow(port=5000 + i) for i in range(10)], origin=DataOrigin.INGEST,
+                     now=datetime(2026, 10, 25, tzinfo=UTC))
+    d1, d3 = datetime(2026, 10, 22, tzinfo=UTC), datetime(2026, 10, 24, tzinfo=UTC)
+    asked = _pieces(monkeypatch, lambda a, b: ([], False))
+    s = predicted_summary(ctx, FilterSpec(start=d1, end=d3, ports=[{"port": 443, "proto": 6}]), max_results=10)
+    assert [a for a, _ in asked] == [d1] and s.queries == 1  # the whole period, asked once
