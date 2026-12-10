@@ -337,7 +337,7 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
                      empty_text=t("rpt_rw_trend_all_zero") if any(v is not None for _, v in points)
                      else t("rpt_rw_none_trend"))
 
-    quality = [t("rpt_rw_quality_source_one" if one_list else "rpt_rw_quality_source"), t("rpt_rw_quality_approx")]
+    quality = [t("rpt_rw_quality_source_one" if one_list else "rpt_rw_quality_source"), t("rpt_rw_quality_approx", section=t("rpt_rw_part_title", title=t("rpt_rw_sec_hosts")))]
     if not ok:  # nothing was computed: the title, the reason, and nothing dressed up as a result
         # the notes on how the lists and scores are made describe what is not here, and why it is not is the security
         # risk report's own note (it names the number and the chapters left out): only a failed run is said here
