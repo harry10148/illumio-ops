@@ -1830,7 +1830,7 @@
   "rpt_rdy_rule_missing": "Rule {id} (no longer in the draft)",
   "rpt_rdy_predicted_none": "The draft policy blocks none of the period's traffic.",
   "rpt_rdy_predicted_capped": "Even read in pieces, some stretches of the period came back at the PCE's limit of {n} rows a query: more traffic may be blocked than shown.",
-  "rpt_rdy_predicted_split": "The period's traffic passes the PCE's limit of {n} rows a query, so it was read a UTC day at a time, in pieces, and added ({queries} queries).",
+  "rpt_rdy_predicted_split": "The period's traffic comes near or past the PCE's limit of {n} rows a query, so it was read a UTC day at a time, in pieces, and added ({queries} queries).",
   "rpt_rdy_predicted_unsupported": "This PCE does not recompute traffic against the draft policy.",
   "rpt_rdy_predicted_failed": "The draft recompute could not be read from the PCE ({error}); the rest of the report stands.",
   "rpt_rdy_col_next": "Next step",

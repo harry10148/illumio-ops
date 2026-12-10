@@ -49,7 +49,8 @@ def ctx(tmp_path):
 
 
 # Two Deny Rule ones (3 + 4 connections), an Override Deny one (2), one the PCE gave no reason for (5), one stored
-# before the reason was kept (7), and one with a value not known here (1): the last two are of no known reason.
+# before the reason was kept (7), and one with a value not known here (1): only the one stored before is of no known
+# reason; the PCE gave the unknown value, which is not said as a Deny Rule.
 MIX = (("blocked", 3), ("blocked", 4), ("override_deny_rule", 2), ("", 5), (None, 7), ("blocked_non_illumio_rule", 1))
 
 

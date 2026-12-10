@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Fixed
+
+- The readiness report's note on reading the predicted blocks a day at a time said the period's traffic passed the
+  PCE's limit. Since 6.19.9 a period is also split when the store holds more than 90% of the limit, which the PCE
+  might not have reached: the note now says "near or past".
+
 ## [6.19.9] - 2026-12-10
 
 The readiness report no longer takes hours. Its predicted blocks ask the PCE to recompute the period with the draft
