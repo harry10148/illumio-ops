@@ -438,6 +438,27 @@ def test_new_admin_connection_port_classes():
     assert {d.summary["port"] for d in dets} == {445, 1433}
 
 
+def test_chain_needs_a_new_leg():
+    # Lab .106 2026-12-10: a backup into ftp every 10 minutes and a deploy account's SSH out of it every 45 were
+    # reported as a high pivot chain every day; two standing legs are a path (the exposure analysis), not an event.
+    ab = obs("/w/a", "/w/b", minutes_ago=10, first_ago=20)
+    bc = obs("/w/b", "/w/c", minutes_ago=10, first_ago=20, port=22)
+    lo = NOW - timedelta(minutes=40)
+    standing = {("/w/a", "/w/b", 445, 6): NOW - timedelta(days=3), ("/w/b", "/w/c", 22, 6): NOW - timedelta(days=3)}
+    assert detect_pivot_chain(inp([ab, bc], first_seen=standing))[0] == []
+    for key in standing:  # either leg first seen within chain_window (30 min) before the window is new enough
+        assert len(detect_pivot_chain(inp([ab, bc], first_seen={**standing, key: lo - timedelta(minutes=29)}))[0]) == 1
+        assert detect_pivot_chain(inp([ab, bc], first_seen={**standing, key: lo - timedelta(minutes=31)}))[0] == []
+    assert len(detect_pivot_chain(inp([ab, bc], first_seen={("/w/a", "/w/b", 445, 6): NOW - timedelta(days=3)}))[0]) == 1
+
+
+def test_chain_waits_for_the_baseline():
+    legs = [obs("/w/a", "/w/b", minutes_ago=10, first_ago=20), obs("/w/b", "/w/c", minutes_ago=10, first_ago=20)]
+    dets, status = detect_pivot_chain(inp(legs, baseline_days=12.3))
+    assert dets == [] and status.state is DetectorState.ACCUMULATING and status.params == {"days": 12.3, "required": 30}
+    assert detect_pivot_chain(inp(legs, backfilling=True))[1].state is DetectorState.ACCUMULATING
+
+
 def test_cross_env_port_classes():
     rows = [replace(o, src_labels={"env": "Prod"}, dst_labels={"env": "Dev"}) for o in _mixed("/w/a", 1)]
     dets, _ = detect_cross_env(inp(rows))

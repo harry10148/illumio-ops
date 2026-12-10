@@ -143,8 +143,11 @@ def run_detection(ctx: AppContext, *, now: datetime | None = None, window: tuple
                              baseline_first_seen={}, precursors=[], config=cfg, baseline_days=lc.baseline_days,
                              baseline_required=lc.baseline_required, baseline_full=lc.baseline_full(), gaps=gaps,
                              traffic_obs=traffic.rows)
+        # Every management-port row, the lookback's too: the pivot chain asks whether either leg is new, and one
+        # leg may be a row from before the window.
         tuples = {(o.src_key, o.dst_key, o.port if o.port is not None else -1, o.proto)
-                  for o in [*admin.rows, *traffic.rows] if o.origin == "ingest" and evaluable(o, inp0)}
+                  for o in admin.rows} | {(o.src_key, o.dst_key, o.port if o.port is not None else -1, o.proto)
+                                          for o in traffic.rows if o.origin == "ingest" and evaluable(o, inp0)}
         precursors = precursor_events(ctx, start=lo - cfg.precursor_window, end=hi)
         history, history_mode = _blocked_history(ctx, inp0, at)
         inp1 = replace(inp0, baseline_first_seen=baseline_first_seen(ctx, tuples), precursors=precursors.items,
