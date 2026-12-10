@@ -133,6 +133,21 @@ def test_empty_alias_declaration_preserves_own_record_path(ctx, monkeypatch):
     assert out.kpis[0].previous == 7
 
 
+def test_security_risk_reads_previous_ransomware_kpis_through_the_alias(ctx):
+    params = ReportParams(report_type=ReportType.SECURITY_RISK)
+    _record(ctx, ReportType.RANSOMWARE, params=params.model_dump(mode="json"), kpis=[
+        {"key": "rated_hosts", "value": 8}, {"key": "priority", "value": 3},
+        {"key": "safe_to_block", "value": 2}, {"key": "suspicious", "value": 1},
+        {"key": "contradictions", "value": 4}, {"key": "unprotected", "value": 5},
+    ])
+    inp = BuildInput(ctx=ctx, params=params, start=START, end=END, lang=Language.EN, tz=UTC, now=END,
+                     pce_label="pce")
+    assert history.previous_values(inp) == {
+        "rw_rated_hosts": 8, "rw_priority": 3, "rw_safe_to_block": 2, "rw_suspicious": 1,
+        "rw_contradictions": 4, "rw_unprotected": 5,
+    }
+
+
 def test_traffic_aliases_the_retired_inventory_kpis():
     assert registry.PREVIOUS_FROM[ReportType.TRAFFIC] == ((ReportType.NETWORK_INVENTORY, {
         "managed_hosts": "managed_hosts", "hosts_missing_labels": "hosts_missing_labels", "apps": "apps",

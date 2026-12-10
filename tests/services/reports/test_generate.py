@@ -378,11 +378,10 @@ def test_finish_puts_the_lead_numbers_first_and_keeps_the_rest_in_order():
         "maturity", "enforced_hosts_pct", "pb_flows", "allowed_pct", "blocked_flows", "critical_high_findings"]
 
 
-def test_finish_fills_a_missing_lead_number_from_the_ones_after():
-    """A ransomware report with only its list has no 'priority': the first page still shows doc.kpis[:3]."""
-    assert _finished_keys(ReportType.RANSOMWARE, ["org_percent", "rated_hosts", "suspicious", "safe_to_block"]) == [
-        "rated_hosts", "safe_to_block", "org_percent", "suspicious"]
-    assert _finished_keys(ReportType.RANSOMWARE, ["org_percent"]) == ["org_percent"]
+def test_finish_fills_a_missing_security_risk_lead_number_from_the_ones_after():
+    """The added ransomware KPIs do not alter security risk's three lead numbers."""
+    assert _finished_keys(ReportType.SECURITY_RISK, ["rw_rated_hosts", "rw_suspicious", "rw_safe_to_block"]) == [
+        "rw_rated_hosts", "rw_suspicious", "rw_safe_to_block"]
 
 
 @pytest.mark.parametrize("report_type", [ReportType.POLICY_RESOLVER, ReportType.CUSTOM])
@@ -397,7 +396,8 @@ def test_every_other_type_has_three_lead_numbers():
     # rule_hit_count is a chapter of policy usage since stage 3b: no first page of its own
     assert set(LEAD_KPIS) == set(ReportType) - {ReportType.POLICY_RESOLVER, ReportType.CUSTOM,
                                                 ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
-                                                ReportType.UNMANAGED_ENDPOINTS, ReportType.DETECTIONS}
+                                                ReportType.UNMANAGED_ENDPOINTS, ReportType.DETECTIONS,
+                                                ReportType.RANSOMWARE}
     assert all(len(keys) == 3 and len(set(keys)) == 3 for keys in LEAD_KPIS.values())
 
 

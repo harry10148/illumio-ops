@@ -127,9 +127,9 @@ def test_stale_analysis_disclosed(ctx):
         analysis.set_run(conn, "ransomware", ok_at=NOW - timedelta(days=30))
         analysis.set_run(conn, "ransomware", error="PCE timeout")
         conn.commit()
-    doc = _build(ctx, ReportType.RANSOMWARE)
+    doc = _build(ctx, ReportType.SECURITY_RISK)
     quality = " ".join(doc.data_quality)
-    assert "2026-09-27" in quality and "PCE timeout" in quality
+    assert "PCE timeout" in quality and "2026-09-27" in (_section(doc, "rw_priority").intro or "")
 
 
 # 8: a source condition does not take the destination app's hosts away
@@ -172,9 +172,9 @@ def test_org_summary_bounded_to_the_periods(ctx):
         conn.execute("INSERT INTO org_risk_snapshot_daily (day, summary_json) VALUES ('2026-09-01', ?)",
                      (json.dumps({"ransomware": {"ransomware_protection_coverage_percent": 42.0}}),))
         conn.commit()
-    doc = _build(ctx, ReportType.RANSOMWARE)
-    # 6.6.0: a figure the PCE gave only outside the period is not a number here; a data note says when the last was
-    assert "org_percent" not in _kpi(doc) and sum("2026-09-01" in q for q in doc.data_quality) == 1
+    doc = _build(ctx, ReportType.SECURITY_RISK)
+    # A summary outside this and the previous period is not shown.
+    assert "org_percent" not in _kpi(doc) and "2026-09-01" not in (" ".join(doc.data_quality) + _texts(doc, "rw_priority"))
 
 
 # 12: the audit trend counts local days, across a DST change too
@@ -205,8 +205,8 @@ def test_ransomware_trend_last_utc_day(ctx):
         conn.execute("INSERT INTO ransomware_snapshot_daily VALUES ('2026-10-26', '/w/1', 'S', 445, 6, 'critical', "
                      "'protected_open', 'listening')")
         conn.commit()
-    doc = _build(ctx, ReportType.RANSOMWARE, tz=taipei, start=start.astimezone(UTC), end=end.astimezone(UTC))
-    bars = dict(next(b for b in _section(doc, "trend").blocks if isinstance(b, BarBlock)).points)
+    doc = _build(ctx, ReportType.SECURITY_RISK, tz=taipei, start=start.astimezone(UTC), end=end.astimezone(UTC))
+    bars = dict(next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock)).points)
     assert bars["2026-10-26"] == 100.0
 
 

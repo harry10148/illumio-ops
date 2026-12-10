@@ -150,7 +150,7 @@ def test_a_custom_report_keeps_every_section_it_was_given():
     assert [s.id for s in out.sections] == ["s1", "s2"] and out.sections[1].workbench_link
 
 
-OWN_ANALYSIS = [ReportType.LATERAL_POSTURE, ReportType.RANSOMWARE, ReportType.SECURITY_RISK, ReportType.VEN_STATUS]
+OWN_ANALYSIS = [ReportType.LATERAL_POSTURE, ReportType.SECURITY_RISK, ReportType.VEN_STATUS]
 
 
 @pytest.fixture(scope="module")

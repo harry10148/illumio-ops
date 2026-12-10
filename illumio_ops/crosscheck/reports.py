@@ -38,7 +38,7 @@ QUERY_NAME = "illumio-ops crosscheck"
 LEFTOVERS = "reports.leftovers"  # Run.cache key: hrefs of queries that could not be deleted
 ONE_SECOND = timedelta(seconds=1)
 ORDER = ("weekly_overview", "lateral_posture", "new_connections", "traffic", "security_risk",
-         "app_summary", "ven_status", "audit", "ransomware", "policy_usage", "policy_diff",
+         "app_summary", "ven_status", "audit", "policy_usage", "policy_diff",
          "policy_resolver", "custom", "readiness")
 
 _sleep = time.sleep

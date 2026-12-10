@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 from illumio_ops.domain.values import ReportStatus, ReportType
 from illumio_ops.services.reports import generate
-from illumio_ops.services.reports.registry import ReportParams
+from illumio_ops.services.reports.registry import ReportParams, specs
 from illumio_ops.store import reports as store
 
 from .conftest import LOCAL, csrf, login, post
@@ -50,8 +50,8 @@ def test_catalog_lists_built_types(client, ctx):
     login(client)
     data = get(client, "/api/reports/catalog").get_json()["data"]
     types = {e["report_type"]: e for e in data["entries"]}
-    # rule_hit_count, network_inventory and unmanaged_endpoints are chapters of surviving reports.
-    assert set(types) == {"lateral_posture", "new_connections", "traffic", "security_risk", "app_summary", "ven_status", "audit", "ransomware", "readiness", "policy_usage", "policy_diff", "policy_resolver", "custom", "weekly_overview"}
+    # Retired report types remain readable but are absent from the generated catalog.
+    assert set(types) == {report_type.value for report_type in specs()}
     assert all(e["available"] for e in types.values()) and data["smtp_enabled"] is False
 
 

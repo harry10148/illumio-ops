@@ -236,7 +236,7 @@ def test_reports_made_from_traffic_records_compare_only_with_the_same_count(ctx)
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports import history
     from illumio_ops.services.reports.registry import ReportParams
-    for t in (ReportType.RANSOMWARE, ReportType.WEEKLY_OVERVIEW, ReportType.LATERAL_POSTURE):
+    for t in (ReportType.SECURITY_RISK, ReportType.WEEKLY_OVERVIEW, ReportType.LATERAL_POSTURE):
         assert history.reads_traffic(ctx, ReportParams(report_type=t)), t
     assert not history.reads_traffic(ctx, ReportParams(report_type=ReportType.DETECTIONS))
     for t in (ReportType.AUDIT, ReportType.POLICY_DIFF, ReportType.VEN_STATUS):

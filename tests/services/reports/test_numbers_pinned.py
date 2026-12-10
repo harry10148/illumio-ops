@@ -4,7 +4,8 @@ sample installs the report tests already have: the one with every setting and an
 with none of the optional ones (test_reads_without_optional_settings). The order of the numbers is not pinned (the
 lead three move to the front); which numbers there are, their values and their types are.
 
-No task of stage 3a may edit an expected value in this file.
+No task may edit an expected value here unless the report's numbers changed by design. Segment 5 moves the ransomware
+state numbers into security risk without changing their values; its PCE organisation figure is prose, not a KPI.
 
 Stage 3b, Task 5: Rule Hit Count became a chapter of the policy usage report. Its own entry is gone (the type is no
 longer built) and policy usage has three numbers more — rhc_hit, rhc_zero, rhc_no_record, the values that entry had
@@ -58,7 +59,8 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "maturity": (66, None), "enforced_hosts_pct": (0.0, None), "allowed_pct": (94.6, None),
             "pb_flows": (1, None), "blocked_flows": (1, None), "unmanaged_connections": (2, None),
             "admin_open_connections": (5, None), "critical_high_findings": (12, None),
-            "ransomware_protected_pct": (50.0, None),
+            "ransomware_protected_pct": (50.0, None), "rw_rated_hosts": (2, None), "rw_priority": (1, None),
+            "rw_safe_to_block": (1, None), "rw_suspicious": (1, None), "rw_contradictions": (1, None),
         },
         "app_summary": {
             "inbound_connections": (36, None), "outbound_connections": (0, None), "intra_connections": (0, None),
@@ -73,10 +75,6 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "total": (9, None), "high_risk": (1, None), "auth_failed": (5, None), "authz_denied": (0, None),
             "policy_provisions": (1, None), "draft_changes": (1, None), "agent_security": (1, None),
             "actors": (2, None), "source_ips": (1, None),
-        },
-        "ransomware": {
-            "rated_hosts": (2, None), "org_percent": (12.5, None), "priority": (1, None),
-            "safe_to_block": (1, None), "suspicious": (1, None), "contradictions": (1, None),
         },
         "readiness": {
             "apps": (2, None), "ready": (1, None), "held_back": (0, None), "overall": (71, None),
@@ -134,9 +132,6 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "total": (9, None), "high_risk": (1, None), "auth_failed": (5, None), "authz_denied": (0, None),
             "policy_provisions": (1, None), "draft_changes": (1, None), "agent_security": (1, None),
             "actors": (2, None), "source_ips": (1, None),
-        },
-        "ransomware": {
-            "org_percent": (12.5, None),
         },
         "readiness": {
             "apps": (2, None), "ready": (1, None), "held_back": (0, None), "overall": (71, None),

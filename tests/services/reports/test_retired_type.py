@@ -20,6 +20,7 @@ RHC = ReportType.RULE_HIT_COUNT
 NETWORK_INVENTORY = ReportType.NETWORK_INVENTORY
 UNMANAGED_ENDPOINTS = ReportType.UNMANAGED_ENDPOINTS
 DETECTIONS = ReportType.DETECTIONS
+RANSOMWARE = ReportType.RANSOMWARE
 SID = "c" * 32
 SCHEDULE = {"id": SID, "name": "Weekly hits", "enabled": True, "report_type": "rule_hit_count", "lookback_days": 90,
             "frequency": "daily", "day_of_week": None, "day_of_month": None, "hour": 9, "minute": 30,
@@ -28,10 +29,10 @@ SCHEDULE = {"id": SID, "name": "Weekly hits", "enabled": True, "report_type": "r
 
 def test_every_type_but_this_one_is_generated():
     """Every retired type remains readable but has no builder."""
-    assert set(specs()) == set(ReportType) - {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS}
+    assert set(specs()) == set(ReportType) - {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS, RANSOMWARE}
     assert registry.RETIRED == {RHC: "rpt_err_rhc_merged", NETWORK_INVENTORY: "rpt_err_merged_traffic",
                                 UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections",
-                                DETECTIONS: "rpt_err_merged_lateral"}
+                                DETECTIONS: "rpt_err_merged_lateral", RANSOMWARE: "rpt_err_merged_security_risk"}
 
 
 def test_every_retired_message_is_a_no_argument_refusal_translation():

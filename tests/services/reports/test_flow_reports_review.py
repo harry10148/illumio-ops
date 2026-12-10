@@ -113,8 +113,7 @@ def test_traffic_inventory_hosts_follow_the_filter(ctx):
     assert _kpi(doc)["managed_hosts"].value == 1
 
 
-# 8: what the security risk report says of ransomware follows the filter. It was the priority list; since stage 3b
-# the report keeps one number (the list is the ransomware report's), and that number counts the filtered hosts only.
+# 8: the local security risk ransomware share follows the filter; organisation-wide ransomware content does not.
 def test_ransomware_number_follows_the_filter(ctx):
     _inventory(ctx, [("f1", {"app": "Finance"}, "full"), ("o1", {"app": "Other"}, "full")])
     _write(ctx, [flow(port=443, dst_app="Finance")])
@@ -129,7 +128,10 @@ def test_ransomware_number_follows_the_filter(ctx):
     assert _kpi(_build(ctx, ReportType.SECURITY_RISK))["ransomware_protected_pct"].value == 50.0
     doc = _build(ctx, ReportType.SECURITY_RISK, FlowCondition(dst=EndpointFilter(labels=(FIN,))))
     assert _kpi(doc)["ransomware_protected_pct"].value == 100.0
-    assert "ransomware" not in {s.id for s in doc.sections}
+    assert not any(s.id.startswith("rw_") for s in doc.sections)
+    assert not any(k.key.startswith("rw_") for k in doc.kpis)
+    assert not doc.findings or all(not f.action_code.startswith("rw_") for f in doc.findings)
+    assert sum("report is filtered" in q for q in doc.data_quality) == 1
 
 
 # 9: maturity's lateral part counts remote-execution ports only

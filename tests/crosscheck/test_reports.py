@@ -128,7 +128,7 @@ def test_every_appendix_kpi_is_recomputed_or_has_a_reason():
     assert set(kpis.KPI_KEYS) == set(reports.ORDER)
     total = sum(len(v) for v in kpis.KPI_KEYS.values())
     recomputed = sum(len(v) for v in kpis.RECOMPUTED.values())
-    assert (total, recomputed) == (100, 19)  # 6.20.0 adds the detection KPIs to lateral posture.
+    assert (total, recomputed) == (99, 19)  # Segment 5 replaces the PCE organisation KPI with prose.
     for t, keys in kpis.KPI_KEYS.items():
         for k in keys:
             assert (k in kpis.RECOMPUTED.get(t, ())) != ((t, k) in kpis.REASONS), (t, k)

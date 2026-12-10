@@ -42,7 +42,6 @@ CONCLUSION_KEYS: Mapping[ReportType, str] = {
     ReportType.APP_SUMMARY: "rpt_conclusion_app_summary",
     ReportType.VEN_STATUS: "rpt_conclusion_ven_status",
     ReportType.AUDIT: "rpt_conclusion_audit",
-    ReportType.RANSOMWARE: "rpt_conclusion_ransomware",
     ReportType.READINESS: "rpt_conclusion_readiness",
     ReportType.POLICY_USAGE: "rpt_conclusion_policy_usage_hits",
     ReportType.POLICY_DIFF: "rpt_conclusion_policy_diff",
@@ -60,7 +59,6 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "intra_connections", "allowed_pct"),
     ReportType.VEN_STATUS: ("managed", "online", "long_offline", "status_unknown", "sync_problems"),
     ReportType.AUDIT: ("total", "high_risk", "auth_failed", "authz_denied", "policy_provisions"),
-    ReportType.RANSOMWARE: ("rated_hosts", "priority", "safe_to_block"),
     ReportType.READINESS: ("apps", "ready", "held_back", "predicted_blocked"),
     ReportType.POLICY_USAGE: ("rules", "used", "unused", "disabled", "no_rule", "rhc_hit", "rhc_zero"),
     ReportType.POLICY_DIFF: ("total", "rule_sets", "rules", "objects", "high"),
@@ -82,7 +80,6 @@ LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "allowed_pct"),
     ReportType.VEN_STATUS: ("managed", "long_offline", "sync_problems"),
     ReportType.AUDIT: ("high_risk", "auth_failed", "policy_provisions"),
-    ReportType.RANSOMWARE: ("rated_hosts", "priority", "safe_to_block"),
     ReportType.READINESS: ("apps", "ready", "predicted_blocked"),
     ReportType.POLICY_USAGE: ("rules", "unused", "no_rule"),
     ReportType.POLICY_DIFF: ("total", "rules", "high"),
@@ -98,11 +95,6 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
         (CONCLUSION_KPIS[ReportType.NEW_CONNECTIONS], CONCLUSION_KEYS[ReportType.NEW_CONNECTIONS]),
         (("new", "admin", "unmanaged_source", "unm_total", "unm_private", "unm_public", "unm_admin_sources"),
          "rpt_conclusion_new_connections_no_critical_merged"),
-    ),
-    ReportType.RANSOMWARE: (
-        (CONCLUSION_KPIS[ReportType.RANSOMWARE], CONCLUSION_KEYS[ReportType.RANSOMWARE]),
-        (("rated_hosts", "unprotected"), "rpt_conclusion_ransomware_unsorted"),  # no kept traffic to sort by
-        ((), "rpt_conclusion_ransomware_none"),  # the analysis not run, or the PCE gives no rating
     ),
     ReportType.APP_SUMMARY: (
         (CONCLUSION_KPIS[ReportType.APP_SUMMARY], CONCLUSION_KEYS[ReportType.APP_SUMMARY]),

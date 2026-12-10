@@ -146,6 +146,7 @@ RETIRED: Mapping[ReportType, str] = {
     ReportType.NETWORK_INVENTORY: "rpt_err_merged_traffic",
     ReportType.UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections",
     ReportType.DETECTIONS: "rpt_err_merged_lateral",
+    ReportType.RANSOMWARE: "rpt_err_merged_security_risk",
 }
 
 # For each surviving type, KPI keys absent from its own stored record may come from these retired types, in order.
@@ -162,6 +163,11 @@ PREVIOUS_FROM: Mapping[ReportType, tuple[tuple[ReportType, Mapping[str, str]], .
     ReportType.LATERAL_POSTURE: ((ReportType.DETECTIONS, {
         "high_critical_detections": "high_critical_detections", "detection_alerts": "detection_alerts",
         "failed_deliveries": "failed_deliveries", "known_alerts": "known_alerts",
+    }),),
+    ReportType.SECURITY_RISK: ((ReportType.RANSOMWARE, {
+        "rw_rated_hosts": "rated_hosts", "rw_priority": "priority", "rw_safe_to_block": "safe_to_block",
+        "rw_suspicious": "suspicious", "rw_contradictions": "contradictions",
+        "rw_unprotected": "unprotected",
     }),),
 }
 
@@ -198,7 +204,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
     from illumio_ops.services.reports.policy_diff import build_policy_diff
     from illumio_ops.services.reports.policy_resolver import build_policy_resolver
     from illumio_ops.services.reports.policy_usage import build_policy_usage
-    from illumio_ops.services.reports.ransomware_report import build_ransomware
     from illumio_ops.services.reports.readiness import build_readiness
     from illumio_ops.services.reports.security_risk import build_security_risk
     from illumio_ops.services.reports.traffic import build_traffic
@@ -227,7 +232,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
                                            accepts_filter=True, retention=flow_retention),
         ReportType.VEN_STATUS: ReportSpec(ReportType.VEN_STATUS, "operations", False, build_ven_status),
         ReportType.AUDIT: ReportSpec(ReportType.AUDIT, "operations", False, build_audit, reads_events=True),
-        ReportType.RANSOMWARE: ReportSpec(ReportType.RANSOMWARE, "assessment", False, build_ransomware),
         # Reads the PCE's draft recompute, not the install's traffic: the same in every collection mode; a day per
         # recompute, so a month at most. Its chapter of the provisioned rules' hits is the PCE's own Rule Hit Count
         # report (rule_hit_count.py); the report is made with or without it.
