@@ -14,14 +14,12 @@ from illumio_ops.domain.findings_rules import RULES
 from illumio_ops.domain.values import DataOrigin, Language, ReportType, RhcState
 from illumio_ops.i18n import translate
 from illumio_ops.pce.policy import PendingItem, PolicyNames
-from illumio_ops.services.analysis.policy_resolver import Resolved
 from illumio_ops.services.analysis.predicted_block import (
     PredictedGroup,
     PredictedSummary,
 )
 from illumio_ops.services.analysis.ransomware import HostRansomware
 from illumio_ops.services.reports import policy_diff as policy_diff_report
-from illumio_ops.services.reports import policy_resolver as policy_resolver_report
 from illumio_ops.services.reports import ransomware_report, rule_hit_count
 from illumio_ops.services.reports import readiness as readiness_report
 from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
@@ -55,9 +53,7 @@ EN = json.loads((Path(__file__).resolve().parents[3] / "illumio_ops/i18n/en.json
                 .read_text(encoding="utf-8"))
 # The types this build generates, written out. Retired types stay in ReportType for old stored reports and have no
 # builder; that this is exactly the registry's set is pinned in test_retired_type.py.
-GENERATED = [t for t in ReportType if t not in (ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
-                                                  ReportType.UNMANAGED_ENDPOINTS, ReportType.DETECTIONS,
-                                                  ReportType.RANSOMWARE)]
+GENERATED = list(specs())
 
 
 @pytest.fixture(scope="module")
@@ -91,12 +87,6 @@ def ctx(tmp_path_factory):
         computed_at=NOW, unsupported=False, missing_rules=["/orgs/1/sec_policy/draft/rule_sets/1/deny_rules/2"]))
     _rhc_sample(mp)
     _pdf_sample(mp)
-    mp.setattr(policy_resolver_report, "resolve", lambda ctx, **kw: Resolved(
-        rows=[{"ruleset_name": "Web", "rule_href": "/r/1", "action": "allow", "src_ip": "<5001 hosts: expansion capped>",
-               "dst_ip": "10.0.0.2", "port": 1433, "protocol": "TCP", "truncated": "src"}],
-        per_ruleset={"Web": 1}, rule_count=1, rules_capped=1, truncated_rulesets=["Web"], rows_omitted=3,
-        not_expanded=[("Web", "/r/2", "virtual_services"), ("Web", "/r/3", "unknown_reference")], rules_no_address=1,
-        computed_at=NOW))
     mp.setattr(ransomware_report, "host_ransomware", lambda ctx, href, **kw: HostRansomware.model_construct(
         breakdown=None, allow_rules={"445/6": []}, allow_status={"445/6": "error"}))
     yield c
@@ -343,7 +333,7 @@ def test_every_finding_names_a_registered_thing_to_do(ctx):
                     assert f.action_code in ACTION_ORDER and f.action_short.strip(), (report_type, f.title)
                     assert not RAW_KEY.findall(f.what + f.why + f.action_short + f.action_focus), (report_type, f.title)
                     coded.setdefault(report_type, set()).add(f.action_code)
-            if report_type not in (ReportType.POLICY_RESOLVER, ReportType.CUSTOM):
+            if report_type is not ReportType.CUSTOM:
                 assert all(f.action_code for f in doc.findings), report_type
     with_findings = {t for t, codes in coded.items() if codes}
     assert with_findings >= {

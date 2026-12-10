@@ -41,7 +41,7 @@ def test_every_type_has_template(lang):
     assert set(CONCLUSION_KEYS) == set(CONCLUSION_KPIS) == set(CONCLUSIONS) == set(GENERATED)
     assert set(GENERATED) == set(ReportType) - {ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
                                                   ReportType.UNMANAGED_ENDPOINTS, ReportType.DETECTIONS,
-                                                  ReportType.RANSOMWARE}
+                                                  ReportType.RANSOMWARE, ReportType.POLICY_RESOLVER}
     assert all(CONCLUSION_KEYS[t] in words for t in GENERATED)
     assert "rpt_conclusion_incomplete" in words
 

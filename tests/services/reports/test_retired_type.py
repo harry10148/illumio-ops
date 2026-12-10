@@ -1,7 +1,4 @@
-"""Rule Hit Count is no longer a report of its own (UI redesign spec §9.2, stage 3b): its counts are a chapter of the
-policy usage report. The type stays in ReportType so that what was made and scheduled before still reads; nothing
-new is made of it. Every path that takes the type of a stored report or of a schedule and asks the registry about it
-is walked here with an old report and a schedule of that type in place: none may raise."""
+"""Retired report types stay readable in ReportType, while the registry and catalog point to replacements."""
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,18 +18,23 @@ NETWORK_INVENTORY = ReportType.NETWORK_INVENTORY
 UNMANAGED_ENDPOINTS = ReportType.UNMANAGED_ENDPOINTS
 DETECTIONS = ReportType.DETECTIONS
 RANSOMWARE = ReportType.RANSOMWARE
+POLICY_RESOLVER = ReportType.POLICY_RESOLVER
 SID = "c" * 32
 SCHEDULE = {"id": SID, "name": "Weekly hits", "enabled": True, "report_type": "rule_hit_count", "lookback_days": 90,
             "frequency": "daily", "day_of_week": None, "day_of_month": None, "hour": 9, "minute": 30,
             "formats": ["html", "xlsx"], "email": False, "recipients": [], "lang": None, "keep": 1}
 
 
-def test_every_type_but_this_one_is_generated():
+def test_retired_types_are_not_generated_and_merges_target_generated_types():
     """Every retired type remains readable but has no builder."""
-    assert set(specs()) == set(ReportType) - {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS, RANSOMWARE}
+    assert set(specs()) == set(ReportType) - {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS, RANSOMWARE,
+                                              POLICY_RESOLVER}
     assert registry.RETIRED == {RHC: "rpt_err_rhc_merged", NETWORK_INVENTORY: "rpt_err_merged_traffic",
                                 UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections",
-                                DETECTIONS: "rpt_err_merged_lateral", RANSOMWARE: "rpt_err_merged_security_risk"}
+                                DETECTIONS: "rpt_err_merged_lateral", RANSOMWARE: "rpt_err_merged_security_risk",
+                                POLICY_RESOLVER: "rpt_err_retired_policy_resolver"}
+    assert set(registry.RETIRED) - {POLICY_RESOLVER} == set(registry.MERGED_INTO)
+    assert set(registry.MERGED_INTO.values()) <= set(specs())
 
 
 def test_every_retired_message_is_a_no_argument_refusal_translation():
@@ -52,6 +54,7 @@ def test_the_reason_names_the_report_it_joined(lang):
     assert translate(lang, "rpt_title_traffic", {}) in translate(lang, "rpt_err_merged_traffic", {})
     assert translate(lang, "rpt_title_new_connections", {}) in translate(lang, "rpt_err_merged_new_connections", {})
     assert translate(lang, "rpt_title_lateral_posture", {}) in translate(lang, "rpt_err_merged_lateral", {})
+    assert translate(lang, "rpt_err_retired_policy_resolver", {})
 
 
 @pytest.fixture
@@ -141,7 +144,9 @@ def old(ctx):
 def test_the_catalog_lists_no_card_for_it_and_does_not_stumble_on_its_schedule(old):
     ctx, _, _ = old
     cat = views.catalog(ctx)
-    assert not {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS} & {e.report_type for e in cat.entries}
+    assert not {RHC, NETWORK_INVENTORY, UNMANAGED_ENDPOINTS, DETECTIONS, RANSOMWARE, POLICY_RESOLVER} & {
+        e.report_type for e in cat.entries}
+    assert {r.report_type: r.merged_into for r in cat.retired} == registry.MERGED_INTO | {POLICY_RESOLVER: None}
     assert len(cat.entries) == len(specs())
     assert all(e.available and e.reason_key is None for e in cat.entries)
     usage = next(e for e in cat.entries if e.report_type is ReportType.POLICY_USAGE)

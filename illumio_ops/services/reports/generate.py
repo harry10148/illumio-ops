@@ -3,10 +3,7 @@ reports job runs the oldest queued row through its builder and the renderers. A 
 says why and leaves no files; nothing half-made or mixed from two PCEs is kept."""
 from __future__ import annotations
 
-import csv
 import dataclasses
-import io
-import json
 import os
 import shutil
 import traceback
@@ -59,7 +56,7 @@ from illumio_ops.services.reports.registry import (
     specs,
 )
 from illumio_ops.services.reports.render_html import fmt_time, render_html
-from illumio_ops.services.reports.render_xlsx import render_xlsx, safe
+from illumio_ops.services.reports.render_xlsx import render_xlsx
 from illumio_ops.settings.schema import PceSettings, Settings
 from illumio_ops.store import reports as store
 from illumio_ops.store.flowdb import echo as echo_store
@@ -447,21 +444,7 @@ def _render(doc: ReportDocument, fmt: ReportFormat, tz: tzinfo | None, *, xlsx: 
         return render_html(doc, tz=tz, xlsx=xlsx).encode("utf-8")
     if fmt is ReportFormat.XLSX:
         return render_xlsx(doc, tz=tz)
-    if doc.export is None:
-        raise _Fail("rpt_err_internal", f"{doc.report_type.value} made no rows for {fmt.value}")
-    ex = doc.export
-    if fmt is ReportFormat.JSON:
-        body = {"report_type": doc.report_type.value, "pce": doc.pce_label, "generated_at": doc.generated_at.isoformat(),
-                "period_start": doc.period_start.isoformat(), "period_end": doc.period_end.isoformat(), **ex.meta,
-                "record_count": len(ex.rows), "columns": list(ex.columns),
-                "rows": [dict(zip(ex.columns, r, strict=True)) for r in ex.rows]}
-        return json.dumps(body, ensure_ascii=False, indent=1).encode("utf-8")
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\r\n")
-    # Values come from the PCE (ruleset, service names): the XLSX guard keeps a cell from running as a formula.
-    writer.writerow([safe(c) for c in ex.columns])
-    writer.writerows([safe(c) for c in r] for r in ex.rows)
-    return buf.getvalue().encode("utf-8-sig")  # the BOM: Excel reads UTF-8 only with it
+    raise _Fail("rpt_err_format_unsupported", f"{doc.report_type.value}: {fmt.value}")
 
 
 def _write(out_dir: Path, doc: ReportDocument, report_id: int, formats: tuple[ReportFormat, ...],

@@ -146,6 +146,9 @@ verified_against:
 
 ## reports
 
+
+The catalog's `entries` are the 12 report types this build can generate: `weekly_overview`, `lateral_posture`, `new_connections`, `traffic`, `security_risk`, `app_summary`, `ven_status`, `audit`, `policy_usage`, `policy_diff`, `custom`, `readiness`. `retired` identifies the types kept for old reports: `rule_hit_count`, `network_inventory`, `unmanaged_endpoints`, `detections`, `ransomware`, `policy_resolver`. A retired entry's `merged_into` is the replacement type, or `null` when no report replaces it. Replacements: `rule_hit_count` → `policy_usage`, `network_inventory` → `traffic`, `unmanaged_endpoints` → `new_connections`, `detections` → `lateral_posture`, `ransomware` → `security_risk`. JSON and CSV are not generated for new reports; files recorded on old reports remain downloadable.
+
 | 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |
 |---|---|---|---|---|
 | `reports.bulk_delete` | POST | `/api/reports/bulk-delete` | `BulkDelete` | `BulkDeleted` |

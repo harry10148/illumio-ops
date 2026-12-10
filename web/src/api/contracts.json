@@ -35804,6 +35804,29 @@
             ],
             "title": "ReportType",
             "type": "string"
+          },
+          "RetiredReport": {
+            "properties": {
+              "merged_into": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ReportType"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "report_type": {
+                "$ref": "#/$defs/ReportType"
+              }
+            },
+            "required": [
+              "report_type",
+              "merged_into"
+            ],
+            "title": "RetiredReport",
+            "type": "object"
           }
         },
         "properties": {
@@ -35818,6 +35841,13 @@
             "title": "Gui External Url Set",
             "type": "boolean"
           },
+          "retired": {
+            "items": {
+              "$ref": "#/$defs/RetiredReport"
+            },
+            "title": "Retired",
+            "type": "array"
+          },
           "smtp_enabled": {
             "title": "Smtp Enabled",
             "type": "boolean"
@@ -35825,6 +35855,7 @@
         },
         "required": [
           "entries",
+          "retired",
           "smtp_enabled",
           "gui_external_url_set"
         ],

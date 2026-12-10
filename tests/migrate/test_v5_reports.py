@@ -74,12 +74,13 @@ def test_app_summary_needs_app():
 
 
 def test_formats_and_lookback_per_type():
-    reports, _ = _run(_raw(schedules=[_sched(format=["csv", "all"]), _sched(id=2, report_type="policy_resolver"),
-                                      _sched(id=3, report_type="policy_usage", lookback_days=60)]))
-    t, r, u = reports.schedules
+    reports, items = _run(_raw(schedules=[_sched(format=["csv", "all"]), _sched(id=2, report_type="policy_resolver"),
+                                          _sched(id=3, report_type="policy_usage", lookback_days=60)]))
+    t, u = reports.schedules
     assert t.formats == ("html", "xlsx")
-    assert r.formats == ("json", "csv") and r.lookback_days == 1
     assert u.lookback_days == 30
+    skipped = items["report_schedules[1] Weekly"]
+    assert skipped.action == "unsupported" and skipped.reason_key == "migrate_policy_resolver_retired"
 
 
 def test_network_inventory_schedule_becomes_traffic_and_uses_its_formats():

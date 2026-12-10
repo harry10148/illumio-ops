@@ -17,7 +17,13 @@ from illumio_ops.services.reports.generate import (
     first_day,
     reach,
 )
-from illumio_ops.services.reports.registry import ReportParams, ReportSpec, specs
+from illumio_ops.services.reports.registry import (
+    MERGED_INTO,
+    RETIRED,
+    ReportParams,
+    ReportSpec,
+    specs,
+)
 from illumio_ops.store import reports as store
 
 PAGE_SIZE = 50
@@ -48,8 +54,14 @@ class CatalogEntry(BaseModel):
     last_seconds: int | None = None
 
 
+class RetiredReport(BaseModel):
+    report_type: ReportType
+    merged_into: ReportType | None
+
+
 class Catalog(BaseModel):
     entries: list[CatalogEntry]
+    retired: list[RetiredReport]
     smtp_enabled: bool
     gui_external_url_set: bool
 
@@ -127,6 +139,7 @@ def catalog(ctx: AppContext) -> Catalog:
                                          last_days=took.get(t.value, (None, None))[0],
                                          last_seconds=took.get(t.value, (None, None))[1])
                             for t, s in specs().items()],
+                   retired=[RetiredReport(report_type=t, merged_into=MERGED_INTO.get(t)) for t in RETIRED],
                    smtp_enabled=settings.alerts.channels.smtp.enabled,
                    gui_external_url_set=bool(settings.reports.gui_external_url))
 

@@ -27,7 +27,6 @@ REPORT_TITLE_KEYS: Mapping[ReportType, str] = {
     ReportType.READINESS: "rpt_title_readiness",
     ReportType.POLICY_USAGE: "rpt_title_policy_usage",
     ReportType.POLICY_DIFF: "rpt_title_policy_diff",
-    ReportType.POLICY_RESOLVER: "rpt_title_policy_resolver",
     ReportType.CUSTOM: "rpt_title_custom",
     ReportType.WEEKLY_OVERVIEW: "rpt_title_weekly_overview",
     ReportType.DETECTIONS: "rpt_title_detections",
@@ -45,7 +44,6 @@ CONCLUSION_KEYS: Mapping[ReportType, str] = {
     ReportType.READINESS: "rpt_conclusion_readiness",
     ReportType.POLICY_USAGE: "rpt_conclusion_policy_usage_hits",
     ReportType.POLICY_DIFF: "rpt_conclusion_policy_diff",
-    ReportType.POLICY_RESOLVER: "rpt_conclusion_policy_resolver",
     ReportType.CUSTOM: "rpt_conclusion_custom",
     ReportType.WEEKLY_OVERVIEW: "rpt_conclusion_weekly_overview",
 }
@@ -62,14 +60,13 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.READINESS: ("apps", "ready", "held_back", "predicted_blocked"),
     ReportType.POLICY_USAGE: ("rules", "used", "unused", "disabled", "no_rule", "rhc_hit", "rhc_zero"),
     ReportType.POLICY_DIFF: ("total", "rule_sets", "rules", "objects", "high"),
-    ReportType.POLICY_RESOLVER: ("rules", "rulesets", "rows", "not_expanded", "no_address"),
     ReportType.CUSTOM: ("sections", "period"),
     ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "new_alerts", "vens_not_online", "pb_connections",
                                  "provisions"),
 }
 
 # The three numbers a report's first page leads with (stage 3a), in the order shown. The closing step (finish) moves
-# the ones the report has to the front; a missing one is filled from the numbers after. policy_resolver and custom
+# the ones the report has to the front; a missing one is filled from the numbers after. custom
 # have no row of numbers on a first page.
 LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "vens_not_online", "pb_connections"),

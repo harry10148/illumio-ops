@@ -1,5 +1,7 @@
 """Reports API (P5a Task 8): catalog, generate, list, one report, delete, and the file download."""
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlencode
 
 from illumio_ops.domain.values import ReportStatus, ReportType
@@ -53,6 +55,8 @@ def test_catalog_lists_built_types(client, ctx):
     # Retired report types remain readable but are absent from the generated catalog.
     assert set(types) == {report_type.value for report_type in specs()}
     assert all(e["available"] for e in types.values()) and data["smtp_enabled"] is False
+    retired = {item["report_type"]: item["merged_into"] for item in data["retired"]}
+    assert retired["policy_resolver"] is None and retired["network_inventory"] == "traffic"
 
 
 def test_catalog_lightweight_available(client, ctx):
@@ -100,6 +104,30 @@ def test_download_only_own_files(client, ctx):
     assert get(client, f"/reports/files/{rid + 1}/{html}").status_code == 404
     (ctx.paths.reports_dir / str(rid) / "other.html").write_text("x")
     assert get(client, f"/reports/files/{rid}/other.html").status_code == 404
+
+
+def test_old_policy_resolver_json_and_csv_reports_stay_listed_and_downloadable(client, ctx):
+    """Retiring a generator does not change the allow list for files already recorded on a report row."""
+    now = datetime.now(UTC)
+    names = ["policy_resolver-20261201-1.json", "policy_resolver-20261201-1.csv"]
+    with ctx.db() as conn:
+        rid = store.insert(conn, report_type="policy_resolver", params_json='{"report_type":"policy_resolver"}',
+                           status=ReportStatus.QUEUED, trigger="manual", schedule_id=None, pce_label="pce",
+                           period_start=now - timedelta(days=1), period_end=now, created_at=now)
+        names = [name.replace("-1.", f"-{rid}.") for name in names]
+        store.finish(conn, rid, status=ReportStatus.DONE, at=now, files=names, kpis=[], conclusion="Old report.")
+    out = ctx.paths.reports_dir / str(rid)
+    out.mkdir(parents=True)
+    for name in names:
+        (out / name).write_text("old stored file", encoding="utf-8")
+    login(client)
+
+    listing = get(client, "/api/reports").get_json()["data"]
+    item = next(row for row in listing["items"] if row["id"] == rid)
+    assert item["report_type"] == "policy_resolver" and item["files"] == names
+    for name in names:
+        downloaded = get(client, f"/reports/files/{rid}/{name}")
+        assert downloaded.status_code == 200 and downloaded.data == b"old stored file"
 
 
 def test_delete(client, ctx):
@@ -308,6 +336,16 @@ def test_the_common_templates_are_these_five(client, ctx):
     assert sorted(e["report_type"] for e in entries if e.get("tier") == "common") == [
         "audit", "new_connections", "security_risk", "ven_status", "weekly_overview"]
     assert entries[0]["report_type"] == "weekly_overview" and entries[0]["mode"] == "on_demand"
+
+
+def test_frontend_common_order_matches_the_catalog_definition():
+    from illumio_ops.services.reports.views import COMMON
+
+    source = (Path(__file__).resolve().parents[2] / "web/src/pages/reports/Reports.tsx").read_text(encoding="utf-8")
+    match = re.search(r"const COMMON_ORDER = \[(.*?)\];", source, re.DOTALL)
+    assert match is not None
+    frontend = re.findall(r'"([a-z_]+)"', match.group(1))
+    assert frontend == [report_type.value for report_type in COMMON]
 
 
 # ── Rule Hit Count joined the policy usage report (stage 3b): nothing new of the type, the old ones still read ──

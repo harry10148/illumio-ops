@@ -36,7 +36,6 @@ KPI_KEYS: dict[str, tuple[str, ...]] = {
     "policy_usage": ("rules", "used", "unused", "disabled", "deny_hit", "no_rule", "rhc_hit", "rhc_zero",
                      "rhc_no_record"),
     "policy_diff": ("total", "high", "rule_sets", "rules", "objects", "other_pending"),
-    "policy_resolver": ("rulesets", "rules", "rows", "capped", "omitted", "not_expanded", "no_address"),
     "readiness": ("apps", "ready", "held_back", "overall", "predicted_blocked"),
     "custom": (),
 }
@@ -109,10 +108,6 @@ REASONS: dict[tuple[str, str], str] = {
     ("policy_usage", "rhc_no_record"): _RHC,
     ("policy_diff", "high"): _NO + "this system's risk rules",
     **{("policy_diff", k): _POLICY_NOW for k in ("total", "rule_sets", "rules", "objects", "other_pending")},
-    ("policy_resolver", "rulesets"): _POLICY_NOW,
-    ("policy_resolver", "rules"): _POLICY_NOW,
-    **{("policy_resolver", k): _NO + "this system's expansion of rules to addresses"
-       for k in ("rows", "capped", "omitted", "not_expanded", "no_address")},
     ("readiness", "apps"): _PAIR,
     **{("readiness", k): _NO + "this system's readiness score" for k in ("ready", "held_back", "overall")},
 }

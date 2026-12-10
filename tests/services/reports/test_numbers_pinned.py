@@ -89,10 +89,6 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "total": (21, None), "high": (10, None), "rule_sets": (2, None), "rules": (1, None),
             "objects": (3, None), "other_pending": (1, None),
         },
-        "policy_resolver": {
-            "rulesets": (1, None), "rules": (1, None), "rows": (-2, None), "capped": (1, None),
-            "omitted": (3, None), "not_expanded": (2, None), "no_address": (1, None),
-        },
         "custom": {},
         "weekly_overview": {
             "critical_high_findings": (13, None),
@@ -145,10 +141,6 @@ PINNED: dict[str, dict[str, Numbers]] = {
         "policy_diff": {
             "total": (21, None), "high": (10, None), "rule_sets": (2, None), "rules": (1, None),
             "objects": (3, None), "other_pending": (1, None),
-        },
-        "policy_resolver": {
-            "rulesets": (1, None), "rules": (1, None), "rows": (1, None), "capped": (0, None),
-            "omitted": (0, None), "not_expanded": (0, None), "no_address": (0, None),
         },
         "custom": {},
         "weekly_overview": {

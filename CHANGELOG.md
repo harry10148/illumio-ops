@@ -7,20 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
-## [Unreleased]
+## [6.20.0] - 2026-12-11
+
+The 17 report types generated before this release are now 12. `ReportType` still has 18 names because Rule Hit Count
+was retired earlier. Four reports join matching reports, and effective policy expanded to IP addresses stops with no
+replacement. Old reports and files remain readable and downloadable.
 
 ### Changed
 
-- Detections and alerts are now part of the lateral movement report. The merged report reads detections from the
-  install and pulls traffic from the PCE only for its exposure chapters when the install no longer keeps the period;
-  a failed or incomplete pull leaves those chapters with a reason and does not fail the report. It no longer reads
-  archived traffic for those periods, and failure alerts for migrated schedules name `lateral_posture`.
+- Network inventory joins Traffic; unmanaged endpoints joins New connections; Detections and alerts joins Lateral
+  movement and detections; ransomware protection joins Security risk. Old reports remain listed with “Now part of”
+  labels (「已併入」); the effective-policy report is labelled “No longer produced” (「已停止提供」).
+- Schedules for the four merged report types are rewritten to their replacement on upgrade. Policy-resolver schedules are removed, with each schedule's name, frequency and format written to the upgrade log. `report_failing` alerts from rewritten schedules carry the replacement report type.
+- New report files use the surviving report type's filename prefix. Existing files keep their names and remain downloadable. New `/api/reports` rows use the surviving type in `report_type`; stored rows are unchanged.
+- Previous-period numbers for moved KPIs continue from the retired type's last report.
+- JSON and CSV generation is removed because no current report type offers those formats. Existing stored JSON and CSV files remain downloadable.
+- Detections and alerts are now part of the lateral movement report. The merged report reads detections from the install and pulls traffic from the PCE only for its exposure chapters when the install no longer keeps the period; a failed or incomplete pull leaves those chapters with a reason and does not fail the report. It no longer reads archived traffic for those periods, and failure alerts for migrated schedules name `lateral_posture`.
 
 ### Fixed
 
-- The readiness report's note on reading the predicted blocks a day at a time said the period's traffic passed the
-  PCE's limit. Since 6.19.9 a period is also split when the store holds more than 90% of the limit, which the PCE
-  might not have reached: the note now says "near or past".
+- The readiness report's note on reading predicted blocks a day at a time said the period's traffic passed the PCE's
+  limit. Since 6.19.9 a period is also split when the store holds more than 90% of the limit, which the PCE might not
+  have reached: the note now says "near or past".
 
 ## [6.19.9] - 2026-12-10
 

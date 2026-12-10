@@ -384,7 +384,7 @@ def test_finish_fills_a_missing_security_risk_lead_number_from_the_ones_after():
         "rw_rated_hosts", "rw_suspicious", "rw_safe_to_block"]
 
 
-@pytest.mark.parametrize("report_type", [ReportType.POLICY_RESOLVER, ReportType.CUSTOM])
+@pytest.mark.parametrize("report_type", [ReportType.CUSTOM])
 def test_finish_leaves_the_order_of_a_type_without_lead_numbers(report_type):
     from illumio_ops.domain.conclusion import LEAD_KPIS
     assert report_type not in LEAD_KPIS
