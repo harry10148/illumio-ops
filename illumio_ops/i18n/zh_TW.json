@@ -1565,6 +1565,7 @@
   "rpt_inv_kpi_managed_hosts": "受管主機",
   "rpt_inv_kpi_missing_labels": "缺 Label 的受管主機",
   "rpt_inv_kpi_apps": "有流量進入的 app",
+  "rpt_inv_apps_limit": "目的端 app 超過 {n} 個，這裡只算連線次數最多的 {n} 個。",
   "rpt_inv_kpi_cross_env": "跨環境連線次數",
   "rpt_inv_sec_hygiene": "Label 衛生",
   "rpt_inv_hygiene_intro": "目前清冊中缺少下列任一 Label 的受管主機：{keys}。以 Label 撰寫的規則涵蓋不到缺 Label 的主機。",

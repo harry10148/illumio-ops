@@ -20,6 +20,7 @@ from illumio_ops.services.reports.registry import BuildInput
 TOP = 20
 TOP_SERVICES = 3
 PAIR_LIMIT = 1000  # app x service and app x source-app pairs read for the per-app table
+APP_LIMIT = 1000  # destination apps read for the per-app totals (a segment's most)
 APP = "app"
 HYGIENE_KEYS = (APP, "loc", "role")  # with the configured environment key
 SETS_SHOWN = 5  # label combinations listed per endpoint; more are counted
@@ -110,8 +111,10 @@ def build_inventory_content(inp: BuildInput, *, no_flows: str, filter_note: str)
         return [(r.keys[0], r.keys[1], int(r.value or 0)) for r in res.ranking or []], res.limit_hit
     by_service, hit_a = pairs_of(GroupBy(dimension=SegmentDimension.SERVICE))
     by_source, hit_b = pairs_of(GroupBy(dimension=SegmentDimension.SRC_LABEL, label_key=APP))
+    # each app's connections from one ranking by destination app (not the capped app × service pairs summed, which
+    # gave one app two totals when the pairs' limit was hit); the most a ranking reads is APP_LIMIT apps
     aggregate = run_segment(inp.ctx, FlowSegment(
-        filter=spec, metric=SegmentMetric.CONNECTIONS, view=SegmentView.RANKING, limit=1000,
+        filter=spec, metric=SegmentMetric.CONNECTIONS, view=SegmentView.RANKING, limit=APP_LIMIT,
         group_by=(GroupBy(dimension=SegmentDimension.DST_LABEL, label_key=APP),)), now=inp.now)
     totals = {r.keys[0]: int(r.value or 0) for r in aggregate.ranking or []}
     services: dict[object, list[tuple[int, str]]] = defaultdict(list)
@@ -175,7 +178,8 @@ def build_inventory_content(inp: BuildInput, *, no_flows: str, filter_note: str)
             note=None if host_numbers_supported else filter_note,
             better="lower"),
         Kpi(key="apps", label=t("rpt_inv_kpi_apps"), value=sum(1 for a in apps if a not in (None, "")) if apps else None,
-            previous=None, note=None if apps else no_flows),
+            previous=None, note=no_flows if not apps else t("rpt_inv_apps_limit", n=f"{APP_LIMIT:,}")
+            if aggregate.limit_hit else None),
         Kpi(key="cross_env_connections", label=t("rpt_inv_kpi_cross_env"),
             value=mix.cross_env_connections if apps else None, previous=prev_cross, better="lower",
             note=None if apps else no_flows),

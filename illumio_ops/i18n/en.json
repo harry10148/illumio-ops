@@ -1565,6 +1565,7 @@
   "rpt_inv_kpi_managed_hosts": "Managed hosts",
   "rpt_inv_kpi_missing_labels": "Managed hosts missing a label",
   "rpt_inv_kpi_apps": "Apps receiving traffic",
+  "rpt_inv_apps_limit": "There are more than {n} destination apps; only the {n} with the most connections are counted.",
   "rpt_inv_kpi_cross_env": "Cross-environment connections",
   "rpt_inv_sec_hygiene": "Label hygiene",
   "rpt_inv_hygiene_intro": "Managed hosts in the current inventory without one of these labels: {keys}. Rules written by label cannot reach a host that lacks them.",
