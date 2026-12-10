@@ -20,7 +20,9 @@ replacement. Old reports and files remain readable and downloadable.
   labels (「已併入」); the effective-policy report is labelled “No longer produced” (「已停止提供」).
 - Schedules for the four merged report types are rewritten to their replacement on upgrade. Policy-resolver schedules are removed, with each schedule's name, frequency and format written to the upgrade log. The upgrade plan (`install.sh --report-only`, and the prompt before an upgrade) lists these schedule changes first; it no longer says the settings are kept as they are when they are not. `report_failing` alerts from rewritten schedules carry the replacement report type.
 - New report files use the surviving report type's filename prefix. Existing files keep their names and remain downloadable. New `/api/reports` rows use the surviving type in `report_type`; stored rows are unchanged.
-- Previous-period numbers for moved KPIs continue from the retired type's last report.
+- Previous-period numbers for moved KPIs continue from the retired type's last report when that report is the
+  previous period (the same length, ending where the new one starts, the same filter) and counted traffic the same
+  way; otherwise those numbers have no previous value and the report says so, as for any other.
 - JSON and CSV generation is removed because no current report type offers those formats. Existing stored JSON and CSV files remain downloadable.
 - Detections and alerts are now part of the lateral movement report. The merged report reads detections from the install and pulls traffic from the PCE only for its exposure chapters when the install no longer keeps the period; a failed or incomplete pull leaves those chapters with a reason and does not fail the report. It no longer reads archived traffic for those periods, and failure alerts for migrated schedules name `lateral_posture`.
 

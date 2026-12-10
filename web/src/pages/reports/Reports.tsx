@@ -403,7 +403,7 @@ function History({ data, highlight, onChanged, retired }: {
                   <div className="rpt-row-title" data-role="report-title">
                     <strong>{word(TYPE_KEYS, r.report_type)}{r.custom_name ? `：${r.custom_name}` : ""}</strong>
                     {retiredLabel(r.report_type, retired) && (
-                      <span className="hint" data-role="retired-report-label">{retiredLabel(r.report_type, retired)}</span>
+                      <span className="hint" data-role="retired-report-label"> · {retiredLabel(r.report_type, retired)}</span>
                     )}
                     {r.trigger === "schedule" && r.schedule_name && <span className="hint"> · {r.schedule_name}</span>}
                   </div>

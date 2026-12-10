@@ -708,3 +708,27 @@ def test_an_email_a_restart_interrupted_says_so_and_the_page_stops_waiting(conte
     page = context.new_page()
     _reports(page, live_app.url)
     expect(page.locator("[data-role=report-list]")).to_contain_text("Not known: the service stopped while sending")
+
+
+def test_a_report_of_a_retired_type_says_where_it_went(context, live_app):
+    """6.20.0: the reports made before a type was merged or retired stay listed, each row saying what became of its
+    type, read as a separate phrase after the report's name (the label first ran into the name)."""
+    from datetime import UTC, datetime, timedelta
+
+    from illumio_ops.domain.values import ReportStatus
+    from illumio_ops.store import reports as store
+    now = datetime.now(UTC)
+    ids = {}
+    with live_app.ctx.db() as conn:
+        for kind in ("ransomware", "policy_resolver"):
+            rid = store.insert(conn, report_type=kind, params_json=json.dumps({"report_type": kind}),
+                               status=ReportStatus.QUEUED, trigger="manual", schedule_id=None, pce_label="pce",
+                               period_start=now - timedelta(days=7), period_end=now, created_at=now)
+            store.finish(conn, rid, status=ReportStatus.DONE, at=now, files=[], kpis=[], conclusion="Old report.")
+            ids[kind] = rid
+    page = context.new_page()
+    _reports(page, live_app.url)
+    title = page.locator(f"[data-report-id='{ids['ransomware']}'] [data-role=report-title]")
+    expect(title).to_have_text("Ransomware protection · Now part of “Security risk”")
+    title = page.locator(f"[data-report-id='{ids['policy_resolver']}'] [data-role=report-title]")
+    expect(title).to_have_text("Policy in force, expanded to IP addresses · No longer produced")
