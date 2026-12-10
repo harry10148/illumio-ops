@@ -125,7 +125,9 @@ FILL_DEADLINE_SECONDS = 900
 # value not known here. '' is the PCE giving none: no allow rule matched it.
 _DENY_LIST = ", ".join(f"'{v}'" for v in DENY_REASONS)
 DENY_REASON_SQL = f"COALESCE(f.boundary_decision IN ({_DENY_LIST}), 0)"
-UNSURE_REASON_SQL = f"(f.boundary_decision IS NULL OR f.boundary_decision NOT IN ('', {_DENY_LIST}))"
+# a record stored before 6.19.8 (NULL): whether a Deny Rule decided it is not known. Any other value is what the PCE
+# gave, and only the Deny Rule ones are said as such (an unknown one is not claimed as a Deny Rule).
+UNSURE_REASON_SQL = "(f.boundary_decision IS NULL)"
 
 
 class FlowRow(BaseModel):

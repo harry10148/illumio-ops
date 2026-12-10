@@ -71,13 +71,14 @@ def test_a_record_stored_before_learns_its_reason_when_pulled_again_and_one_said
         assert dict(conn.execute("SELECT port, boundary_decision FROM flows")) == {22: "blocked", 23: ""}
 
 
-def test_the_totals_count_deny_rule_and_unknown_reasons_within_the_potentially_blocked_ones(ctx):
+def test_the_totals_count_deny_rule_and_unrecorded_reasons_within_the_potentially_blocked_ones(ctx):
+    # unsure: stored before the reason was kept (NULL) only; another value the PCE gave is not a Deny Rule
     _write(ctx, [_pb(8000 + i, reason, conns) for i, (reason, conns) in enumerate(MIX)]
            + [replace(flow(port=443, conns=9), boundary_decision=None)])  # an allowed one: none of this
     by = {d.decision: d for d in flow_totals(ctx, FilterSpec(start=START, end=END)).by_decision}
     pb = by["potentially_blocked"]
     assert (pb.flows, pb.connections) == (6, 22)
-    assert (pb.deny_flows, pb.deny_connections, pb.unsure_flows, pb.unsure_connections) == (3, 9, 2, 8)
+    assert (pb.deny_flows, pb.deny_connections, pb.unsure_flows, pb.unsure_connections) == (3, 9, 1, 7)
     assert (by["allowed"].deny_flows, by["allowed"].unsure_flows) == (0, 1)
 
 
@@ -92,7 +93,7 @@ def test_the_sentence_is_there_only_when_the_pce_marked_some_and_says_at_least_w
 def test_the_traffic_kpi_says_how_many_connections_a_deny_rule_is_set_to_block(ctx):
     _write(ctx, [_pb(8000 + i, reason, conns) for i, (reason, conns) in enumerate(MIX)])
     note = _note(_build(ctx, ReportType.TRAFFIC, Language.ZH_TW), "pb_connections")
-    assert note is not None and "至少有 9 次" in note and "另有 8 次" in note and "Deny Rule" in note
+    assert note is not None and "至少有 9 次" in note and "另有 7 次" in note and "Deny Rule" in note
 
 
 def test_without_any_the_pce_marked_the_number_keeps_its_own_words(ctx):
