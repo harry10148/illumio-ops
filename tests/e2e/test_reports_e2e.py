@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from playwright.sync_api import expect
 
-from illumio_ops.services.reports import generate
+from illumio_ops.services.reports import generate, registry
 from tests.e2e.conftest import sign_in
 
 SHOTS = Path(__file__).resolve().parents[2] / "tmp" / "v6-p5-verification"
@@ -408,17 +408,19 @@ def test_templates_are_the_common_ones_then_the_rest(browser, live_app, width, c
     # Rule Hit Count has no card since it became a chapter of policy usage; the detections report is by topic.
     assert "rule_hit_count" not in kinds and "policy_usage" in kinds
     assert "detections" in kinds
-    assert not set(kinds) & set(COMMON) and len(kinds) + len(COMMON) == 15
+    # one card per report type the registry builds (6.20.0 merged several): the count follows the registry
+    built = len(registry.specs())
+    assert not set(kinds) & set(COMMON) and len(kinds) + len(COMMON) == built
     cards = page.locator("[data-role=report-catalog] .rpt-card")
     tags = page.locator("[data-role=report-catalog] .rpt-card [data-role=rpt-group]")
-    assert tags.count() == cards.count() == 15
+    assert tags.count() == cards.count() == built
     detection_card = page.locator('[data-report-type="detections"]')
     assert detection_card.locator("strong").inner_text() == "Detections and alerts"
     assert "Stored detections" in detection_card.inner_text()
     assert set(tags.all_text_contents()) == {"Security assessment", "Traffic analysis", "Policy", "Operations and audit"}
     assert page.locator("[data-report-type=audit] [data-role=rpt-group]").inner_text() == "Operations and audit"
     # cards of one row share a top: the widest row of each part is as many columns as the width allows
-    for tier, n in (("common", 5), ("topic", 12)):
+    for tier, n in (("common", len(COMMON)), ("topic", len(kinds))):
         tops = page.evaluate(
             "(t) => [...document.querySelectorAll(`[data-tier=${t}] .rpt-card`)].map((c) => Math.round(c.getBoundingClientRect().top))",
             tier)

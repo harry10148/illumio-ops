@@ -136,7 +136,8 @@ def build_inventory_content(inp: BuildInput, *, no_flows: str, filter_note: str)
                    for a in apps[:TOP]),
         total_rows=len(apps), empty_text=no_flows,
         limit_note=" ".join(n for n in (t("rpt_limit_top_n", n=TOP) if len(apps) > TOP else "",
-                                        t("rpt_inv_pairs_limit", n=f"{PAIR_LIMIT:,}") if hit_a or hit_b else "")
+                                        t("rpt_inv_pairs_limit", n=f"{PAIR_LIMIT:,}", services=t("rpt_col_top_services"),
+                                          sources=t("rpt_col_source_apps")) if hit_a or hit_b else "")
                             if n) or None)
 
     # ── unmanaged sources into apps ─────────────────────────────────────────
@@ -189,7 +190,9 @@ def build_inventory_content(inp: BuildInput, *, no_flows: str, filter_note: str)
     hygiene = Section(id="label_hygiene", title=t("rpt_inv_sec_hygiene"), intro=hygiene_intro,
                       blocks=(*hygiene_blocks, TextBlock(paragraphs=(t("rpt_inv_unlabeled_flows",
                                                                          n=f"{mix.unlabeled_app_flows:,}"),)),
-                              conflicts, TextBlock(paragraphs=(t("rpt_inv_conflicts_note"),))))
+                              conflicts,
+                              # what the table means only when it has rows: under "none" it pointed at nothing
+                              *((TextBlock(paragraphs=(t("rpt_inv_conflicts_note"),)),) if found.rows else ())))
     dependencies = Section(id="dependencies", title=t("rpt_inv_sec_dependencies"), blocks=(pairs, env_text),
                     workbench_link=flowsections.link(
                         inp, metric=SegmentMetric.CONNECTIONS, limit=TOP,

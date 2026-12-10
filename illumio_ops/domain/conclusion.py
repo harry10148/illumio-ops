@@ -145,8 +145,6 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
 
 def _form(doc: ReportDocument) -> tuple[tuple[str, ...], str] | None:
     have = {k.key for k in doc.kpis if k.value is not None}
-    if doc.report_type is ReportType.NEW_CONNECTIONS:
-        return next((form for form in CONCLUSIONS[ReportType.NEW_CONNECTIONS] if set(form[0]) <= have), None)
     return next((form for form in CONCLUSIONS[doc.report_type] if set(form[0]) <= have), None)
 
 
@@ -167,18 +165,6 @@ def conclusion(doc: ReportDocument, tr: Translate, *, tz: tzinfo | None = None) 
     if doc.report_type is ReportType.CUSTOM:
         return tr(CONCLUSION_KEYS[ReportType.CUSTOM], {"sections": f"{len(doc.sections):,}",
                                                       "period": period_text(doc.period_start, doc.period_end, tz)})
-    if doc.report_type is ReportType.NEW_CONNECTIONS:
-        kpis = {k.key: k for k in doc.kpis}
-        form = _form(doc)
-        if form is None:
-            needed = CONCLUSIONS[ReportType.NEW_CONNECTIONS][0][0]
-            missing = [kpis[k] for k in needed if k in kpis and kpis[k].value is None]
-            names = "、" if doc.lang.value == "zh_TW" else ", "
-            missing_text = names.join(k.label for k in missing) or tr("rpt_conclusion_its_numbers", {})
-            return tr("rpt_conclusion_incomplete_see_notes", {"title": doc.title,
-                      "missing": missing_text,
-                      "section": tr("rpt_data_quality_title", {})})
-        return tr(form[1], {key: _value(kpis[key]) for key in form[0]})
     kpis = {k.key: k for k in doc.kpis}
     form = _form(doc)
     if form is None:
