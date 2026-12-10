@@ -26,6 +26,14 @@ replacement. Old reports and files remain readable and downloadable.
 
 ### Fixed
 
+- A lateral movement report for a period the install no longer keeps computed its exposure from the last 30 days
+  rather than from the period, so an older period showed no hosts beside its own management traffic (lab: 0 pivots
+  beside 118 admin flows). It is now computed up to the period's end, and the focus list (today's state) no longer
+  makes findings for a period that ended more than a period before it was made; one data note says so.
+- Ransomware chapters said "No service on the fix-first list" beside that list when no service had an allowing
+  decision, and "No daily snapshot" when every day's snapshot showed 0% protected. They now say what the data shows;
+  in lightweight mode the allow-rule chapter, which has no list to read, is left out.
+- A lightweight lateral movement report no longer lists the two detection numbers it never measures as "no data".
 - The readiness report's note on reading predicted blocks a day at a time said the period's traffic passed the PCE's
   limit. Since 6.19.9 a period is also split when the store holds more than 90% of the limit, which the PCE might not
   have reached: the note now says "near or past".
