@@ -155,12 +155,13 @@ def test_generate_refusals_name_the_field(client, ctx):
 
 
 def test_lightweight_types_available(client, ctx):
-    """VEN status, audit and ransomware protection read no traffic: they stay available in lightweight mode."""
+    """VEN status and audit read no traffic: they stay available in lightweight mode; the others pull theirs."""
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["collection"].update(mode="lightweight"))
     login(client)
     entries = {e["report_type"]: e for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
-    assert all(entries[t]["available"] for t in ("ven_status", "audit", "ransomware"))
-    assert entries["readiness"]["available"] and entries["traffic"]["available"]  # pulled on demand
+    assert all(entries[t]["available"] for t in ("ven_status", "audit"))
+    # pulled on demand; security risk holds ransomware protection since 6.20.0
+    assert all(entries[t]["available"] for t in ("readiness", "traffic", "security_risk"))
 
 
 # ── the reports page (UI redesign spec §4.7) ────────────────────────────────
