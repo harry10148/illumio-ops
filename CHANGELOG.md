@@ -20,7 +20,9 @@ that only meet in time.
   detection. On .106, 68 of 101 stored chains were two standing legs. The detection run now reads the baseline for
   every management-port connection, the lookback included, so either leg can be judged.
 - The pivot chain waits for the baseline to be full, as the other baseline detectors do: until then every leg looks
-  new. A new install reports no chains before then and says why.
+  new. A new install reports no chains before then. The lateral report said so for its detections; the detections
+  report now says it too: until the baseline is full, the kinds it marks "judged only once the baseline period is
+  full" have not judged, and their 0 does not mean nothing happened.
 - A host that registers again with the PCE gets a new id, so its connections are new to the baseline: on the day it
   registers again, a chain through it is still reported once (.106: ca registered again on 2026-12-03).
 - A run of 30 or more characters without a space (a generated process name, a hash, a long path) may break inside a

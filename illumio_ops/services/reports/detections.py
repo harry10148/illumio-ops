@@ -280,6 +280,11 @@ def build_detections(inp: BuildInput) -> ReportDocument:
         limits.append(tr(lang, "rpt_det_alert_floor_partial", since=fmt_time(known_from.isoformat(), inp.tz)))
     ch = method.change(inp.ctx)
     limits.extend(method.set_aside_notes(ch, set_aside, lang, inp.tz))  # the old rules' detections, left out
+    # The detectors that wait for the baseline did not judge: their 0 is not "none happened" (6.19.6 added the pivot
+    # chain to them). The lateral report says it among its own notes (rpt_lat_baseline_accumulating).
+    if detection_mode and not lateral.baseline_full():
+        limits.append(tr(lang, "rpt_det_baseline_accumulating", days=f"{lateral.baseline_days:.0f}",
+                         required=lateral.baseline_required, section=tr(lang, "rpt_det_sec_how")))
 
     total_detections = sum(n for n, _ in kind_counts.values())
     high_critical = sum(high for _, high in kind_counts.values())

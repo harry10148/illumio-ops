@@ -4068,6 +4068,7 @@
   "gui_reports_desc_detections": "依種類與主機列出已存的偵測，並呈現偵測類告警歷史、送出結果與已知標記。",
   "rpt_conclusion_detections": "本期新偵測 {new_detections} 則，其中高或嚴重 {high_critical_detections} 則；偵測類告警 {detection_alerts} 則、送出失敗 {failed_deliveries} 筆、標為已知 {known_alerts} 則。",
   "rpt_conclusion_detections_lightweight": "本期偵測類告警 {detection_alerts} 則、送出失敗 {failed_deliveries} 筆、標為已知 {known_alerts} 則。",
+  "rpt_det_baseline_accumulating": "基準期目前 {days}／{required} 天，還沒累積滿：〈{section}〉中寫著「基準期累積滿之後才判斷」的種類還沒開始判斷，這些種類的 0 不代表沒有發生。",
   "rpt_det_sec_how": "這些偵測怎麼判斷",
   "rpt_det_how_intro": "本期出現過的每一種偵測，判斷依據都來自 illumio-ops 自己保存的流量紀錄：PCE 的流量資料沒有「新連線」或「異常」這類欄位，「第一次出現」是和 illumio-ops 累積的基準期比較出來的。",
   "rpt_det_tbl_how": "判斷依據",

@@ -4068,6 +4068,7 @@
   "gui_reports_desc_detections": "Stored detections by kind and host, with detection-category alert history, delivery results and known marks.",
   "rpt_conclusion_detections": "New detections: {new_detections}, including {high_critical_detections} high or critical; detection-category alerts: {detection_alerts}; failed deliveries: {failed_deliveries}; marked known: {known_alerts}.",
   "rpt_conclusion_detections_lightweight": "Detection-category alerts: {detection_alerts}; failed deliveries: {failed_deliveries}; marked known: {known_alerts}.",
+  "rpt_det_baseline_accumulating": "The baseline period has {days} of {required} days: the kinds “{section}” marks “Judged only once the baseline period is full” are not judged yet, so their 0 does not mean nothing happened.",
   "rpt_det_sec_how": "How these detections are judged",
   "rpt_det_how_intro": "Every kind of detection seen this period is judged from the traffic illumio-ops keeps itself: the PCE's traffic data has no field saying a connection is new or unusual, and \"first seen\" is compared with the baseline illumio-ops has built up.",
   "rpt_det_tbl_how": "What each is based on",

@@ -216,3 +216,27 @@ def test_rules_are_named_without_their_id_and_hosts_as_the_flows_named_them():
     assert "Fanout rule" in names and not any(re.search(r"[0-9a-f]{6}", n) for n in names)
     hosts = [r[2] for r in _table(doc, "New detections by severity").rows]
     assert hosts == ["fortigate-gw"]
+
+
+def test_until_the_baseline_is_full_the_report_says_its_kinds_have_not_judged(tmp_path, monkeypatch):
+    """6.19.6 added the pivot chain to the detectors that wait for the baseline: a 0 there is not "none happened"."""
+    from dataclasses import replace
+
+    from illumio_ops.i18n import translate
+    real = detections.load_lateral_context
+    ctx = configured_ctx(tmp_path, mode="full")
+
+    def build(days):
+        monkeypatch.setattr(detections, "load_lateral_context", lambda c, now=None: replace(
+            real(c, now=now), baseline_days=days, baseline_required=30, baseline_backfilling=False))
+        return specs()[ReportType.DETECTIONS].build(_input(ctx, Language.ZH_TW))
+
+    said = translate(Language.ZH_TW, "rpt_det_baseline_accumulating", {
+        "days": "4", "required": "30", "section": translate(Language.ZH_TW, "rpt_det_sec_how")})
+    assert said in build(4.2).data_quality
+    assert not [q for q in build(30.0).data_quality if "基準期目前" in q]
+    lightweight = configured_ctx(tmp_path / "lw", mode="lightweight")  # no detector runs: said once, as unmeasured
+    monkeypatch.setattr(detections, "load_lateral_context", lambda c, now=None: replace(
+        real(c, now=now), baseline_days=4.2, baseline_required=30))
+    doc = specs()[ReportType.DETECTIONS].build(_input(lightweight, Language.ZH_TW))
+    assert not [q for q in doc.data_quality if "基準期目前" in q]
