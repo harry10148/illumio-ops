@@ -596,7 +596,9 @@ class _Builder:
             result = json.loads(exposure_row["result_json"])
             if result.get("limits_hit"):
                 lines.append(self.t("rpt_lat_limits_hit", what=", ".join(result["limits_hit"])))
-        if not lc.baseline_full():
+        if lc.baseline_backfilling:  # the days may already reach the requirement while it runs
+            lines.append(self.t("rpt_lat_baseline_backfilling"))
+        elif not lc.baseline_full():
             lines.append(self.t("rpt_lat_baseline_accumulating", days=f"{lc.baseline_days:.0f}",
                                 required=lc.baseline_required))
         return tuple(lines)

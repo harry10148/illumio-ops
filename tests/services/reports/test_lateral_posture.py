@@ -713,3 +713,22 @@ def test_an_analysis_long_after_the_period_is_not_compared_with_the_period_befor
     assert (k["pivots"].value, k["pivots"].previous, k["cross_env"].previous, k["assets_reachable"].previous) == \
         (1, None, None, None)
     assert "not compared with the previous period" in k["assets_reachable"].note
+
+
+def test_the_baseline_note_says_the_first_backfill_is_running_not_that_its_days_are_short(ctx, monkeypatch):
+    """While the first backfill runs the baseline's days may already reach the requirement: "30／30 天" beside "not
+    complete" read as a contradiction."""
+    from illumio_ops.i18n import translate
+    from illumio_ops.services.reports import lateral_posture
+    real = lateral_posture.load_lateral_context
+
+    def built(days, backfilling):
+        monkeypatch.setattr(lateral_posture, "load_lateral_context", lambda c, now=None: replace(
+            real(c, now=now), baseline_days=days, baseline_required=30, baseline_backfilling=backfilling))
+        return build_lateral_posture(_inp(ctx, lang=Language.ZH_TW)).data_quality
+
+    during = built(30.0, True)
+    assert translate(Language.ZH_TW, "rpt_lat_baseline_backfilling") in during
+    assert not [q for q in during if q.startswith("基準期 ")]
+    assert translate(Language.ZH_TW, "rpt_lat_baseline_accumulating", {"days": "4", "required": "30"}) in built(4.2, False)
+    assert not [q for q in built(30.0, False) if "回填" in q or q.startswith("基準期 ")]
