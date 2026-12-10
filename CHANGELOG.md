@@ -18,7 +18,7 @@ replacement. Old reports and files remain readable and downloadable.
 - Network inventory joins Traffic; unmanaged endpoints joins New connections; Detections and alerts joins Lateral
   movement and detections; ransomware protection joins Security risk. Old reports remain listed with “Now part of”
   labels (「已併入」); the effective-policy report is labelled “No longer produced” (「已停止提供」).
-- Schedules for the four merged report types are rewritten to their replacement on upgrade. Policy-resolver schedules are removed, with each schedule's name, frequency and format written to the upgrade log. `report_failing` alerts from rewritten schedules carry the replacement report type.
+- Schedules for the four merged report types are rewritten to their replacement on upgrade. Policy-resolver schedules are removed, with each schedule's name, frequency and format written to the upgrade log. The upgrade plan (`install.sh --report-only`, and the prompt before an upgrade) lists these schedule changes first; it no longer says the settings are kept as they are when they are not. `report_failing` alerts from rewritten schedules carry the replacement report type.
 - New report files use the surviving report type's filename prefix. Existing files keep their names and remain downloadable. New `/api/reports` rows use the surviving type in `report_type`; stored rows are unchanged.
 - Previous-period numbers for moved KPIs continue from the retired type's last report.
 - JSON and CSV generation is removed because no current report type offers those formats. Existing stored JSON and CSV files remain downloadable.
