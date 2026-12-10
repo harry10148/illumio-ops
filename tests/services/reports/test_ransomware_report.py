@@ -145,16 +145,14 @@ def test_trend_from_snapshots(ctx):
 
 
 def test_not_computed_and_unsupported_say_so(tmp_path, ctx):
-    """6.6.0: nothing computed — the report is its title and the reason, not six panels repeating it; the two
-    reasons are worded apart."""
+    """6.6.0: nothing computed — no chapter and no number. Since 6.20.0 the security risk report says why, once,
+    naming its number and these chapters (test_security_risk): the part itself adds no line."""
     doc = _build(ctx)
-    assert doc.sections == () and [k.key for k in doc.kpis if k.value is None] == []
-    assert sum("has not been computed" in q for q in doc.data_quality) == 1
+    assert doc.sections == () and doc.kpis == () and doc.data_quality == ()
     assert doc.findings_pending == ("ransomware analysis",)
     _result(ctx, {"unsupported": True})
     doc = _build(ctx)
-    assert doc.sections == () and sum("gives no ransomware risk rating" in q for q in doc.data_quality) == 1
-    assert not any("has not been computed" in q for q in doc.data_quality)
+    assert doc.sections == () and doc.kpis == () and doc.data_quality == ()
     assert doc.findings_pending == ("ransomware analysis",)
 
 
@@ -332,7 +330,8 @@ def test_a_port_nothing_runs_on_and_nobody_reached_is_not_in_use_not_unknown(ctx
                             hostrow("odd", services=[no_status])]})
     doc = _build(ctx)
     by_code = {f.action_code: f for f in doc.findings}
-    assert by_code["rw_idle"].title == "2 PCE-rated ransomware-risk services are unprotected and idle"
+    assert by_code["rw_idle"].title == ("2 PCE-rated ransomware-risk services are unprotected, with no program "
+                                        "running on the port")
     assert by_code["rw_idle"].severity is Severity.LOW
     assert "1" in by_code["rw_unsorted"].title  # only the one with no port status cannot be told
     assert [r[0] for r in _tables(doc, "rw_idle")[0].rows] == ["RDP", "SMB"]  # same severity and hosts: by name
@@ -400,3 +399,31 @@ def test_no_sentence_counts_the_lists(ctx):
         words = " ".join([*doc.data_quality, *(s.intro or "" for s in doc.sections),
                           *(str(c) for r in _tables(doc, "how")[0].rows for c in r)])
         assert "three lists" not in words and "三份清單" not in words and "四份清單" not in words
+
+
+def test_empty_allow_and_trend_say_what_the_data_shows(ctx):
+    """6.20.0, .106 and .135: every service's decision was "blocked_no_rule", so no allow rule was looked up, and the
+    allow-rule table said "No service on the fix-first list" beside a list of services; every day's snapshot gave 0%,
+    and the trend said "No daily snapshot". Each empty block now says what the data shows."""
+    _std(ctx)
+    with ctx.flows().connect() as conn:
+        for day in ("2026-10-21", "2026-10-22"):
+            conn.execute("INSERT INTO ransomware_snapshot_daily (day, workload_href, name, port, proto, severity, "
+                         "protection_state, port_status) VALUES (?, '/orgs/1/workloads/bad', 'SMB', 445, 6, 'critical', "
+                         "'unprotected', 'listening')", (day,))
+        conn.commit()
+    doc = _build(ctx)
+    allow = next(b for b in _section(doc, "rw_allow").blocks if isinstance(b, TableBlock))
+    assert not allow.rows and "neither Allowed nor Potentially Blocked" in (allow.empty_text or "")
+    trend = next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock))
+    assert trend.empty_text == "On the 2 days with a snapshot, 0% of critical and high ransomware-risk services were protected."
+    # no fix-first list, no snapshot: the plain reasons
+    _std(ctx, n_priority=0)
+    with ctx.flows().connect() as conn:
+        conn.execute("DELETE FROM ransomware_snapshot_daily")
+        conn.commit()
+    doc = _build(ctx)
+    allow = next(b for b in _section(doc, "rw_allow").blocks if isinstance(b, TableBlock))
+    assert allow.empty_text == "No service on the fix-first list."
+    trend = next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock))
+    assert trend.empty_text == "No daily snapshot in this period."

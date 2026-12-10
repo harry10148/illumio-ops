@@ -36,7 +36,6 @@ from illumio_ops.services.reports.common import (
     tr,
 )
 from illumio_ops.services.reports.generate import previous_period
-from illumio_ops.services.reports.hints import hint
 from illumio_ops.services.reports.history import previous_values
 from illumio_ops.services.reports.registry import BuildInput
 from illumio_ops.services.reports.render_html import fmt_time
@@ -140,12 +139,14 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
     kpis = tuple(Kpi(key=k, label=t(labels[k]), value=values[k], previous=(before or {}).get(k), unit="count",
                      better="higher" if k == "rw_rated_hosts" else "lower")
                  for k in shown if values[k] is not None and ok)
+    # The PCE's own organisation figure, said once in the part's opening; nothing when the PCE gave neither
     pce_sentence_key = ("rpt_rw_org_both" if org_now is not None and org_before is not None else
                         "rpt_rw_org_now" if org_now is not None else
-                        "rpt_rw_org_before" if org_before is not None else "rpt_rw_org_none")
-    pce_sentence = t(pce_sentence_key, now=f"{org_now:.1f}%" if org_now is not None else "",
-                     now_day=org_now_day or "", before=f"{org_before:.1f}%" if org_before is not None else "",
-                     before_day=org_before_reading[0] if org_before_reading else "")
+                        "rpt_rw_org_before" if org_before is not None else None)
+    pce_sentence = "" if pce_sentence_key is None else t(
+        pce_sentence_key, now=f"{org_now:.1f}%" if org_now is not None else "", now_day=org_now_day or "",
+        before=f"{org_before:.1f}%" if org_before is not None else "",
+        before_day=org_before_reading[0] if org_before_reading else "")
     part_intro_key = "rpt_rw_part_intro_at" if computed_at else "rpt_rw_part_intro"
     part_intro = t(part_intro_key, at=fmt_time(computed_at, inp.tz) if computed_at else "")
 
@@ -318,29 +319,34 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
                  Column(key="port", label=t("rpt_col_service")), Column(key="rules", label=t("rpt_rw_col_rules"))),
         rows=tuple(allow_rows), total_rows=len(allow_rows), host_keys=host_keys(host=allow_keys),
         host_section="ransomware",
-        empty_text=t("rpt_rw_none_allow"),
+        # empty with a fix-first list: no service of its top hosts has a decision that lets sources in, so there is
+        # no allow rule to look up (6.20.0, .106 and .135: every service "blocked_no_rule", read as "no service")
+        empty_text=t("rpt_rw_none_allow") if not top_hosts else t("rpt_rw_none_allow_no_allowing"),
         limit_note=t("rpt_rw_allow_top", n=ALLOW_HOSTS) if len(top_hosts) > ALLOW_HOSTS else None)
 
     # ── trend ───────────────────────────────────────────────────────────────
     # The snapshots are per UTC day: every UTC day the period touches, both ends included.
     first, last = date.fromisoformat(first_day), date.fromisoformat(last_day)
     days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
-    trend = BarBlock(title=t("rpt_rw_bar_trend"),
-                     points=tuple((d, round(100 * by_day[d][1] / by_day[d][0], 1) if d in by_day and by_day[d][0]
-                                   else None) for d in days),
-                     empty_text=t("rpt_rw_none_trend"))
+    points = tuple((d, round(100 * by_day[d][1] / by_day[d][0], 1) if d in by_day and by_day[d][0] else None)
+                   for d in days)
+    valued = sum(1 for _, v in points if v is not None)
+    # a chart of zeros is folded as empty (finish.holds_nothing): its line then says the days were 0%, not that
+    # there was no snapshot (6.20.0, .106 and .135: 7 snapshots at 0% read as "no daily snapshot")
+    trend = BarBlock(title=t("rpt_rw_bar_trend"), points=points,
+                     empty_text=t("rpt_rw_trend_all_zero", n=valued) if valued else t("rpt_rw_none_trend"))
 
     quality = [t("rpt_rw_quality_source_one" if one_list else "rpt_rw_quality_source"), t("rpt_rw_quality_approx")]
     if not ok:  # nothing was computed: the title, the reason, and nothing dressed up as a result
-        quality = quality[2:]  # the notes on how the lists and scores are made describe what is not here
-        quality.append(hint(lang, "rpt_hint_pending_rw_analysis") if status is None
-                       else hint(lang, "rpt_hint_unsupported_rw"))
+        # the notes on how the lists and scores are made describe what is not here, and why it is not is the security
+        # risk report's own note (it names the number and the chapters left out): only a failed run is said here
+        quality = []
         if run_error:
             quality.append(t("rpt_quality_analysis_failed", error=run_error[:200]))
         return ReportDocument(
             report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ransomware"), period_start=inp.start,
             period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=(),
-            findings_pending=(t("rpt_analysis_ransomware"),), data_quality=(*quality, pce_sentence), sections=())
+            findings_pending=(t("rpt_analysis_ransomware"),), data_quality=tuple(quality), sections=())
     if run_error:
         quality.append(t("rpt_quality_analysis_failed", error=run_error[:200]))
     if values["rw_contradictions"]:
@@ -372,7 +378,7 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
         findings.append(Finding(severity=Severity.LOW, title=t("rpt_rw_finding_idle", n=len(idle_rows)),
                                 why=t("rpt_rw_finding_idle_why"), action=t("rpt_rw_finding_idle_action"),
                                 action_code="rw_idle", action_short=t("rpt_act_rw_idle")))
-    part_intro = f"{part_intro} {pce_sentence}"
+    part_intro = " ".join(x for x in (part_intro, pce_sentence) if x)
     chapters: list[Section] = []
     if one_list:
         chapters.append(unprotected_section.model_copy(update={
@@ -389,6 +395,9 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
         Section(id="rw_allow", title=t("rpt_rw_sec_allow"), intro=t("rpt_rw_allow_intro"), blocks=(allow_table,)),
         Section(id="rw_trend", title=t("rpt_rw_sec_trend"), intro=t("rpt_rw_trend_intro"), blocks=(trend,)),
     ))
+    # In the security risk report these chapters sit among others: each title names the part ("Priority" alone read
+    # as the report's, and so did "Trend" in the list of chapters with nothing this period)
+    chapters = [c.model_copy(update={"title": t("rpt_rw_part_title", title=c.title)}) for c in chapters]
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ransomware"), period_start=inp.start,
         period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(findings),

@@ -173,8 +173,9 @@ def test_ransomware_chapters_and_number_are_part_of_security_risk(tmp_path):
     doc = _build(a)  # 6.6.0: not computed yet — no number, one data note; the note names no chapter
     assert not {"rw_priority", "rw_hosts", "rw_trend"} & {s.id for s in doc.sections}
     assert "ransomware_protected_pct" not in {k.key for k in doc.kpis}
+    # one note names the number and the chapters it takes with it (6.20.0)
     (note,) = [q for q in doc.data_quality if "ransomware analysis has not been computed" in q]
-    assert "section" not in note and "ransomware-risk services protected" in note
+    assert "ransomware-risk services protected" in note and "no ransomware chapters" in note
     b = configured_ctx(tmp_path / "b")
     _write(b, [flow(port=443)])
     _ransomware_result(b)
@@ -183,7 +184,10 @@ def test_ransomware_chapters_and_number_are_part_of_security_risk(tmp_path):
     assert "org_percent" not in {k.key for k in doc.kpis}
     kpi = {k.key: k for k in doc.kpis}["ransomware_protected_pct"]
     assert kpi.value == 50.0 and kpi.note is None
-    assert "PCE reported no organisation ransomware protection coverage" in (_section(doc, "rw_priority").intro or "")
+    # no PCE organisation figure: no sentence about it (6.20.0: "reported none for either period" was noise)
+    assert "organisation ransomware protection coverage" not in (_section(doc, "rw_priority").intro or "")
+    # each chapter of the part says it is about ransomware (6.20.0: "Priority" and "Trend" read as the report's own)
+    assert all(s.title.startswith("Ransomware: ") for s in doc.sections if s.id.startswith("rw_"))
     # the score still counts the part: 1 of the 2 critical and high services is protected, 5 of its 10 points
     part = next(r for r in _tables(doc, "how")[0].rows if r[0] == "Ransomware-risk services protected")
     assert part[4].startswith("5 of 10")
@@ -212,7 +216,7 @@ def test_ransomware_kpis_follow_security_risk_order_and_are_omitted_under_a_filt
      ("this period 42.5% (2026-10-26)", "previous period 31.0% (2026-10-15)")),
     ([ ("2026-10-26", 42.5) ], ("this period 42.5% (2026-10-26)",)),
     ([ ("2026-10-15", 31.0) ], ("previous period 31.0% (2026-10-15)", "no value for this period")),
-    ([], ("no organisation ransomware protection coverage for either period",)),
+    ([], ()),
 ])
 def test_pce_organisation_coverage_is_a_sentence_with_only_available_values(ctx, rows, expected):
     _ransomware_result(ctx)
@@ -223,6 +227,8 @@ def test_pce_organisation_coverage_is_a_sentence_with_only_available_values(ctx,
         conn.commit()
     sentence = _section(_build(ctx), "rw_priority").intro or ""
     assert all(part in sentence for part in expected)
+    if not expected:  # nothing from the PCE: nothing said about it
+        assert "organisation ransomware protection coverage" not in sentence
     assert "None" not in sentence and "{now}" not in sentence and "{before}" not in sentence
 
 

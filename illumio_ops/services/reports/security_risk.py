@@ -416,11 +416,12 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     # ── what is not there ───────────────────────────────────────────────────
     # The ransomware number rests on another analysis: it is left out until that analysis has a result, and one
     # data note says why (hints.py).
+    # Without a filter the ransomware chapters are left out with it: the one note names both (6.20.0).
     missing: tuple[str, ...] = ()
     if rw is None:
-        missing = (hint(lang, "rpt_hint_pending_sec_rw"),)
+        missing = (hint(lang, "rpt_hint_pending_sec_rw_all" if cond is None else "rpt_hint_pending_sec_rw"),)
     elif rw.get("unsupported"):
-        missing = (hint(lang, "rpt_hint_unsupported_sec_rw"),)
+        missing = (hint(lang, "rpt_hint_unsupported_sec_rw_all" if cond is None else "rpt_hint_unsupported_sec_rw"),)
 
     # Ransomware content is organisation-wide and unavailable under a report filter. The helper reads its stored
     # analysis from the install and deliberately omits visibility sections; this report adds those once below.
@@ -428,13 +429,7 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     rw_sections = rw_doc.sections if rw_doc is not None else ()
     rw_how = next((s for s in rw_sections if s.id == "how"), None)
     rw_sections = tuple(s for s in rw_sections if s.id != "how")
-    rw_quality: tuple[str, ...]
-    if rw_doc is None:
-        rw_quality = ()
-    elif rw_sections:
-        rw_quality = tuple(q for q in rw_doc.data_quality if q not in missing)
-    else:
-        rw_quality = rw_doc.data_quality[-1:]
+    rw_quality = rw_doc.data_quality if rw_doc is not None else ()
 
     filter_line = flowsections.filter_text(cond, lang)
     cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz, flows=True)
