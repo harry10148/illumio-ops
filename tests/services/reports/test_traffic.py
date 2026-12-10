@@ -153,7 +153,9 @@ def test_filter_with_no_flows_says_so(ctx):
     _write(ctx, [flow(port=443)])
     cond = FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("Nope",)),)))
     doc = _build(ctx, cond=cond)
-    assert all(k.value is None and k.note for k in doc.kpis)
+    assert all(k.value is None and k.note for k in doc.kpis if k.key in {
+        "critical_high_findings", "flows", "connections", "sources", "destinations", "pb_connections",
+        "apps", "cross_env_connections"})
     assert any("Destination app = Nope" in q for q in doc.data_quality)
     assert "filter" in _table(doc, "services").empty_text.lower()
 
@@ -307,7 +309,7 @@ def test_users_and_processes_follow_the_unmanaged_addresses_with_the_rows_they_h
     _write(ctx, moved_sample())
     doc = _build(ctx)
     ids = [s.id for s in doc.sections]
-    assert "users" in ids and ids[ids.index("users") - 1] == "unmanaged"
+    assert "users" in ids and ids[ids.index("users") - 1] == "bytes"
     sec = _section(doc, "users")
     assert sec.title == "Users and processes"
     said, users, processes = sec.blocks
@@ -367,4 +369,5 @@ def test_users_chapter_opens_its_first_ranking_in_the_workbench(ctx):
 def test_users_come_before_the_flows_without_a_decision(ctx):
     undecided_sample(ctx)
     _write(ctx, moved_sample())
-    assert [s.id for s in _build(ctx).sections][-4:] == ["unmanaged", "users", "monitor_only", "findings"]
+    assert [s.id for s in _build(ctx).sections][-5:] == [
+        "users", "label_hygiene", "unmanaged", "monitor_only", "findings"]

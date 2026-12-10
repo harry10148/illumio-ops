@@ -138,14 +138,22 @@ RHC_UNAVAILABLE: dict[RhcState, str | None] = {
     RhcState.ENABLED: None, RhcState.PARTIAL: "rpt_unavailable_rhc_off", RhcState.DISABLED: "rpt_unavailable_rhc_off",
     RhcState.UNSUPPORTED: "rpt_unavailable_rhc_unsupported", RhcState.UNKNOWN: "rpt_unavailable_rhc_unknown"}
 
-# Types that are no longer a report of their own, each with the message saying where it went (UI redesign spec
-# §9.2: Rule Hit Count is a chapter of the policy usage report). They stay in ReportType so the reports made and the
-# schedules saved before still read; they are not in specs(), so none is offered, queued or built (generate.refusal).
-RETIRED: Mapping[ReportType, str] = {ReportType.RULE_HIT_COUNT: "rpt_err_rhc_merged"}
+# Types that are no longer a report of their own, each with the message saying where it went. They stay in
+# ReportType so the reports made and the schedules saved before still read; they are not in specs(), so none is
+# offered, queued or built (generate.refusal).
+RETIRED: Mapping[ReportType, str] = {
+    ReportType.RULE_HIT_COUNT: "rpt_err_rhc_merged",
+    ReportType.NETWORK_INVENTORY: "rpt_err_merged_traffic",
+}
 
 # For each surviving type, KPI keys absent from its own stored record may come from these retired types, in order.
 # Each mapping is new KPI key -> KPI key stored by the retired type. The saved rows remain read-only.
-PREVIOUS_FROM: Mapping[ReportType, tuple[tuple[ReportType, Mapping[str, str]], ...]] = {}
+PREVIOUS_FROM: Mapping[ReportType, tuple[tuple[ReportType, Mapping[str, str]], ...]] = {
+    ReportType.TRAFFIC: ((ReportType.NETWORK_INVENTORY, {
+        "managed_hosts": "managed_hosts", "hosts_missing_labels": "hosts_missing_labels",
+        "apps": "apps", "cross_env_connections": "cross_env_connections",
+    }),),
+}
 
 
 def flow_retention(settings: Settings) -> int:
@@ -177,7 +185,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
     from illumio_ops.services.reports.custom import build_custom
     from illumio_ops.services.reports.detections import build_detections
     from illumio_ops.services.reports.lateral_posture import build_lateral_posture
-    from illumio_ops.services.reports.network_inventory import build_network_inventory
     from illumio_ops.services.reports.new_connections import build_new_connections
     from illumio_ops.services.reports.policy_diff import build_policy_diff
     from illumio_ops.services.reports.policy_resolver import build_policy_resolver
@@ -207,9 +214,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
                                        retention=flow_retention),
         ReportType.SECURITY_RISK: ReportSpec(ReportType.SECURITY_RISK, "assessment", True, build_security_risk,
                                              max_lookback=flow_days, accepts_filter=True,
-                                       retention=flow_retention),
-        ReportType.NETWORK_INVENTORY: ReportSpec(ReportType.NETWORK_INVENTORY, "inventory", True,
-                                                 build_network_inventory, max_lookback=flow_days, accepts_filter=True,
                                        retention=flow_retention),
         ReportType.APP_SUMMARY: ReportSpec(ReportType.APP_SUMMARY, "analysis", True, build_app_summary,
                                            max_lookback=flow_days, requires_app=True,

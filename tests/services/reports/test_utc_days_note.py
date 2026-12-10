@@ -31,7 +31,7 @@ def _zone(ctx, name):
 
 def test_every_report_that_counts_traffic_says_it_in_a_zone_that_is_not_utc(tmp_path, pce):
     ctx = _zone(configured_ctx(tmp_path, mode="lightweight"), "Asia/Taipei")
-    for rtype in (ReportType.TRAFFIC, ReportType.SECURITY_RISK, ReportType.NETWORK_INVENTORY,
+    for rtype in (ReportType.TRAFFIC, ReportType.SECURITY_RISK,
                   ReportType.UNMANAGED_ENDPOINTS, ReportType.WEEKLY_OVERVIEW):
         row = od._run(ctx, rtype)
         assert row.status is ReportStatus.DONE, (rtype, row.error_key)

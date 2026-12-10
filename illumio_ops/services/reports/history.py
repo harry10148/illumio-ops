@@ -55,6 +55,8 @@ def reads_traffic(ctx: AppContext, params: ReportParams) -> bool:
     how those are counted (method.py)."""
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports.registry import specs
+    if params.report_type is ReportType.NETWORK_INVENTORY:
+        return True  # kept historical KPI rows were counted from traffic
     spec = specs().get(params.report_type)
     if spec is None:
         return False

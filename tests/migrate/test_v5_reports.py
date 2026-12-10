@@ -82,6 +82,14 @@ def test_formats_and_lookback_per_type():
     assert u.lookback_days == 30
 
 
+def test_network_inventory_schedule_becomes_traffic_and_uses_its_formats():
+    reports, items = _run(_raw(schedules=[_sched(report_type="network_inventory", format=["csv"])]))
+    [schedule] = reports.schedules
+    assert schedule.report_type.value == "traffic" and schedule.formats == ("xlsx",)
+    assert items["report_schedules[0] Weekly"].reason_key == "migrate_schedule_rewritten"
+    assert items["report_schedules[0] Weekly"].params["what"] == "formats"
+
+
 def test_recipients_and_keep():
     reports, items = _run(_raw(schedules=[_sched(email_report=True, email_recipients=["a@x.com", "bad", "b@x.com"],
                                                  max_reports=999)]))

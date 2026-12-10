@@ -408,10 +408,10 @@ def test_templates_are_the_common_ones_then_the_rest(browser, live_app, width, c
     # Rule Hit Count has no card since it became a chapter of policy usage; the detections report is by topic.
     assert "rule_hit_count" not in kinds and "policy_usage" in kinds
     assert "detections" in kinds
-    assert not set(kinds) & set(COMMON) and len(kinds) + len(COMMON) == 17
+    assert not set(kinds) & set(COMMON) and len(kinds) + len(COMMON) == 16
     cards = page.locator("[data-role=report-catalog] .rpt-card")
     tags = page.locator("[data-role=report-catalog] .rpt-card [data-role=rpt-group]")
-    assert tags.count() == cards.count() == 17
+    assert tags.count() == cards.count() == 16
     detection_card = page.locator('[data-report-type="detections"]')
     assert detection_card.locator("strong").inner_text() == "Detections and alerts"
     assert "Stored detections" in detection_card.inner_text()

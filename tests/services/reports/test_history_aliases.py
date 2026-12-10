@@ -131,3 +131,10 @@ def test_empty_alias_declaration_preserves_own_record_path(ctx, monkeypatch):
     _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "managed_hosts", "value": 7}])
     out = history.with_stored_previous(ctx, _doc(params), _row(ctx, params), params, tz=UTC)
     assert out.kpis[0].previous == 7
+
+
+def test_traffic_aliases_the_retired_inventory_kpis():
+    assert registry.PREVIOUS_FROM[ReportType.TRAFFIC] == ((ReportType.NETWORK_INVENTORY, {
+        "managed_hosts": "managed_hosts", "hosts_missing_labels": "hosts_missing_labels", "apps": "apps",
+        "cross_env_connections": "cross_env_connections",
+    }),)

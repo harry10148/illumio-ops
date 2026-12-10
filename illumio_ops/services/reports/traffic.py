@@ -42,6 +42,7 @@ from illumio_ops.services.reports.generate import (
     previous_period,
     traffic_covered,
 )
+from illumio_ops.services.reports.network_inventory import build_inventory_content
 from illumio_ops.services.reports.registry import BuildInput
 
 TOP = 20
@@ -76,6 +77,8 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
     before = (_kpi_values(flow_totals(inp.ctx, flowsections.window(inp).model_copy(
         update={"start": prev_start, "end": inp.start}))) if prev_known else None)
     no_flows = t("rpt_no_flows_filtered" if inp.params.filter is not None else "rpt_no_flows")
+    inventory = build_inventory_content(
+        inp, no_flows=no_flows, filter_note=t("rpt_inv_filter_host_numbers_unavailable"))
     now_v = _kpi_values(totals)
     pb = next((d for d in totals.by_decision if d.decision == "potentially_blocked"), None)
     # beside the number: of its connections, the ones the PCE said a Deny Rule decided (no rule to write for them)
@@ -191,12 +194,12 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
     kpis = (Kpi(key="critical_high_findings", label=t("rpt_sec_kpi_critical_high"),
                 value=sum(1 for o in outcomes if o.severity in (Severity.CRITICAL, Severity.HIGH))
                 if totals.flows else None, previous=None, better="lower",
-                note=None if totals.flows else no_flows), *kpis)
+                note=None if totals.flows else no_flows), *kpis, *inventory.kpis)
     filter_line = flowsections.filter_text(inp.params.filter, lang)
     cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz, flows=True)
     quality = (*cov.lines,
                *((t("rpt_quality_filter", filter=filter_line),) if filter_line else ()),
-               t("rpt_trf_quality_counts"), *flowsections.coverage_lines(inp, fc))
+               t("rpt_trf_quality_counts"), *flowsections.coverage_lines(inp, fc), *inventory.quality)
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_traffic"), period_start=inp.start,
         period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
@@ -207,13 +210,17 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
                           blocks=decision_blocks),
                   Section(id="labels", title=t("rpt_trf_sec_labels"), blocks=labels,
                           workbench_link=link(SegmentDimension.SRC_LABEL, label_key=APP)),
-                  Section(id="services", title=t("rpt_trf_sec_services"), blocks=(services, protocols),
+                  inventory.dependencies,
+                  Section(id="services", title=t("rpt_trf_sec_services"), intro=t("rpt_inv_services_intro"),
+                          blocks=(services, protocols, inventory.services),
                           workbench_link=link(SegmentDimension.SERVICE)),
                   Section(id="bytes", title=t("rpt_trf_sec_bytes"), intro=bytes_intro, blocks=bytes_blocks,
                           workbench_link=link(SegmentDimension.SRC_HOST, SegmentDimension.DST_HOST,
                                               metric=SegmentMetric.BYTES) if fc.bytes else None),
-                  Section(id="unmanaged", title=t("rpt_trf_sec_unmanaged"), blocks=(unmanaged,)),
                   *flowsections.users_section(inp, spec, fc),
+                  inventory.hygiene,
+                  Section(id="unmanaged", title=t("rpt_trf_sec_unmanaged"),
+                          blocks=(unmanaged, inventory.unmanaged)),
                   *flowsections.monitor_only_section(inp, spec, saw, hosts=lc.hosts),
                   *findings.unevaluated_section(outcomes, lang,
                                                 title=t("rpt_rules_sec_unevaluated"), intro=t("rpt_trf_findings_intro"),

@@ -431,7 +431,7 @@ def test_one_report_failing_leaves_the_others(tmp_path, monkeypatch):
     t = _by(f, None, "traffic #1: sources")
     assert t[0].status == "unchecked" and "RuntimeError" in t[0].detail and "secret-ish" not in t[0].detail
     assert _by(f, "consistent", "weekly_overview #2: provisions")
-    assert len(_by(f, None, "traffic #1")) == 6  # its other numbers are still listed
+    assert len(_by(f, None, "traffic #1")) == 10  # inventory KPIs are part of traffic too
 
 
 # ── .106 triage (2026-11-20): what the first real run showed ──────────────────────

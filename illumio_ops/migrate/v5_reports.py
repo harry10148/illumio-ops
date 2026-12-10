@@ -14,10 +14,10 @@ from illumio_ops.migrate.report import MigrationItem
 from illumio_ops.services.reports.registry import specs
 from illumio_ops.settings.schema import Settings
 
-# 5.x report type -> v6 (audit_summary: the .106 config's older name for the audit report; rule_hit_count: its
-# counts are a chapter of the v6 policy usage report, UI redesign spec §9.2, so its schedule becomes one for that)
+# 5.x report type -> v6 (network_inventory's schedule becomes traffic; audit_summary is the .106 config's older
+# name for audit; rule_hit_count becomes policy usage)
 TYPES = {"traffic": ReportType.TRAFFIC, "security_risk": ReportType.SECURITY_RISK,
-         "network_inventory": ReportType.NETWORK_INVENTORY, "audit": ReportType.AUDIT,
+         "network_inventory": ReportType.TRAFFIC, "audit": ReportType.AUDIT,
          "audit_summary": ReportType.AUDIT, "ven_status": ReportType.VEN_STATUS,
          "policy_usage": ReportType.POLICY_USAGE, "policy_diff": ReportType.POLICY_DIFF,
          "policy_resolver": ReportType.POLICY_RESOLVER, "app_summary": ReportType.APP_SUMMARY,

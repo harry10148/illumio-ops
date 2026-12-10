@@ -105,11 +105,11 @@ def test_no_matching_flows_no_maturity_and_rules_not_evaluated(ctx):
     assert "not evaluated" in _table(doc, "findings").empty_text.lower()
 
 
-# 6: network_inventory's inventory part follows the filter, matching labels exactly
-def test_network_inventory_hosts_follow_the_filter(ctx):
+# 6: traffic's inventory part follows the filter, matching labels exactly
+def test_traffic_inventory_hosts_follow_the_filter(ctx):
     _inventory(ctx, [("f1", {"app": "Finance"}, "full"), ("f2", {"app": "finance"}, "full")])
     _write(ctx, [flow(port=443, dst_app="Finance")])
-    doc = _build(ctx, ReportType.NETWORK_INVENTORY, FlowCondition(dst=EndpointFilter(labels=(FIN,))))
+    doc = _build(ctx, ReportType.TRAFFIC, FlowCondition(dst=EndpointFilter(labels=(FIN,))))
     assert _kpi(doc)["managed_hosts"].value == 1
 
 
@@ -181,7 +181,7 @@ def test_b008_same_answer_in_sql(ctx):
 # 15: the services-per-app table says when it lists only the top apps
 def test_services_table_discloses_its_limit(ctx):
     _write(ctx, [flow(port=443, dst_app=f"A{i:02}") for i in range(21)])
-    t = _table(_build(ctx, ReportType.NETWORK_INVENTORY), "services")
+    t = _table(_build(ctx, ReportType.TRAFFIC), "services", 2)
     assert len(t.rows) == 20 and t.total_rows == 21 and t.limit_note
 
 
@@ -216,6 +216,6 @@ def test_inventory_scope_follows_hrefs_and_exclusions(ctx):
                      ("o1", {"app": "Other"}, "full")])
     _write(ctx, [flow(port=443, dst_app="Finance")])
     by_href = FlowCondition(dst=EndpointFilter(hrefs=("/orgs/1/workloads/f1",)))
-    assert _kpi(_build(ctx, ReportType.NETWORK_INVENTORY, by_href))["managed_hosts"].value == 1
+    assert _kpi(_build(ctx, ReportType.TRAFFIC, by_href))["managed_hosts"].value == 1
     minus = FlowCondition(dst=EndpointFilter(labels=(FIN,)), dst_exclude=EndpointFilter(hrefs=("/orgs/1/workloads/f2",)))
     assert _kpi(_build(ctx, ReportType.SECURITY_RISK, minus))["enforced_hosts_pct"].value == 100.0

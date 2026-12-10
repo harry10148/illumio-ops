@@ -53,10 +53,9 @@ PCE_TERMS = frozenset({"Rule Hit Count", "Override Deny", "Potentially Blocked",
 APP_DB = FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("DB",)),)))
 EN = json.loads((Path(__file__).resolve().parents[3] / "illumio_ops/i18n/en.json")
                 .read_text(encoding="utf-8"))
-# The types this build generates, written out. rule_hit_count stays in ReportType for the reports made before its
-# counts became a chapter of policy usage (stage 3b) and has no builder; that this is exactly the registry's set is
-# pinned in test_retired_type.py.
-GENERATED = [t for t in ReportType if t is not ReportType.RULE_HIT_COUNT]
+# The types this build generates, written out. Retired types stay in ReportType for old stored reports and have no
+# builder; that this is exactly the registry's set is pinned in test_retired_type.py.
+GENERATED = [t for t in ReportType if t not in (ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY)]
 
 
 @pytest.fixture(scope="module")
@@ -340,7 +339,7 @@ def test_every_finding_names_a_registered_thing_to_do(ctx):
                 assert all(f.action_code for f in doc.findings), report_type
     with_findings = {t for t, codes in coded.items() if codes}
     assert with_findings >= {
-        ReportType.SECURITY_RISK, ReportType.TRAFFIC, ReportType.APP_SUMMARY, ReportType.NETWORK_INVENTORY,
+        ReportType.SECURITY_RISK, ReportType.TRAFFIC, ReportType.APP_SUMMARY,
         ReportType.POLICY_USAGE, ReportType.POLICY_DIFF, ReportType.AUDIT, ReportType.NEW_CONNECTIONS, ReportType.UNMANAGED_ENDPOINTS, ReportType.VEN_STATUS,
         ReportType.RANSOMWARE}, sorted(t.value for t in with_findings)
     assert coded[ReportType.POLICY_DIFF] == {"risky_change", "pending_other"}
@@ -361,7 +360,7 @@ def test_injected_missing_key_is_caught(ctx, monkeypatch):
 
 
 COVERAGE_BUILDERS = (ReportType.APP_SUMMARY, ReportType.SECURITY_RISK, ReportType.READINESS,
-                     ReportType.NETWORK_INVENTORY, ReportType.LATERAL_POSTURE, ReportType.NEW_CONNECTIONS,
+                     ReportType.LATERAL_POSTURE, ReportType.NEW_CONNECTIONS,
                      ReportType.UNMANAGED_ENDPOINTS, ReportType.TRAFFIC, ReportType.CUSTOM,
                      ReportType.WEEKLY_OVERVIEW)
 
@@ -430,7 +429,7 @@ HOST_TABLES = {  # report type -> (section, column, the part of the host page it
     ReportType.VEN_STATUS: {("offline", "host", "status"), ("online", "host", "status"), ("sync", "host", "status"),
                             ("tamper", "host", "tamper")},
     ReportType.RANSOMWARE: {("hosts", "host", "ransomware")},
-    ReportType.NETWORK_INVENTORY: {("hygiene", "host", None)},
+    ReportType.TRAFFIC: {("label_hygiene", "host", None)},
     ReportType.WEEKLY_OVERVIEW: {("alerts", "host", "alerts"), ("vens", "host", "status")},
 }
 
@@ -442,7 +441,7 @@ def test_the_tables_that_name_hosts_carry_their_keys(ctx, report_type):
     assert got >= HOST_TABLES[report_type], HOST_TABLES[report_type] - got
 
 
-@pytest.mark.parametrize("report_type", [ReportType.TRAFFIC, ReportType.SECURITY_RISK, ReportType.NETWORK_INVENTORY,
+@pytest.mark.parametrize("report_type", [ReportType.TRAFFIC, ReportType.SECURITY_RISK,
                                          ReportType.APP_SUMMARY])
 def test_a_period_without_traffic_is_not_said_as_nothing_to_do(ctx, report_type):
     """The rules did not run (a period no flow falls in): through finish() and the renderer, the first page says so
