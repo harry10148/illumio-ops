@@ -742,10 +742,15 @@ def test_the_produced_list_fits_760_with_its_delete_buttons(narrow_context, live
     sign_in(page, live_app.url)
     page.goto(f"{live_app.url}/reports?tab=produced")
     page.wait_for_selector(f"[data-report-id='{ids[0]}']")
-    fit = page.evaluate("""() => { const t = document.querySelector('[data-role=report-list]'); const wrap = t.parentElement;
+    measure = """() => { const t = document.querySelector('[data-role=report-list]'); const wrap = t.parentElement;
       const edge = wrap.getBoundingClientRect().right;
       return {over: t.scrollWidth - wrap.clientWidth,
-              cut: [...t.querySelectorAll('tbody .btn-danger')].filter(b => b.getBoundingClientRect().right > edge + 0.5).length}; }""")
+              cut: [...t.querySelectorAll('tbody .btn-danger')].filter(b => b.getBoundingClientRect().right > edge + 0.5).length}; }"""
+    assert page.evaluate(measure) == {"over": 0, "cut": 0}
+    # CI's fonts are wider than this machine's (it failed there by 26 px when this one fit exactly): measured with
+    # DejaVu Sans as well, the wider of the two
+    page.evaluate("""document.styleSheets[0].insertRule('* { font-family: "DejaVu Sans" !important; }', 0)""")
+    fit = page.evaluate(measure)
     assert fit == {"over": 0, "cut": 0}, fit
     period = page.locator(f"[data-report-id='{ids[0]}'] td").nth(2).inner_text()
     assert " – " in period.replace("\n", " ")  # still one period, read as "start – end"

@@ -15,7 +15,8 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   taken apart", up to 200 rows, all with contribution 0.0 on the lab installs. As with an XLSX, the HTML now lists the
   services that lower a score and counts the rest in one sentence.
 - At 760 px the produced reports list was wider than its frame (780 px in 736 px), and each row's delete button was
-  cut at the edge. A report's period now breaks between its two dates when the row has no room.
+  cut at the edge. A report's period now breaks between its two dates when the row has no room, and below 900 px the
+  list's cells keep 8 px on each side instead of 16, so it also fits with wider fonts.
 - A report's notes on a long table wrote its row count without thousands separators beside a count with them
   ("1,122 services ... 1122 rows, in the XLSX"); the counts of rows shown, printed and in the sheet now have them.
 
