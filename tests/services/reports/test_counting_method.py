@@ -138,8 +138,10 @@ def _kpi_report(ctx, report_type, start, end, counting):
 
 
 # "6.18.0": a report made before 6.19.3 counted findings over the internet and the old rules' detections; next to
-# 6.19.3's counts its numbers read as an improvement that is not one
-@pytest.mark.parametrize(("counting", "compared"), [(None, False), ("6.18.0", False), ("6.19.3", True)])
+# 6.19.3's counts its numbers read as an improvement that is not one; "6.19.3": one made before 6.19.6 counted the old
+# pivot rule's chains
+@pytest.mark.parametrize(("counting", "compared"), [(None, False), ("6.18.0", False), ("6.19.3", False),
+                                                    ("6.19.6", True)])
 def test_a_traffic_report_compares_only_with_numbers_counted_as_it_counts(ctx, counting, compared):
     """Clearing the collected data rebuilds the flow database, not the key numbers kept: the mark is on them."""
     from illumio_ops.domain.report import Kpi, ReportDocument
@@ -309,3 +311,40 @@ def test_a_period_whose_detections_the_old_rules_made_shows_no_count_and_says_wh
     said = translate(Language.EN, "rpt_det_set_aside", {"n": "1", "version": "6.18.0", "date": when})
     assert said in str(doc.model_dump())
     assert "47.93.146.247" not in str(doc.model_dump())
+
+
+@pytest.mark.parametrize("report_type", ["lateral_posture", "detections"])
+def test_the_chains_the_old_pivot_rule_made_are_left_out_and_said_apart(ctx, report_type):
+    """6.19.6: lab .106 had a high pivot chain of two standing connections found every day; the new rule needs a new
+    leg. The old rule's chains are left out of the count and the list, and the note says which change and why."""
+    import json as _json
+
+    from illumio_ops.domain.values import ReportType
+    from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
+    from illumio_ops.store.flowdb import analysis
+    from illumio_ops.store.flowdb.analysis import DetectionWrite
+    changed = END + timedelta(hours=2)
+    with ctx.flows().connect() as conn:
+        ingest_state.add_coverage(conn, IngestSource.TRAFFIC, START - timedelta(days=7), END)
+        analysis.upsert_detections(conn, [DetectionWrite(
+            detector="pivot_chain", fingerprint="chain|w1|ftp|api", subject_key="w1", severity="high",
+            first_seen=START + timedelta(days=1), last_seen=START + timedelta(days=1, minutes=5), critical_asset=True,
+            summary_json=_json.dumps({"via": "ftp-standing", "target": "api-standing", "ports": [445, 22],
+                                      "chains_through_pivot": 1}),
+            segment_json="{}", confidence_json="{}")], dedup={"pivot_chain": timedelta(days=1)}, late=False,
+            at=START + timedelta(days=1, hours=1))
+        conn.execute("INSERT INTO detector_change (detector, version, changed_at) VALUES ('pivot_chain', '6.19.6', ?)",
+                     (changed.isoformat(timespec="milliseconds"),))
+        conn.commit()
+    rt = ReportType(report_type)
+    doc = specs()[rt].build(BuildInput(ctx=ctx, params=ReportParams(report_type=rt), start=START, end=END,
+                                       lang=Language.ZH_TW, tz=UTC, now=NOW, pce_label="pce"))
+    kpi = next(k for k in doc.kpis if k.key == "new_detections")
+    when = changed.strftime("%Y-%m-%d %H:%M")
+    assert kpi.value is None and kpi.note == translate(Language.ZH_TW, "rpt_kpi_set_aside_all", {"date": when})
+    said = translate(Language.ZH_TW, "rpt_det_set_aside_detector", {
+        "n": "1", "kind": translate(Language.ZH_TW, "detector_name_pivot_chain"), "version": "6.19.6", "date": when,
+        "why": translate(Language.ZH_TW, "rpt_det_changed_pivot_chain")})
+    text = str(doc.model_dump())
+    assert said in text and "6.18.0" not in text
+    assert "ftp-standing" not in text

@@ -126,6 +126,7 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
         c.execute("ALTER TABLE flows DROP COLUMN client_type")
         c.execute("ALTER TABLE workloads DROP COLUMN networks_json")
         c.execute("DROP TABLE counting_change")
+        c.execute("DROP TABLE detector_change")
         c.execute("PRAGMA user_version = 19")
         c.commit()
     with FlowDb(path).connect() as c:
@@ -177,3 +178,24 @@ def test_the_connections_count_is_the_vens_not_its_copys(conn):
     copy = _rec(A, B, 443, client_type="flowlink", conns=50, at=NOW + timedelta(seconds=20))
     upsert_flows(conn, [ven, copy], origin=DataOrigin.INGEST, now=NOW, increments="cycle")
     assert conn.execute("SELECT SUM(connections) FROM flow_increments").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_the_upgrade_marks_the_pivot_chain_changed_only_where_it_had_made_detections(tmp_path, held):
+    """6.19.6: a store holding pivot chains the old rule made gets the change, so the reads leave them out until a
+    run finds one again; a store without any went through no change."""
+    from illumio_ops.store.flowdb import analysis
+    path = tmp_path / "flows.sqlite"
+    with FlowDb(path).connect() as c:
+        if held:
+            analysis.upsert_detections(c, [analysis.DetectionWrite(
+                detector="pivot_chain", fingerprint="chain|a|b|c", subject_key="a", severity="high",
+                first_seen=NOW, last_seen=NOW, critical_asset=True, summary_json="{}", segment_json="{}",
+                confidence_json="{}")], dedup={"pivot_chain": timedelta(days=1)}, late=False, at=NOW)
+        c.execute("DROP TABLE detector_change")
+        c.execute("PRAGMA user_version = 21")
+        c.commit()
+    with FlowDb(path).connect() as c:
+        rows = [tuple(r)[:2] for r in c.execute("SELECT detector, version FROM detector_change")]
+        assert rows == ([("pivot_chain", "6.19.6")] if held else [])
+        assert analysis.detections_set_aside(c, NOW - timedelta(days=1), NOW + timedelta(days=1)) == (1 if held else 0)

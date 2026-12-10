@@ -165,15 +165,42 @@ def max_detection_update(conn: sqlite3.Connection) -> tuple[str, int]:
 # and no run since has found again is not what the rules find now: on lab .106, of the 44 high or critical
 # detections first seen 2026-12-02..12-08 a replay by the 6.18.0 rules made 1. The reads that rank, count or list
 # detections for a report or a page leave such a detection out (a run stamps updated_at only when it finds one, and
-# never before created_at); detections_set_aside counts what they left out, for the report to say so.
-CURRENT = "updated_at >= COALESCE((SELECT MAX(changed_at) FROM counting_change), '')"
+# never before created_at); detections_set_aside counts what they left out, for the report to say so. The same holds
+# for one detector whose own rules changed (detector_change, 6.19.6: the pivot chain needs a new leg).
+_COUNTED_NOW = "updated_at >= COALESCE((SELECT MAX(changed_at) FROM counting_change), '')"
+_DETECTOR_NOW = ("updated_at >= COALESCE((SELECT MAX(c.changed_at) FROM detector_change c "
+                 "WHERE c.detector = detections.detector), '')")
+CURRENT = f"{_COUNTED_NOW} AND {_DETECTOR_NOW}"
 
 
 def detections_set_aside(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
     """How many detections first seen in [start, end) the reads leave out: made by the rules before the counting
-    changed and not found again since."""
+    changed, or before their detector's rules changed, and not found again since."""
     return int(conn.execute(f"SELECT COUNT(*) FROM detections WHERE first_seen >= ? AND first_seen < ? "
-                            f"AND NOT {CURRENT}", (db_time(start), db_time(end))).fetchone()[0])
+                            f"AND NOT ({CURRENT})", (db_time(start), db_time(end))).fetchone()[0])
+
+
+@dataclass(frozen=True)
+class DetectorSetAside:
+    detector: str
+    version: str
+    changed_at: datetime
+    n: int
+
+
+def detections_set_aside_by_detector(conn: sqlite3.Connection, start: datetime,
+                                     end: datetime) -> list[DetectorSetAside]:
+    """Of those, the ones only their detector's own change leaves out (the counting change's are said apart), by
+    detector, with the detector's last change."""
+    found = conn.execute(f"SELECT detector, COUNT(*) FROM detections WHERE first_seen >= ? AND first_seen < ? "
+                         f"AND {_COUNTED_NOW} AND NOT {_DETECTOR_NOW} GROUP BY detector ORDER BY detector",
+                         (db_time(start), db_time(end))).fetchall()
+    out = []
+    for detector, n in found:
+        version, changed_at = conn.execute("SELECT version, changed_at FROM detector_change WHERE detector = ? "
+                                           "ORDER BY changed_at DESC LIMIT 1", (detector,)).fetchone()
+        out.append(DetectorSetAside(str(detector), str(version), datetime.fromisoformat(changed_at), int(n)))
+    return out
 
 
 def detections_ranked(conn: sqlite3.Connection, since: datetime, *, limit: int) -> tuple[list[sqlite3.Row], int]:

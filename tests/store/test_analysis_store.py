@@ -198,6 +198,34 @@ def test_detections_the_old_rules_made_are_left_out_until_a_run_finds_them_again
     assert analysis.detections_set_aside(conn, start, end) == 1
 
 
+def test_a_detectors_own_change_sets_aside_only_its_detections_not_found_since(conn):
+    """6.19.6: the pivot chain needs a new leg. A chain the old rule made and no run has found since is left out;
+    the other detectors' detections are not, and detections_set_aside_by_detector says which change it was."""
+    from illumio_ops.store.flowdb.db import db_time
+    dedup = {**DEDUP, "pivot_chain": timedelta(days=1)}
+    analysis.upsert_detections(conn, [_det(), _det("chain|a|b|c", detector="pivot_chain"),
+                                      _det("chain|a|b|d", detector="pivot_chain")], dedup=dedup, late=False, at=NOW)
+    changed = NOW + timedelta(hours=1)
+    conn.execute("INSERT INTO detector_change (detector, version, changed_at) VALUES ('pivot_chain', '6.19.6', ?)",
+                 (db_time(changed),))
+    start, end = NOW - timedelta(days=1), NOW + timedelta(days=1)
+    assert analysis.detection_counts(conn, start, end) == {"fanout": (1, 0)}
+    assert analysis.detections_ranked(conn, start, limit=10)[1] == 1
+    assert analysis.detections_set_aside(conn, start, end) == 2
+    assert analysis.detections_set_aside_by_detector(conn, start, end) == [
+        analysis.DetectorSetAside("pivot_chain", "6.19.6", changed, 2)]
+    # the new rule finds one again: it counts from then on
+    analysis.upsert_detections(conn, [_det("chain|a|b|c", detector="pivot_chain", seen=NOW + timedelta(minutes=30))],
+                               dedup=dedup, late=False, at=changed + timedelta(hours=1))
+    assert analysis.detection_counts(conn, start, end) == {"fanout": (1, 0), "pivot_chain": (1, 0)}
+    assert [d.n for d in analysis.detections_set_aside_by_detector(conn, start, end)] == [1]
+    # a counting change after it sets aside everything made before; those are not said as the detector's
+    conn.execute("INSERT INTO counting_change (version, changed_at) VALUES ('6.20.0', ?)",
+                 (db_time(changed + timedelta(hours=2)),))
+    assert analysis.detections_set_aside(conn, start, end) == 3
+    assert analysis.detections_set_aside_by_detector(conn, start, end) == []
+
+
 def test_a_store_counted_by_these_rules_from_the_start_sets_no_detection_aside(conn):
     analysis.upsert_detections(conn, [_det()], dedup=DEDUP, late=False, at=NOW)
     start, end = NOW - timedelta(days=1), NOW + timedelta(days=1)
