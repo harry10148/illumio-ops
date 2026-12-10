@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.19.7] - 2026-12-10
+
+### Fixed
+
+- The note on the pivot chains left out no longer says they were all standing paths. Replaying lab .106, the new
+  rule makes 6 chains on 2026-12-03, where the old one stored 9: the note says some of them would not be made
+  now and which cannot be confirmed one by one, as the 6.18.0 note does.
+- While the first backfill runs, the lateral and detections reports say the detectors that wait for the baseline
+  start once it is done: the days may already reach the requirement then, and "30 of 30 days, not complete" read
+  as a contradiction.
+
 ## [6.19.6] - 2026-12-10
 
 The pivot chain no longer reports a standing path. Lab .106 listed ca → ftp → d-api as a high finding every day: two
