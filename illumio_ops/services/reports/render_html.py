@@ -330,7 +330,7 @@ def _share_cell(col: Column, value: Cell, tz: tzinfo | None, attrs: str = "") ->
 # A run of this many printable ASCII characters without a space (a generated process name, a hash, a long path) gets
 # a break opportunity every BREAK_EVERY characters: a table cell wraps only where the text lets it, and a column is
 # never narrower than its longest unbroken run, so one such run held the detection list 111 px wider than an A4 page
-# (lab .106, 6.19.6 preview: zoom_cm_f588…_.exe, 113 characters). <wbr> changes neither the text read nor copied.
+# (lab .106, 6.19.6 preview: zoom_cm_f588…_.exe, 102 characters). <wbr> changes neither the text read nor copied.
 _LONG_RUN = re.compile(r"[!-~]{30,}")
 BREAK_EVERY = 16
 

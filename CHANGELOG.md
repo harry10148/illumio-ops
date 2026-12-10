@@ -24,7 +24,7 @@ that only meet in time.
 - A host that registers again with the PCE gets a new id, so its connections are new to the baseline: on the day it
   registers again, a chain through it is still reported once (.106: ca registered again on 2026-12-03).
 - A run of 30 or more characters without a space (a generated process name, a hash, a long path) may break inside a
-  report table: a 113-character process name held the detection list 111 px wider than an A4 page, cut off in
+  report table: a 102-character process name held the detection list 111 px wider than an A4 page, cut off in
   print. The text read or copied is the same.
 
 ### Changed

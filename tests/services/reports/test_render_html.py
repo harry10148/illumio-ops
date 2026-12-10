@@ -48,7 +48,7 @@ def test_html_long_cell_points_to_xlsx(doc_with_rows):
 
 
 def test_a_long_run_without_spaces_may_break_and_reads_the_same():
-    """6.19.6 preview, lab .106: a 113-character process name held the detection list 111 px wider than A4."""
+    """6.19.6 preview, lab .106: a 102-character process name held the detection list 111 px wider than A4."""
     name = "zoom_cm_f588or5vz9vvrzo4_mx0sqg3mzkeizd1dhg9kj6fg+uk72nztc4ijn@2cpyqq9u7jqllzeo_kb0bad6fabbbdc5a9_.exe"
     t = _tbl(_cols("what", "host"), [(f"新的發起程式：{name} 首次在 TP-PC 上發起連線", "a<b&c-" * 6)])
     out = render_html(make_doc(sections=(Section(id="s", title="S", blocks=(t,)),)), tz=UTC)
