@@ -352,7 +352,8 @@ def _counts_traffic(ctx: AppContext, spec: ReportSpec, params: ReportParams) -> 
 
 
 # The parameter each refusal is about, for the API's field name.
-REFUSAL_FIELDS = {"rpt_err_rhc_merged": "report_type", "rpt_unavailable_not_built": "report_type",
+REFUSAL_FIELDS = {**{message: "report_type" for message in RETIRED.values()},
+                  "rpt_unavailable_not_built": "report_type",
                   "rpt_err_custom_required": "custom_id", "rpt_err_custom_not_supported": "custom_id",
                   "rpt_err_custom_missing": "custom_id", "rpt_err_lookback_beyond_retention": "lookback_days", "rpt_err_app_required": "filter",
                   "rpt_err_filter_not_supported": "filter", "rpt_err_app_filter_shape": "filter",

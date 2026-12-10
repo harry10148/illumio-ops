@@ -143,6 +143,10 @@ RHC_UNAVAILABLE: dict[RhcState, str | None] = {
 # schedules saved before still read; they are not in specs(), so none is offered, queued or built (generate.refusal).
 RETIRED: Mapping[ReportType, str] = {ReportType.RULE_HIT_COUNT: "rpt_err_rhc_merged"}
 
+# For each surviving type, KPI keys absent from its own stored record may come from these retired types, in order.
+# Each mapping is new KPI key -> KPI key stored by the retired type. The saved rows remain read-only.
+PREVIOUS_FROM: Mapping[ReportType, tuple[tuple[ReportType, Mapping[str, str]], ...]] = {}
+
 
 def flow_retention(settings: Settings) -> int:
     """The flow reports read the flows table, kept flow_days back from now, or pull an older period on demand."""

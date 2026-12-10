@@ -12,6 +12,28 @@ from illumio_ops.domain.values import ReportType
 
 Translate = Callable[[str, dict[str, str]], str]
 
+# Report titles are translated from these keys wherever a type's title is needed, including stored-history notes.
+REPORT_TITLE_KEYS: Mapping[ReportType, str] = {
+    ReportType.LATERAL_POSTURE: "rpt_title_lateral_posture",
+    ReportType.NEW_CONNECTIONS: "rpt_title_new_connections",
+    ReportType.UNMANAGED_ENDPOINTS: "rpt_title_unmanaged",
+    ReportType.TRAFFIC: "rpt_title_traffic",
+    ReportType.SECURITY_RISK: "rpt_title_security_risk",
+    ReportType.NETWORK_INVENTORY: "rpt_title_network_inventory",
+    ReportType.APP_SUMMARY: "rpt_title_app_summary",
+    ReportType.VEN_STATUS: "rpt_title_ven_status",
+    ReportType.AUDIT: "rpt_title_audit",
+    ReportType.RANSOMWARE: "rpt_title_ransomware",
+    ReportType.READINESS: "rpt_title_readiness",
+    ReportType.POLICY_USAGE: "rpt_title_policy_usage",
+    ReportType.POLICY_DIFF: "rpt_title_policy_diff",
+    ReportType.POLICY_RESOLVER: "rpt_title_policy_resolver",
+    ReportType.CUSTOM: "rpt_title_custom",
+    ReportType.WEEKLY_OVERVIEW: "rpt_title_weekly_overview",
+    ReportType.DETECTIONS: "rpt_title_detections",
+    ReportType.RULE_HIT_COUNT: "rpt_title_rule_hit_count",
+}
+
 CONCLUSION_KEYS: Mapping[ReportType, str] = {
     ReportType.LATERAL_POSTURE: "rpt_conclusion_lateral_posture",
     ReportType.NEW_CONNECTIONS: "rpt_conclusion_new_connections",

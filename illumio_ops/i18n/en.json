@@ -870,6 +870,7 @@
   "rpt_nothing_intro": "These sections were computed and hold nothing this period; each line is a section and why.",
   "rpt_quality_no_previous": "The key numbers above have no previous number to compare with. Sections further down that have a previous number say it there.",
   "rpt_quality_previous_stored": "The previous period's numbers are those of the report made for that period on {at}; they were not computed again for this report.",
+  "rpt_quality_previous_stored_from": "Some of the previous period's numbers are those of the “{report}” report made for that period on {at} (that report is now part of this one); they were not computed again for this report.",
   "rpt_kpi_flat": "Unchanged from the previous period",
   "rpt_compared_head": "Compared with the previous period — ",
   "rpt_compared_worse_part": "Worse: {names}",

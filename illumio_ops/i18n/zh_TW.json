@@ -870,6 +870,7 @@
   "rpt_nothing_intro": "下列各節已經算過，本期沒有任何一筆；每行是節名與原因。",
   "rpt_quality_no_previous": "上面這幾個關鍵數字沒有可比較的上一期數字；報表其他段落有上期數字的，會在該段寫出。",
   "rpt_quality_previous_stored": "上期的數字取自 {at} 為那一期產出的報表，不是這次重新計算的。",
+  "rpt_quality_previous_stored_from": "部分上期數字取自 {at} 為那一期產出的〈{report}〉報表（這種報表已併入本報表），不是這次重新計算的。",
   "rpt_kpi_flat": "與上期持平",
   "rpt_compared_head": "和上期比，",
   "rpt_compared_worse_part": "變差的：{names}",

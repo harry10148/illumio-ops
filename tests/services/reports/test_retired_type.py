@@ -2,7 +2,9 @@
 policy usage report. The type stays in ReportType so that what was made and scheduled before still reads; nothing
 new is made of it. Every path that takes the type of a stored report or of a schedule and asks the registry about it
 is walked here with an old report and a schedule of that type in place: none may raise."""
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -25,6 +27,17 @@ def test_every_type_but_this_one_is_generated():
     """Written out, not derived: a type that dropped out of the registry by mistake would otherwise go unseen."""
     assert set(specs()) == set(ReportType) - {RHC}
     assert registry.RETIRED == {RHC: "rpt_err_rhc_merged"}
+
+
+def test_every_retired_message_is_a_no_argument_refusal_translation():
+    base = Path(__file__).resolve().parents[3] / "illumio_ops" / "i18n"
+    dictionaries = [json.loads((base / f"{lang}.json").read_text(encoding="utf-8"))
+                    for lang in ("en", "zh_TW")]
+    for message in registry.RETIRED.values():
+        assert generate.REFUSAL_FIELDS[message] == "report_type"
+        for dictionary in dictionaries:
+            assert message in dictionary
+            assert "{" not in dictionary[message]
 
 
 @pytest.mark.parametrize("lang", list(Language))
