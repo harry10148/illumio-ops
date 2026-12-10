@@ -1739,7 +1739,7 @@
   "gui_reports_desc_ransomware": "The PCE's ransomware judgement taken apart: what to fix first, what to block now, what looks suspicious, each host's score and the allow rules behind it, and the trend.",
   "rpt_rw_part_intro": "In the chapters marked “Ransomware”, services and scores are the PCE's ransomware rating as last read; the trend uses daily snapshots.",
   "rpt_rw_part_intro_at": "In the chapters marked “Ransomware”, services and scores are the PCE's ransomware rating as read at {at}; the trend uses daily snapshots.",
-  "rpt_rw_trend_all_zero": "On the {n} days with a snapshot, 0% of critical and high ransomware-risk services were protected.",
+  "rpt_rw_trend_all_zero": "On every day with a snapshot, 0% of critical and high ransomware-risk services were protected.",
   "rpt_rw_none_allow_no_allowing": "On the top hosts of the fix-first list, the PCE's decision for every service is neither Allowed nor Potentially Blocked, so there is no allow rule to list.",
   "rpt_rw_part_title": "Ransomware: {title}",
   "rpt_rw_org_both": "PCE-reported organisation ransomware protection coverage: this period {now} ({now_day}); previous period {before} ({before_day}). PCE calculates this differently from the “Critical/high ransomware-risk services protected” KPI above, which counts only critical and high-risk services.",

@@ -330,11 +330,12 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
     days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
     points = tuple((d, round(100 * by_day[d][1] / by_day[d][0], 1) if d in by_day and by_day[d][0] else None)
                    for d in days)
-    valued = sum(1 for _, v in points if v is not None)
     # a chart of zeros is folded as empty (finish.holds_nothing): its line then says the days were 0%, not that
-    # there was no snapshot (6.20.0, .106 and .135: 7 snapshots at 0% read as "no daily snapshot")
+    # there was no snapshot (6.20.0, .106 and .135: 7 snapshots at 0% read as "no daily snapshot"). No count of days:
+    # the snapshots are per UTC day, so a 7-day period reads as 8 of them.
     trend = BarBlock(title=t("rpt_rw_bar_trend"), points=points,
-                     empty_text=t("rpt_rw_trend_all_zero", n=valued) if valued else t("rpt_rw_none_trend"))
+                     empty_text=t("rpt_rw_trend_all_zero") if any(v is not None for _, v in points)
+                     else t("rpt_rw_none_trend"))
 
     quality = [t("rpt_rw_quality_source_one" if one_list else "rpt_rw_quality_source"), t("rpt_rw_quality_approx")]
     if not ok:  # nothing was computed: the title, the reason, and nothing dressed up as a result
@@ -362,20 +363,20 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
         empty_text="")
     findings: list[Finding] = []
     if ok and lists["priority"]:
-        findings.append(Finding(severity=Severity.HIGH, title=t("rpt_rw_finding_priority", n=len(lists["priority"])),
+        findings.append(Finding(severity=Severity.HIGH, title=t("rpt_rw_finding_priority", n=f"{len(lists['priority']):,}"),
                                 why=t("rpt_rw_finding_priority_why"), action=t("rpt_rw_finding_priority_action"),
                                 action_code="rw_priority", action_short=t("rpt_act_rw_priority")))
     unsorted = len(unsorted_rows)
     if ok and unsorted:  # lightweight mode keeps no traffic: the lists stay empty, the services do not go away
-        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_unsorted", n=unsorted),
+        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_unsorted", n=f"{unsorted:,}"),
                                 why=t("rpt_rw_finding_unsorted_why"), action=t("rpt_rw_finding_unsorted_action"),
                                 action_code="rw_unsorted", action_short=t("rpt_act_rw_unsorted")))
     if ok and lists["safe_to_block"]:
-        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_safe", n=len(lists["safe_to_block"])),
+        findings.append(Finding(severity=Severity.MEDIUM, title=t("rpt_rw_finding_safe", n=f"{len(lists['safe_to_block']):,}"),
                                 why=t("rpt_rw_finding_safe_why"), action=t("rpt_rw_finding_safe_action"),
                                 action_code="rw_safe", action_short=t("rpt_act_rw_safe")))
     if ok and idle_rows:  # no risk today, exposed as soon as something starts on the port
-        findings.append(Finding(severity=Severity.LOW, title=t("rpt_rw_finding_idle", n=len(idle_rows)),
+        findings.append(Finding(severity=Severity.LOW, title=t("rpt_rw_finding_idle", n=f"{len(idle_rows):,}"),
                                 why=t("rpt_rw_finding_idle_why"), action=t("rpt_rw_finding_idle_action"),
                                 action_code="rw_idle", action_short=t("rpt_act_rw_idle")))
     part_intro = " ".join(x for x in (part_intro, pce_sentence) if x)
@@ -392,7 +393,10 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
     chapters.extend((
         Section(id="rw_hosts", title=t("rpt_rw_sec_hosts"), intro=t("rpt_rw_hosts_intro"),
                 blocks=(host_table, service_table)),
-        Section(id="rw_allow", title=t("rpt_rw_sec_allow"), intro=t("rpt_rw_allow_intro"), blocks=(allow_table,)),
+        # with one list there is no fix-first list to look up allow rules for: no chapter, not an empty one that reads
+        # as "computed, nothing found" (6.20.0, .135 lightweight: "no service on the fix-first list")
+        *(() if one_list else (Section(id="rw_allow", title=t("rpt_rw_sec_allow"), intro=t("rpt_rw_allow_intro"),
+                                       blocks=(allow_table,)),)),
         Section(id="rw_trend", title=t("rpt_rw_sec_trend"), intro=t("rpt_rw_trend_intro"), blocks=(trend,)),
     ))
     # In the security risk report these chapters sit among others: each title names the part ("Priority" alone read

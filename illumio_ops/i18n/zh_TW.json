@@ -1739,7 +1739,7 @@
   "gui_reports_desc_ransomware": "拆解 PCE 的勒索防護判定：先修什麼、現在就能封什麼、哪些可疑，每台主機的分數與背後允許連線的規則，以及趨勢。",
   "rpt_rw_part_intro": "標為「勒索防護」的各節，服務與分數是最近一次從 PCE 讀到的勒索評等；趨勢依每日快照。",
   "rpt_rw_part_intro_at": "標為「勒索防護」的各節，服務與分數是 {at} 從 PCE 讀到的勒索評等；趨勢依每日快照。",
-  "rpt_rw_trend_all_zero": "有快照的 {n} 天，嚴重與高風險勒索服務的防護比例都是 0%。",
+  "rpt_rw_trend_all_zero": "有快照的每一天，嚴重與高風險勒索服務的防護比例都是 0%。",
   "rpt_rw_none_allow_no_allowing": "優先修補清單最前面的主機上，PCE 對每個服務的判定都不是 Allowed 或 Potentially Blocked，所以沒有允許規則可列。",
   "rpt_rw_part_title": "勒索防護：{title}",
   "rpt_rw_org_both": "PCE 回報的組織勒索防護覆蓋率：本期 {now}（{now_day}），上期 {before}（{before_day}）。PCE 使用自己的算法，與上方「已防護的嚴重／高勒索風險服務」只計嚴重與高風險服務的比例不同。",

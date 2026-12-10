@@ -166,6 +166,7 @@ def test_without_kept_traffic_the_unprotected_services_are_one_list(ctx):
     doc = _build(ctx)
     ids = [s.id for s in doc.sections]
     assert "rw_unprotected" in ids and not {"rw_priority", "rw_safe", "rw_suspicious"} & set(ids)
+    assert "rw_allow" not in ids  # no fix-first list to look allow rules up for (6.20.0, .135)
     assert [r[:3] for r in _tables(doc, "rw_unprotected")[0].rows] == [("RDP", "3389/TCP", "Critical"),
                                                                     ("SMB", "445/TCP", "Critical")]
     keys = {k.key: k.value for k in doc.kpis}
@@ -416,7 +417,7 @@ def test_empty_allow_and_trend_say_what_the_data_shows(ctx):
     allow = next(b for b in _section(doc, "rw_allow").blocks if isinstance(b, TableBlock))
     assert not allow.rows and "neither Allowed nor Potentially Blocked" in (allow.empty_text or "")
     trend = next(b for b in _section(doc, "rw_trend").blocks if isinstance(b, BarBlock))
-    assert trend.empty_text == "On the 2 days with a snapshot, 0% of critical and high ransomware-risk services were protected."
+    assert trend.empty_text == "On every day with a snapshot, 0% of critical and high ransomware-risk services were protected."
     # no fix-first list, no snapshot: the plain reasons
     _std(ctx, n_priority=0)
     with ctx.flows().connect() as conn:
