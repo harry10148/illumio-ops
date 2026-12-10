@@ -33,6 +33,10 @@ that only meet in time.
   detections, and those reports say how many, from when and why. They stay stored as made, as the detections set
   aside in 6.19.3 do. The flow store is at version 22 (detector_change); the upgrade marks the pivot chain changed
   only on a store that holds pivot chains.
+- The focus list made before the detection rules last changed is not read: the home page and the lateral report say
+  it is not made yet until the hourly analysis makes it again, 30 seconds after the upgraded service starts. In the
+  preview the old list still led the lateral report with the ca → ftp → d-api chain while the report's own note said
+  those chains are left out.
 - The key numbers are counted as of 6.19.6: a report compares only with an earlier report counted alike.
 
 ## [6.19.5] - 2026-12-10

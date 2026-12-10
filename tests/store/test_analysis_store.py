@@ -226,6 +226,23 @@ def test_a_detectors_own_change_sets_aside_only_its_detections_not_found_since(c
     assert analysis.detections_set_aside_by_detector(conn, start, end) == []
 
 
+def test_the_focus_list_is_read_only_when_made_after_the_last_rule_change(conn):
+    from illumio_ops.store.flowdb.db import db_time
+    analysis.write_result(conn, "focus", params={}, result={}, at=NOW)
+    assert analysis.read_focus(conn) is not None
+    conn.execute("INSERT INTO counting_change (version, changed_at) VALUES ('6.18.0', ?)",
+                 (db_time(NOW - timedelta(days=3)),))
+    assert analysis.read_focus(conn) is not None  # an earlier change: the list was made by these rules
+    conn.execute("INSERT INTO detector_change (detector, version, changed_at) VALUES ('pivot_chain', '6.19.6', ?)",
+                 (db_time(NOW + timedelta(seconds=1)),))
+    assert analysis.read_focus(conn) is None
+    analysis.write_result(conn, "focus", params={}, result={}, at=NOW + timedelta(hours=1))
+    assert analysis.read_focus(conn) is not None
+    conn.execute("INSERT INTO counting_change (version, changed_at) VALUES ('6.20.0', ?)",
+                 (db_time(NOW + timedelta(hours=2)),))
+    assert analysis.read_focus(conn) is None
+
+
 def test_a_store_counted_by_these_rules_from_the_start_sets_no_detection_aside(conn):
     analysis.upsert_detections(conn, [_det()], dedup=DEDUP, late=False, at=NOW)
     start, end = NOW - timedelta(days=1), NOW + timedelta(days=1)

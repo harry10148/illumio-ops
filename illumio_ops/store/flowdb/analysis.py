@@ -284,6 +284,19 @@ def read_result(conn: sqlite3.Connection, kind: str) -> sqlite3.Row | None:
     return row
 
 
+def read_focus(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """The focus list (services/analysis/focus.py), or None while it was made before the detection rules last changed
+    (counting_change, detector_change): it ranks detections the reads now leave out (CURRENT) until the hourly
+    analysis makes it again, 30 seconds after the upgraded service starts. Lab .106, 6.19.6 preview: the old rule's
+    pivot chain led the lateral report as its worst finding while the report's own note said those chains are left
+    out. Without it the readers say the list is not made yet, as on a new install."""
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT * FROM analysis_results WHERE kind = 'focus' AND computed_at >= COALESCE((SELECT MAX(changed_at) "
+        "FROM (SELECT changed_at FROM counting_change UNION ALL SELECT changed_at FROM detector_change)), '')"
+    ).fetchone()
+    return row
+
+
 def write_lateral_snapshot(conn: sqlite3.Connection, day: str, metrics: Mapping[str, Any]) -> None:
     conn.execute("INSERT INTO lateral_snapshot_daily (day, metrics_json) VALUES (?, ?) "
                  "ON CONFLICT(day) DO UPDATE SET metrics_json = excluded.metrics_json",

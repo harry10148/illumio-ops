@@ -333,6 +333,9 @@ def test_the_chains_the_old_pivot_rule_made_are_left_out_and_said_apart(ctx, rep
                                       "chains_through_pivot": 1}),
             segment_json="{}", confidence_json="{}")], dedup={"pivot_chain": timedelta(days=1)}, late=False,
             at=START + timedelta(days=1, hours=1))
+        # the focus list the hourly analysis made before the upgrade still ranks the old chain
+        analysis.write_result(conn, "focus", params={}, result={"computed_at": END.isoformat(), "items": [],
+                                                                 "sources_status": {}}, at=END)
         conn.execute("INSERT INTO detector_change (detector, version, changed_at) VALUES ('pivot_chain', '6.19.6', ?)",
                      (changed.isoformat(timespec="milliseconds"),))
         conn.commit()
@@ -348,6 +351,8 @@ def test_the_chains_the_old_pivot_rule_made_are_left_out_and_said_apart(ctx, rep
     text = str(doc.model_dump())
     assert said in text and "6.18.0" not in text
     assert "ftp-standing" not in text
+    if rt is ReportType.LATERAL_POSTURE:  # said as not made yet until the hourly analysis makes it again
+        assert translate(Language.ZH_TW, "rpt_analysis_focus") in doc.findings_pending
 
 
 def test_every_detector_a_migration_marks_changed_has_its_sentence():

@@ -607,7 +607,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     period = inp.end - inp.start
     with reads.reading(inp.ctx) as conn:
         exposure_row = analysis.read_result(conn, "exposure")
-        focus_row = analysis.read_result(conn, "focus")
+        focus_row = analysis.read_focus(conn)
         snaps = analysis.lateral_snapshots(conn, db_day(inp.start - period - timedelta(days=1)),
                                            db_day(inp.end - timedelta(microseconds=1)))
         counts = analysis.detection_counts(conn, inp.start, inp.end)
