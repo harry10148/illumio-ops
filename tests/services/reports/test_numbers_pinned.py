@@ -40,7 +40,8 @@ PINNED: dict[str, dict[str, Numbers]] = {
     "full": {
         "lateral_posture": {
             "assets_reachable": (1, None), "pivots": (1, None), "new_detections": (2, None),
-            "cross_env": (3, None),
+            "cross_env": (3, None), "high_critical_detections": (1, None), "detection_alerts": (2, None),
+            "failed_deliveries": (0, None), "known_alerts": (0, None),
         },
         "new_connections": {
             "new": (39, None), "admin": (15, None), "critical": (0, None), "unmanaged_source": (3, None),
@@ -100,14 +101,11 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "new_alerts": (4, 1), "vens_not_online": (1, None), "pb_connections": (1, None),
             "critical_high_alerts": (3, 0), "new_connections": (39, None), "provisions": (1, None),
         },
-        "detections": {
-            "new_detections": (2, None), "high_critical_detections": (1, None), "detection_alerts": (2, None),
-            "failed_deliveries": (0, None), "known_alerts": (0, None),
-        },
     },
     "bare": {
         "lateral_posture": {
-            "new_detections": (0, None),
+            "new_detections": (0, None), "high_critical_detections": (0, None), "detection_alerts": (0, None),
+            "failed_deliveries": (0, None), "known_alerts": (0, None),
         },
         "new_connections": {
             "new": (39, None), "admin": (15, None), "unmanaged_source": (3, None), "unm_total": (2, None),
@@ -162,10 +160,6 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "critical_high_findings": (11, None),
             "new_alerts": (0, None), "vens_not_online": (1, None), "pb_connections": (1, None),
             "critical_high_alerts": (0, None), "new_connections": (39, None), "provisions": (1, None),
-        },
-        "detections": {
-            "new_detections": (0, None), "high_critical_detections": (0, None), "detection_alerts": (0, None),
-            "failed_deliveries": (0, None), "known_alerts": (0, None),
         },
     },
 }

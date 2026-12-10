@@ -51,7 +51,7 @@ def test_catalog_lists_built_types(client, ctx):
     data = get(client, "/api/reports/catalog").get_json()["data"]
     types = {e["report_type"]: e for e in data["entries"]}
     # rule_hit_count, network_inventory and unmanaged_endpoints are chapters of surviving reports.
-    assert set(types) == {"lateral_posture", "new_connections", "traffic", "security_risk", "app_summary", "ven_status", "audit", "ransomware", "readiness", "policy_usage", "policy_diff", "policy_resolver", "custom", "weekly_overview", "detections"}
+    assert set(types) == {"lateral_posture", "new_connections", "traffic", "security_risk", "app_summary", "ven_status", "audit", "ransomware", "readiness", "policy_usage", "policy_diff", "policy_resolver", "custom", "weekly_overview"}
     assert all(e["available"] for e in types.values()) and data["smtp_enabled"] is False
 
 

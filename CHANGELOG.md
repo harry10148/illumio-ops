@@ -9,6 +9,13 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 ## [Unreleased]
 
+### Changed
+
+- Detections and alerts are now part of the lateral movement report. The merged report reads detections from the
+  install and pulls traffic from the PCE only for its exposure chapters when the install no longer keeps the period;
+  a failed or incomplete pull leaves those chapters with a reason and does not fail the report. It no longer reads
+  archived traffic for those periods, and failure alerts for migrated schedules name `lateral_posture`.
+
 ### Fixed
 
 - The readiness report's note on reading the predicted blocks a day at a time said the period's traffic passed the

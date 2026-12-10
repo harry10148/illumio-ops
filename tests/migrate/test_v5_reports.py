@@ -90,6 +90,13 @@ def test_network_inventory_schedule_becomes_traffic_and_uses_its_formats():
     assert items["report_schedules[0] Weekly"].params["what"] == "formats"
 
 
+def test_detections_schedule_becomes_lateral_posture():
+    reports, items = _run(_raw(schedules=[_sched(report_type="detections", lookback_days=90)]))
+    [schedule] = reports.schedules
+    assert schedule.report_type.value == "lateral_posture" and schedule.lookback_days == 90
+    assert items["report_schedules[0] Weekly"].action == "carried"
+
+
 def test_recipients_and_keep():
     reports, items = _run(_raw(schedules=[_sched(email_report=True, email_recipients=["a@x.com", "bad", "b@x.com"],
                                                  max_reports=999)]))

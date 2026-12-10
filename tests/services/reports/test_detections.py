@@ -1,4 +1,4 @@
-"""The local detections and alert history report (6.15.0 Task 2)."""
+"""Detection chapters incorporated into lateral posture (6.20.0 segment 4)."""
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
@@ -14,7 +14,7 @@ from illumio_ops.domain.values import (
     Severity,
 )
 from illumio_ops.services.reports import detections
-from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
+from illumio_ops.services.reports.registry import BuildInput, ReportParams
 from illumio_ops.services.reports.render_html import render_html
 from illumio_ops.services.reports.render_xlsx import render_xlsx
 from illumio_ops.store import alerts as alert_store
@@ -29,7 +29,7 @@ A, B = "/orgs/1/workloads/a", "/orgs/1/workloads/b"
 
 
 def _input(ctx, lang=Language.EN):
-    return BuildInput(ctx=ctx, params=ReportParams(report_type=ReportType.DETECTIONS), start=START, end=END,
+    return BuildInput(ctx=ctx, params=ReportParams(report_type=ReportType.LATERAL_POSTURE), start=START, end=END,
                       lang=lang, tz=UTC, now=NOW, pce_label="pce")
 
 
@@ -99,7 +99,7 @@ def test_builder_reads_detections_alerts_known_and_delivery_errors(tmp_path):
            error="request failed with secret-line-token")
     _alert(ctx, first + timedelta(days=2), "fanout", status=DeliveryStatus.GROUPED, known=True)
 
-    doc = specs()[ReportType.DETECTIONS].build(_input(ctx))
+    doc = detections.detection_content(_input(ctx), ctx)
     kpis = {k.key: k.value for k in doc.kpis}
     assert kpis == {"new_detections": 2, "high_critical_detections": 1, "detection_alerts": 2,
                     "failed_deliveries": 1, "known_alerts": 1}
@@ -118,7 +118,7 @@ def test_builder_reads_detections_alerts_known_and_delivery_errors(tmp_path):
     assert any("complete only from" in text for text in _text(doc).splitlines())
 
     html = render_html(doc, tz=UTC)
-    assert "Detections and alerts" in html and "secret-line-token" not in html
+    assert "Lateral movement and detections" in html and "secret-line-token" not in html
     book = load_workbook(BytesIO(render_xlsx(doc, tz=UTC)), read_only=True)
     assert "New detections by kind" in book.sheetnames
     assert "Fan-out" in {cell.value for row in book["New detections by kind"].iter_rows() for cell in row}
@@ -127,7 +127,7 @@ def test_builder_reads_detections_alerts_known_and_delivery_errors(tmp_path):
 def test_builder_with_no_data_lists_all_kinds(tmp_path):
     ctx = configured_ctx(tmp_path)
     _host_inventory(ctx)
-    doc = specs()[ReportType.DETECTIONS].build(_input(ctx))
+    doc = detections.detection_content(_input(ctx), ctx)
     assert _table(doc, "New detections by kind").total_rows == 21
     assert _table(doc, "New detections by severity").rows == ()
     assert _table(doc, "Failed deliveries for detection-category alerts").rows == ()
@@ -137,32 +137,18 @@ def test_builder_with_no_data_lists_all_kinds(tmp_path):
 def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
     ctx = configured_ctx(tmp_path, mode="lightweight")
     _host_inventory(ctx)
-    doc = specs()[ReportType.DETECTIONS].build(_input(ctx))
+    doc = detections.detection_content(_input(ctx), ctx)
     kpis = {k.key: k for k in doc.kpis}
     assert kpis["new_detections"].value is None and kpis["high_critical_detections"].value is None
-    assert kpis["new_detections"].note == "Detections need the traffic of every collection cycle: switch to alert or full mode."
-    # no detector ran: no list may read "none this period", and the first page may not say "nothing to act on"
-    hint = ("This install runs in lightweight mode and keeps no traffic between collections, so this report has no "
-            "detections. To have them, switch to alert or full mode on the Data collection page.")
-    assert doc.data_quality[0] == hint
+    assert kpis["new_detections"].note is None
+    # The containing report says this once on its first page; the chapter content does not repeat it.
+    assert not any("lightweight mode" in q.lower() for q in doc.data_quality)
     sections = {s.id: s for s in doc.sections}
-    short = ("This install runs in lightweight mode and ran no detector: an empty section here does not mean nothing "
-             "suspicious happened; see “Data notes” for why.")
     for sid in ("by_kind", "how_judged", "detection_list", "hosts"):
-        assert [b.paragraphs for b in sections[sid].blocks] == [(short,)], sid
+        assert not sections[sid].blocks, sid
     assert "No detections first seen in this period." not in _text(doc)
     # never produced in this mode, not a result still to come
     assert doc.findings_off == ("detections",) and not doc.findings_pending
-    from illumio_ops.services.reports.render_html import (
-        actions_none,
-        status_words,
-        to_do,
-    )
-    assert to_do(doc).off and not to_do(doc).nothing
-    assert actions_none(doc)[0] == (
-        "This install runs in lightweight mode, which produces no detections, so none are listed here. To have them, "
-        "switch to alert or full mode on the Data collection page.")
-    assert status_words(doc, to_do(doc)) == "lightweight mode, no detections"
     # the alerts and their deliveries were measured, and stay
     assert kpis["failed_deliveries"].value == 0 and kpis["known_alerts"].value == 0
     assert {"alert_history", "failed_deliveries"} <= set(sections)
@@ -174,7 +160,7 @@ def test_top_detection_limit_states_shown_and_total(tmp_path, monkeypatch):
     _detection(ctx, "fanout", f"fanout|{A}", A, START + timedelta(hours=1), severity="critical")
     _detection(ctx, "fanout", f"fanout|{B}", B, START + timedelta(hours=2), severity="high")
     monkeypatch.setattr(detections, "DETECTION_ROWS", 1)
-    detail = _table(specs()[ReportType.DETECTIONS].build(_input(ctx)),
+    detail = _table(detections.detection_content(_input(ctx), ctx),
                     "New detections by severity")
     assert len(detail.rows) == 1 and detail.total_rows == 2
     assert detail.limit_note == "Showing the top 1 of 2."
@@ -187,7 +173,7 @@ def test_scrubbed_delivery_error_in_zh_report(tmp_path):
         enabled=True, access_token="秘密-token", target_id="target"))
     _alert(ctx, START + timedelta(days=1), "fanout", status=DeliveryStatus.FAILED,
            error="transport failed using 秘密-token")
-    text = _text(specs()[ReportType.DETECTIONS].build(_input(ctx, Language.ZH_TW)))
+    text = _text(detections.detection_content(_input(ctx, Language.ZH_TW), ctx))
     assert "秘密-token" not in text and "..." in text
 
 
@@ -210,7 +196,7 @@ def test_rules_are_named_without_their_id_and_hosts_as_the_flows_named_them():
         conn.commit()
     _detection(ctx, "pivot_chain", "fp-u", "/orgs/1/workloads/fortigate-gw", START + timedelta(hours=2))
     _alert(ctx, START + timedelta(hours=3), "fanout", status="sent")
-    doc = detections.build_detections(_input(ctx))
+    doc = detections.detection_content(_input(ctx), ctx)
     import re
     names = [r[0] for r in _table(doc, "Detection rules in the period").rows]
     assert "Fanout rule" in names and not any(re.search(r"[0-9a-f]{6}", n) for n in names)
@@ -229,7 +215,7 @@ def test_until_the_baseline_is_full_the_report_says_its_kinds_have_not_judged(tm
     def build(days, backfilling=False):
         monkeypatch.setattr(detections, "load_lateral_context", lambda c, now=None: replace(
             real(c, now=now), baseline_days=days, baseline_required=30, baseline_backfilling=backfilling))
-        return specs()[ReportType.DETECTIONS].build(_input(ctx, Language.ZH_TW))
+        return detections.detection_content(_input(ctx, Language.ZH_TW), ctx)
 
     said = translate(Language.ZH_TW, "rpt_det_baseline_accumulating", {
         "days": "4", "required": "30", "section": translate(Language.ZH_TW, "rpt_det_sec_how")})
@@ -243,5 +229,5 @@ def test_until_the_baseline_is_full_the_report_says_its_kinds_have_not_judged(tm
     lightweight = configured_ctx(tmp_path / "lw", mode="lightweight")  # no detector runs: said once, as unmeasured
     monkeypatch.setattr(detections, "load_lateral_context", lambda c, now=None: replace(
         real(c, now=now), baseline_days=4.2, baseline_required=30))
-    doc = specs()[ReportType.DETECTIONS].build(_input(lightweight, Language.ZH_TW))
+    doc = detections.detection_content(_input(lightweight, Language.ZH_TW), lightweight)
     assert not [q for q in doc.data_quality if "基準期目前" in q]

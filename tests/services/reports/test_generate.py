@@ -397,7 +397,7 @@ def test_every_other_type_has_three_lead_numbers():
     # rule_hit_count is a chapter of policy usage since stage 3b: no first page of its own
     assert set(LEAD_KPIS) == set(ReportType) - {ReportType.POLICY_RESOLVER, ReportType.CUSTOM,
                                                 ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
-                                                ReportType.UNMANAGED_ENDPOINTS}
+                                                ReportType.UNMANAGED_ENDPOINTS, ReportType.DETECTIONS}
     assert all(len(keys) == 3 and len(set(keys)) == 3 for keys in LEAD_KPIS.values())
 
 

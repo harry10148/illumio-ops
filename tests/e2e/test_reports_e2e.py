@@ -405,18 +405,18 @@ def test_templates_are_the_common_ones_then_the_rest(browser, live_app, width, c
     assert [common.nth(i).get_attribute("data-report-type") for i in range(common.count())] == COMMON
     topic = page.locator("[data-tier=topic] .rpt-card")
     kinds = [topic.nth(i).get_attribute("data-report-type") for i in range(topic.count())]
-    # Rule Hit Count has no card since it became a chapter of policy usage; the detections report is by topic.
+    # Retired report types have no card; detections are now a chapter of lateral posture.
     assert "rule_hit_count" not in kinds and "policy_usage" in kinds
-    assert "detections" in kinds
+    assert "detections" not in kinds and "lateral_posture" in kinds
     # one card per report type the registry builds (6.20.0 merged several): the count follows the registry
     built = len(registry.specs())
     assert not set(kinds) & set(COMMON) and len(kinds) + len(COMMON) == built
     cards = page.locator("[data-role=report-catalog] .rpt-card")
     tags = page.locator("[data-role=report-catalog] .rpt-card [data-role=rpt-group]")
     assert tags.count() == cards.count() == built
-    detection_card = page.locator('[data-report-type="detections"]')
-    assert detection_card.locator("strong").inner_text() == "Detections and alerts"
-    assert "Stored detections" in detection_card.inner_text()
+    lateral_card = page.locator('[data-report-type="lateral_posture"]')
+    assert lateral_card.locator("strong").inner_text() == "Lateral movement and detections"
+    assert "this period's detections" in lateral_card.inner_text()
     assert set(tags.all_text_contents()) == {"Security assessment", "Traffic analysis", "Policy", "Operations and audit"}
     assert page.locator("[data-report-type=audit] [data-role=rpt-group]").inner_text() == "Operations and audit"
     # cards of one row share a top: the widest row of each part is as many columns as the width allows

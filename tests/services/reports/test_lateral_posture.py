@@ -1,5 +1,6 @@
 """The lateral movement posture report (P5a Task 3, spec §6.5.5 flagship)."""
 import json
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -9,6 +10,7 @@ from illumio_ops.domain.conclusion import incomplete
 from illumio_ops.domain.flows import normalize_flow
 from illumio_ops.domain.report import BarBlock, TableBlock, TextBlock
 from illumio_ops.domain.values import DataOrigin, Language, ReportType
+from illumio_ops.services.reports import lateral_posture as lateral_module
 from illumio_ops.services.reports.lateral_posture import build_lateral_posture
 from illumio_ops.services.reports.registry import BuildInput, ReportParams
 from illumio_ops.store.flowdb import analysis, workloads
@@ -79,6 +81,12 @@ def ctx(tmp_path):
     return c
 
 
+@pytest.fixture(autouse=True)
+def use_kept_traffic(monkeypatch):
+    """Existing builder tests exercise report content; dedicated tests below exercise the pull path."""
+    monkeypatch.setattr(lateral_module, "keeps_traffic", lambda *_args, **_kwargs: True)
+
+
 def _section(doc, sid):
     return next(s for s in doc.sections if s.id == sid)
 
@@ -110,7 +118,7 @@ def test_kpis_are_the_latest_analysis_compared_with_the_stored_previous(ctx):
         ingest_state.add_coverage(conn, IngestSource.TRAFFIC, START - (END - START), END)
     doc = build_lateral_posture(_inp(ctx))
     k = {x.key: x for x in doc.kpis}
-    assert len(doc.kpis) == 4
+    assert len(doc.kpis) == 8
     # the latest analysis, as the sections below (1 asset reached, 1 pivot, 3 pairs); the period's last snapshot
     # (2, 4, 5) is not shown, the previous one (10-19) is compared
     assert (k["assets_reachable"].value, k["assets_reachable"].previous) == (1, 1)
@@ -119,6 +127,169 @@ def test_kpis_are_the_latest_analysis_compared_with_the_stored_previous(ctx):
     assert k["pivots"].note is None and k["cross_env"].note is None  # the same note, said once
     assert (k["new_detections"].value, k["new_detections"].previous) == (2, 1)
     assert (k["cross_env"].value, k["cross_env"].previous) == (3, 5)
+
+
+def test_merged_sections_and_kpis_are_in_the_requested_order(ctx):
+    _exposure(ctx)
+    _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
+    doc = build_lateral_posture(_inp(ctx))
+    section_order = (
+        "exposure", "assets", "reach", "pivots", "by_kind", "detection_list", "how_judged", "hosts",
+        "alert_history", "failed_deliveries", "data_limits", "cross_env", "initiators", "directory", "visibility",
+    )
+    present = [section.id for section in doc.sections]
+    assert len(present) == len(set(present))
+    assert [section for section in section_order if section in present] == present
+    assert [k.key for k in doc.kpis] == [
+        "assets_reachable", "pivots", "cross_env", "new_detections", "high_critical_detections",
+        "detection_alerts", "failed_deliveries", "known_alerts",
+    ]
+
+
+def test_kept_traffic_does_not_pull_and_detections_are_read_from_install(ctx, monkeypatch):
+    from illumio_ops.services.reports.registry import specs
+    spec = specs()[ReportType.LATERAL_POSTURE]
+    assert spec.own_traffic and not spec.needs_traffic and spec.retention is None and spec.max_lookback is None
+    _exposure(ctx)
+    _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
+
+    def no_pull(*_args, **_kwargs):
+        raise AssertionError("kept traffic must not be pulled")
+
+    monkeypatch.setattr(lateral_module, "pull_period", no_pull)
+    doc = build_lateral_posture(_inp(ctx))
+    kpis = {k.key: k for k in doc.kpis}
+    assert kpis["new_detections"].value == 1
+    assert kpis["high_critical_detections"].value == 1
+    assert _section(doc, "detection_list").blocks
+
+
+def test_outside_kept_traffic_pulls_for_exposure_but_reads_detections_from_install(ctx, tmp_path, monkeypatch):
+    from illumio_ops.services.ondemand import OnDemandResult
+
+    pulled = configured_ctx(tmp_path / "pulled", mode="full")
+    pulled.settings.update(pulled.settings.current().revision,
+                           lambda d: d["lateral"].update(critical_assets=[{"key": "app", "value": "Finance"}]))
+    _hosts(pulled)
+    _exposure(pulled)
+    _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
+    result = OnDemandResult(ctx=pulled, rows=10, windows=1, truncated=[], earliest=START - timedelta(days=2),
+                            capped_total=False, unread_from=None)
+    calls = []
+
+    @contextmanager
+    def pull(_base, *, start, end, now):
+        calls.append((start, end, now))
+        yield result
+
+    prepared = []
+    monkeypatch.setattr(lateral_module, "keeps_traffic", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(lateral_module, "pull_period", pull)
+    monkeypatch.setattr(lateral_module, "_prepare_exposure", lambda c, now: prepared.append((c, now)))
+    doc = build_lateral_posture(_inp(ctx))
+    kpis = {k.key: k for k in doc.kpis}
+    assert len(calls) == 1 and calls[0][0] < START and calls[0][1] == END
+    assert prepared == [(pulled, NOW)]
+    assert kpis["new_detections"].value == 1
+    assert kpis["pivots"].value == 1
+    assert "queried from the PCE" in " ".join(doc.data_quality)
+
+
+def test_failed_traffic_pull_keeps_detections_and_marks_exposure_unavailable(ctx, monkeypatch):
+    from illumio_ops.services.ondemand import OnDemandFailed
+
+    _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
+    _focus(ctx, [{"kind": "pivot_host", "severity": "high", "title_key": "focus_title_pivot_host",
+                  "why_key": "focus_why_pivot", "params": {"host": B}}], "ok")
+    monkeypatch.setattr(lateral_module, "keeps_traffic", lambda *_args, **_kwargs: False)
+
+    @contextmanager
+    def failed(*_args, **_kwargs):
+        raise OnDemandFailed("offline")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(lateral_module, "pull_period", failed)
+    doc = build_lateral_posture(_inp(ctx))
+    kpis = {k.key: k for k in doc.kpis}
+    assert kpis["new_detections"].value == 1 and kpis["high_critical_detections"].value == 1
+    for key in ("assets_reachable", "pivots", "cross_env"):
+        assert kpis[key].value is None and "query to the PCE failed" in kpis[key].note
+    for sid in ("exposure", "assets", "reach", "pivots", "cross_env", "initiators", "directory"):
+        sec = _section(doc, sid)
+        assert len(sec.blocks) == 1 and isinstance(sec.blocks[0], TextBlock)
+        assert "query to the PCE failed" in sec.blocks[0].paragraphs[0]
+    assert _section(doc, "detection_list").blocks
+    assert not doc.findings
+
+
+@pytest.mark.parametrize(("state", "reason"), [
+    ("capped", "reading stopped at 1,000,000 rows before it reached this period"),
+    ("empty", "the PCE returned no flow for this period"),
+])
+def test_capped_or_empty_pull_does_not_stop_the_detections_report(ctx, tmp_path, monkeypatch, state, reason):
+    from illumio_ops.services.ondemand import OnDemandResult
+
+    pulled = configured_ctx(tmp_path / state, mode="full")
+    _hosts(pulled)
+    _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
+    result = OnDemandResult(ctx=pulled, rows=1_000_000, windows=1, truncated=[],
+                            earliest=START - timedelta(days=2) if state == "capped" else None,
+                            capped_total=state == "capped", unread_from=START - timedelta(hours=1)
+                            if state == "capped" else None)
+
+    @contextmanager
+    def pull(*_args, **_kwargs):
+        yield result
+
+    monkeypatch.setattr(lateral_module, "keeps_traffic", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(lateral_module, "pull_period", pull)
+    monkeypatch.setattr(lateral_module, "_prepare_exposure", lambda *_args, **_kwargs: None)
+    doc = build_lateral_posture(_inp(ctx))
+    assert {k.key: k.value for k in doc.kpis}["new_detections"] == 1
+    assert reason in _section(doc, "exposure").blocks[0].paragraphs[0]
+    assert _section(doc, "detection_list").blocks
+
+
+def test_lightweight_mode_says_once_that_detectors_did_not_run(ctx, tmp_path, monkeypatch):
+    from illumio_ops.services.ondemand import OnDemandResult
+
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["collection"].update(mode="lightweight"))
+    pulled = configured_ctx(tmp_path / "pulled-light", mode="full")
+    pulled.settings.update(pulled.settings.current().revision,
+                           lambda d: d["lateral"].update(critical_assets=[{"key": "app", "value": "Finance"}]))
+    _hosts(pulled)
+    _exposure(pulled)
+    result = OnDemandResult(ctx=pulled, rows=1, windows=1, truncated=[], earliest=START - timedelta(days=1),
+                            capped_total=False, unread_from=None)
+
+    @contextmanager
+    def pull(*_args, **_kwargs):
+        yield result
+
+    monkeypatch.setattr(lateral_module, "keeps_traffic", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(lateral_module, "pull_period", pull)
+    monkeypatch.setattr(lateral_module, "_prepare_exposure", lambda *_args, **_kwargs: None)
+    doc = build_lateral_posture(_inp(ctx))
+    no_detector = [s for s in (*doc.caveats, *doc.data_quality)
+                   if "no detection of suspicious spreading ran" in s]
+    assert len(no_detector) == 1
+    assert not _section(doc, "by_kind").blocks and not _section(doc, "detection_list").blocks
+    from illumio_ops.domain.conclusion import conclusion
+    from illumio_ops.i18n import translate
+    sentence = conclusion(doc, lambda key, params: translate(doc.lang, key, params))
+    assert sentence.startswith("Critical assets reachable:") and "New detections" not in sentence
+
+
+def test_old_detection_period_has_one_retention_note(ctx):
+    ctx.settings.update(ctx.settings.current().revision,
+                        lambda d: d["collection"]["retention"].update(event_days=7))
+    retention = ctx.settings.current().collection.retention.event_days
+    old = replace(_inp(ctx), now=END + timedelta(days=retention + 1))
+    doc = build_lateral_posture(old)
+    notes = [q for q in doc.data_quality if "Detection records are kept for" in q]
+    assert len(notes) == 1 and str(retention) in notes[0]
+    limits = _section(doc, "data_limits")
+    assert notes[0] not in [p for block in limits.blocks if isinstance(block, TextBlock) for p in block.paragraphs]
 
 
 def test_graph_numbers_counted_another_way_are_neither_shown_nor_compared(ctx):
@@ -234,12 +405,11 @@ def test_no_critical_assets_says_so(tmp_path):
     _hosts(c)
     _exposure(c, assets=False)
     doc = build_lateral_posture(_inp(c))
-    # 6.6.0: with no critical asset chosen, the number, the section and the column that need one are not there;
-    # one data note says what is missing, what choosing them would add and where
+    # The detections table keeps its full column set; it is independent of the lateral exposure critical-asset KPI.
     assert "assets_reachable" not in {x.key for x in doc.kpis}
     assert "assets" not in {s.id for s in doc.sections}
-    detail = [b for b in _section(doc, "detections").blocks if isinstance(b, TableBlock)][1]
-    assert "critical" not in {c.key for c in detail.columns}
+    detail = next(b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock))
+    assert "critical" in {c.key for c in detail.columns}
     notes = [q for q in doc.data_quality if "critical asset" in q.lower()]
     assert len(notes) == 1 and "Lateral movement settings" in notes[0]
     assert not incomplete(doc)
@@ -273,8 +443,10 @@ def test_no_exposure_result_yet(ctx):
     """6.6.0: before the first exposure computation the sections and numbers that come from it are not there (they
     were five panels reading "not been computed"); one data note says so, and the sentence is still a sentence."""
     doc = build_lateral_posture(_inp(ctx))
-    assert {s.id for s in doc.sections} == {"detections", "initiators", "directory"}
-    assert {k.key for k in doc.kpis} == {"new_detections"}
+    assert {s.id for s in doc.sections} == {"by_kind", "detection_list", "how_judged", "hosts", "alert_history",
+                                           "failed_deliveries", "data_limits", "initiators", "directory"}
+    assert {k.key for k in doc.kpis} == {"new_detections", "high_critical_detections", "detection_alerts",
+                                         "failed_deliveries", "known_alerts"}
     assert sum("not been computed" in q for q in doc.data_quality) == 2
     assert not incomplete(doc)
     assert doc.findings_pending == ("exposure analysis", "focus list")
@@ -297,10 +469,12 @@ def test_detections_section_counts_and_lists(ctx):
     _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
     _detection(ctx, "auth_to_non_dc", datetime(2026, 10, 23, tzinfo=UTC),
                summary={"target": "game", "port": 88, "decision": "allowed"})
-    sec = _section(build_lateral_posture(_inp(ctx)), "detections")
-    by_detector, detail = [b for b in sec.blocks if isinstance(b, TableBlock)]
-    assert {r[0]: r[1] for r in by_detector.rows} == {"Fan-out": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
-    assert detail.total_rows == 2 and detail.rows[0][1] == "Fan-out"  # high first
+    doc = build_lateral_posture(_inp(ctx))
+    by_detector = next(b for b in _section(doc, "by_kind").blocks if isinstance(b, TableBlock))
+    detail = next(b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock))
+    assert {r[0]: r[1] for r in by_detector.rows if r[1]} == {
+        "Fan-out": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
+    assert detail.total_rows == 2 and detail.rows[0][1].startswith("Fan-out:")  # detector and detail share one column
 
 
 def test_findings_say_how_they_were_chosen_beside_the_detections_counted(ctx):
@@ -325,7 +499,6 @@ def test_findings_say_how_they_were_chosen_beside_the_detections_counted(ctx):
 
 def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ctx):
     from illumio_ops.domain.conclusion import conclusion
-    from illumio_ops.domain.report import TextBlock
     from illumio_ops.i18n import translate
     from illumio_ops.services.reports.render_html import to_do
 
@@ -333,34 +506,29 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
                         lambda d: d["collection"].update(mode="lightweight"))
     throwaway = replace(ctx, ondemand=True)
     doc = build_lateral_posture(_inp(throwaway, install=ctx))
-    need_mode = "This install runs in lightweight mode and keeps no traffic between collections, so this report has no lateral movement detections. To have them, switch to alert or full mode on the Data collection page."
-    sec = _section(doc, "detections")
-    short = ("This install runs in lightweight mode and ran no detector: an empty section here does not mean nothing "
-             "suspicious happened; see “Data notes” for why.")
-    assert any(isinstance(block, TextBlock) and short in block.paragraphs for block in sec.blocks)
+    sec = _section(doc, "detection_list")
+    assert not sec.blocks
     assert not any(k.key == "new_detections" for k in doc.kpis)
-    assert any(need_mode == line for line in doc.data_quality)
-    assert doc.findings_off == ("lateral movement detections",)
+    assert not any("keeps no traffic between collections" in line for line in doc.data_quality)
+    assert doc.findings_off == ()
     # said before the numbers, not only after the things to do (6.19.1 reader test, .135)
     assert doc.caveats[0].startswith("This install runs in lightweight mode, so no detection of suspicious spreading")
     assert "lateral movement detections" not in doc.findings_pending
-    assert to_do(doc).nothing is False and to_do(doc).off
+    assert not to_do(doc).off
     assert not any(isinstance(block, TableBlock) for block in sec.blocks)
     directory = _section(doc, "directory")
     assert not any(isinstance(block, TableBlock) and block.title == "Directory detections" for block in directory.blocks)
     # the exposure is measured, the detections are not: the sentence leaves the detections out (no 0)
     # nothing measured: the sentence names what is missing in words (not "new_detections") and where to read why
-    assert conclusion(doc, lambda key, params: translate(doc.lang, key, params)) == (
-        "Lateral movement posture: exposure analysis, focus list, lateral movement detections could not be computed "
-        "this time; see “Data notes” for why.")
+    assert conclusion(doc, lambda key, params: translate(doc.lang, key, params)).startswith("Detection-category alerts:")
 
     ctx.settings.update(ctx.settings.current().revision,
                         lambda d: d["collection"].update(mode="alert"))
     _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
     alert_doc = build_lateral_posture(_inp(ctx))
-    alert_sec = _section(alert_doc, "detections")
-    assert not any(isinstance(block, TextBlock) and short in block.paragraphs for block in alert_sec.blocks)
-    assert need_mode not in alert_doc.data_quality
+    alert_sec = _section(alert_doc, "detection_list")
+    assert not any(isinstance(block, TextBlock) for block in alert_sec.blocks)
+    assert not any("keeps no traffic between collections" in line for line in alert_doc.data_quality)
     # no mode note; how many are high or critical, and that each is a sign to check (6.19.2)
     assert next(k for k in alert_doc.kpis if k.key == "new_detections").note == (
         "1 of them high or critical; each is a sign to check, not a confirmed intrusion.")
@@ -438,7 +606,7 @@ def test_generated_through_the_one_path_in_both_languages(ctx):
         rows = [store.get(conn, i) for i in ids]
     assert [r.status for r in rows] == [ReportStatus.DONE, ReportStatus.DONE], [r.error_detail for r in rows]
     html = (ctx.paths.reports_dir / str(ids[1]) / next(f for f in rows[1].files if f.endswith(".html"))).read_text()
-    assert "橫向移動態勢" in html and "rpt_" not in html
+    assert "橫向移動與偵測" in html and "rpt_" not in html
 
 
 def test_detection_previous_none_when_not_collected(ctx):
@@ -686,8 +854,8 @@ def test_a_lightweight_install_with_findings_says_once_that_it_ran_no_detector(c
     assert doc.findings and doc.caveats[0].startswith("This install runs in lightweight mode")
     assert doc.findings_off == () and not to_do(doc).off
     # nor "detections that first appeared in the period" above the note that none ran (6.19.3 acceptance, .135)
-    [det] = [x for x in doc.sections if x.id == "detections"]
-    assert not det.intro and "first appeared" not in " ".join(det.blocks[0].paragraphs)
+    det = _section(doc, "detection_list")
+    assert not det.intro
 
 
 @pytest.mark.parametrize(("now", "before", "said"), [

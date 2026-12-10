@@ -33,8 +33,8 @@ def test_lateral_exposure_counts_host_pairs_in_every_count_label():
         "lat_limit_cross_env",
         "rpt_conclusion_lateral_posture",
         "rpt_conclusion_lateral_posture_no_assets",
-        "rpt_conclusion_lateral_posture_no_detections",
-        "rpt_conclusion_lateral_posture_no_assets_no_detections",
+        "rpt_conclusion_lateral_posture_exposure_alerts",
+        "rpt_conclusion_lateral_posture_no_assets_alerts",
     )
     # counted by direction, A→B and B→A two: "host pairs" read as each two hosts once (6.19.3 acceptance)
     assert all("source→destination" in EN[key] for key in keys)
@@ -45,8 +45,8 @@ def test_lateral_exposure_counts_host_pairs_in_every_count_label():
         "lat_limit_cross_env",
         "rpt_conclusion_lateral_posture",
         "rpt_conclusion_lateral_posture_no_assets",
-        "rpt_conclusion_lateral_posture_no_detections",
-        "rpt_conclusion_lateral_posture_no_assets_no_detections",
+        "rpt_conclusion_lateral_posture_exposure_alerts",
+        "rpt_conclusion_lateral_posture_no_assets_alerts",
     }
     assert all("pairs" in EN[key] for key in counted_keys)
     assert all("組" in ZH[key] for key in counted_keys)

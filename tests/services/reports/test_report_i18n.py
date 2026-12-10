@@ -56,12 +56,17 @@ EN = json.loads((Path(__file__).resolve().parents[3] / "illumio_ops/i18n/en.json
 # The types this build generates, written out. Retired types stay in ReportType for old stored reports and have no
 # builder; that this is exactly the registry's set is pinned in test_retired_type.py.
 GENERATED = [t for t in ReportType if t not in (ReportType.RULE_HIT_COUNT, ReportType.NETWORK_INVENTORY,
-                                                  ReportType.UNMANAGED_ENDPOINTS)]
+                                                  ReportType.UNMANAGED_ENDPOINTS, ReportType.DETECTIONS)]
 
 
 @pytest.fixture(scope="module")
 def ctx(tmp_path_factory):
     c = configured_ctx(tmp_path_factory.mktemp("i18n"))
+    from illumio_ops.domain.values import IngestSource
+    from illumio_ops.store.flowdb import ingest_state
+    with c.flows().connect() as conn:
+        ingest_state.add_coverage(conn, IngestSource.TRAFFIC, START, END)
+        conn.commit()
     c.settings.update(c.settings.current().revision,
                       lambda d: d["lateral"].update(critical_assets=[{"key": "app", "value": "Finance"}]))
     _hosts(c)
@@ -419,7 +424,7 @@ def test_every_host_column_knows_which_host_each_row_names(ctx, report_type):
 
 HOST_TABLES = {  # report type -> (section, column, the part of the host page its links open at)
     ReportType.LATERAL_POSTURE: {("assets", "asset", "connections"), ("reach", "host", "connections"),
-                                 ("pivots", "host", "connections"), ("detections", "subject", "connections"),
+                                 ("pivots", "host", "connections"), ("detection_list", "host", "connections"),
                                  ("cross_env", "src", "connections"), ("cross_env", "dst", "connections"),
                                  ("directory", "subject", "connections")},  # its other two: test_lateral_posture
     ReportType.NEW_CONNECTIONS: {("by_destination", "dst", "connections"), ("admin", "src", "connections"),

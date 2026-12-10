@@ -49,10 +49,10 @@ CONCLUSION_KEYS: Mapping[ReportType, str] = {
     ReportType.POLICY_RESOLVER: "rpt_conclusion_policy_resolver",
     ReportType.CUSTOM: "rpt_conclusion_custom",
     ReportType.WEEKLY_OVERVIEW: "rpt_conclusion_weekly_overview",
-    ReportType.DETECTIONS: "rpt_conclusion_detections",
 }
 CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
-    ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "cross_env", "new_detections"),
+    ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "cross_env", "new_detections",
+                                 "high_critical_detections", "detection_alerts", "failed_deliveries", "known_alerts"),
     ReportType.NEW_CONNECTIONS: ("new", "admin", "critical", "unmanaged_source", "unm_total", "unm_private",
                                 "unm_public", "unm_admin_sources"),
     ReportType.TRAFFIC: ("critical_high_findings", "flows", "connections", "pb_connections", "sources", "destinations"),
@@ -68,8 +68,6 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.CUSTOM: ("sections", "period"),
     ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "new_alerts", "vens_not_online", "pb_connections",
                                  "provisions"),
-    ReportType.DETECTIONS: ("new_detections", "high_critical_detections", "detection_alerts", "failed_deliveries",
-                            "known_alerts"),
 }
 
 # The three numbers a report's first page leads with (stage 3a), in the order shown. The closing step (finish) moves
@@ -77,7 +75,6 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
 # have no row of numbers on a first page.
 LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "vens_not_online", "pb_connections"),
-    ReportType.DETECTIONS: ("new_detections", "high_critical_detections", "detection_alerts"),
     ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "pb_flows"),
     ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "new_detections"),
     ReportType.NEW_CONNECTIONS: ("new", "admin", "unm_admin_sources"),
@@ -120,10 +117,15 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
     ),
     ReportType.LATERAL_POSTURE: (
         (CONCLUSION_KPIS[ReportType.LATERAL_POSTURE], CONCLUSION_KEYS[ReportType.LATERAL_POSTURE]),
-        (("pivots", "cross_env", "new_detections"), "rpt_conclusion_lateral_posture_no_assets"),  # none chosen
-        (("new_detections",), "rpt_conclusion_lateral_posture_detections"),  # the exposure not computed yet
-        (("assets_reachable", "pivots", "cross_env"), "rpt_conclusion_lateral_posture_no_detections"),
-        (("pivots", "cross_env"), "rpt_conclusion_lateral_posture_no_assets_no_detections"),
+        (("pivots", "cross_env", "new_detections", "high_critical_detections", "detection_alerts",
+          "failed_deliveries", "known_alerts"), "rpt_conclusion_lateral_posture_no_assets"),  # none chosen
+        (("new_detections", "high_critical_detections", "detection_alerts", "failed_deliveries", "known_alerts"),
+         "rpt_conclusion_lateral_posture_detections"),  # the exposure not computed yet
+        (("assets_reachable", "pivots", "cross_env", "detection_alerts", "failed_deliveries", "known_alerts"),
+         "rpt_conclusion_lateral_posture_exposure_alerts"),  # lightweight mode: no detection count to report
+        (("pivots", "cross_env", "detection_alerts", "failed_deliveries", "known_alerts"),
+         "rpt_conclusion_lateral_posture_no_assets_alerts"),  # no critical assets, lightweight mode
+        (("detection_alerts", "failed_deliveries", "known_alerts"), "rpt_conclusion_lateral_posture_alerts"),
     ),
     ReportType.WEEKLY_OVERVIEW: (
         (CONCLUSION_KPIS[ReportType.WEEKLY_OVERVIEW], CONCLUSION_KEYS[ReportType.WEEKLY_OVERVIEW]),
@@ -134,11 +136,6 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("new_alerts", "vens_not_online", "provisions"), "rpt_conclusion_weekly_overview_no_flows"),
         # (the findings are counted whenever there are flows, so the forms without them have no traffic number)
         (("new_alerts", "vens_not_online"), "rpt_conclusion_weekly_overview_alerts_vens"),
-    ),
-    ReportType.DETECTIONS: (
-        (("new_detections", "high_critical_detections", "detection_alerts", "failed_deliveries", "known_alerts"),
-         CONCLUSION_KEYS[ReportType.DETECTIONS]),
-        (("detection_alerts", "failed_deliveries", "known_alerts"), "rpt_conclusion_detections_lightweight"),
     ),
 }
 

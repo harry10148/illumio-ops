@@ -145,6 +145,7 @@ RETIRED: Mapping[ReportType, str] = {
     ReportType.RULE_HIT_COUNT: "rpt_err_rhc_merged",
     ReportType.NETWORK_INVENTORY: "rpt_err_merged_traffic",
     ReportType.UNMANAGED_ENDPOINTS: "rpt_err_merged_new_connections",
+    ReportType.DETECTIONS: "rpt_err_merged_lateral",
 }
 
 # For each surviving type, KPI keys absent from its own stored record may come from these retired types, in order.
@@ -157,6 +158,10 @@ PREVIOUS_FROM: Mapping[ReportType, tuple[tuple[ReportType, Mapping[str, str]], .
     ReportType.NEW_CONNECTIONS: ((ReportType.UNMANAGED_ENDPOINTS, {
         "unm_total": "total", "unm_private": "private", "unm_admin_sources": "admin_sources",
         "unm_public": "public",
+    }),),
+    ReportType.LATERAL_POSTURE: ((ReportType.DETECTIONS, {
+        "high_critical_detections": "high_critical_detections", "detection_alerts": "detection_alerts",
+        "failed_deliveries": "failed_deliveries", "known_alerts": "known_alerts",
     }),),
 }
 
@@ -188,7 +193,6 @@ def _builtin() -> dict[ReportType, ReportSpec]:
     from illumio_ops.services.reports.app_summary import build_app_summary
     from illumio_ops.services.reports.audit import build_audit
     from illumio_ops.services.reports.custom import build_custom
-    from illumio_ops.services.reports.detections import build_detections
     from illumio_ops.services.reports.lateral_posture import build_lateral_posture
     from illumio_ops.services.reports.new_connections import build_new_connections
     from illumio_ops.services.reports.policy_diff import build_policy_diff
@@ -204,12 +208,12 @@ def _builtin() -> dict[ReportType, ReportSpec]:
         # First: the reports page leads with it. It reads alerts, the inventory and events in every mode and gets
         # its traffic itself (own_traffic), so a failed pull costs it two chapters, not the report. Its lookback is
         # a flow report's; no `retention`: it does not read traffic from the archive, so the archive reaching
-        # further back does not let its period start earlier.
+        # further back does not let its period start earlier. Lateral posture follows this pattern: detections can
+        # outlive traffic, so it has no traffic retention or max-lookback floor and its exposure chapters pull.
         ReportType.WEEKLY_OVERVIEW: ReportSpec(ReportType.WEEKLY_OVERVIEW, "operations", False, build_weekly_overview,
                                                max_lookback=flow_days, reads_events=True, own_traffic=True),
-        ReportType.DETECTIONS: ReportSpec(ReportType.DETECTIONS, "lateral", False, build_detections),
-        ReportType.LATERAL_POSTURE: ReportSpec(ReportType.LATERAL_POSTURE, "lateral", True, build_lateral_posture,
-                                               ondemand_lead=baseline_lead, ondemand_prepare=_prepare_exposure),
+        ReportType.LATERAL_POSTURE: ReportSpec(ReportType.LATERAL_POSTURE, "lateral", False, build_lateral_posture,
+                                               own_traffic=True),
         ReportType.NEW_CONNECTIONS: ReportSpec(ReportType.NEW_CONNECTIONS, "analysis", True, build_new_connections,
                                                ondemand_lead=baseline_lead),
         ReportType.TRAFFIC: ReportSpec(ReportType.TRAFFIC, "analysis", True, build_traffic,

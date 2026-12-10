@@ -31,7 +31,7 @@ def _said(page: str) -> str:
 
 def test_subject_counts_findings():
     r = render_email(make_doc(findings=_findings(3)), tz=UTC)
-    assert "Lateral movement posture" in r.subject and "2026-10-20 – 2026-10-26" in r.subject and "3" in r.subject
+    assert "Lateral movement and detections" in r.subject and "2026-10-20 – 2026-10-26" in r.subject and "3" in r.subject
 
 
 def test_three_numbers_each_with_change_direction_and_note():
@@ -209,7 +209,7 @@ def test_the_subject_never_says_nothing_to_act_on_when_rules_were_not_evaluated_
     (0, 0, "no new detections"),
 ])
 def test_a_detections_subject_says_its_detections_not_nothing_to_act_on(new, high, said):
-    doc = make_doc(findings=(), report_type=ReportType.DETECTIONS, kpis=(
+    doc = make_doc(findings=(), report_type=ReportType.LATERAL_POSTURE, kpis=(
         Kpi(key="new_detections", label="New", value=new, previous=None),
         Kpi(key="high_critical_detections", label="High", value=high, previous=None)))
     subject = render_email(doc, tz=UTC).subject

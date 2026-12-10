@@ -184,9 +184,9 @@ def test_lateral_movement_is_one_sentence_that_names_its_report(ctx):
     doc = _build(ctx)
     assert "lateral" not in {s.id for s in doc.sections}
     assert "lateral_detections" not in {k.key for k in doc.kpis}
-    assert ("Lateral-movement detections and what can be reached are in the “Lateral movement posture” report."
+    assert ("Lateral-movement detections and what can be reached are in the “Lateral movement and detections” report."
             in _texts(doc, "coverage"))
-    assert "橫向移動的偵測與可觸及範圍見〈橫向移動態勢〉報表。" in _texts(_build(ctx, lang=Language.ZH_TW), "coverage")
+    assert "橫向移動的偵測與可觸及範圍見〈橫向移動與偵測〉報表。" in _texts(_build(ctx, lang=Language.ZH_TW), "coverage")
     # the exposure analysis is not this report's to wait for any more: no data note about it
     assert not [q for q in doc.data_quality if "exposure" in q.lower()]
 

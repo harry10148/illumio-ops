@@ -128,8 +128,7 @@ def test_every_appendix_kpi_is_recomputed_or_has_a_reason():
     assert set(kpis.KPI_KEYS) == set(reports.ORDER)
     total = sum(len(v) for v in kpis.KPI_KEYS.values())
     recomputed = sum(len(v) for v in kpis.RECOMPUTED.values())
-    assert (total, recomputed) == (96, 19)  # 6.19.0: the weekly overview's critical and high findings; 6.19.1: the
-    # traffic report's and its Potentially Blocked connections
+    assert (total, recomputed) == (100, 19)  # 6.20.0 adds the detection KPIs to lateral posture.
     for t, keys in kpis.KPI_KEYS.items():
         for k in keys:
             assert (k in kpis.RECOMPUTED.get(t, ())) != ((t, k) in kpis.REASONS), (t, k)
@@ -340,7 +339,7 @@ def test_every_kpi_of_a_report_is_listed_and_missing_types_are_said(tmp_path):
     _reports(run, ("lateral_posture", {"pivots": 3}, None))
     f = reports.check(run)
     lat = _by(f, None, "lateral_posture #")
-    assert len(lat) == 4 and all(x.status == "unchecked" and "not recomputable" in x.detail for x in lat)
+    assert len(lat) == 8 and all(x.status == "unchecked" and "not recomputable" in x.detail for x in lat)
     missing = _by(f, "unchecked", "audit")
     assert len(missing) == 1 and "no finished report" in missing[0].detail
     assert not _by(f, "consistent")

@@ -14,15 +14,15 @@ from illumio_ops.migrate.report import MigrationItem
 from illumio_ops.services.reports.registry import specs
 from illumio_ops.settings.schema import Settings
 
-# 5.x report type -> v6 (network_inventory's schedule becomes traffic; audit_summary is the .106 config's older
-# name for audit; rule_hit_count becomes policy usage)
+# 5.x report type -> v6 (network_inventory's schedule becomes traffic; detections becomes lateral posture;
+# audit_summary is the .106 config's older name for audit; rule_hit_count becomes policy usage)
 TYPES = {"traffic": ReportType.TRAFFIC, "security_risk": ReportType.SECURITY_RISK,
          "network_inventory": ReportType.TRAFFIC, "audit": ReportType.AUDIT,
          "audit_summary": ReportType.AUDIT, "ven_status": ReportType.VEN_STATUS,
          "policy_usage": ReportType.POLICY_USAGE, "policy_diff": ReportType.POLICY_DIFF,
          "policy_resolver": ReportType.POLICY_RESOLVER, "app_summary": ReportType.APP_SUMMARY,
          "rule_hit_count": ReportType.POLICY_USAGE, "readiness": ReportType.READINESS,
-         "unmanaged_endpoints": ReportType.NEW_CONNECTIONS}
+         "unmanaged_endpoints": ReportType.NEW_CONNECTIONS, "detections": ReportType.LATERAL_POSTURE}
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 REPORT_KEYS: dict[str, tuple[str | None, str, str]] = {  # report.<key> -> (target, action, reason)
     "retention_days": ("reports.retention_days", "carried", "migrate_carried"),

@@ -17,7 +17,8 @@ from typing import Any
 KPI_KEYS: dict[str, tuple[str, ...]] = {
     "weekly_overview": ("critical_high_findings", "new_alerts", "vens_not_online", "pb_connections",
                         "critical_high_alerts", "new_connections", "provisions"),
-    "lateral_posture": ("assets_reachable", "pivots", "new_detections", "cross_env"),
+    "lateral_posture": ("assets_reachable", "pivots", "cross_env", "new_detections", "high_critical_detections",
+                        "detection_alerts", "failed_deliveries", "known_alerts"),
     "new_connections": ("new", "admin", "critical", "unmanaged_source", "unm_total", "unm_private",
                         "unm_admin_sources", "unm_public"),
     "traffic": ("critical_high_findings", "flows", "connections", "pb_connections", "sources", "destinations",

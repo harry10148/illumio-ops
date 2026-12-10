@@ -736,9 +736,8 @@ def to_do(doc: ReportDocument) -> ToDo | None:
 
 
 def detection_counts(doc: ReportDocument) -> tuple[int, int] | None:
-    """(new, high or critical) detections of a detections report: it has no findings, its detections are what it
-    asks the reader to look at. None for any other report."""
-    if doc.report_type is not ReportType.DETECTIONS:
+    """(new, high or critical) detections in lateral posture, for an email with no findings."""
+    if doc.report_type is not ReportType.LATERAL_POSTURE:
         return None
     kpis = {k.key: k.value for k in doc.kpis}
     new, high = kpis.get("new_detections"), kpis.get("high_critical_detections")
