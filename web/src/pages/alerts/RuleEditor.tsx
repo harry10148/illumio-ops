@@ -56,19 +56,24 @@ export function RuleEditor() {
 }
 
 function ExistingRuleRoute({ id }: { id: string }) {
-  const [redirect, setRedirect] = useState<boolean | null>(null);
+  // the list's answer may land after the user has left (the address moves before the next page is drawn): moving
+  // the address then took them back to the rule
+  const navigate = useNavigateHere();
+  const [form, setForm] = useState(false);
   useEffect(() => {
     let active = true;
     void call("alert_rules.list").then((env) => {
       if (!active) return;
       const rule = env.ok && env.data?.items.find((item) => item.rule.id === id)?.rule;
-      setRedirect(Boolean(rule && (rule.type === "event" || rule.type === "traffic" || rule.type === "bandwidth" || rule.type === "volume")));
+      if (rule && (rule.type === "event" || rule.type === "traffic" || rule.type === "bandwidth" || rule.type === "volume")) {
+        navigate(`/alert-rules?rule=${id}`, { replace: true });
+      } else {
+        setForm(true);
+      }
     });
     return () => { active = false; };
-  }, [id]);
-  if (redirect === null) return <section className="page" />;
-  if (redirect) return <Navigate to={`/alert-rules?rule=${id}`} replace />;
-  return <RuleForm id={id} scenario={null} />;
+  }, [id, navigate]);
+  return form ? <RuleForm id={id} scenario={null} /> : <section className="page" />;
 }
 
 function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
