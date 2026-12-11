@@ -306,7 +306,8 @@ def public_store(tmp_path_factory):
     base = normalize_flow(json.loads(FIXTURE.read_text())[0])
     ends = [("10.0.0.1", "/orgs/1/workloads/a", "10.0.0.2", None), ("66.132.186.241", None, "114.35.37.162", None),
             ("10.0.0.1", "/orgs/1/workloads/a", "8.8.8.8", None),
-            ("203.69.10.5", "/orgs/1/workloads/pub", "10.0.0.2", None)]
+            ("203.69.10.5", "/orgs/1/workloads/pub", "10.0.0.2", None),
+            ("10.0.0.1", "/orgs/1/workloads/a", "239.255.255.250", None)]  # SSDP to a multicast group
     recs = [replace(base, src_ip=s, src_href=sh, dst_ip=d, dst_href=dh, port=1000 + i)
             for i, (s, sh, d, dh) in enumerate(ends)]
     upsert_flows(conn, recs, origin=DataOrigin.INGEST, now=T1)
@@ -330,7 +331,9 @@ def test_public_means_outside_the_estate(public_store):
     _conn, rows = public_store
     s = spec(src_exclude=EndpointFilter(public=True), dst_exclude=EndpointFilter(public=True))
     kept = sorted((r["src_ip"], r["dst_ip"]) for r in rows if matches(s, r))
-    # the internet scan and the egress are out; a Workload numbered in public space is inside
+    # the internet scan and the egress are out, and so is SSDP to a multicast group (a group of devices, no host of the
+    # estate: every built-in use of public excludes, and the lateral rules would alert on it); a Workload numbered in
+    # public space is inside
     assert kept == [("10.0.0.1", "10.0.0.2"), ("203.69.10.5", "10.0.0.2")]
 
 

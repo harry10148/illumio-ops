@@ -26,7 +26,8 @@ def endpoint_key(href: str | None, ip: str) -> str:
 
 
 def key_outside(key: str) -> bool:
-    """An endpoint_key outside the estate: a bare public address (netaddr.outside); a workload's href never is."""
+    """An endpoint_key outside the estate: a bare public address or multicast group (netaddr.outside); a workload's
+    href never is."""
     return key.startswith("ip:") and is_public(key[3:])
 
 

@@ -26,7 +26,10 @@ def parse_ip_token(value: str) -> IpToken:
 
 def is_public(value: str | None) -> bool:
     """A globally routed address (not RFC 1918, CGNAT, link-local, loopback, IPv6 ULA...); anything that is not an
-    address — empty, the PCE's FILTERED — is not public."""
+    address — empty, the PCE's FILTERED — is not public. A multicast group is here too (Python calls every one
+    global): no host of the estate, so everything that leaves the internet out of host-to-host analysis — detectors,
+    the lateral graph, alert rules' exclusion, the SIEM's east-west only — leaves it out (6.20.4, judged site by site;
+    .106: 550 new connections to or from a group). What a reader is told uses address_scope, which says "multicast"."""
     try:
         addr = ipaddress.ip_address(str(value or "").strip())
     except ValueError:
@@ -60,6 +63,6 @@ def address_scope(value: str | None) -> str:
 
 
 def outside(ip: str | None, href: str | None) -> bool:
-    """An end outside the estate: a public address no workload holds. Some organisations number their own hosts in
-    public space; a workload the PCE knows is inside whatever its address."""
+    """An end outside the estate: a public address (or a multicast group, is_public) no workload holds. Some
+    organisations number their own hosts in public space; a workload the PCE knows is inside whatever its address."""
     return not href and is_public(ip)
