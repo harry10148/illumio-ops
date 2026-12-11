@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from illumio_ops.domain.anomaly import is_public
 from illumio_ops.domain.netaddr import address_scope
 from illumio_ops.domain.report import (
     FINDING_HOSTS_MAX,
@@ -42,7 +41,13 @@ PUBLIC_HTML_ROWS = 20  # public addresses the HTML lists (by managed hosts reach
 CANDIDATE_MIN_PEERS = 3
 TOP_PORTS = 3
 SCOPE_KEYS = {"public": "rpt_unm_public", "private": "rpt_unm_private", "shared": "rpt_unm_shared",
-              "other": "rpt_unm_other"}
+              "multicast": "rpt_unm_multicast", "other": "rpt_unm_other"}
+
+
+def _public(address: str) -> bool:
+    """An address on the internet: not a multicast group, which the counts and the public list called public
+    (239.255.255.250, SSDP on the local network, headed the public list on .135, 2026-12-11)."""
+    return address_scope(address) == "public"
 # One side of each rollup row is a managed host and the other an address without a VEN.
 _SIDES = ("SELECT src_key AS ep, 'in' AS dir, dst_key AS peer, port, proto, policy_decision, connections, day "
           "FROM flow_rollup_daily WHERE day >= ? AND day <= ? AND src_key LIKE 'ip:%' AND dst_key NOT LIKE 'ip:%' "
@@ -157,9 +162,9 @@ def build_unmanaged_content(inp: BuildInput) -> UnmanagedContent:
         directed_broadcasts = _directed_broadcasts(conn)
 
     def counts(eps: dict[str, _Endpoint]) -> dict[str, int]:
-        return {"total": len(eps), "private": sum(1 for e in eps.values() if not is_public(e.address)),
+        return {"total": len(eps), "private": sum(1 for e in eps.values() if not _public(e.address)),
                 "admin_sources": sum(1 for e in eps.values() if e.admin_in),
-                "public": sum(1 for e in eps.values() if is_public(e.address))}
+                "public": sum(1 for e in eps.values() if _public(e.address))}
 
     now_c, before_c = counts(now_eps), counts(before_eps)
     labels = {"total": ("unm_total", "rpt_unm_kpi_total"),
@@ -209,7 +214,7 @@ def build_unmanaged_content(inp: BuildInput) -> UnmanagedContent:
                            html_note=t("rpt_unm_all_in_xlsx", n=f"{len(ordered):,}"),
                            limit_note=t("rpt_limit_top", shown=f"{len(shown):,}", total=f"{len(ordered):,}")
                            if len(ordered) > len(shown) else None)
-    candidates = [e for e in ordered if _can_be_host(e.address, directed_broadcasts) and not is_public(e.address)
+    candidates = [e for e in ordered if _can_be_host(e.address, directed_broadcasts) and not _public(e.address)
                   and e.peers >= CANDIDATE_MIN_PEERS]
     cand_table = TableBlock(title=t("rpt_unm_tbl_candidates"), columns=columns,
                             rows=tuple(row(e) for e in candidates), total_rows=len(candidates),
@@ -224,23 +229,23 @@ def build_unmanaged_content(inp: BuildInput) -> UnmanagedContent:
                    for e in admin_eps),
         total_rows=len(admin_eps), empty_text=t("rpt_unm_admin_none"), host_keys=keys(admin_eps),
         host_section="connections")
-    public = [e for e in ordered if is_public(e.address)]
+    public = [e for e in ordered if _public(e.address)]
     public_table = TableBlock(title=t("rpt_unm_tbl_public"), columns=columns, rows=tuple(row(e) for e in public),
                               total_rows=len(public), empty_text=t("rpt_unm_public_none"), html_rows=PUBLIC_HTML_ROWS,
                               host_keys=keys(public), host_section="connections",
                               html_note=t("rpt_unm_public_top", n=PUBLIC_HTML_ROWS))
     # an internet source first, then by managed hosts reached: the findings run from the highest severity down
-    flagged = sorted(admin_eps, key=lambda e: (not is_public(e.address), -e.admin_peers, e.key))[:5]
+    flagged = sorted(admin_eps, key=lambda e: (not _public(e.address), -e.admin_peers, e.key))[:5]
     from illumio_ops.services.hosts import display_names
     peer_names = display_names(inp.ctx, {k for e in flagged for k in e.admin_peer_keys[:FINDING_HOSTS_MAX]},
                                lang=lang)
-    findings = tuple(Finding(severity=Severity.MEDIUM if not is_public(e.address) else Severity.HIGH,
+    findings = tuple(Finding(severity=Severity.MEDIUM if not _public(e.address) else Severity.HIGH,
                              hosts=tuple(peer_names.get(k) or k for k in e.admin_peer_keys[:FINDING_HOSTS_MAX]),
                              hosts_more=max(0, len(e.admin_peer_keys) - FINDING_HOSTS_MAX),
                              title=t("rpt_unm_finding_admin", address=e.address,
                                      ports=", ".join(port_text(p, q) for p, q in e.admin_in), peers=e.admin_peers),
-                             why=t("rpt_unm_why_admin_public" if is_public(e.address) else "rpt_unm_why_admin"),
-                             action=t("rpt_unm_action_admin_public" if is_public(e.address) else "rpt_unm_action_admin"),
+                             why=t("rpt_unm_why_admin_public" if _public(e.address) else "rpt_unm_why_admin"),
+                             action=t("rpt_unm_action_admin_public" if _public(e.address) else "rpt_unm_action_admin"),
                              action_code="unmanaged",
                              action_short=t("rpt_act_unmanaged"),
                              action_focus=t("rpt_unm_focus", address=e.address, peers=e.admin_peers))

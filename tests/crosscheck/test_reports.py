@@ -75,6 +75,8 @@ def test_unmanaged_addresses_by_rollup_day():
                  rec("10.0.0.7", "10.0.0.8", first=day),                        # neither end a workload: not counted
                  rec("8.8.4.4", "10.0.0.9", dst_wl="9", first=day + timedelta(days=5)))  # another day
     assert kpis.unmanaged_values(prim, "2026-11-17", "2026-11-19") == {"total": 2, "private": 1, "public": 1}
+    multicast = flows(rec("10.0.0.9", "239.255.255.250", src_wl="9", first=day))  # a group of devices: not public
+    assert kpis.unmanaged_values(multicast, "2026-11-17", "2026-11-19") == {"total": 1, "private": 1, "public": 0}
 
 
 def test_rule_usage_from_the_draft():

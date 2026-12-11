@@ -41,16 +41,19 @@ _SHARED = ipaddress.ip_network("100.64.0.0/10")
 
 
 def address_scope(value: str | None) -> str:
-    """Which space an address is numbered in: "public" (globally routed), "private" (RFC 1918, IPv6 ULA), "shared"
-    (RFC 6598 carrier space, 100.64.0.0/10) or "other" (link-local, loopback, reserved, not an address)."""
-    if is_public(value):
-        return "public"
+    """Which space an address is numbered in: "multicast" (a group of devices, not one host: 239.255.255.250 is SSDP
+    on the local network, which Python calls global), "public" (globally routed), "private" (RFC 1918, IPv6 ULA),
+    "shared" (RFC 6598 carrier space, 100.64.0.0/10) or "other" (link-local, loopback, reserved, not an address)."""
     try:
         addr = ipaddress.ip_address(str(value or "").strip())
     except ValueError:
         return "other"
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
         addr = addr.ipv4_mapped
+    if addr.is_multicast:
+        return "multicast"
+    if addr.is_global:
+        return "public"
     if addr.version == 4 and addr in _SHARED:
         return "shared"
     return "private" if any(addr.version == n.version and addr in n for n in _PRIVATE) else "other"

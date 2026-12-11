@@ -1169,6 +1169,7 @@
   "rpt_unm_private": "Private",
   "rpt_unm_shared": "Shared (100.64.0.0/10)",
   "rpt_unm_other": "Other non-public",
+  "rpt_unm_multicast": "Multicast (to a group of devices, not one host)",
   "rpt_col_address": "Address",
   "rpt_col_scope": "Address space",
   "rpt_col_direction": "Direction",

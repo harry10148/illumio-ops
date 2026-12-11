@@ -325,10 +325,13 @@ def traffic_values(primaries: Sequence[Flow], start: datetime, end: datetime,
 # ── unmanaged endpoints ──────────────────────────────────────────────────────
 
 def _is_public(ip: str) -> bool:
+    """The report's rule, kept here on its own: globally routed and not a multicast group (which Python calls
+    global)."""
     try:
-        return ipaddress.ip_address(ip).is_global
+        addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
+    return addr.is_global and not addr.is_multicast
 
 
 def unmanaged_addresses(primaries: Sequence[Flow], first_day: str, last_day: str) -> set[str]:
