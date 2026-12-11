@@ -29,7 +29,9 @@ def is_public(value: str | None) -> bool:
     address — empty, the PCE's FILTERED — is not public. A multicast group is here too (Python calls every one
     global): no host of the estate, so everything that leaves the internet out of host-to-host analysis — detectors,
     the lateral graph, alert rules' exclusion, the SIEM's east-west only — leaves it out (6.20.4, judged site by site;
-    .106: 550 new connections to or from a group). What a reader is told uses address_scope, which says "multicast"."""
+    .106: 550 new connections to or from a group). An end the PCE records as a workload stays inside, as for a
+    public address (.106: three IGMP packets from 0.0.0.0 to 224.0.0.1, each recorded at the k8s node that got it).
+    What a reader is told uses address_scope, which says "multicast"."""
     try:
         addr = ipaddress.ip_address(str(value or "").strip())
     except ValueError:
