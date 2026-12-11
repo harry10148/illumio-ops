@@ -54,7 +54,7 @@ def test_run_now_does_not_take_back_a_user_who_left(context, live_app):
     row = page.locator("[data-role=schedule-list] tbody tr").first
     expect(row).to_contain_text("Left before the answer")
     held = []
-    run = lambda url: urlparse(url).path.startswith("/api/report-schedules/") and url.endswith("/run")  # noqa: E731
+    run = lambda url: urlparse(url).path.startswith("/api/report-schedules/") and url.endswith("/run")
     page.route(run, lambda route: held.append(route))
     row.get_by_role("button", name="Run now").click()
     _wait_held(page, held)
