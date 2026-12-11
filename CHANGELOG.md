@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.5] - 2026-12-12
+
+### Fixed
+
+- 6.20.4's hints said a connection with a multicast end is always left out. As with a public address, an end the
+  PCE records as a Workload stays inside: on the .106 lab, three IGMP packets to 224.0.0.1 were recorded at the k8s
+  node that got them, and went to the SIEM as east-west. The rule condition hint, the SIEM setting hint and the SIEM
+  guide now say "not a Workload" for multicast addresses too.
+
 ## [6.20.4] - 2026-12-12
 
 ### Fixed
