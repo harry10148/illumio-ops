@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { Catalog, CustomReport, FlowCondition, ReportScheduleFields, SchedulesView, ScheduleItem } from "../../api/generated";
@@ -7,6 +7,7 @@ import { formatTime } from "../../components/ProbeResults";
 import { Switch } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { STATUS_KEYS, STATUS_TONES, TYPE_KEYS, lookbackChoices, word } from "./common";
+import { useNavigateHere } from "../../shell/here";
 import { useUnsavedChanges } from "../../shell/unsaved";
 import { FilterSummary, ReportFilter } from "./ReportFilter";
 
@@ -227,7 +228,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
 
 export function Schedules({ catalog }: { catalog: Catalog }) {
   const lang = useLang();
-  const navigate = useNavigate();
+  const navigate = useNavigateHere();  // after a run's answer: not once the user has left
   const [view, setView] = useState<SchedulesView | null>(null);
   const [editing, setEditing] = useState<{ id: string | null; fields: ReportScheduleFields } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);

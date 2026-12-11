@@ -235,6 +235,21 @@ def test_shared_address_space_is_not_called_private(tmp_path):
     assert kpi.value == 3 and kpi.label == "Unmanaged addresses (non-public)"
 
 
+
+def test_a_multicast_group_is_not_called_public(tmp_path):
+    # 239.255.255.250 (SSDP on the local network) is "global" to Python: it headed the public list on .135 (2026-12-11)
+    c = configured_ctx(tmp_path)
+    _rollup(c, [("2026-10-21", W.format("a"), "ip:239.255.255.250", 1900, "allowed", 3),
+                ("2026-10-21", W.format("a"), "ip:ff02::fb", 5353, "allowed", 3),
+                ("2026-10-21", W.format("a"), "ip:8.8.8.8", 53, "allowed", 3)])
+    doc = build_new_connections(_inp(c))
+    rows = {r[0]: r[1] for r in _table(doc, "unm_all").rows}
+    assert rows == {"239.255.255.250": "Multicast (to a group of devices, not one host)",
+                    "ff02::fb": "Multicast (to a group of devices, not one host)", "8.8.8.8": "Public"}
+    assert [r[0] for r in _table(doc, "unm_public").rows] == ["8.8.8.8"]
+    k = {x.key: x.value for x in doc.kpis}
+    assert (k["unm_public"], k["unm_private"]) == (1, 2)
+
 def test_the_long_lists_are_counted_in_the_html_and_whole_in_the_xlsx(ctx):
     """6.6.0 Task 5 (.106: an 18,000-pixel page): the list of every address and of every public one are sorted by
     the sections above them; the HTML gives the count and the first public ones, the tables keep every row."""

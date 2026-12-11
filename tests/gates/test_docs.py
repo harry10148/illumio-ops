@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,21 @@ from scripts.gen_api_reference import OUT, render
 from tests.gates._scan import REPO_ROOT
 
 DOCS = REPO_ROOT / "docs"
-PAGES = sorted(list(DOCS.rglob("*.md"))
-               + [REPO_ROOT / "README.md", REPO_ROOT / "README_zh.md"])
+
+
+def _doc_pages() -> list[Path]:
+    """The docs pages of the tree: in a git checkout, those git tracks or would (not the ones .gitignore keeps out,
+    such as a developer's local notes under docs/, which made this gate fail on that checkout only); elsewhere (a
+    copy made with git archive) every page there is."""
+    try:
+        out = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                              "--", "docs"], capture_output=True, check=True, timeout=30).stdout.decode()
+    except (OSError, subprocess.SubprocessError):
+        return list(DOCS.rglob("*.md"))
+    return [REPO_ROOT / name for name in out.split("\0") if name.endswith(".md") and (REPO_ROOT / name).exists()]
+
+
+PAGES = sorted(_doc_pages() + [REPO_ROOT / "README.md", REPO_ROOT / "README_zh.md"])
 CURRENT = [p for p in PAGES if "legacy-5.x" not in p.parts]
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 _FENCE = re.compile(r"```.*?```", re.DOTALL)

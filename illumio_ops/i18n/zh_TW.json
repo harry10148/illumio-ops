@@ -1169,6 +1169,7 @@
   "rpt_unm_private": "私有",
   "rpt_unm_shared": "共用位址（100.64.0.0/10）",
   "rpt_unm_other": "其他非公網",
+  "rpt_unm_multicast": "多播（送給一群設備，不是一台主機）",
   "rpt_col_address": "位址",
   "rpt_col_scope": "位址類別",
   "rpt_col_direction": "方向",
