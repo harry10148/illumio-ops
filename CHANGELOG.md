@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.4] - 2026-12-12
+
+### Fixed
+
+- Opening an old alert rule address (/alerts/rules/<id>) of an event or traffic rule moves to the rule's new form once
+  the rule list answers. If the user had already clicked elsewhere, that move took them back to the rule. It now
+  happens only while the user is still there, as 6.20.2 did for the other pages.
+
+### Changed
+
+- Multicast addresses stay left out wherever public addresses are, and the texts now say so. A multicast group is a
+  group of devices, not a host of the estate. The detectors, the lateral movement graph, the alert rules' "Public
+  addresses" exclusion and the SIEM's east-west only setting leave it out with the internet. Judged as a host, many
+  hosts sending to one group would read as new pairs or data staging, and the .106 lab's 550 such new connections
+  would go to the SIEM. The hints for the rule condition and the SIEM setting now name multicast addresses. Reports
+  still count them on their own, not as public (6.20.2).
+
 ## [6.20.3] - 2026-12-11
 
 ### Fixed
