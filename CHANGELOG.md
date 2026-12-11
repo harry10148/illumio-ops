@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.3] - 2026-12-11
+
+### Fixed
+
+- When a report's previous period is no longer kept, the report compares with the key numbers recorded for that
+  period. Before 6.20.2, the new connections report recorded its public and non-public address counts with multicast
+  addresses counted as public. Comparing those with today's counts would show a change that did not happen. These
+  two numbers now compare only with values recorded from 6.20.3 on. Before that, the report shows no previous value
+  for them. The same rule covers the retired unmanaged endpoints report's values.
+
 ## [6.20.2] - 2026-12-11
 
 ### Fixed
