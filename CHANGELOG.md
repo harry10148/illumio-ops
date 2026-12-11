@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.2] - 2026-12-11
+
+### Fixed
+
+- A click in the navigation could be undone by an answer still on its way to the page being left. The browser moves to
+  the new page's address first and draws it a moment later. If the alerts list came back in between, the alerts home
+  wrote its own address again, and the user was back on it with the click lost. Run now, saving or deleting an alert
+  rule, and the investigate page did the same after their answers. Each now leaves the address alone once the user
+  has moved on. Local full test runs caught it, as an e2e test that failed now and then.
+- The new connections report counted a multicast address as public: 239.255.255.250 (SSDP, devices finding each
+  other on the local network) headed the public addresses of the .135 lab. A multicast address is now its own kind,
+  "Multicast (to a group of devices, not one host)", counted with the non-public addresses. The cross-check tool counts
+  the same way.
+
 ## [6.20.1] - 2026-12-11
 
 ### Fixed
