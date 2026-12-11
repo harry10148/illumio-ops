@@ -1,13 +1,14 @@
 // The home page: alerts first (UI redesign spec §4.1, sample 01) — the period's counts, the list filtered by kind,
 // and the selected alert beside it with its timeline, what the vendor's tools cannot show, and what to do next.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { AlertDetail, AlertItem, AlertList as AlertListData } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { DataTable, DetailPane, KpiStrip, PageHead, Segmented, SeverityTag, Tag, shortTime, type Tone } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { notifyShellStatus, useBasicMode } from "../../shell/status";
 import { AlertBody, AlertHosts, categoryWord } from "./AlertBody";
@@ -75,7 +76,7 @@ export function AlertsHome() {
   const lang = useLang();
   const basic = useBasicMode();
   // ?device=<key>: only the alerts about one host (the host page's "and N more" leads here)
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParamsHere();  // its answers come back after the user may have left
   const device = params.get("device");
   const days = PERIODS.includes(params.get("days") ?? "7") ? params.get("days") ?? "7" : "7";
   const cat = (params.get("category") ?? "") as Category;

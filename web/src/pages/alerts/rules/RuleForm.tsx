@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../../api/client";
 import type { ChannelsInput, ConditionChoices, EventRule, PackRule, RulePreview, RuleWrite, RulesView, Severity, ThresholdType } from "../../../api/generated";
@@ -7,6 +7,7 @@ import { NO_CHOICES } from "../../../components/ConditionEditor";
 import { Disclosure } from "../../../components/ui";
 import { t } from "../../../i18n";
 import { CHANNEL_KEYS, SEVERITY_KEYS, TYPE_KEYS, word } from "../common";
+import { useSearchParamsHere } from "../../../shell/here";
 import { useUnsavedChanges } from "../../../shell/unsaved";
 import { Num } from "../RuleEditor";
 import { blank, differsFromPack, fromTemplate, restored, stateOf, switchMetric, withState, type FlowRule, type State } from "./model";
@@ -88,7 +89,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
   onCreated?: () => void;
   sharedState?: State;
 }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParamsHere();  // saving and deleting write it after an answer
   const isNew = id === "new";
   const [rule, setRule] = useState<Rule | null>(() => isNew ? blank(params.get("kind") === "flow" ? "traffic" : "event") : null);
   const [baseline, setBaseline] = useState<Rule | null>(() => isNew ? blank(params.get("kind") === "flow" ? "traffic" : "event") : null);

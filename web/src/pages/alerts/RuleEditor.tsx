@@ -1,11 +1,12 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { ChannelsInput, ConditionChoices, DetectorKind, RulePreview, RuleWrite, Severity, SystemCheck } from "../../api/generated";
 import { NO_CHOICES, Side } from "../../components/ConditionEditor";
 import { Disclosure, Purpose } from "../../components/ui";
 import { t } from "../../i18n";
+import { useNavigateHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { CHANNEL_KEYS, CHECK_KEYS, CHECKS, DETECTOR_GROUPS, DETECTOR_KEYS, SEVERITY_KEYS, word } from "./common";
 import { blank } from "./rules/model";
@@ -71,7 +72,7 @@ function ExistingRuleRoute({ id }: { id: string }) {
 }
 
 function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
-  const navigate = useNavigate();
+  const navigate = useNavigateHere();  // after a save's answer: not once the user has left
   const [revision, setRevision] = useState<number | null>(null);
   const [start] = useState<Rule | null>(() => id !== "new" ? null : scenario ? fromScenario(scenario) : blank("lateral"));
   const [rule, setRule] = useState<Rule | null>(start);

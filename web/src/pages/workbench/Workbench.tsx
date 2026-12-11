@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type {
@@ -10,6 +10,7 @@ import { HostLink } from "../../components/HostLink";
 import { Purpose, Reason } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { portWord, serviceWord } from "../../terms";
+import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { QuarantineDialog, type QuarantineHost } from "../quarantine/QuarantineDialog";
 import { Predicted } from "./Predicted";
@@ -285,7 +286,7 @@ function Ranking({ result, heads, peer, dims }: {
 }
 
 export function Workbench() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParamsHere();
   // react-router hands out a new setSearchParams whenever the address changes: kept in a ref so writing the
   // conditions to the address does not run the query a second time (lab acceptance 2026-10-30)
   const setParamsRef = useRef(setParams);
