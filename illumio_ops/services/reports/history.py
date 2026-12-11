@@ -32,6 +32,28 @@ from illumio_ops.store import reports as store
 
 KEEP_DAYS = 1100  # three years of periods: a yearly comparison and room to spare
 
+# Key numbers counted another way from a version on (how traffic records are counted as a whole is method.COUNTING).
+# A value recorded before is not the same number: each record made since stamps these keys with the version, and a
+# stored value without that stamp is not compared. 6.20.2: a multicast address stopped counting as a public one.
+REDEFINED: dict[str, str] = {"unm_public": "6.20.2", "unm_private": "6.20.2"}
+
+
+def stamp_definitions(kpis: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Key numbers to record, each one REDEFINED names marked with the version it is counted by."""
+    return [{**k, "defined": REDEFINED[k["key"]]} if k.get("key") in REDEFINED else k for k in kpis]
+
+
+def _counted_as_now(k: Mapping[str, Any]) -> bool:
+    since = REDEFINED.get(str(k["key"]))
+    return since is None or k.get("defined") == since
+
+
+def _alias_allows(alias: store.KpiRecord, key: str, old_key: str) -> bool:
+    """A retired type's value taken under a REDEFINED name only when stamped as counted the current way."""
+    if key not in REDEFINED:
+        return True
+    return any(str(e.get("key")) == old_key and e.get("defined") == REDEFINED[key] for e in alias.kpis)
+
 
 def match_key(params: Mapping[str, Any]) -> str:
     """What two reports must share, beside kind and PCE, for their numbers to be compared: the filter and the
@@ -71,7 +93,7 @@ def _counted_alike(ctx: AppContext, params: ReportParams, found: store.KpiRecord
 
 
 def _kpi_values(found: store.KpiRecord) -> dict[str, float | int | None]:
-    return {str(k["key"]): k.get("value") for k in found.kpis if "key" in k}
+    return {str(k["key"]): k.get("value") for k in found.kpis if "key" in k and _counted_as_now(k)}
 
 
 def _previous_aliases(ctx: AppContext, *, params: ReportParams, target: str, start: datetime, end: datetime,
@@ -97,11 +119,11 @@ def previous_values(inp: BuildInput) -> dict[str, float | int | None] | None:
                       target=pce_target(install.settings.current().pce), params=inp.params.model_dump(mode="json"),
                       start=inp.start, end=inp.end, tz=inp.tz)
     values = _kpi_values(found) if found is not None and _counted_alike(install, inp.params, found) else {}
-    for _, _, key_map, alias_values in _previous_aliases(
+    for _, alias, key_map, alias_values in _previous_aliases(
             install, params=inp.params, target=pce_target(install.settings.current().pce), start=inp.start,
             end=inp.end, tz=inp.tz):
         for key, old_key in key_map.items():
-            if key not in values and old_key in alias_values:
+            if key not in values and old_key in alias_values and _alias_allows(alias, key, old_key):
                 values[key] = alias_values[old_key]
     return values or None
 
@@ -153,6 +175,8 @@ def with_stored_previous(ctx: AppContext, doc: ReportDocument, row: store.Report
         for i, k in enumerate(kpis):
             old_key = key_map.get(k.key)
             value = values.get(old_key) if old_key is not None else None
+            if old_key is not None and not _alias_allows(alias, k.key, old_key):
+                continue
             if (k.key not in own_keys and k.value is not None and k.previous is None and old_key in values and
                     isinstance(value, (int, float)) and not isinstance(value, bool)):
                 kpis[i] = k.model_copy(update={"previous": value})

@@ -77,11 +77,11 @@ def test_own_null_is_present_and_is_not_replaced(ctx, monkeypatch):
 
 def test_own_values_win_and_alias_fills_only_other_kpis(ctx, monkeypatch):
     params = _params()
-    _alias(monkeypatch, {"unm_total": "old_total", "unm_private": "old_private"})
+    _alias(monkeypatch, {"unm_total": "old_total", "unm_admin_sources": "old_admin"})
     _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=[{"key": "unm_total", "value": 7}])
     _record(ctx, ALIAS, params=params.model_dump(mode="json"),
-            kpis=[{"key": "old_total", "value": 99}, {"key": "old_private", "value": 4}])
-    doc = _doc(params, keys=("unm_total", "unm_private"))
+            kpis=[{"key": "old_total", "value": 99}, {"key": "old_admin", "value": 4}])
+    doc = _doc(params, keys=("unm_total", "unm_admin_sources"))
     out = history.with_stored_previous(ctx, doc, _row(ctx, params), params, tz=UTC)
     assert [k.previous for k in out.kpis] == [7, 4]
     assert len(out.data_quality) == 2
@@ -153,3 +153,29 @@ def test_traffic_aliases_the_retired_inventory_kpis():
         "managed_hosts": "managed_hosts", "hosts_missing_labels": "hosts_missing_labels", "apps": "apps",
         "cross_env_connections": "cross_env_connections",
     }),)
+
+
+def test_a_number_counted_another_way_since_its_record_is_not_its_previous(ctx):
+    """6.20.2: a multicast address stopped counting as public. A value recorded before (no stamp) is another number:
+    compared with today's it would show a change nobody made."""
+    params = _params()
+    old = [{"key": "unm_total", "value": 40}, {"key": "unm_public", "value": 32}, {"key": "unm_private", "value": 8}]
+    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=old)
+    doc = _doc(params, keys=("unm_total", "unm_public", "unm_private"))
+    out = history.with_stored_previous(ctx, doc, _row(ctx, params), params, tz=UTC)
+    assert [k.previous for k in out.kpis] == [40, None, None]
+    _record(ctx, SURVIVOR, params=params.model_dump(mode="json"), kpis=history.stamp_definitions(old))
+    out = history.with_stored_previous(ctx, doc, _row(ctx, params), params, tz=UTC)
+    assert [k.previous for k in out.kpis] == [40, 32, 8]
+
+
+def test_a_retired_types_value_of_a_redefined_number_is_not_taken_either(ctx):
+    params = _params()
+    _record(ctx, ALIAS, params=params.model_dump(mode="json"),
+            kpis=[{"key": "total", "value": 40}, {"key": "public", "value": 32}])  # unmanaged endpoints, before 6.20
+    doc = _doc(params, keys=("unm_total", "unm_public"))
+    out = history.with_stored_previous(ctx, doc, _row(ctx, params), params, tz=UTC)
+    assert [k.previous for k in out.kpis] == [40, None]
+    inp = BuildInput(ctx=ctx, params=params, start=START, end=END, lang=Language.EN, tz=UTC, now=END,
+                     pce_label="pce")
+    assert "unm_public" not in (history.previous_values(inp) or {})

@@ -1,5 +1,6 @@
 """Report reliability (spec 2026-11-27): what a restart leaves behind, the two lanes of the queue, the key numbers
 kept apart from the reports, and a monthly schedule's calendar month."""
+import json
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
@@ -138,6 +139,19 @@ def test_the_previous_number_survives_deleting_the_report_it_came_from(ctx, monk
     assert kpis["k"]["previous"] == 5 and kpis["none"]["previous"] is None
     html = next((ctx.paths.reports_dir / str(b)).glob("*.html")).read_text(encoding="utf-8")
     assert "are those of the report made" in html  # the data note says where the previous numbers come from
+
+
+def test_a_report_stamps_a_redefined_number_and_the_next_one_compares_with_it(ctx, monkeypatch):
+    monkeypatch.setattr(history, "REDEFINED", {"k": "9.9.9"})
+    _make(ctx, monkeypatch, 5, date(2026, 10, 6), date(2026, 10, 12))
+    with ctx.db() as conn:
+        (kpis_json,) = conn.execute("SELECT kpis_json FROM report_kpi_history").fetchone()
+    assert {k["key"]: k.get("defined") for k in json.loads(kpis_json)} == {"k": "9.9.9", "none": None}
+    b = _make(ctx, monkeypatch, 8, date(2026, 10, 13), date(2026, 10, 19))
+    assert {k["key"]: k["previous"] for k in _row(ctx, b).kpis}["k"] == 5
+    monkeypatch.setattr(history, "REDEFINED", {"k": "9.9.10"})  # counted another way again: the stamp no longer fits
+    c = _make(ctx, monkeypatch, 9, date(2026, 10, 20), date(2026, 10, 26))
+    assert {k["key"]: k["previous"] for k in _row(ctx, c).kpis}["k"] is None
 
 
 def test_a_number_the_builder_computed_is_not_replaced(ctx, monkeypatch):

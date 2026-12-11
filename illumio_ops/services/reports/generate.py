@@ -538,8 +538,8 @@ def run_queued(ctx: AppContext, *, now: datetime | None = None, lane: Lane | Non
         with ctx.db() as conn:
             store.record_kpis(conn, report_type=row.report_type, pce_target=row.pce_target,
                               match_json=history.match_key(row.params), period_start=row.period_start,
-                              period_end=row.period_end, kpis=kpis, at=datetime.now(UTC), complete=complete,
-                              counting=method.counting_of(ctx, row.period_start)
+                              period_end=row.period_end, kpis=history.stamp_definitions(kpis), at=datetime.now(UTC),
+                              complete=complete, counting=method.counting_of(ctx, row.period_start)
                               if history.reads_traffic(ctx, params) else method.COUNTING)
     except Exception:  # noqa: BLE001 - the report is made: its numbers not being kept must not stop its email
         logger.error("report {}: its key numbers were not kept: {}", row.id, traceback.format_exc())
