@@ -48,6 +48,13 @@ def test_a_multicast_group_is_left_out_with_the_internet(ctx):
     assert [r["public"] for r in rows] == [1, 1, 1]
 
 
+def test_a_multicast_end_the_pce_records_as_a_workload_is_inside(ctx):
+    # .106: IGMP from 0.0.0.0 to 224.0.0.1, recorded at the k8s node that got it; as with a public address, an end the
+    # PCE knows as a workload is inside, and the hint says so ("the PCE does not record as a workload")
+    rows = _log(ctx, ("0.0.0.0", "224.0.0.1"), dst_href="/orgs/1/workloads/k8s-node01")
+    assert [r["public"] for r in rows] == [0]
+
+
 def test_a_workload_numbered_in_public_space_is_not_public(ctx):
     # Some organisations number their own hosts in public space: a workload the PCE knows is inside, whatever its address.
     rows = _log(ctx, ("10.0.0.1", "203.69.10.5"), dst_href="/orgs/1/workloads/pub")
