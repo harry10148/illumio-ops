@@ -20,7 +20,10 @@ from .conftest import NOW, FakeTransport, configure, destination
     ("10.1.2.3", False), ("172.16.15.106", False), ("192.168.10.44", False), ("100.64.0.9", False),
     ("169.254.1.1", False), ("127.0.0.1", False), ("fd00::1", False), ("::ffff:10.0.0.1", False),
     ("114.35.37.162", True), ("8.8.8.8", True), ("2001:4860:4860::8888", True), (None, False), ("", False),
-    ("FILTERED", False)])
+    ("FILTERED", False),
+    # a multicast group is no host of the estate either: SSDP, mDNS and MLD to a group are left out with the internet
+    # (.106: 550 such new connections; sent, they would read as east-west traffic between hosts)
+    ("239.255.255.250", True), ("224.0.0.251", True), ("ff02::16", True)])
 def test_public_means_a_globally_routed_address(ip, public):
     assert is_public(ip) is public
 
@@ -38,6 +41,11 @@ def _log(ctx, *pairs, dst_href=None):
 def test_the_log_says_whether_an_end_is_public(ctx):
     rows = _log(ctx, ("10.0.0.1", "10.0.0.2"), ("66.132.186.241", "114.35.37.162"), ("10.0.0.1", "8.8.8.8"))
     assert {r["dst_ip"]: r["public"] for r in rows} == {"10.0.0.2": 0, "114.35.37.162": 1, "8.8.8.8": 1}
+
+
+def test_a_multicast_group_is_left_out_with_the_internet(ctx):
+    rows = _log(ctx, ("10.0.0.1", "239.255.255.250"), ("224.0.0.251", "10.0.0.2"), ("10.0.0.1", "ff02::16"))
+    assert [r["public"] for r in rows] == [1, 1, 1]
 
 
 def test_a_workload_numbered_in_public_space_is_not_public(ctx):

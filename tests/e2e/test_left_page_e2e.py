@@ -65,3 +65,23 @@ def test_run_now_does_not_take_back_a_user_who_left(context, live_app):
     page.wait_for_timeout(300)
     assert urlparse(page.url).path == "/fleet"
     expect(page.locator("[data-role=fleet-find]")).to_be_visible()
+
+
+def test_an_old_rule_address_does_not_take_back_a_user_who_left(context, live_app):
+    """An old /alerts/rules/<id> address of an event or traffic rule moves to the rule's new form once the rule list
+    answers (test_rule_form_e2e: when the user stays); the answer landing after they left must not move them."""
+    from illumio_ops.domain.alertpack import pack_rule_id
+
+    rid = pack_rule_id("rule_agent_tampering")  # an event rule: the address moves to its new form
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    held = []
+    page.route(_path_is("/api/alert-rules"), lambda route: held.append(route))
+    page.goto(f"{live_app.url}/alerts/rules/{rid}")
+    _wait_held(page, held)
+    page.evaluate("history.pushState(null, '', '/system/collection')")
+    with page.expect_response(lambda r: urlparse(r.url).path == "/api/alert-rules"):
+        for route in held:
+            route.continue_()
+    page.wait_for_timeout(500)  # the answer is drawn and its effects have run
+    assert urlparse(page.url).path == "/system/collection"

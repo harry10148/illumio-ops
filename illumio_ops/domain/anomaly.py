@@ -60,6 +60,8 @@ def group_of(labels: Mapping[str, str], keys: Sequence[str]) -> str | None:
 
 
 def is_public(ip: str) -> bool:
+    # a multicast group too (Python calls it global): many hosts sending to one group is no peer behavior, no pair and
+    # no staging (netaddr.is_public, 6.20.4)
     try:
         return ipaddress.ip_address(ip).is_global
     except ValueError:

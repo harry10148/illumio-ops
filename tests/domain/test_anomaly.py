@@ -25,11 +25,14 @@ from illumio_ops.domain.detectors import (
     Detection,
     DetectionConfidence,
     Precursor,
+    beyond_estate,
     dedup_windows,
     run_detectors,
 )
 from illumio_ops.domain.filter import FilterSpec
 from illumio_ops.domain.focus import DETECTION_TITLE_KEYS
+from illumio_ops.domain.identity import key_outside
+from illumio_ops.domain.netaddr import address_scope
 from illumio_ops.domain.segment import FlowSegment
 from illumio_ops.domain.values import (
     DetectorKind,
@@ -74,6 +77,19 @@ def test_group_and_signature():
     assert target_signature("/w/x", "10.0.0.2", host("/w/x"), ("app", "role")) == "/w/x"
     assert target_signature("ip:10.1.1.1", "10.1.1.1", host("ip:10.1.1.1"), ("app", "role")) == "ip:10.1.1.1"
     assert target_signature("ip:8.8.8.8", "8.8.8.8", host("ip:8.8.8.8"), ("app", "role")) is None
+
+
+def test_a_multicast_group_is_no_host_to_compare_or_move_to():
+    """A multicast group is a group of devices, not one host (.106: MLD to ff02::16, mDNS to 224.0.0.251, SSDP to
+    239.255.255.250). What leaves the internet out of host-to-host analysis leaves it out too: as a host, many hosts
+    sending to one group would read as a peer deviation, a new pair or data staging (6.20.4, judged site by site).
+    Reports do not call it public (address_scope)."""
+    for ip in ("239.255.255.250", "224.0.0.251", "ff02::16"):
+        key = f"ip:{ip}"
+        assert target_signature(key, ip, host(key), ("app", "role")) is None  # peer groups, pairs, staging
+        assert beyond_estate(replace(obs("/w/a", key), dst_href=None, dst_ip=ip))  # a port read as a service
+        assert key_outside(key)  # the lateral graph and the blast radius
+        assert address_scope(ip) == "multicast"
 
 
 def test_peer_deviation_fires_for_a_lone_starter():
