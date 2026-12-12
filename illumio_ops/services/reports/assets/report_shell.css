@@ -178,7 +178,6 @@ h1, h2, h3, h4 { font-weight: 650; letter-spacing: -0.01em; }
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--text-3);
 }
 
@@ -208,7 +207,6 @@ h1, h2, h3, h4 { font-weight: 650; letter-spacing: -0.01em; }
   font-family: var(--font-mono);
   font-size: var(--fs-mini);
   letter-spacing: 0.16em;
-  text-transform: uppercase;
   color: var(--text-3);
 }
 
@@ -250,7 +248,6 @@ h1, h2, h3, h4 { font-weight: 650; letter-spacing: -0.01em; }
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--text-3);
   margin-bottom: var(--space-1);
 }
@@ -321,7 +318,6 @@ h1, h2, h3, h4 { font-weight: 650; letter-spacing: -0.01em; }
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.16em;
-  text-transform: uppercase;
   color: var(--text-3);
   font-weight: 600;
 }
@@ -627,7 +623,6 @@ h2.chapter-title {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.12em;
-  text-transform: uppercase;
   border: 1px solid var(--mark);
   background: var(--fill);
   color: var(--ink);
@@ -688,7 +683,6 @@ h2.chapter-title {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--text-3);
   margin: var(--space-5) 0 var(--space-2);
 }
@@ -835,7 +829,6 @@ figure.chart-static figcaption {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--text-3);
   margin-top: var(--space-3);
 }
@@ -1085,7 +1078,6 @@ figure.chart-static figcaption {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.16em;
-  text-transform: uppercase;
   color: var(--text-3);
   font-weight: 600;
 }
@@ -1109,7 +1101,6 @@ figure.chart-static figcaption {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--text-3);
 }
 .appendix dd {

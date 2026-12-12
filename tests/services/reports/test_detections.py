@@ -104,8 +104,8 @@ def test_builder_reads_detections_alerts_known_and_delivery_errors(tmp_path):
     assert kpis == {"new_detections": 2, "high_critical_detections": 1, "detection_alerts": 2,
                     "failed_deliveries": 1, "known_alerts": 1}
     by_kind = _table(doc, "New detections by kind")
-    fanout = next(row for row in by_kind.rows if row[0] == "Fan-out")
-    assert fanout == ("Fan-out", 1, 1, 1, 1)
+    fanout = next(row for row in by_kind.rows if row[0] == "Fan-out on management ports")
+    assert fanout == ("Fan-out on management ports", 1, 1, 1, 1)
     detail = _table(doc, "New detections by severity")
     assert detail.rows[0][0] == "High" and detail.rows[0][2] == "app-01"
     assert detail.rows[0][-1] == "Yes" and detail.rows[1][-1] == "No"
@@ -121,7 +121,7 @@ def test_builder_reads_detections_alerts_known_and_delivery_errors(tmp_path):
     assert "Lateral movement and detections" in html and "secret-line-token" not in html
     book = load_workbook(BytesIO(render_xlsx(doc, tz=UTC)), read_only=True)
     assert "New detections by kind" in book.sheetnames
-    assert "Fan-out" in {cell.value for row in book["New detections by kind"].iter_rows() for cell in row}
+    assert "Fan-out on management ports" in {cell.value for row in book["New detections by kind"].iter_rows() for cell in row}
 
 
 def test_builder_with_no_data_lists_all_kinds(tmp_path):

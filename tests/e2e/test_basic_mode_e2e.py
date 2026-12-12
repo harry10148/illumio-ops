@@ -17,7 +17,7 @@ def test_basic_mode_explained_across_pages(context, live_app):
     page = context.new_page()
     sign_in(page, live_app.url)
     box = page.locator("[data-role=basic-mode-box]")
-    expect(box).to_contain_text("Advanced mode adds lateral-movement detection")
+    expect(box).to_contain_text("Alert or full mode adds lateral-movement detection")
     assert sorted(page.locator("[data-category]").evaluate_all("els => els.map(e => e.dataset.category)")) == [
         "all", "event", "system"]
 
@@ -31,7 +31,7 @@ def test_basic_mode_explained_across_pages(context, live_app):
     open_system(page, "Modes and data sources")
     modes = page.locator("[data-role=modes]")
     expect(modes.locator("[data-mode=basic][data-current]")).to_have_count(1)
-    expect(page.locator("[data-role=data-status]")).to_contain_text("Basic mode keeps no traffic")
+    expect(page.locator("[data-role=data-status]")).to_contain_text("Lightweight mode keeps no traffic")
 
 
 def test_advanced_mode_has_no_basic_box(context, live_app):

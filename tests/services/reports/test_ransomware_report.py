@@ -264,8 +264,8 @@ def test_unprotected_with_unknown_traffic_is_a_finding(ctx):
                   "hosts": [hostrow("dev", services=[svc("SMB", 445, traffic="unknown", sources=None),
                                                      svc("RDP", 3389, traffic="unknown", sources=None)])]})
     [f] = _build(ctx).findings
-    assert "2" in f.title and "alert mode" in f.action
-    assert f.action_code == "rw_unsorted" and "alert mode" in f.action_short
+    assert "2" in f.title and "alert or full mode" in f.action
+    assert f.action_code == "rw_unsorted" and "alert or full mode" in f.action_short
 
 
 def test_host_explanation_does_not_point_to_empty_lists(ctx):

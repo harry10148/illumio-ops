@@ -51,7 +51,7 @@ def test_status_line_says_mode_and_collection(live_app, context):
     sign_in(page, live_app.url)
     line = page.locator("[data-role=shell-status]")
     line.wait_for()
-    assert "Advanced mode" in line.inner_text() and "Not collected yet" in line.inner_text()
+    assert "Full mode" in line.inner_text() and "Not collected yet" in line.inner_text()  # the mode it runs in, by name
 
 
 def test_basic_mode_marks_advanced_items(live_app, context):

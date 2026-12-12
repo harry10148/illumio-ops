@@ -824,7 +824,7 @@ def test_a_multicast_address_is_said_to_be_no_host(ctx):
     from illumio_ops.services.hosts import display_names
     said = "239.255.255.250 (multicast: a group of devices, not one host)"
     assert host_name({}, "ip:239.255.255.250", Language.EN) == said
-    assert host_name({}, "ip:ff02::fb", Language.ZH_TW) == "ff02::fb（多播位址：送給一群裝置，不是一台主機）"
+    assert host_name({}, "ip:ff02::fb", Language.ZH_TW) == "ff02::fb（多播位址：送給一群設備，不是一台主機）"
     assert host_name({}, "ip:10.0.0.5", Language.EN) == "10.0.0.5"
     assert display_names(ctx, {"ip:239.255.255.250", "ip:10.0.0.5"}, lang=Language.EN) == {
         "ip:239.255.255.250": said, "ip:10.0.0.5": "10.0.0.5"}

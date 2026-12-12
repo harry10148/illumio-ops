@@ -319,7 +319,7 @@ def test_users_and_processes_follow_the_unmanaged_addresses_with_the_rows_they_h
     assert sum("rankings by these cover only that share" in q for q in doc.data_quality) == 1
     zh = _section(_build(ctx, lang=Language.ZH_TW), "users")
     assert zh.title == "使用者與程式"
-    assert [b.title for b in zh.blocks[1:]] == ["依不重複目的端數的帳號名稱（不同主機的同名本機帳號合併）", "依連線數的程式"]
+    assert [b.title for b in zh.blocks[1:]] == ["依不重複目的端數的帳號名稱（不同主機的同名本機帳號合併）", "依連線次數的程式"]
 
 
 def test_users_ranked_when_present_and_the_missing_process_ranking_is_said(ctx):
@@ -349,7 +349,7 @@ def test_zero_user_coverage_says_so(ctx):
     # 6.6.0: no flow names a user or a process — the section is left out and one data note says so
     assert "users" not in {s.id for s in doc.sections}
     assert sum("names the initiating user or process" in q for q in doc.data_quality) == 1
-    assert sum("本報表沒有「使用者與程式」一節" in q for q in _build(ctx, lang=Language.ZH_TW).data_quality) == 1
+    assert sum("本報表沒有〈使用者與程式〉一節" in q for q in _build(ctx, lang=Language.ZH_TW).data_quality) == 1
 
 
 def test_users_chapter_opens_its_first_ranking_in_the_workbench(ctx):

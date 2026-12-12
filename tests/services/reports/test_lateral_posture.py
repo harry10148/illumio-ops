@@ -477,8 +477,8 @@ def test_detections_section_counts_and_lists(ctx):
     by_detector = next(b for b in _section(doc, "by_kind").blocks if isinstance(b, TableBlock))
     detail = next(b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock))
     assert {r[0]: r[1] for r in by_detector.rows if r[1]} == {
-        "Fan-out": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
-    assert detail.total_rows == 2 and detail.rows[0][1].startswith("Fan-out:")  # detector and detail share one column
+        "Fan-out on management ports": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
+    assert detail.total_rows == 2 and detail.rows[0][1].startswith("Fan-out on management ports:")  # detector and detail share one column
 
 
 def test_findings_say_how_they_were_chosen_beside_the_detections_counted(ctx):

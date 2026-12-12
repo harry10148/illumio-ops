@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 ZH = json.loads((Path(__file__).resolve().parents[2] / "illumio_ops" / "i18n" / "zh_TW.json").read_text())
+EN = json.loads((Path(__file__).resolve().parents[2] / "illumio_ops" / "i18n" / "en.json").read_text())
 
 BANNED = {
     # policy decisions: the console's own words
@@ -85,21 +86,108 @@ def test_taiwan_gate_catches_a_mainland_word():
     assert re.search(r"時間戳(?!記)", "帶時間戳監看") and not re.search(r"時間戳(?!記)", "帶時間戳記監看")
 
 
-_PAGE = re.compile(r"系統 › (.+?)(?=」|）| →|，|。|$)|「([^」›]+)」頁")
+# One name per thing (user 2026-12-12, 「有看到就修要有統一性」): the names that lost, and the one each thing is called.
+ONE_NAME = {
+    r"基本模式|進階模式": "輕量模式；需要保留流量的功能寫「告警或完整模式」",
+    r"需要告警模式|改為告警模式|改用告警|切換到告警": "需要／改為告警或完整模式（完整模式也可以）",
+    r"裝置": "設備",
+    r"(涉及|這台|特定|讀回|哪些)的?設備(?!與服務)|^設備$": "主機（host 是主機；設備只指網路設備或多播的一群設備）",
+    r"(?<![{\w])process(?:es)?(?![}\w])": "程式",
+    r"API 金鑰|寫入用 API key|金鑰的角色": "API key／寫入用 key",
+    r"事件型告警|流量型告警": "事件告警／流量告警",
+    r"排行": "排名",
+    r"首見|第一次出現": "首次出現",
+    r"最後見": "最後出現",
+    r"IP list": "IP List",
+    r"[Aa]udit 事件": "稽核事件",
+    r"信件|電子郵件|[Ee]mail(?! 地址)": "郵件",
+    r"\bGUI\b": "網頁介面",
+    r"(?<![「主])(調查|告警|偵測|報表)頁": "「調查」頁（頁名放在「」裡）",
+    r"跨環境管理連線|跨環境的管理 port": "跨環境管理 port 連線",
+    r"回報的判定|(?<!PCE )回報狀態": "回報判定（PCE 自己的健康狀態不算）",
+    r"PCE 無法回答": "PCE 無法回應",
+    r"「[^」]+」(報表|一節|一章|這節|表(?![格頭示達]))": "報表、章節與表的名稱放在〈〉裡；「」留給按鈕、選項、欄位、數字與頁面",
+}
 
 
-def _pages_named(text: str) -> set[str]:
-    return {a or b for a, b in _PAGE.findall(text)}
+@pytest.mark.parametrize("pattern", list(ONE_NAME))
+def test_zh_calls_each_thing_by_one_name(pattern):
+    hits = sorted(k for k, v in ZH.items() if re.search(pattern, _words(v)))
+    hits += [f"{d.relative_to(ROOT)}:{n}" for d in ZH_DOCS
+             for n, line in enumerate(d.read_text(encoding="utf-8").splitlines(), 1) if re.search(pattern, line)]
+    assert hits == [], f"use {ONE_NAME[pattern]!r}: {hits}"
 
 
-def test_a_page_named_in_a_sentence_is_a_page_in_the_menu():
-    """A sentence that sends the reader to a page names it as the menu does (「資料收集」頁 sent readers to a page the menu
-    calls 模式與資料來源, user 2026-12-12)."""
-    menu = {v for k, v in ZH.items() if k.startswith("nav_") and "{" not in v}
-    named = sorted((k, name) for k, v in ZH.items() if not k.startswith("nav_") for name in _pages_named(v) if name not in menu)
-    assert named == []
-    assert _pages_named("請到「資料收集」頁切換") == {"資料收集"}
-    assert _pages_named("（系統 › 模式與資料來源 → 保留）") == {"模式與資料來源"}
+def test_one_name_gate_catches_the_old_names():
+    def old(text: str) -> bool:
+        return any(re.search(p, _words(text)) for p in ONE_NAME)
+    assert old("不帶 process") and not old("{process} 連線")
+    assert old("在調查頁開啟") and not old("在「調查」頁開啟")
+    assert old("涉及設備") and not old("網路設備") and not old("送給一群設備")
+    assert old("需要告警模式") and not old("需要告警或完整模式")
+
+
+WEB = ROOT / "web" / "src"
+_NAV = re.compile(r"registerNav\(\{(.*?)\}\)", re.DOTALL)
+_TAB = re.compile(r'tabButton\("\w+", "(\w+)"\)|data-tab="\w+">\{t\("(\w+)"\)')
+
+
+def _menu() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """What the menu really shows, read from the pages' registerNav calls (6.20.6 checked the nav_ keys instead and let
+    「系統 › 報表設定」 through: that item is hidden, report settings moved under 報表 › 排程): section → the label keys
+    of the items not hidden, and page label key → the label keys of its tabs."""
+    sections: dict[str, set[str]] = {}
+    tabs: dict[str, set[str]] = {}
+    for f in sorted(WEB.rglob("*.tsx")):
+        text = f.read_text(encoding="utf-8")
+        shown = []
+        for body in _NAV.findall(text):
+            if "hidden: true" in body:
+                continue
+            section = re.search(r'section: "(\w+)"', body).group(1)
+            key = re.search(r'labelKey: "(\w+)"', body).group(1)
+            sections.setdefault(section, set()).add(key)
+            shown.append(key)
+        for key in shown:
+            tabs.setdefault(key, set()).update(a or b for a, b in _TAB.findall(text))
+    return sections, tabs
+
+
+_PAGE = re.compile(r"「([^」›『]+)」頁")
+
+
+def _misnamed(table: dict[str, str]) -> list[tuple[str, str]]:
+    sections, tabs = _menu()
+    label = {k: table[k] for keys in sections.values() for k in keys}
+    system = {table[k] for k in sections["system"]}
+    pages = {table[k] for s, keys in sections.items() if s != "system" for k in keys}
+    tab_of = {table[k]: {table[t] for t in tabs.get(k, ())} for k in label}
+    bad = []
+    for key, text in table.items():
+        if key.startswith("nav_"):
+            continue
+        for m in re.finditer(" › ", text):
+            before, after = text[:m.start()], text[m.end():]
+            first = next((name for name in sorted(pages | {table["nav_system"]}, key=len, reverse=True)
+                          if before.endswith(name)), None)
+            allowed = system if first == table["nav_system"] else tab_of.get(first, set())
+            if first is None or not any(after.startswith(name) for name in allowed):
+                bad.append((key, text[max(0, m.start() - 12):m.end() + 12]))
+        bad += [(key, name) for name in _PAGE.findall(text) if name not in pages | system]
+    return sorted(bad)
+
+
+@pytest.mark.parametrize("table", [ZH, EN], ids=["zh_TW", "en"])
+def test_a_page_named_in_a_sentence_is_a_page_in_the_menu(table):
+    """A sentence that sends the reader to a page names it as the menu shows it (「資料收集」頁 sent readers to a page the
+    menu calls 模式與資料來源, user 2026-12-12; 「系統 › 報表設定」 to an item no longer in the menu, 6.20.7)."""
+    assert _misnamed(table) == []
+
+
+def test_the_page_gate_catches_a_page_not_in_the_menu():
+    probe = dict(ZH, probe_a="請到「資料收集」頁切換", probe_b="門檻在「系統 › 報表設定」。", probe_c="見「報表 › 範本」的說明",
+                 probe_d="到「報表 › 排程」的報表設定")
+    assert [k for k, _ in _misnamed(probe) if k.startswith("probe_")] == ["probe_a", "probe_b"]
 
 
 def _words(text: str) -> str:
@@ -127,7 +215,6 @@ def test_a_decision_name_is_plain_words_then_the_pce_word():
         "term_decision_blocked": "已被擋下（Blocked）"}
 
 
-EN = json.loads((Path(__file__).resolve().parents[2] / "illumio_ops" / "i18n" / "en.json").read_text())
 
 zh_explicit = {
     "term_mode_idle": "Idle",
