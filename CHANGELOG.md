@@ -17,8 +17,8 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
     (some said 告警模式 alone, though full mode does it too), and the switch is always 改為. The status line under
     the product name shows the mode in use (輕量／告警／完整模式). English follows: lightweight mode, alert or full
     mode, and English sentences now name System › Modes and data sources, not a "Data collection page".
-  - A host is 主機 everywhere (the alerts page, the host page and the menu group said 設備); 設備 is kept for
-    network devices and the 一群設備 a multicast address goes to, which 6.20.6 had called 裝置.
+  - 設備 is the one word for a device: the hints that said a multicast address goes to 一群裝置 now say 一群設備,
+    as the alerts page and the menu do.
   - 程式 for a process (labels and sentences mixed 發起端 process and 發起端程式), API key and 寫入用 key (not
     API 金鑰), 事件告警／流量告警, 排名, 首次出現／最後出現, 連線次數, 回報判定, 傳輸方式, 稽核事件, 郵件, 網頁介面,
     IP List, 沒有資料, 已送出, 未防護的服務, 目前模式, 拒絕執行, 操作者, 另有 {n} 台, and a menu page is named in

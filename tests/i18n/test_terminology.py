@@ -91,7 +91,6 @@ ONE_NAME = {
     r"基本模式|進階模式": "輕量模式；需要保留流量的功能寫「告警或完整模式」",
     r"需要告警模式|改為告警模式|改用告警|切換到告警": "需要／改為告警或完整模式（完整模式也可以）",
     r"裝置": "設備",
-    r"(涉及|這台|特定|讀回|哪些)的?設備(?!與服務)|^設備$": "主機（host 是主機；設備只指網路設備或多播的一群設備）",
     r"(?<![{\w])process(?:es)?(?![}\w])": "程式",
     r"API 金鑰|寫入用 API key|金鑰的角色": "API key／寫入用 key",
     r"事件型告警|流量型告警": "事件告警／流量告警",
@@ -123,7 +122,7 @@ def test_one_name_gate_catches_the_old_names():
         return any(re.search(p, _words(text)) for p in ONE_NAME)
     assert old("不帶 process") and not old("{process} 連線")
     assert old("在調查頁開啟") and not old("在「調查」頁開啟")
-    assert old("涉及設備") and not old("網路設備") and not old("送給一群設備")
+    assert old("送給一群裝置") and not old("送給一群設備")
     assert old("需要告警模式") and not old("需要告警或完整模式")
 
 
