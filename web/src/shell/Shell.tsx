@@ -31,7 +31,8 @@ const COLLECTION_TONES: Record<ShellStatus["collection"], Tone> = {
 
 function StatusLine({ status }: { status: ShellStatus | null }) {
   if (!status) return <div className="nav-status muted">…</div>;
-  const mode = status.mode === "basic" ? `● ${t("mode_basic")}` : `◆ ${t("mode_advanced")}`;
+  const mode = status.collection_mode === "lightweight" ? `● ${t("mode_basic")}`
+    : `◆ ${t(status.collection_mode === "full" ? "mode_name_full" : "mode_name_alert")}`;
   return (
     <div className="nav-status" data-role="shell-status">
       <span data-tone={status.mode === "basic" ? "ok" : "adv"} className="nav-status-mode">{mode}</span>

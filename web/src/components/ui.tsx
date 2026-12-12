@@ -108,14 +108,14 @@ export function SeverityTag({ severity }: { severity: string }) {
   return <Tag tone={severityTone(severity)}>{key ? t(key) : severity}</Tag>;
 }
 
-/** ◆ for a feature that needs advanced mode, ● for one basic mode has; the word goes with the mark. */
+/** ◆ for a feature that needs alert or full mode, ● for one lightweight mode has; the word goes with the mark. */
 export function ModeMark({ needs }: { needs: "advanced" | "basic" }) {
   return needs === "advanced"
     ? <Tag tone="adv">◆ {t("mode_advanced")}</Tag>
     : <Tag tone="muted">● {t("mode_basic")}</Tag>;
 }
 
-/** What basic mode leaves out, said where the missing thing would be — never an empty panel. */
+/** What lightweight mode leaves out, said where the missing thing would be — never an empty panel. */
 export function NeedsAdvanced({ what }: { what: string }) {
   return (
     <div className="needs-advanced" data-role="needs-advanced">

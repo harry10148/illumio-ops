@@ -389,7 +389,7 @@ def test_the_failed_pull_as_a_document(tmp_path, pce):
     assert todo.nothing is False and todo.top and "so the rules were not evaluated. See “Rules not evaluated”" in todo.held
     assert "could not be had from the PCE, so the rules were not evaluated" in render_email(doc, tz=UTC).text
     zh = finish(_build(ctx, lang=Language.ZH_TW))
-    assert to_do(zh).held == "流量向 PCE 取不到，所以規則沒有評估。見〈沒有評估的規則〉。"
+    assert to_do(zh).held == "流量向 PCE 取不到，所以規則沒有評估。見〈未評估的規則〉。"
     assert _section(zh, "flows").blocks[0].paragraphs == ("這段期間的流量向 PCE 取不到：向 PCE 查詢失敗。",)
     # the PCE's own error is said once, in the data notes
     assert sum("traffic query poll failed" in line for line in doc.data_quality) == 1

@@ -17,34 +17,34 @@ verified_against:
 ```
 PCE ──API──> illumio-ops v6 ──syslog / TLS / Splunk HEC──> 你的 SIEM
               │
-              ├─ audit 事件          PCE 原樣（可選與 PCE 原生 syslog 相同的 CEF）
+              ├─ 稽核事件            PCE 原樣（可選與 PCE 原生 syslog 相同的 CEF）
               ├─ 偵測與告警          本產品的橫向移動偵測、竄改等，每則一筆
-              └─ 新連線（選用）      每個「來源 → 目的 × port」在基準期內第一次出現時一筆
+              └─ 新連線（選用）      每個「來源 → 目的 × port」在基準期內首次出現時一筆
 ```
 
-**不送流量紀錄。** PCE API 給的流量是「整天累計」的值：同一條連線的連線數與位元組在一天內一直變大。把它當成 log 送進 SIEM，SIEM 會一筆一筆加總，數字變成實際的好幾倍。要原始流量的客戶：
+**不送流量紀錄。** PCE API 給的流量是「整天累計」的值：同一條連線的連線次數與位元組在一天內一直變大。把它當成 log 送進 SIEM，SIEM 會一筆一筆加總，數字變成實際的好幾倍。要原始流量的客戶：
 
 - 地端 PCE：在 PCE 設定原生 syslog 轉送（`flow_summary`，每台 VEN 每個取樣區間一筆）。
 - SaaS：PCE 的 S3 匯出。
 
-illumio-ops 送的「新連線」事件**不帶連線數或位元組**，只說「這條連線第一次出現了」，SIEM 不會重複加總。
+illumio-ops 送的「新連線」事件**不帶連線次數或位元組**，只說「這條連線首次出現了」，SIEM 不會重複加總。
 
 ### 三種收集模式下會送出什麼
 
 | 來源 | 輕量（預設） | 告警 | 完整 |
 |---|---|---|---|
-| audit 事件 | 照常 | 照常 | 照常 |
-| 告警 | 只有事件型告警 | 全部 | 全部 |
+| 稽核事件 | 照常 | 照常 | 照常 |
+| 告警 | 只有事件告警 | 全部 | 全部 |
 | 偵測 | 不會產生 | 有 | 有 |
 | 新連線 | 不會產生 | 基準期滿後 | 基準期滿後 |
 
-輕量模式下，SIEM 頁對「偵測」「新連線」寫「需要告警模式」，不會顯示成正常但 0 筆。新連線要等本機累積滿基準期（預設 30 天，資料收集頁可改）才開始送：在那之前「第一次出現」不成立。
+輕量模式下，SIEM 頁對「偵測」「新連線」寫「需要告警或完整模式」，不會顯示成正常但 0 筆。新連線要等本機累積滿基準期（預設 30 天，在「系統 › 模式與資料來源」頁可改）才開始送：在那之前「首次出現」不成立。
 
 ## 2. 事件欄位
 
-### CEF（`cef`、`syslog_cef`；`cef_pce` 系列的非 audit 事件也是這個）
+### CEF（`cef`、`syslog_cef`；`cef_pce` 系列的非稽核事件也是這個）
 
-標頭的裝置一律是 `Illumio|illumio-ops|<版本>`；只有轉送的 audit 事件在 `cef_pce` 格式下標成 PCE（為了讓為 PCE 原生 syslog 寫的規則直接比對）。
+標頭的設備一律是 `Illumio|illumio-ops|<版本>`；只有轉送的稽核事件在 `cef_pce` 格式下標成 PCE（為了讓為 PCE 原生 syslog 寫的規則直接比對）。
 
 | 欄位 | 內容 |
 |---|---|
@@ -78,14 +78,14 @@ illumio-ops 送的「新連線」事件**不帶連線數或位元組**，只說�
 
 ### 新出現的管理連線
 
-管理 port（SSH 22、RDP 3389、SMB 445、WinRM 5985/5986、RPC 135）第一次出現的連線，是橫向移動最直接的線索：
+管理 port（SSH 22、RDP 3389、SMB 445、WinRM 5985/5986、RPC 135）首次出現的連線，是橫向移動最直接的線索：
 
 - Graylog：`cat:illumio_ops_new_connection AND dpt:(22 OR 3389 OR 445 OR 5985 OR 5986 OR 135)`
 - Splunk（HEC，JSON）：`sourcetype=illumio_ops kind=new_connection port IN (22,3389,445,5985,5986,135) | stats count by src_host, dst_host, port, decision`
 
 ### 一台主機短時間連到很多主機
 
-本產品的扇出偵測已經算好；在 SIEM 裡可以再按來源彙總新連線看趨勢：
+本產品的管理 port 扇出偵測已經算好；在 SIEM 裡可以再按來源彙總新連線看趨勢：
 
 - Splunk：`sourcetype=illumio_ops kind=new_connection | bin _time span=1h | stats dc(dst_host) as targets by _time, src_host | where targets >= 10`
 
@@ -97,13 +97,13 @@ labels 在 `cs1`／`cs2`（JSON 的 `src_labels`／`dst_labels`）。例如 dev 
 
 ### 把偵測和 PCE 的 audit 對起來
 
-偵測主機上近期的竄改或 VEN 事件：VEN 產生的 audit 事件（例如 `agent.tampering`）在 CEF 的 `duser` 是主機名稱，可以和偵測的 `shost` 對起來；Workload href 在偵測的 `cs3` 與 audit 事件 `cs4`（notifications JSON）裡。
+偵測主機上近期的竄改或 VEN 事件：VEN 產生的稽核事件（例如 `agent.tampering`）在 CEF 的 `duser` 是主機名稱，可以和偵測的 `shost` 對起來；Workload href 在偵測的 `cs3` 與稽核事件 `cs4`（notifications JSON）裡。
 
 ## 4. 注意
 
 - labels 是流量發生當時的 labels（新連線事件記錄的是那時的 label set）。
 - 新連線只看 port 小於 49152 的服務（動態 port 是用戶端或 RPC 端點，不是新服務）。
-- 「排除公網位址」（預設勾選）：任一端是公網位址或多播位址（送給一群裝置，不是一台主機）、且不是 PCE 上 Workload 的新連線不送，只留東西向；網際網路對防火牆公網位址的掃描不會灌進 SIEM。主機本身用公網位址編號的環境，PCE 上有 Workload 的那一端仍算內部。要看南北向的新連線就取消勾選。
+- 「排除公網位址」（預設勾選）：任一端是公網位址或多播位址（送給一群設備，不是一台主機）、且不是 PCE 上 Workload 的新連線不送，只留東西向；網際網路對防火牆公網位址的掃描不會灌進 SIEM。主機本身用公網位址編號的環境，PCE 上有 Workload 的那一端仍算內部。要看南北向的新連線就取消勾選。
 - 偵測照常評估所有連線，橫向移動頁看得到網際網路來源與連到外部的偵測。橫向移動告警規則的「排除」預設勾選「公網位址」：所有來源都是公網位址，或所有目標都是公網位址的偵測不發告警（不是 Workload 的多播位址也算在內），所以也不會以告警送進 SIEM。「排除」還可以加 Label、位址或網段，以及 PCE 上的 IP List（每次清冊同步時一併更新；PCE 上已刪除的 IP List 不再符合任何位址；某次讀取失敗時，到下次讀到之前 IP List 暫不符合任何位址，寧可多發告警）。送到 SIEM 的「偵測」來源不套用告警規則，所有偵測都會送。
-- 「遮罩個人資料」開啟時：audit 的管理者 email、來源位址、變更內容文字，以及偵測與告警裡的帳號都換成 `[REDACTED]`；主機與 Workload 的位址保留。
+- 「遮罩個人資料」開啟時：稽核事件的管理者郵件地址、來源位址、變更內容文字，以及偵測與告警裡的帳號都換成 `[REDACTED]`；主機與 Workload 的位址保留。
 - DLQ 的訊息保留送出當時的格式；目的地之後改了遮罩、主機、port 或格式，那些訊息不會重送到新設定。

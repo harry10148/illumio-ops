@@ -1,4 +1,4 @@
-"""Rule Hit Count on System › Report settings (spec §6.5 RHC): status, confirm, turn on; SaaS refusal in words."""
+"""Rule Hit Count under Reports › Schedules, report settings (spec §6.5 RHC): status, confirm, turn on; SaaS refusal in words."""
 from tests.e2e.conftest import sign_in
 
 ORG = "/api/v2/orgs/1"

@@ -249,7 +249,7 @@ def test_basic_mode_explains_not_empty(context, live_app):
     page = _open(context, live_app, "/detect")
     expect(page.locator("[data-role=detections-need-mode] [data-role=needs-advanced]")).to_have_count(1)
     strip = page.locator("[data-role=kpi-strip]")
-    expect(strip.locator("[data-kpi=new_week] [data-reason]")).to_have_text("Needs advanced mode")
+    expect(strip.locator("[data-kpi=new_week] [data-reason]")).to_have_text("Needs alert or full mode")
     expect(strip.locator(".kpi-value")).to_have_count(0)  # nothing computed until the traffic is read
 
 

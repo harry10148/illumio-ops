@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.7] - 2026-12-12
+
+### Changed
+
+- One name per thing across the Traditional Chinese text, after a full read for "same thing, two names":
+  - The collection modes go by the names the setting shows: 輕量模式, 告警模式, 完整模式. 基本模式 was 輕量模式 under
+    another name, and 進階模式 meant "alert or full", so features that need kept traffic now say 需要告警或完整模式
+    (some said 告警模式 alone, though full mode does it too), and the switch is always 改為. The status line under
+    the product name shows the mode in use (輕量／告警／完整模式). English follows: lightweight mode, alert or full
+    mode, and English sentences now name System › Modes and data sources, not a "Data collection page".
+  - 設備 is the one word for a device: the hints that said a multicast address goes to 一群裝置 now say 一群設備,
+    as the alerts page and the menu do.
+  - 程式 for a process (labels and sentences mixed 發起端 process and 發起端程式), API key and 寫入用 key (not
+    API 金鑰), 事件告警／流量告警, 排名, 首次出現／最後出現, 連線次數, 回報判定, 傳輸方式, 稽核事件, 郵件, 網頁介面,
+    IP List, 沒有資料, 已送出, 未防護的服務, 目前模式, 拒絕執行, 操作者, 另有 {n} 台, and a menu page is named in
+    「」 (「調查」頁).
+  - Each detector and the alert rule on it share one name, in both languages: 管理 port 扇出 (Fan-out on
+    management ports), 跨環境管理 port 連線, 帳號從新的來源主機連線, 可疑工具連線內部主機, 連線方向反轉, 既有主機對
+    出現新的服務 port. The SIEM detection title and alert email use the new name; detections and rules are keyed by
+    id, so nothing fires again, but a SIEM search on an old title needs the new one.
+  - A report, section or table named in a sentence is written in 〈〉, as most already were; 「」 is for buttons,
+    options, columns, numbers and pages.
+- Report headings keep the case they were written in: the table headers, table labels, cover line and appendix were
+  shown in capitals, which made Full and Provision read FULL and PROVISION. The GUI already did this.
+
+### Fixed
+
+- 6.20.6 sent readers to 系統 › 報表設定 and 系統 › 通知通道, which are no longer in the menu: report settings are
+  under 報表 › 排程 and notification channels under 告警規則與通知 › 通知通道. The page gate read the translation
+  keys, not the menu, so it let them through; it now reads the menu the pages register (hidden items left out) and
+  their tabs, for English too. A gate keeps the names that lost out of zh_TW and the Chinese docs.
+
 ## [6.20.6] - 2026-12-12
 
 ### Changed

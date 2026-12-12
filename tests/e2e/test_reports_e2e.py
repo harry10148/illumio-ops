@@ -437,7 +437,7 @@ def test_traffic_card_explains_on_demand_without_mode_label(context, live_app):
     cards = page.locator("[data-role=report-catalog] .rpt-card")
     card = page.locator("[data-report-type=traffic]")
     expect(card).to_contain_text("Queries the PCE when made; slower")
-    assert all("Basic mode" not in text for text in cards.all_text_contents())
+    assert all("Lightweight mode" not in text and "Basic mode" not in text for text in cards.all_text_contents())
 
 
 def test_recent_shows_conclusion(context, live_app):

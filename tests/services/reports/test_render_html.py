@@ -147,7 +147,7 @@ def test_pending_findings_are_said_in_every_renderer(lang, findings, pending, ex
 @pytest.mark.parametrize(("lang", "findings", "pending", "expected"), [
     (Language.EN, (), (),
      ("This install runs in lightweight mode, which produces no detections, so none are listed here. To have them, "
-      "switch to alert or full mode on the Data collection page.")),
+      "switch to alert or full mode on System › Modes and data sources.")),
     (Language.ZH_TW, (), (),
      "這個安裝是輕量模式，不會產生偵測，所以這裡不會列出；要有偵測，請到「系統 › 模式與資料來源」頁改為告警或完整模式。"),
     (Language.EN, (Finding(severity=Severity.HIGH, title="Open RDP", why="w", action="a"),), (),
