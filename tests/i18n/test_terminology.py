@@ -28,8 +28,8 @@ BANNED = {
     r"\bworkloads?\b|\bWorkloads\b|工作負載": "主機（一般）或 Workload（PCE 物件）",
     r"\blabels?\b|標籤": "Label",
     r"\bagent\b|(?<!Lost )\bAgent\b": "VEN（PCE 的事件名 Lost Agent 除外）",
-    r"規則集|\brule-?sets?\b": "Ruleset",
-    r"\bdeny 規則|\bdeny rules?\b|拒絕規則|\boverride deny\b": "Deny Rule／Override Deny",
+    r"規則集|\brule-?sets?\b|\bRule[ -]?Sets?\b": "Ruleset",
+    r"\b[Dd]eny 規則|\b[Dd]eny rules?\b|拒絕規則|\b[Oo]verride deny\b": "Deny Rule／Override Deny",
     r"\bboundary\b|enforcement boundary": "Deny Rule 或「邊界」",
     r"\b[Ss]ervices?\b": "服務",
     r"\b[Pp]olicy\b": "政策",
@@ -41,6 +41,65 @@ BANNED = {
     # a sentence states what was observed or a fixed rule, never a guess at the cause (user 2026-11-03)
     r"多半|可能代表|攻擊者已|人或腳本": "只寫觀察到的事實或固定規則，不寫推論",
 }
+
+
+# Taiwan usage, not the mainland's (user 2026-12-12: 用詞都要是台灣用詞用語). Each pattern is the mainland word; the comment
+# names the Taiwan one. Words both sides use (設備, 多播, 告警, 公網, 日誌, 算法 as a way of counting) are not here.
+MAINLAND = {
+    r"在線(?!上)": "線上",
+    r"客戶端": "用戶端",
+    r"服務端": "目的端（流量的那一端）或伺服器端",
+    r"安裝包": "安裝套件",
+    r"時間戳(?!記)": "時間戳記",
+    r"拉取|拉資料": "查詢、讀取",
+    r"去重": "排除重複",
+    r"批量": "批次",
+    r"回退": "退回",
+    r"入站|出站": "連入／連出",
+    r"聚合": "彙總",
+    r"下發": "送到",
+    r"按需": "依需要",
+    r"前綴": "前置、安裝目錄",
+    r"安全策略|安全原則|安全性政策": "安全政策",
+    r"本地": "本機",
+    r"非活動": "非作用中",
+    r"未受管": "非受管",
+    r"審批": "核准",
+    r"帶過(?![來去])": "遷移（「帶過」在台灣讀作略過；「帶過來」不算）",
+}
+ROOT = Path(__file__).resolve().parents[2]
+ZH_DOCS = [ROOT / "README_zh.md", ROOT / "docs" / "INDEX.md", *sorted((ROOT / "docs" / "guide").glob("*.md")),
+           ROOT / "docs" / "reference" / "v6-rest-api.md", ROOT / "scripts" / "gen_api_reference.py"]
+
+
+@pytest.mark.parametrize("pattern", list(MAINLAND))
+def test_zh_is_taiwan_usage(pattern):
+    hits = sorted(k for k, v in ZH.items() if re.search(pattern, _words(v)))
+    hits += [f"{d.relative_to(ROOT)}:{n}" for d in ZH_DOCS
+             for n, line in enumerate(d.read_text(encoding="utf-8").splitlines(), 1) if re.search(pattern, line)]
+    assert hits == [], f"use {MAINLAND[pattern]!r}: {hits}"
+
+
+def test_taiwan_gate_catches_a_mainland_word():
+    assert re.search(r"在線(?!上)", "{n} 台 VEN 在線") and not re.search(r"在線(?!上)", "這些主機在線上")
+    assert re.search(r"時間戳(?!記)", "帶時間戳監看") and not re.search(r"時間戳(?!記)", "帶時間戳記監看")
+
+
+_PAGE = re.compile(r"系統 › (.+?)(?=」|）| →|，|。|$)|「([^」›]+)」頁")
+
+
+def _pages_named(text: str) -> set[str]:
+    return {a or b for a, b in _PAGE.findall(text)}
+
+
+def test_a_page_named_in_a_sentence_is_a_page_in_the_menu():
+    """A sentence that sends the reader to a page names it as the menu does (「資料收集」頁 sent readers to a page the menu
+    calls 模式與資料來源, user 2026-12-12)."""
+    menu = {v for k, v in ZH.items() if k.startswith("nav_") and "{" not in v}
+    named = sorted((k, name) for k, v in ZH.items() if not k.startswith("nav_") for name in _pages_named(v) if name not in menu)
+    assert named == []
+    assert _pages_named("請到「資料收集」頁切換") == {"資料收集"}
+    assert _pages_named("（系統 › 模式與資料來源 → 保留）") == {"模式與資料來源"}
 
 
 def _words(text: str) -> str:

@@ -17,7 +17,7 @@ verified_against:
 
 | 文件 | 內容 | 給誰看 |
 |---|---|---|
-| [guide/v6-installation.md](guide/v6-installation.md) | 硬體建議、全新安裝、首次登入、從 5.x 升級、v6 升級、回退、救援指令、移除 | 安裝與維運人員 |
+| [guide/v6-installation.md](guide/v6-installation.md) | 硬體建議、全新安裝、首次登入、從 5.x 升級、v6 升級、退回 5.x、救援指令、移除 | 安裝與維運人員 |
 | [guide/v6-siem-east-west.md](guide/v6-siem-east-west.md) | SIEM 轉送送什麼、不送什麼，以及在 SIEM 裡看東西向連線的做法 | 已有 SIEM 的客戶 |
 | [reference/v6-rest-api.md](reference/v6-rest-api.md) | 網頁介面使用的每一個 API 操作（由 API 契約產生） | 整合與開發人員 |
 
