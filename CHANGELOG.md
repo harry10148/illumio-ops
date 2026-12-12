@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.6] - 2026-12-12
+
+### Changed
+
+- Traditional Chinese uses Taiwan's words, not the mainland's: 線上 (online, the VEN status report and VEN overview),
+  用戶端, 目的端 (the serving side in the workbench and rule summaries, as the alert conditions already said),
+  時間戳記, 批次, 安全政策, 本機, 非受管, 非作用中, 送到 (policy sent to VENs), 限縮 (rules), 儲存 (flows kept locally);
+  the guides and README say 安裝套件, 退回 5.x, 安裝目錄, 排除重複, 彙總, 連入. The migration report's sections read
+  原樣遷移／轉換後遷移／未遷移 (「帶過」 reads as "skipped over" in Taiwan). A gate keeps the mainland words out of
+  zh_TW and the Chinese docs.
+- One name per thing: 連線量暴增, 目錄查詢暴增, 非管理群組使用管理 port, 資料匯集, 解除配對, 事件嚴重度, 收件者, Ruleset,
+  Deny Rule, Override Deny, 發起端程式, 勒索評等, Provision 說明 (the audit report's provision column).
+- On an install shown in Traditional Chinese, the SIEM detection titles and alert emails use the new names (for
+  example 量暴增 is now 連線量暴增). Detections, alerts and rules are keyed by id, not by these names, so nothing
+  fires again; a SIEM search on the old Chinese title needs the new one.
+
+### Fixed
+
+- Sentences that sent the reader to the 「資料收集」 page, 「橫向移動」 settings or 設定 → 報表 named pages the menu
+  does not have; they now name 系統 › 模式與資料來源, 系統 › 橫向移動設定 and 系統 › 報表設定, and a gate checks that
+  every page a sentence names is in the menu. The schedule hints said 恢復 for the button labelled 繼續.
+
 ## [6.20.5] - 2026-12-12
 
 ### Fixed
