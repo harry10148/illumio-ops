@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.8] - 2026-12-12
+
+### Fixed
+
+- On a lightweight install, System › Lateral movement settings said under each of its 21 detectors that no traffic
+  is kept and how to change the mode. The page now says it once at the top, and each detector shows only its state.
+  That line also said 完整或告警收集模式; it now says 告警或完整模式, as everywhere else.
+- The reports list called its email column 寄信, and the SMTP hint said each recipient gets one 信; they now say 寄送
+  and 郵件, as the rest of the report and channel pages do. A gate keeps these forms out.
+
 ## [6.20.7] - 2026-12-12
 
 ### Changed
