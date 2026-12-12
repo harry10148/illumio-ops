@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.9] - 2026-12-12
+
+### Fixed
+
+- Three Traditional Chinese strings ran an English word into the Chinese next to it: API key新增 (the alert rule on
+  API key changes), API key錯誤 (its explanation, both from the 6.20.7 rename of API 金鑰) and Provision其他 (the
+  error when a Ruleset has Draft changes). They now have the space every other string has, and a gate checks every
+  zh_TW string and Chinese doc for it.
+
+### Notes
+
+- Reports generated before 6.20.7, and the conclusions the Reports page stored for them, keep the wording and the
+  capitals they were generated with (for example 跨環境管理連線). The page shows what was saved at the time;
+  generating the report again gives the current wording.
+
 ## [6.20.8] - 2026-12-12
 
 ### Fixed

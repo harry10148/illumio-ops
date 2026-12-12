@@ -129,6 +129,34 @@ def test_one_name_gate_catches_the_old_names():
     assert old("需要完整或告警收集模式") and old("寄信需要") and old("收到一封列出新告警的信。") and not old("可信")
 
 
+# A space between Chinese and an English word or a number, as everywhere else ("API key 新增", "{n} 台"). 6.20.7 left
+# "API key新增" when it renamed API 金鑰; code spans and link targets in the docs are not prose.
+_GLUED = re.compile(r"[A-Za-z0-9][一-鿿]|[一-鿿][A-Za-z0-9]")
+
+
+def _prose(line: str) -> str:
+    return re.sub(r"`[^`]*`|\]\([^)]*\)", "", line)
+
+
+def test_zh_puts_a_space_between_chinese_and_english():
+    hits = sorted(k for k, v in ZH.items() if _GLUED.search(v))
+    for d in ZH_DOCS:
+        if d.suffix != ".md":
+            continue
+        fenced = False
+        for n, line in enumerate(d.read_text(encoding="utf-8").splitlines(), 1):
+            if line.startswith("```"):
+                fenced = not fenced
+            elif not fenced and _GLUED.search(_prose(line)):
+                hits.append(f"{d.relative_to(ROOT)}:{n}")
+    assert hits == [], f"put a space between Chinese and English: {hits}"
+
+
+def test_the_space_gate_catches_glued_words():
+    assert _GLUED.search("API key新增") and _GLUED.search("一起 Provision其他") and _GLUED.search("共3台")
+    assert not _GLUED.search("API key 新增") and not _GLUED.search("{n} 台") and not _GLUED.search(_prose("用 `ops`跑"))
+
+
 WEB = ROOT / "web" / "src"
 _NAV = re.compile(r"registerNav\(\{(.*?)\}\)", re.DOTALL)
 _TAB = re.compile(r'tabButton\("\w+", "(\w+)"\)|data-tab="\w+">\{t\("(\w+)"\)')
