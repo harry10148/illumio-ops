@@ -363,7 +363,7 @@
   "focus_why_lightweight": "Lightweight mode keeps no traffic, so connections are not watched as they happen. Switch to alert or full mode on System › Modes and data sources.",
   "nav_system_lateral": "Lateral movement settings",
   "lateral_status_title": "Analysis status",
-  "lateral_needs_traffic": "Lateral-movement analysis needs full or alert collection mode.",
+  "lateral_needs_traffic": "No traffic is kept in this collection mode (or collection is off), so the detectors below do not run. To have lateral-movement and anomaly detection, switch to alert or full mode:",
   "lateral_go_collection": "Modes and data sources",
   "lateral_baseline": "Baseline collected: {days} of {required} days",
   "lateral_baseline_backfilling": "The initial backfill is still running; new management connections are reported once it finishes.",

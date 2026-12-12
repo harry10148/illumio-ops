@@ -95,7 +95,9 @@ function splitList(text: string): string[] {
   return text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 }
 
-function DetectorList({ items, titleKey }: { items: DetectorStatusView[]; titleKey: string }) {
+/** `said`: the page already says why no detector runs (no traffic kept), so a row shows only its state, not that
+ *  sentence once per detector (6.20.8: 21 times on a lightweight install). */
+function DetectorList({ items, titleKey, said }: { items: DetectorStatusView[]; titleKey: string; said: boolean }) {
   if (items.length === 0) return null;
   return (
     <>
@@ -105,7 +107,7 @@ function DetectorList({ items, titleKey }: { items: DetectorStatusView[]; titleK
           <li key={d.detector} data-detector={d.detector}>
             <span className="status-name">{label(DETECTOR_KEYS, d.detector)}</span>
             <span className="badge" data-tone={STATE_TONES[d.state] ?? "neutral"}>{label(STATE_KEYS, d.state)}</span>
-            {d.reason_key && <span className="hint">{detectorLine(d)}</span>}
+            {d.reason_key && !(said && d.state === "collection_off") && <span className="hint">{detectorLine(d)}</span>}
           </li>
         ))}
       </ul>
@@ -300,7 +302,7 @@ export function Lateral() {
       <div className="card" data-role="lateral-status">
         <h2>{t("lateral_status_title")}</h2>
         {!st.collected && (
-          <p className="notice">
+          <p className="notice" data-role="lateral-needs-traffic">
             {t("lateral_needs_traffic")} <Link to="/system/collection">{t("lateral_go_collection")}</Link>
           </p>
         )}
@@ -313,8 +315,8 @@ export function Lateral() {
           {" · "}
           {st.exposure_last_ok_at ? t("lateral_exposure_last", { at: formatTime(st.exposure_last_ok_at, lang) }) : t("lateral_exposure_never")}
         </p>
-        <DetectorList titleKey="lateral_detectors_lateral" items={st.detectors.filter((d) => !ANOMALY_DETECTORS.has(d.detector))} />
-        <DetectorList titleKey="lateral_detectors_anomaly" items={st.detectors.filter((d) => ANOMALY_DETECTORS.has(d.detector))} />
+        <DetectorList said={!st.collected} titleKey="lateral_detectors_lateral" items={st.detectors.filter((d) => !ANOMALY_DETECTORS.has(d.detector))} />
+        <DetectorList said={!st.collected} titleKey="lateral_detectors_anomaly" items={st.detectors.filter((d) => ANOMALY_DETECTORS.has(d.detector))} />
         {st.stale_selectors.map((s) => (
           <p key={`${s.setting}-${s.key}-${s.value}`} className="badge" data-tone="warn">
             {t("lateral_stale_selector", { setting: label(SETTING_KEYS, s.setting), key: s.key, value: s.value })}

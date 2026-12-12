@@ -34,6 +34,23 @@ def test_basic_mode_explained_across_pages(context, live_app):
     expect(page.locator("[data-role=data-status]")).to_contain_text("Lightweight mode keeps no traffic")
 
 
+def test_lateral_settings_say_once_why_no_detector_runs(context, live_app):
+    """6.20.8: a lightweight install showed the same no-traffic sentence under each of 21 detectors; the page says it
+    once, and each detector shows only its state."""
+    from illumio_ops.services.analysis.detect import run_detection
+    _basic(live_app)
+    run_detection(live_app.ctx)
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    open_system(page, "Lateral movement settings")
+    expect(page.locator("[data-role=lateral-needs-traffic]")).to_contain_text("switch to alert or full mode")
+    rows = page.locator("[data-role=lateral-status] [data-detector]")
+    expect(rows.first).to_be_visible()
+    assert rows.count() > 10
+    assert page.locator("[data-role=lateral-status] [data-detector] .hint").count() == 0
+    assert page.locator("[data-role=lateral-status]").inner_text().count("No traffic is kept") == 1
+
+
 def test_advanced_mode_has_no_basic_box(context, live_app):
     page = context.new_page()
     sign_in(page, live_app.url)
