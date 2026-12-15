@@ -108,7 +108,12 @@ def test_action_filter_and_search_cross_category(context, live_app):
     page.goto(f"{live_app.url}/alert-rules?rule=new")
     picker = page.locator("[data-role=event-picker]")
     picker.locator("input[name=event_verb][value=delete]").check()
-    visible_types = picker.locator("input[data-event-type]").evaluate_all("els => els.map(e => e.dataset.eventType)")
+    # evaluate_all reads the list once without waiting: the catalog arrives by its own request after the form shows,
+    # so wait for the filtered list before reading it.
+    types = picker.locator("input[data-event-type]")
+    expect(types.first).to_be_visible()
+    expect(picker.locator("input[data-event-type]:not([data-event-type$='.delete'])")).to_have_count(0)
+    visible_types = types.evaluate_all("els => els.map(e => e.dataset.eventType)")
     assert visible_types and all(event_type.endswith(".delete") for event_type in visible_types)
     # Choose a category other than the category containing user.sign_in, then search globally.
     user_category = next(event.category for event in catalog() if event.event_type == "user.sign_in")
