@@ -30,7 +30,7 @@ class CEFFormatter(PceNativeCEFFormatter):
 
     Same keys, order and Signature IDs (`event_type.status`) as `cef_pce`; rt is epoch milliseconds, values are
     CEF-escaped, empty values are omitted (5.x 2026-09-12: SOC rules written against the PCE's own syslog match
-    either format)."""
+    either format). Audit events also carry `act` (the action, e.g. inactive_ven_cleanup) and `cs5` (event_type)."""
 
     def __init__(self, *, pce_fqdn: str = "", pce_version: str = "unknown") -> None:
         super().__init__(pce_fqdn=pce_fqdn, pce_version=pce_version, dialect="arcsight")

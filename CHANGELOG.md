@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Added
+
+- Audit events in the `cef` and `syslog_cef` formats carry the action in a key of its own: `act` (the part of
+  event_type after the resource, for example `inactive_ven_cleanup`) and `cs5` with `cs5Label=event_type` (the whole
+  event_type, without the status). A SIEM had to cut the action out of the Signature ID, which loses its last part
+  when the PCE leaves the status empty. `cef_pce` still mirrors the PCE's own line and does not add them.
+
 ## [6.20.9] - 2026-12-12
 
 ### Fixed

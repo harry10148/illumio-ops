@@ -165,7 +165,9 @@ class PceNativeCEFFormatter(Formatter):
                not escaped; empty-valued keys are kept (`outcome=`).
     arcsight — same keys, order and Signature IDs, but rt as epoch
                milliseconds (unambiguous, no device-timezone guessing),
-               values escaped per the CEF spec, empty-valued keys omitted.
+               values escaped per the CEF spec, empty-valued keys omitted,
+               plus act (the action part of event_type) and cs5 (event_type)
+               after cat, so the action has a fixed key of its own.
                ArcSight limits cs1-cs6 to 4,000 characters, which is exactly
                why the PCE chunks resource_changes at 3,995 (see
                _resource_changes_chunks); the chunking is shared.
@@ -215,6 +217,14 @@ class PceNativeCEFFormatter(Formatter):
         self._kv(ext, "dst", dst)
         self._kv(ext, "outcome", status or "")
         ext.append("cat=audit_events")
+        if self._arcsight:
+            # The action is otherwise only inside the Signature ID (event_type.status, and the status part is absent
+            # when the PCE leaves it null), so a SIEM had to cut it out of the header. act (deviceAction) carries the
+            # part after the resource, cs5 the whole event_type without status: fixed keys a parser can map.
+            # Not in the graylog dialect, which stays field-for-field the PCE's own line.
+            self._kv(ext, "act", event_type.split(".", 1)[-1])
+            self._kv(ext, "cs5", event_type)
+            ext.append("cs5Label=event_type")
         if action is not None:
             if action.get("api_endpoint") is not None:
                 self._kv(ext, "request", action["api_endpoint"])
