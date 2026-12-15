@@ -71,14 +71,11 @@ illumio-ops 送的「新連線」事件**不帶連線次數或位元組**，只�
 
 鍵與順序沿用 PCE 原生 syslog：標頭的 Signature ID 是 `<event_type>.<status>`（PCE 沒給 status 時只有 `<event_type>`，段數會少一段），`outcome` 是 status（success、failure），`cs1` 是事件 href，`cs2` 是 resource_changes（JSON）。
 
-動作不必從 Signature ID 切出來：`cef`、`syslog_cef` 格式的稽核事件另外帶兩個固定的鍵，在 `cat=audit_events` 之後。
+動作不必從 Signature ID 切出來：`cef`、`syslog_cef` 格式的稽核事件在整行最後多一個 `act`（CEF 的 deviceAction），值是 event_type 第一個 `.` 之後的部分，例如 `system_task.inactive_ven_cleanup` 的 `act=inactive_ven_cleanup`、`user.sign_in` 的 `act=sign_in`。放在最後，原有每個鍵的位置都不變。
 
-| 欄位 | 內容 | 例 |
-|---|---|---|
-| `act` | 動作：event_type 第一個 `.` 之後的部分 | `inactive_ven_cleanup`、`sign_in`、`create` |
-| `cs5`（`cs5Label=event_type`） | 完整的 event_type，不含 status | `system_task.inactive_ven_cleanup` |
+本產品自己的事件（偵測、告警、新連線）的 `act` 是流量判定（allowed、blocked 等）；兩者以 `cat` 區分（稽核事件是 `audit_events`）。依 `act` 分組統計時請先篩選 `cat`。
 
-`cef_pce` 格式逐欄比照 PCE 自己送出的行，不加這兩個鍵。CEF 的延伸欄位是 `鍵=值`，請依鍵名解析，不要依位置：值是空的鍵會省略（例如沒有 API 呼叫的事件沒有 `request`），後面的鍵就會往前移。
+`cef_pce` 格式逐欄比照 PCE 自己送出的行，不加 `act`。CEF 的延伸欄位是 `鍵=值`，請依鍵名解析，不要依位置：值是空的鍵會省略（例如沒有 API 呼叫的事件沒有 `request`），後面的鍵就會往前移。
 
 ### JSON（`json`、`syslog_json`、Splunk HEC）
 

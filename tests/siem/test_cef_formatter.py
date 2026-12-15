@@ -45,9 +45,9 @@ def test_cef_audit_event_is_pce_shaped_with_epoch_rt():
     line = CEFFormatter(pce_version="26.2.20").format_event(AUDIT)
     assert line.startswith("CEF:0|Illumio|PCE|26.2.20|sec_policy.create.success|Sec Policy Create Success|3|")
     e = _ext(line)
-    assert list(e) == ["rt", "dvchost", "duid", "duser", "dst", "outcome", "cat", "act", "cs5", "cs5Label",
-                       "request", "requestMethod", "reason", "cs2", "cs2Label", "cn2", "cn2Label", "cs1Label", "cs1"]
-    assert e["act"] == "create" and e["cs5"] == "sec_policy.create" and e["cs5Label"] == "event_type"
+    assert list(e) == ["rt", "dvchost", "duid", "duser", "dst", "outcome", "cat", "request", "requestMethod",
+                       "reason", "cs2", "cs2Label", "cn2", "cn2Label", "cs1Label", "cs1", "act"]
+    assert e["act"] == "create"
     assert e["rt"] == "1775649600250"
     assert e["dvchost"] == "pce.example.com"
     assert e["duid"] == "11" and e["duser"] == "admin@example.com"
@@ -60,16 +60,22 @@ def test_cef_audit_event_is_pce_shaped_with_epoch_rt():
 
 def test_cef_audit_action_has_a_fixed_key_whatever_the_status():
     """A SIEM parser had to cut the action out of the Signature ID, whose shape changes when the PCE leaves status
-    null; act / cs5 give it keys of their own (reported on system_task.inactive_ven_cleanup)."""
+    null; act gives it a key of its own (reported on system_task.inactive_ven_cleanup). It goes last, after the
+    cs3 continuation too, so every key the line had before keeps its place; cs5 stays free (ops events: facts)."""
     ev = {"event_type": "system_task.inactive_ven_cleanup", "status": "success", "severity": "info",
           "timestamp": "2026-11-09T08:18:08.249Z", "created_by": {"system": {}}, "href": "/orgs/1/events/x",
           "resource_changes": [{"uuid": "u", "resource": {"org_setting": {"format": "JSON"}}, "change_type": "update",
                                 "changes": {"inactive_ven_cleanup_next_run_timestamp": {"before": "a", "after": "b"}}}]}
-    e = _ext(CEFFormatter(pce_fqdn="pce.example.com").format_event(ev))
+    line = CEFFormatter(pce_fqdn="pce.example.com").format_event(ev)
+    e = _ext(line)
     assert e["act"] == "inactive_ven_cleanup" and e["outcome"] == "success"
-    assert e["cs5"] == "system_task.inactive_ven_cleanup" and e["cs5Label"] == "event_type"
+    assert line.endswith(" act=inactive_ven_cleanup") and "cs5" not in e
     e = _ext(CEFFormatter().format_event({**ev, "event_type": "user.pce_session_terminated", "status": None}))
-    assert e["act"] == "pce_session_terminated" and e["cs5"] == "user.pce_session_terminated" and "outcome" not in e
+    assert e["act"] == "pce_session_terminated" and "outcome" not in e
+    big = {**ev, "resource_changes": [{"uuid": "u", "resource": {"workload": {"href": "/w/1"}}, "change_type": "update",
+                                       "changes": {"x": {"before": "a" * 5000, "after": ""}}}]}
+    e = _ext(CEFFormatter().format_event(big))
+    assert list(e)[-3:] == ["cs3", "cs3Label", "act"]
 
 
 def test_cef_audit_omits_empty_values_unlike_graylog_dialect():
