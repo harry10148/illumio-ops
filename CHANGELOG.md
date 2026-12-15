@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Added
+
+- Audit events in the `cef` and `syslog_cef` formats end with `act`, the action: the part of event_type after the
+  resource, for example `act=inactive_ven_cleanup`. A SIEM had to cut the action out of the Signature ID, which loses
+  its last part when the PCE leaves the status empty. It is the last key, so every key the line had before stays in
+  its place. `cef_pce` still mirrors the PCE's own line and does not add it.
+
+### Notes
+
+- This product's own events (detections, alerts, new connections) already use `act` for the traffic decision
+  (allowed, blocked, …). A SIEM chart grouped by `act` now also shows audit actions unless it filters on `cat`
+  (`audit_events` for audit events).
+
 ## [6.20.9] - 2026-12-12
 
 ### Fixed

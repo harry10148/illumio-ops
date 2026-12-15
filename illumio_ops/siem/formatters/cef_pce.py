@@ -165,7 +165,9 @@ class PceNativeCEFFormatter(Formatter):
                not escaped; empty-valued keys are kept (`outcome=`).
     arcsight — same keys, order and Signature IDs, but rt as epoch
                milliseconds (unambiguous, no device-timezone guessing),
-               values escaped per the CEF spec, empty-valued keys omitted.
+               values escaped per the CEF spec, empty-valued keys omitted,
+               plus act (the action part of event_type) last on the line,
+               so the action has a key of its own.
                ArcSight limits cs1-cs6 to 4,000 characters, which is exactly
                why the PCE chunks resource_changes at 3,995 (see
                _resource_changes_chunks); the chunking is shared.
@@ -239,6 +241,12 @@ class PceNativeCEFFormatter(Formatter):
         if cs3:
             self._kv(ext, "cs3", cs3)
             ext.append("cs3Label=resource_changes_2")
+        if self._arcsight:
+            # The action is otherwise only inside the Signature ID (event_type.status, whose status part is absent
+            # when the PCE leaves it null), so a SIEM had to cut it out of the header. act (deviceAction) carries the
+            # part of event_type after the resource. Last on the line so no earlier key moves; not cs5, which this
+            # product's own events use for facts. Not in the graylog dialect, which stays the PCE's own line.
+            self._kv(ext, "act", event_type.split(".", 1)[-1])
         return head + " ".join(ext)
 
     def format_ops(self, rec: SiemRecord) -> str:
