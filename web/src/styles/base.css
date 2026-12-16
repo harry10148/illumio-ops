@@ -150,7 +150,7 @@ p.badge, div.badge { display: block; padding: var(--space-2) var(--space-4); lin
 .data-table tr.clickable:hover td { background: var(--surface-hover); }
 .data-table tr[aria-selected="true"] td { background: var(--surface-active); }
 .data-table tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-.data-table tr.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.data-table tr.clickable:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .table-empty { color: var(--text-3); text-align: center; padding: var(--space-7) var(--space-6); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--space-6); align-items: start; }
 .detail-pane { position: relative; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-l);
@@ -182,8 +182,9 @@ input, select {
   color: var(--text-1);
   font: inherit;
 }
-input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible, main:focus-visible {
-  outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible, main:focus-visible,
+summary:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .hint { color: var(--text-3); font-size: var(--fs-mini); }
 .form-error {
   margin: 0;
@@ -222,6 +223,7 @@ button[aria-busy="true"]:disabled { cursor: progress; }
 .form-grid .form-error, .form-grid .form-ok, .form-grid .actions { grid-column: 1 / -1; }
 .actions { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
 .field-error { color: var(--tone-crit-fg); font-size: var(--fs-mini); }
+[aria-invalid="true"]:is(input, select, textarea) { border-color: var(--tone-crit-fg); }
 .form-ok { margin: 0; color: var(--tone-ok-fg); }
 /* a notice is a rule on the left, never a full box */
 .notice { margin: 0; padding: var(--space-4) var(--space-5); border-left: 3px solid var(--tone-info-border);
@@ -287,6 +289,10 @@ input[type=checkbox]:indeterminate::after { content: ""; position: absolute; lef
 input[type=checkbox]:disabled { opacity: .45; cursor: default; }
 /* beside its words: on the first line of them, however many lines they run to */
 label:has(> input[type=checkbox]) { display: flex; align-items: flex-start; gap: var(--space-4); color: var(--text-1); }
+/* 24px to press (WCAG 2.5.8): the row grows by the padding, the box keeps its 16px look */
+label:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check { padding-block: 2px; min-height: 24px; }
+/* a lone box beside a link: a 24px label around it that takes no room */
+label.hit-target:has(> input) { display: inline-flex; padding: 4px; margin: -4px; vertical-align: middle; }
 label > input[type=checkbox] { margin-top: calc((1lh - 16px) / 2); }
 /* a radio button sits beside its words the same way */
 label:has(> input[type=radio]), label.check { display: flex; align-items: flex-start; gap: var(--space-4); color: var(--text-1); }
@@ -329,6 +335,8 @@ textarea { width: 100%; padding: var(--space-4); border: 1px solid var(--line-co
 .chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2) 0 var(--space-4);
         border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--fill); overflow-wrap: anywhere; }
 .chip .btn-quiet { height: auto; padding: 0 var(--space-3); border: 0; }
+/* the remove × is 24px to press (WCAG 2.5.8); the negative margin keeps the chip's height */
+.chip .btn-quiet, .event-chip button { min-width: 24px; min-height: 24px; margin-block: -2px; }
 /* Alerts (P4) */
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap; }
 .page-head h1 { margin: 0; }
@@ -617,7 +625,7 @@ input[type=date] { justify-self: start; width: 11em; max-width: 100%; }
 .rules-state input:checked + span { background: var(--brand-deep); color: var(--surface-0); }
 .rules-state input[value=rec]:checked + span { background: var(--tone-accum-fg); }
 .rules-state input[value=off]:checked + span { background: var(--tone-low-fg); }
-.rules-state input:focus-visible + span { outline: 2px solid var(--accent-fg); outline-offset: -2px; }
+.rules-state input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .rules-state[data-state=saved] { box-shadow: 0 0 0 3px var(--tone-ok-bg); }
 .rules-state[data-state=failed] { box-shadow: 0 0 0 3px var(--tone-crit-bg); }
 .rules-empty { padding: var(--space-5) var(--space-6) !important; color: var(--text-3); }
@@ -670,7 +678,7 @@ input[type=date] { justify-self: start; width: 11em; max-width: 100%; }
 .event-picker-row > label { display: grid; grid-template-columns: 18px minmax(150px, auto) minmax(0, 1fr); gap: var(--space-3); align-items: start; cursor: pointer; }
 .event-picker-row > label span { color: var(--text-3); font-size: var(--fs-mini); }
 .event-owner-hint { padding-left: 24px; color: var(--tone-ok-fg); font-size: var(--fs-mini); }
-.event-owner-hint button { color: var(--accent-text); background: transparent; border: 0; padding: 0; font-size: var(--fs-ui); cursor: pointer; text-decoration: underline; }
+.event-owner-hint button { color: var(--accent-text); background: transparent; border: 0; padding: 2px 0; font-size: var(--fs-ui); cursor: pointer; text-decoration: underline; }
 .event-picker-empty { padding: var(--space-5); color: var(--text-3); }
 .event-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5) var(--space-7); }
 .event-filter-row > label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }

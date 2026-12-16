@@ -111,13 +111,13 @@ function Username({ view, onChanged }: { view: SecurityView; onChanged: () => vo
       <h2>{t("security_account_title")}</h2>
       <label className="block">
         {t("login_username")}
-        <input name="username" autoComplete="username" value={name} maxLength={256}
+        <input name="username" aria-invalid={error?.field === "username" || undefined} autoComplete="username" value={name} maxLength={256}
                onChange={(e) => { setName(e.target.value); setDone(false); }} />
         {error?.field === "username" && <span className="field-error" role="alert">{t(error.message_key, error.params)}</span>}
       </label>
       <label className="block">
         {t("pw_old")}
-        <input name="current_password" type="password" autoComplete="current-password" value={password}
+        <input name="current_password" aria-invalid={error?.field === "current_password" || undefined} type="password" autoComplete="current-password" value={password}
                onChange={(e) => setPassword(e.target.value)} />
         {error?.field === "current_password" && <span className="field-error" role="alert">{t(error.message_key, error.params)}</span>}
       </label>

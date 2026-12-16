@@ -1,6 +1,6 @@
 // The console's building blocks (UI redesign spec §7, samples 01–11). Pages compose these; colours come only from
 // tokens.css through data-tone.
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, type LinkProps } from "react-router-dom";
 
 import { t } from "../i18n";
@@ -76,6 +76,39 @@ export function Segmented<T extends string>({ value, options, onChange, label, r
       ))}
     </div>
   );
+}
+
+export interface TabItem<T extends string> { value: T; label: string; attrs?: Record<string, string> }
+
+/** Views of one page that replace each other below the row (WAI-ARIA tabs): one tab in the Tab order, the arrow keys,
+ * Home and End move between them and show the one they land on. Pair it with a TabPanel of the same id. */
+export function Tabs<T extends string>({ id, value, items, onChange, label, className }: {
+  id: string; value: T; items: TabItem<T>[]; onChange: (v: T) => void; label: string; className?: string;
+}) {
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const at = items.findIndex((item) => item.value === value);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: items.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const next = items[(to + items.length) % items.length];
+    if (!next) return;
+    onChange(next.value);
+    event.currentTarget.querySelector<HTMLButtonElement>(`#${CSS.escape(`${id}-tab-${next.value}`)}`)?.focus();
+  }
+  return (
+    <div className={className ? `chips-row tabs ${className}` : "chips-row tabs"} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      {items.map((item) => (
+        <button key={item.value} type="button" role="tab" id={`${id}-tab-${item.value}`} className="chip-btn"
+                aria-selected={item.value === value} aria-controls={`${id}-panel`} tabIndex={item.value === value ? 0 : -1}
+                onClick={() => onChange(item.value)} {...item.attrs}>{item.label}</button>
+      ))}
+    </div>
+  );
+}
+
+/** What the selected tab of Tabs with the same id shows. */
+export function TabPanel({ id, value, children, className }: { id: string; value: string; children: ReactNode; className?: string }) {
+  return <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${value}`} className={className}>{children}</div>;
 }
 
 const ADDRESS = /^(ip:)?(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:]+)(\/\d+)?$/i;

@@ -30,10 +30,12 @@ function advancedHolds(rule: Rule, start: Rule): boolean {
   return Object.keys(now).some((key) => !shown.includes(key) && !same(now[key], then[key]));
 }
 
-export function Num({ name, value, onChange, ariaLabel }: { name: string; value: number; onChange: (n: number) => void; ariaLabel?: string }) {
+export function Num({ name, value, onChange, ariaLabel, "aria-invalid": invalid }: {
+  name: string; value: number; onChange: (n: number) => void; ariaLabel?: string; "aria-invalid"?: boolean;
+}) {
   const labels: Record<string, string> = { cooldown_minutes: "rule_cooldown", throttle_count: "rule_throttle_at_most",
     throttle_period: "rule_throttle", threshold_count: "rule_form_event_accumulate", window_minutes: "rule_form_flow_lookback", threshold: "rule_form_flow_traffic_clause" };
-  return <input name={name} aria-label={ariaLabel ?? t(labels[name] ?? "rule_form_flow_lookback")} inputMode="decimal" className="narrow" value={String(value)}
+  return <input name={name} aria-invalid={invalid} aria-label={ariaLabel ?? t(labels[name] ?? "rule_form_flow_lookback")} inputMode="decimal" className="narrow" value={String(value)}
                 onChange={(e) => onChange(Number(e.target.value))} />;
 }
 

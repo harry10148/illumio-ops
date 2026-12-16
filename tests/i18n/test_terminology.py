@@ -159,7 +159,9 @@ def test_the_space_gate_catches_glued_words():
 
 WEB = ROOT / "web" / "src"
 _NAV = re.compile(r"registerNav\(\{(.*?)\}\)", re.DOTALL)
-_TAB = re.compile(r'tabButton\("\w+", "(\w+)"\)|data-tab="\w+">\{t\("(\w+)"\)')
+# a tab's label key: tabButton("id", "key"), tabItem("id", "key"), the Tabs items' { value: "id", label: t("key") },
+# or a button's data-tab="id">{t("key")}
+_TAB = re.compile(r'tab(?:Button|Item)\("\w+", "(\w+)"\)|value: "\w+", label: t\("(\w+)"\)|data-tab="\w+">\{t\("(\w+)"\)')
 
 
 def _menu() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -179,7 +181,7 @@ def _menu() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
             sections.setdefault(section, set()).add(key)
             shown.append(key)
         for key in shown:
-            tabs.setdefault(key, set()).update(a or b for a, b in _TAB.findall(text))
+            tabs.setdefault(key, set()).update(next(g for g in groups if g) for groups in _TAB.findall(text))
     return sections, tabs
 
 

@@ -7,7 +7,7 @@ import type {
 } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
-import { Purpose, Reason } from "../../components/ui";
+import { Purpose, Reason, TabPanel, Tabs } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { portWord, serviceWord } from "../../terms";
 import { useSearchParamsHere } from "../../shell/here";
@@ -469,17 +469,11 @@ export function Workbench() {
         </aside>
         <div className="wb-main card stack">
           <div className="row">
-            <div className="chips-row" role="tablist">
-              {(["detail", "ranking"] as const).map((v) => (
-                <button key={v} type="button" role="tab" aria-selected={req.view === v}
-                  className="chip-btn"
-                  onClick={() => update(v === "ranking"
+            <Tabs id="wb-view" value={req.view ?? "detail"} label={t("nav_workbench")}
+                  items={(["detail", "ranking"] as const).map((v) => ({ value: v, label: t(v === "detail" ? "wb_view_detail" : "wb_view_ranking") }))}
+                  onChange={(v) => update(v === "ranking"
                     ? { view: v, group_by: (req.group_by?.length ? req.group_by : [{ dimension: groupDims[0] }]) as Req["group_by"] }
-                    : { view: v, group_by: [] })}>
-                  {t(v === "detail" ? "wb_view_detail" : "wb_view_ranking")}
-                </button>
-              ))}
-            </div>
+                    : { view: v, group_by: [] })} />
             {req.view === "ranking" && (
               <>
                 {[0, 1].map((i) => (
@@ -504,15 +498,17 @@ export function Workbench() {
             {busy && <span className="muted">{t("loading")}</span>}
           </div>
           {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
-          {result && (
-            <>
-              <Coverage result={result} bytes={req.mode === "flows" && req.metric === "bytes"} />
-              {result.view === "ranking"
-                ? <Ranking result={result} peer={peer} dims={(req.group_by ?? []).map((g) => g.dimension)} heads={[...(req.group_by ?? []).map((g) => t(DIM_KEYS[g.dimension] ?? g.dimension)),
-                    t(METRIC_KEYS[req.mode === "events" ? "events" : (req.metric ?? "flows")] ?? "")]} />
-                : <Detail result={result} mode={req.mode} />}
-            </>
-          )}
+          <TabPanel id="wb-view" value={req.view ?? "detail"} className="stack">
+            {result && (
+              <>
+                <Coverage result={result} bytes={req.mode === "flows" && req.metric === "bytes"} />
+                {result.view === "ranking"
+                  ? <Ranking result={result} peer={peer} dims={(req.group_by ?? []).map((g) => g.dimension)} heads={[...(req.group_by ?? []).map((g) => t(DIM_KEYS[g.dimension] ?? g.dimension)),
+                      t(METRIC_KEYS[req.mode === "events" ? "events" : (req.metric ?? "flows")] ?? "")]} />
+                  : <Detail result={result} mode={req.mode} />}
+              </>
+            )}
+          </TabPanel>
           <SaveSection req={req} />
           {req.mode === "flows" && <Predicted req={req} />}
         </div>

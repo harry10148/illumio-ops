@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { Candidate, RuleTestResult } from "../../api/generated";
-import { DataTable, PageHead, Panel, Tag, shortTime } from "../../components/ui";
+import { DataTable, PageHead, Panel, TabPanel, Tabs, Tag, shortTime } from "../../components/ui";
 import { t } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { Channels } from "../system/Channels";
@@ -89,18 +89,17 @@ export function RulesAndChannels() {
   return (
     <section className="page" data-role="rules-and-channels">
       <PageHead title={t("nav_alert_rules")} purpose={t("purpose_alert_rules")} />
-      <div className="chips-row tabs" role="tablist">
-        <button type="button" role="tab" className="chip-btn" aria-pressed={tab === "rules"} aria-selected={tab === "rules"}
-                onClick={() => pick("rules")} data-tab="rules">{t("rules_tab_rules")}</button>
-        <button type="button" role="tab" className="chip-btn" aria-pressed={tab === "channels"}
-                aria-selected={tab === "channels"} onClick={() => pick("channels")} data-tab="channels">{t("rules_tab_channels")}</button>
-      </div>
-      {tab === "rules" ? (
-        <div className="stack">
-          <RulesPage embedded />
-          <RuleTest />
-        </div>
-      ) : <Channels embedded />}
+      <Tabs id="alert-rules" value={tab} label={t("nav_alert_rules")} onChange={pick}
+            items={[{ value: "rules", label: t("rules_tab_rules"), attrs: { "data-tab": "rules" } },
+                    { value: "channels", label: t("rules_tab_channels"), attrs: { "data-tab": "channels" } }]} />
+      <TabPanel id="alert-rules" value={tab}>
+        {tab === "rules" ? (
+          <div className="stack">
+            <RulesPage embedded />
+            <RuleTest />
+          </div>
+        ) : <Channels embedded />}
+      </TabPanel>
     </section>
   );
 }

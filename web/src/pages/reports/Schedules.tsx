@@ -77,6 +77,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
   const inline = slot !== null && placed[slot] === true;
   const fieldError = (name: string) => error && inline && slot === name
     ? <span className="field-error" data-field={error.field} role="alert">{t(error.message_key, error.params)}</span> : null;
+  const invalid = (name: string) => (Boolean(error) && inline && slot === name) || undefined;
   useEffect(() => {
     if (s.report_type !== "custom" || customs) return;
     void call("custom_reports.list").then((env) => { if (env.ok && env.data) setCustoms(env.data.reports); });
@@ -94,12 +95,12 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
     <div className="card form-grid" data-role="schedule-editor">
       <label>
         {t("gui_reports_sched_name")}
-        <input name="name" value={s.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} />
+        <input name="name" aria-invalid={invalid("name")} value={s.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} />
       </label>
       {fieldError("name")}
       <label>
         {t("gui_reports_col_report")}
-        <select name="report_type" value={s.report_type}
+        <select name="report_type" aria-invalid={invalid("report_type")} value={s.report_type}
           onChange={(e) => {
             const next = catalog.entries.find((c) => c.report_type === e.target.value);
             set({ report_type: e.target.value as ReportScheduleFields["report_type"],
@@ -125,7 +126,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       {s.report_type === "custom" && (
         <label>
           {t("cust_which")}
-          <select name="custom_id" value={s.custom_id ?? ""}
+          <select name="custom_id" aria-invalid={invalid("custom_id")} value={s.custom_id ?? ""}
             onChange={(e) => set({ custom_id: e.target.value === "" ? null : Number(e.target.value) })}>
             <option value="">{t("cust_pick")}</option>
             {(customs ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -135,7 +136,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       {s.report_type === "custom" && fieldError("custom_id")}
       <label>
         {t("gui_reports_lookback")}
-        <select name="lookback_days" value={s.period === "previous_month" ? MONTH : String(s.lookback_days)}
+        <select name="lookback_days" aria-invalid={invalid("lookback_days")} value={s.period === "previous_month" ? MONTH : String(s.lookback_days)}
           onChange={(e) => set(e.target.value === MONTH ? { period: "previous_month" }
             : { period: "days", lookback_days: Number(e.target.value) })}>
           {lookbackChoices(entry?.max_lookback).map((d) => <option key={d} value={d}>{t("gui_reports_days", { n: d })}</option>)}
@@ -145,7 +146,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       {fieldError("lookback_days")}
       <label>
         {t("gui_reports_frequency")}
-        <select name="frequency" value={s.frequency} onChange={(e) => freq(e.target.value as ReportScheduleFields["frequency"])}>
+        <select name="frequency" aria-invalid={invalid("frequency")} value={s.frequency} onChange={(e) => freq(e.target.value as ReportScheduleFields["frequency"])}>
           {Object.keys(FREQUENCY_KEYS).map((f) => <option key={f} value={f}>{word(FREQUENCY_KEYS, f)}</option>)}
         </select>
       </label>
@@ -153,7 +154,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       {s.frequency === "weekly" && (
         <label>
           {t("gui_reports_day_of_week")}
-          <select name="day_of_week" value={String(s.day_of_week ?? 0)} onChange={(e) => set({ day_of_week: Number(e.target.value) })}>
+          <select name="day_of_week" aria-invalid={invalid("day_of_week")} value={String(s.day_of_week ?? 0)} onChange={(e) => set({ day_of_week: Number(e.target.value) })}>
             {WEEKDAY_KEYS.map((k, i) => <option key={k} value={i}>{t(k)}</option>)}
           </select>
           {fieldError("day_of_week")}
@@ -162,7 +163,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       {s.frequency === "monthly" && (
         <label>
           {t("gui_reports_day_of_month")}
-          <input name="day_of_month" type="number" min={1} max={31} value={s.day_of_month ?? 1}
+          <input name="day_of_month" aria-invalid={invalid("day_of_month")} type="number" min={1} max={31} value={s.day_of_month ?? 1}
             onChange={(e) => set({ day_of_month: Number(e.target.value) })} />
           <span className="hint">{t("gui_reports_day_of_month_hint")}</span>
           {fieldError("day_of_month")}
@@ -170,14 +171,14 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       )}
       <label>
         {t("gui_reports_time")}
-        <input name="time" type="time" value={`${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}`}
+        <input name="time" aria-invalid={invalid("time")} type="time" value={`${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}`}
           onChange={(e) => { const [h, m] = e.target.value.split(":"); set({ hour: Number(h), minute: Number(m) }); }} />
         <span className="hint">{t("gui_reports_time_hint")}</span>
       </label>
       {fieldError("time")}
       <label>
         {t("gui_reports_language")}
-        <select name="lang" value={s.lang ?? ""} onChange={(e) => set({ lang: e.target.value === "" ? null : (e.target.value as "en" | "zh_TW") })}>
+        <select name="lang" aria-invalid={invalid("lang")} value={s.lang ?? ""} onChange={(e) => set({ lang: e.target.value === "" ? null : (e.target.value as "en" | "zh_TW") })}>
           <option value="">{t("gui_reports_language_display")}</option>
           <option value="zh_TW">{t("gui_reports_language_zh")}</option>
           <option value="en">{t("gui_reports_language_en")}</option>
@@ -198,7 +199,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       {s.email && (
         <label className="span-all">
           {t("gui_reports_recipients")}
-          <input name="recipients" value={recipients} placeholder={t("gui_reports_recipients_hint")}
+          <input name="recipients" aria-invalid={invalid("recipients")} value={recipients} placeholder={t("gui_reports_recipients_hint")}
             onChange={(e) => setRecipients(e.target.value)} />
           {fieldError("recipients")}
         </label>
@@ -209,7 +210,7 @@ function Editor({ initial, catalog, smtp, onSave, onCancel, error, busy }: {
       {entry?.accepts_filter && fieldError("filter")}
       <label>
         {t("gui_reports_keep")}
-        <input name="keep" type="number" min={1} max={365} value={s.keep} onChange={(e) => set({ keep: Number(e.target.value) })} />
+        <input name="keep" aria-invalid={invalid("keep")} type="number" min={1} max={365} value={s.keep} onChange={(e) => set({ keep: Number(e.target.value) })} />
       </label>
       {fieldError("keep")}
       <label>

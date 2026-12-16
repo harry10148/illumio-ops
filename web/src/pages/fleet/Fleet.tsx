@@ -342,8 +342,10 @@ function Fleet() {
           rows={list?.hosts ?? []} rowKey={(h) => h.key} empty={list ? t("fleet_none") : t("loading")}
           columns={[
             { key: "pick", label: t("fleet_col_pick"), render: (h) => (
-              <input type="checkbox" aria-label={hostName(h.name, h.key)} checked={chosen.has(h.key)}
-                     disabled={!chosen.has(h.key) && chosen.size >= MAX} onChange={() => toggle(h)} />) },
+              <label className="hit-target">
+                <input type="checkbox" aria-label={hostName(h.name, h.key)} checked={chosen.has(h.key)}
+                       disabled={!chosen.has(h.key) && chosen.size >= MAX} onChange={() => toggle(h)} />
+              </label>) },
             { key: "host", label: t("fleet_col_host"), render: (h) => (
               <div data-host={h.key}>
                 <HostLink hostKey={h.key} name={hostName(h.name, h.key)} section="status" />

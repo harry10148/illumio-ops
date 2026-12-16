@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { call, setCsrfToken } from "../api/client";
@@ -14,6 +14,25 @@ export const ME_CHANGED_EVENT = "illumio-ops:me-changed";
 
 export function notifyMeChanged(): void {
   window.dispatchEvent(new Event(ME_CHANGED_EVENT));
+}
+
+/** The browser tab and the screen reader name the page (WCAG 2.4.2): its heading, then the product. Pages draw their
+ * h1 when their data arrives, and some change it (an alert, a host), so the title follows the h1 rather than the route. */
+function usePageTitle(): void {
+  useEffect(() => {
+    const main = document.getElementById("main-content");
+    if (!main) return undefined;
+    const product = "illumio-ops";
+    const follow = () => {
+      const heading = main.querySelector("h1")?.textContent?.replace(/\s+/g, " ").trim();
+      const title = heading ? `${heading} · ${product}` : product;
+      if (document.title !== title) document.title = title;
+    };
+    follow();
+    const watch = new MutationObserver(follow);
+    watch.observe(main, { subtree: true, childList: true, characterData: true });
+    return () => { watch.disconnect(); document.title = product; };
+  }, []);
 }
 
 interface Props {
@@ -80,6 +99,7 @@ function SystemNav() {
 
 export function Shell({ me, onSignedOut }: Props) {
   const status = useShellStatusPoll();
+  usePageTitle();
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
   const systemFirst = navItems("system")[0]?.path;

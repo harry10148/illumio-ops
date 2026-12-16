@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Changed
+
+- Accessibility (WCAG 2.1 AA), from an audit of every page:
+  - The tabs on Reports, Alert rules and Workbench are real tabs: the arrow keys, Home and End move between them, and
+    a screen reader hears "tab 2 of 3, selected" and reaches the panel they control. They used to say "pressed".
+  - The keyboard focus ring uses the darker accent (`--focus-ring`). The bright accent measured 2.8:1 on the warm
+    surfaces, below the 3:1 a focus ring needs; the darker one is above 4.4:1 on all of them. `<summary>` and other
+    focusable elements now show the ring too.
+  - The browser tab names the page ("Alerts · illumio-ops"), not just the product, so tabs and history can be told
+    apart.
+  - A form field that failed to save is marked invalid (`aria-invalid`) and gets a red border, on PCE connection,
+    Security, TLS, report schedules and alert rules. A screen reader used to hear the error but not which field.
+  - Every checkbox, radio, chip remove × and the Fleet row checkboxes have a target of at least 24×24px (WCAG 2.5.8).
+    The boxes keep their 16px look; their label rows grow by 2px.
+
 ## [6.20.10] - 2026-12-16
 
 ### Added

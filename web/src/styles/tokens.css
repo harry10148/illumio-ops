@@ -87,6 +87,7 @@
   --accent-fg-hover: #A83A00;
   --accent-on: #FFFFFF;
   --accent-text: #BA4000;  /* links: 4.5:1 on white, the warm rows and the tinted notices */
+  --focus-ring: var(--accent-fg);  /* 4.4:1 or more on every surface; #FF5500 fell to 2.8:1 on the warm ones (WCAG 1.4.11) */
   --brand-deep: #2D454C;
 
   --chrome: #FFFFFF;
