@@ -37,20 +37,20 @@ def test_telegram_limit_counts_markup():
 
 def test_mail_has_plain_and_html():
     r = render([view(), view(2)], ChannelKind.SMTP, lang=Language.EN, tz=UTC, console_url="https://pce:8443")
-    assert r.html and "<html" in r.html and "Agent Tampering Detected" in r.html and r.text
-    assert r.subject.startswith("[illumio-ops] HIGH Agent Tampering Detected") and "+1" in r.subject
+    assert r.html and "<html" in r.html and "VEN tampering detected" in r.html and r.text
+    assert r.subject.startswith("[illumio-ops] HIGH VEN tampering detected") and "+1" in r.subject
 
 
 def test_teams_card_caps_items():
     r = render([view(i) for i in range(25)], ChannelKind.TEAMS, lang=Language.EN, tz=UTC, console_url=None)
     body = json.dumps(r.card)
-    assert r.card["type"] == "message" and body.count("Agent Tampering Detected") == 10 and "15 more" in body
+    assert r.card["type"] == "message" and body.count("VEN tampering detected") == 10 and "15 more" in body
 
 
 def test_webhook_payload_fields():
     r = render([view()], ChannelKind.WEBHOOK, lang=Language.EN, tz=UTC, console_url=None)
     [a] = r.payload["alerts"]
-    assert a["id"] == 1 and a["severity"] == "high" and a["rule"] == "Agent Tampering Detected"
+    assert a["id"] == 1 and a["severity"] == "high" and a["rule"] == "VEN tampering detected"
     assert a["facts"] == {"matches": 3, "threshold": 1} and a["late"] is False and r.payload["truncated"] == 0
 
 

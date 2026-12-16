@@ -450,9 +450,9 @@ function History({ data, highlight, onChanged, retired }: {
                 </td>
                 <td>
                   {confirmingOne?.id === r.id ? <>
-                    <span>{t("gui_reports_delete_confirm", { n: "1" })}</span>{" "}
+                    <span>{t("gui_reports_delete_confirm_one")}</span>{" "}
                     <button type="button" className="btn-danger" data-role="report-delete-confirm" disabled={deletingId !== null || bulkDeleting} aria-busy={deletingId === r.id || undefined} onClick={() => void remove(confirmingOne)}>
-                      {t("btn_confirm")}
+                      {t("gui_reports_delete_one")}
                     </button>{" "}
                     <button type="button" className="btn-quiet" onClick={() => setConfirmingOne(null)}>{t("btn_cancel")}</button>
                   </> : <button type="button" className="btn-danger" disabled={r.status === "running"}

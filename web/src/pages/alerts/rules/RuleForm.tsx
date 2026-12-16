@@ -451,7 +451,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
       {canRestore && <button type="button" className="btn-quiet" onClick={restoreDefault}>{t("rule_restore_default")}</button>}
       {!isNew && (confirmDelete ? <>
         <span>{t("rule_delete_confirm")}</span>
-        <button type="button" className="btn-danger" data-role="delete-confirm" onClick={() => void remove()}>{t("btn_confirm")}</button>
+        <button type="button" className="btn-danger" data-role="delete-confirm" onClick={() => void remove()}>{t("rule_delete")}</button>
         <button type="button" className="btn-quiet" onClick={() => setConfirmDelete(false)}>{t("btn_cancel")}</button>
       </> : <button type="button" className="btn-danger" onClick={() => setConfirmDelete(true)}>{t("rule_delete")}</button>)}
       <button type="button" className="btn-quiet" onClick={() => void runPreview()}>{t("rule_preview")}</button>

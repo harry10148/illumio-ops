@@ -139,8 +139,13 @@ export function Dlq() {
                 ? t("siem_dlq_confirm_purge_older", { days: String(olderDays) })
                 : t(confirm === "resend_all" ? "siem_dlq_confirm_resend_all" : confirm === "purge_all" ? "siem_dlq_confirm_purge_all" : "siem_dlq_confirm_purge",
                     { n: String(confirm === "purge" ? picked.length : page?.total ?? 0) })}{" "}
-              <button type="button" className="btn-primary" onClick={() => void act(confirm)} data-role="dlq-confirm-yes">{t("siem_dlq_confirm_yes")}</button>{" "}
-              <button type="button" className="btn-quiet" onClick={() => setConfirm(null)}>{t("q_close")}</button>
+              <button type="button" className={confirm === "resend_all" ? "btn-primary" : "btn-danger"} onClick={() => void act(confirm)} data-role="dlq-confirm-yes">
+                {confirm === "resend_all" ? t("siem_dlq_resend_all")
+                  : confirm === "purge_all" ? t("siem_dlq_purge_all")
+                  : confirm === "purge_older" ? t("siem_dlq_purge_older", { days: String(olderDays) })
+                  : t("siem_dlq_purge", { n: String(picked.length) })}
+              </button>{" "}
+              <button type="button" className="btn-quiet" onClick={() => setConfirm(null)}>{t("btn_cancel")}</button>
             </p>
           )}
           <div className="table-wrap">

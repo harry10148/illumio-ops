@@ -195,7 +195,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
           {view.pack_missing > 0 && <p className="notice">{t("rules_pack_missing", { n: String(view.pack_missing) })}</p>}
           {confirm ? <div className="row">
             <span>{t(confirm === "replace" ? "rules_pack_replace_confirm" : "rules_pack_append_confirm")}</span>
-            <button type="button" className="btn-quiet" onClick={() => void applyPack(confirm)}>{t("btn_confirm")}</button>
+            <button type="button" className="btn-quiet" onClick={() => void applyPack(confirm)}>{t(confirm === "replace" ? "rules_pack_replace" : "rules_pack_append")}</button>
             <button type="button" className="btn-quiet" onClick={() => setConfirm(null)}>{t("btn_cancel")}</button>
           </div> : <div className="row">
             <button type="button" className="btn-quiet" onClick={() => setConfirm("append_missing")}>{t("rules_pack_append")}</button>
@@ -247,7 +247,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
                         { n: String(item.held.subjects), time: formatTime(item.held.until, lang) })}{" "}
                       {resetting === rule.id ? <>
                         <span>{t("rules_reset_confirm")}</span>{" "}
-                        <button type="button" className="btn-quiet" data-role="reset-confirm" onClick={() => void reset(rule.id)}>{t("btn_confirm")}</button>{" "}
+                        <button type="button" className="btn-quiet" data-role="reset-confirm" onClick={() => void reset(rule.id)}>{t("rules_reset")}</button>{" "}
                         <button type="button" className="btn-quiet" onClick={() => setResetting(null)}>{t("btn_cancel")}</button>
                       </> : <button type="button" className="btn-quiet" data-role="reset" onClick={() => setResetting(rule.id)}>{t("rules_reset")}</button>}
                     </div>}</td>

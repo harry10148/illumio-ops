@@ -349,8 +349,9 @@ export function Schedules({ catalog }: { catalog: Catalog }) {
                       onChange={() => toggle(item)} /></td>
                     <td className="nowrap">
                       {deleting === s.id ? <>
+                        <span>{t("gui_reports_schedule_delete_confirm")}</span>{" "}
                         <button type="button" className="btn-danger" data-role="schedule-delete-confirm" disabled={editing !== null || busy} aria-busy={busy || undefined}
-                          onClick={() => void remove(s.id)}>{t("btn_confirm")}</button>
+                          onClick={() => void remove(s.id)}>{t("gui_reports_schedule_delete")}</button>
                         <button type="button" className="btn-quiet" onClick={() => setDeleting(null)}>{t("btn_cancel")}</button>
                       </> : <>
                         <button type="button" className="btn-quiet" disabled={editing !== null || busy} aria-busy={busy || undefined} onClick={() => void runNow(s.id)}>{t("gui_reports_run_now")}</button>

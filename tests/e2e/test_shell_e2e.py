@@ -19,10 +19,10 @@ def test_the_navigation_is_grouped_by_what_a_page_is_for(live_app, context):
     for group in page.locator(".sidenav [data-nav-group]").all():
         title = group.locator(".nav-section").text_content().strip()  # the words; the eyebrow shows them in capitals
         groups[title] = [t.strip().rstrip("◆").strip() for t in group.locator(".nav-item").all_inner_texts()]
-    assert list(groups) == ["Watch", "Hosts", "Analyse", "Automation", "Settings"]
+    assert list(groups) == ["Watch", "Hosts", "Analyze", "Automation", "Settings"]
     assert groups["Watch"] == ["Alerts", "Alert rules and notifications", "Reports"]
     assert groups["Hosts"] == ["VEN fleet", "Quarantine"]  # hosts are found on the VEN overview; a host's page is reached from it
-    assert groups["Analyse"] == ["Detection", "Investigate"]
+    assert groups["Analyze"] == ["Detection", "Investigate"]
     assert groups["Automation"] == ["Rule schedules"]
     assert groups["Settings"] == ["SIEM forwarding", "System"]
 

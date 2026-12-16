@@ -296,7 +296,8 @@ function Tamper({ hostKey, href, tamper, onChange }: {
             {n.host_href === null && <span className="badge">{t("hosts_tamper_note_all")}</span>}
             <span className="hint">{t("hosts_tamper_explains", { n: String(tamper.explained[String(n.id)] ?? 0) })}</span>
             {confirmRemove === n.id ? <>
-              <button type="button" className="btn-danger" data-role="tamper-remove-confirm" onClick={() => void remove(n.id)}>{t("btn_confirm")}</button>
+              <span>{t("hosts_tamper_note_remove_confirm")}</span>
+              <button type="button" className="btn-danger" data-role="tamper-remove-confirm" onClick={() => void remove(n.id)}>{t("hosts_tamper_note_remove")}</button>
               <button type="button" className="btn-quiet" onClick={() => setConfirmRemove(null)}>{t("btn_cancel")}</button>
             </> : <button type="button" className="btn-text" data-role="tamper-remove" onClick={() => setConfirmRemove(n.id)}>{t("wb_remove")}</button>}
           </li>

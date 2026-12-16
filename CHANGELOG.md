@@ -23,6 +23,31 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
     Security, TLS, report schedules and alert rules. A screen reader used to hear the error but not which field.
   - Every checkbox, radio, chip remove × and the Fleet row checkboxes have a target of at least 24×24px (WCAG 2.5.8).
     The boxes keep their 16px look; their label rows grow by 2px.
+- Wording, from a UX-copy review:
+  - A confirmation names its action. "Delete rule", "Delete schedule", "Turn on and Provision", "Purge all" and so on
+    replace "Confirm" and the DLQ's "Yes". Delete schedule, delete custom report, remove known cause and stop known
+    detection now ask a question first; before, they showed only two buttons.
+  - System › Lateral movement settings: the button that stops treating a detection as known reads "Notify again"
+    (恢復通知). It used to read 取消 in Chinese, next to a 取消 that meant the opposite.
+  - The Lost Agent rule reads 發現 Lost Agent. 已找回 sounded like the problem was solved; it means the PCE deleted
+    the host while its VEN still runs. The alert's explain button reads "Show the rules that apply" (查看適用的規則).
+  - Errors say what to do next: the PCE cannot be reached (now with the reason, such as timeout or dns), the PCE is
+    not set up, HTTP 403, a server error (look up the reference in the log), the Rule Hit Count report could not be
+    pulled, and more. Every missing-write-key message points to System › PCE connection.
+  - Empty lists say how to start: report schedules, SIEM destinations, rule schedules, notification channels, known
+    detections and critical assets.
+  - English: one name per thing. These are "ruleset" (it had ten spellings), "VEN" (not agent) and "sign-in" (not
+    login). The product's address is the "web UI" (not GUI), and the label is the "Quarantine Label". US spelling
+    throughout. `tests/i18n` checks this now.
+  - Traditional Chinese: a host is 主機 (some pages said 設備; 設備 now means only a network device). The reader is
+    always 你. The product calls itself illumio-ops, not 本工具, 本產品 or 這套工具.
+
+### Notes
+
+- The English names of 16 built-in alert rules change to sentence case, with VEN and sign-in. Examples: "Agent
+  Tampering Detected" → "VEN tampering detected", "Login Failures" → "Sign-in failures", "Rule Set Changed" →
+  "Ruleset changed". The name is the alert's title in email, chat and SIEM lines, so update any SIEM search or
+  mail filter that matches the old title. The SIEM signature (`alert.<type>`) and `rule_id` do not change.
 
 ## [6.20.10] - 2026-12-16
 
