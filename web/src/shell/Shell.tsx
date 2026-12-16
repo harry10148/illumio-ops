@@ -90,6 +90,7 @@ function Item({ item, status, onPick }: { item: NavItem; status: ShellStatus | n
 function SystemNav() {
   return (
     <nav className="subnav" aria-label={t("nav_system")}>
+      <span className="subnav-title" aria-hidden="true">{t("nav_system")}</span>
       {navItems("system").map((item) => (
         <NavLink key={item.path} to={item.path} className="subnav-item">{t(item.labelKey)}</NavLink>
       ))}

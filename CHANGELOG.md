@@ -41,6 +41,14 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
     throughout. `tests/i18n` checks this now.
   - Traditional Chinese: a host is 主機 (some pages said 設備; 設備 now means only a network device). The reader is
     always 你. The product calls itself illumio-ops, not 本工具, 本產品 or 這套工具.
+- Layout, from a design review:
+  - A card's section name ("Known causes", "Footholds", "Where each destination stands") is a 14px heading in the body
+    color. It was an 11px grey label, smaller than the text under it, so long pages (Detection, a host) were hard to
+    scan. What it names now starts 8px under it; the gap was up to 48px.
+  - System shows its section name, then its pages as pills with the current one filled, then the page's own title.
+    The underlined tabs above the title looked unlike the tabs on Reports and Alert rules.
+  - The new-rule event picker shows its category counts in the body color. Orange stays for actions and the current
+    place.
 
 ### Notes
 

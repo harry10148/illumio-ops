@@ -75,12 +75,15 @@ h2 { font-size: var(--fs-ui); font-weight: 600; margin: 0 0 var(--space-4); }
 .page h1, .page h2, .page h3, .page .hint { overflow-wrap: break-word; }
 .page-head > * { min-width: 0; }
 .page > h1, .page > .console-head, .page > .kpi-strip, .page > .subnav { margin-bottom: 0; }
-.subnav { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-6); padding-bottom: var(--space-4);
-          border-bottom: 1px solid var(--line); }
-.subnav-item { padding: var(--space-2) var(--space-5); border-radius: var(--radius-m); color: var(--text-2);
-               text-decoration: none; font-size: var(--fs-body); }
-.subnav-item:hover { background: var(--surface-hover); }
-.subnav-item.active { border-radius: 0; color: var(--text-1); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+/* System's own pages: the section's name first, then its pages as the same choices the other pages' tabs are (the
+   selected one filled, not underlined), then the page's own title (2026-12 design review: tabs looked two ways) */
+.subnav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-6);
+          padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
+.subnav-title { flex-basis: 100%; font-family: var(--font-display); font-size: var(--fs-lead); font-weight: 600; color: var(--text-1); }
+.subnav-item { display: inline-flex; align-items: center; min-height: 30px; padding: 0 var(--space-5); border: 1px solid var(--line-control);
+               border-radius: var(--radius-m); background: var(--surface-1); color: var(--text-2); text-decoration: none; font-size: var(--fs-body); }
+.subnav-item:hover { background: var(--surface-hover); color: var(--text-1); }
+.subnav-item.active { background: var(--surface-active); color: var(--text-1); font-weight: 600; }
 
 /* ── console building blocks (components/ui.tsx) ─────────────────────── */
 /* a state is a tag: a fill and a word, never a frame (a frame reads as something to press), always one line */
@@ -133,9 +136,15 @@ p.badge, div.badge { display: block; padding: var(--space-2) var(--space-4); lin
 .panel { background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-l); min-width: 0; }
 .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-5);
               padding: var(--space-5) var(--space-6); border-bottom: 1px solid var(--line); }
-/* Section names are eyebrows: small, spaced labels in their original letter case. */
+/* A card's section name is a heading the eye finds on a long page (the detection page, a host): the size of the
+   controls, never smaller than the text under it (2026-12 design review: the 11px eyebrows were lost) */
 .panel-head h2, .card > h2, .card > .row:first-child h2, .card h3, .rpt-tier > h2 {
-  font-size: var(--fs-micro); font-weight: 600; letter-spacing: .08em; color: var(--text-2); }
+  font-size: var(--fs-ui); font-weight: 600; color: var(--text-1); }
+/* and what it names starts close under it, the same everywhere: --space-4, not the stack's gap plus a margin */
+.card h3 { margin: 0 0 var(--space-4); }
+.stack > :is(h2, h3) { margin: 0; }
+.stack > :is(h2, h3):not(:last-child) { margin-bottom: calc(var(--space-4) - var(--space-7)); }
+.card :is(h2, h3):not(:last-child) + :is(p, ul, ol) { margin-top: 0; }
 .panel-head h2 { margin: 0; }
 .panel-meta { color: var(--text-3); font-size: var(--fs-mini); }
 .panel-body { padding: var(--space-5) var(--space-6); }
@@ -432,7 +441,7 @@ ul.notice { list-style: none; }
 .host-facts .badge + .badge { margin-left: var(--space-2); }
 code.cmd { white-space: pre-wrap; word-break: break-all; font-size: var(--fs-mini); }
 [data-role=host-profile] .card > .row:first-child { justify-content: space-between; align-items: baseline; }
-[data-role=host-profile] .card h3 { margin: 0; }
+[data-role=host-profile] .card h3 { margin-top: 0; }
 
 /* Lateral movement (P6c) */
 [data-role=lateral] .card > .row:first-child { justify-content: space-between; align-items: baseline; }
@@ -552,7 +561,7 @@ input[type=date] { justify-self: start; width: 11em; max-width: 100%; }
 .rpt-generate { grid-column: 1 / -1; padding: var(--space-5) var(--space-6); }
 .rpt-generate-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
 .rpt-generate { border-top: 2px solid var(--accent); }
-/* the panel title is a title, not the eyebrow that .card h3 gives every other card heading */
+/* the panel title is a title: larger than the heading .card h3 gives every other card */
 .rpt-generate-head h3 { margin: 0; font-size: var(--fs-lead); letter-spacing: normal; text-transform: none; color: var(--text-1); }
 .rpt-row-title strong { font-family: var(--font-ui); font-weight: 600; }
 /* The produced reports list has eight columns: when narrow, its cells keep less room on each side, so it fits its
@@ -663,7 +672,7 @@ input[type=date] { justify-self: start; width: 11em; max-width: 100%; }
 .event-category-rail button:hover { background: var(--surface-active); }
 .event-category-rail button[aria-current="true"] { background: var(--surface-0); border-left-color: var(--accent-fg); font-weight: 600; }
 .event-category-rail i { color: var(--text-3); font-size: var(--fs-mini); font-style: normal; font-variant-numeric: tabular-nums; }
-.event-category-rail i b { color: var(--accent-fg); }
+.event-category-rail i b { color: var(--text-1); font-weight: 600; }
 .event-category-rail hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: var(--space-2) 0; }
 .event-category-mobile { display: none; }
 .event-picker-main { display: flex; flex-direction: column; min-width: 0; }
