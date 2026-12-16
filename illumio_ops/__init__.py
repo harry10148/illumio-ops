@@ -1,3 +1,3 @@
 """illumio-ops v6."""
 
-__version__ = "6.20.10"
+__version__ = "6.20.11"
