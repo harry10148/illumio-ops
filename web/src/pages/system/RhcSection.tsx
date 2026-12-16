@@ -107,7 +107,7 @@ export function RhcSection() {
           </ol>
           {status?.ven_scopes !== true && <p className="notice">{t("rhc_confirm_provision")}</p>}
           <div className="row">
-            <button type="button" className="btn-primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void enable()}>{t("btn_confirm")}</button>
+            <button type="button" className="btn-primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void enable()}>{t(status?.ven_scopes !== true ? "rhc_btn_enable_provision" : "rhc_btn_enable")}</button>
             <button type="button" className="btn-quiet" onClick={() => setConfirming(false)}>{t("btn_cancel")}</button>
           </div>
         </div>

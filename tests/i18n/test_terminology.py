@@ -119,6 +119,37 @@ def test_zh_calls_each_thing_by_one_name(pattern):
     assert hits == [], f"use {ONE_NAME[pattern]!r}: {hits}"
 
 
+# The English side has one name per thing too (the 2026-12 UX-copy audit found Ruleset written ten ways). The PCE's own
+# event descriptions (evdesc_*) keep the vendor's wording: "login service" and "agent" name PCE parts there.
+EN_ONE_NAME = {
+    r"\b[Rr]ule[ -][Ss]ets?\b": "ruleset",
+    r"\b[Aa]gents?\b(?<!Lost agent)": "VEN",
+    r"(?<!remote )\b[Ll]og[ -]?ins?\b(?! service| proxy)": "sign-in",
+    r"\bGUI\b|\bweb interface\b": "web UI",
+    r"\b[Qq]uarantine label\b": "Quarantine Label",
+    r"\b(?:organis|authoris|recognis|analys(?=e\b)|prioritis|summaris|customis)\w*|\bbehaviour\b|\b(?:re)?labelled\b": "US spelling",
+}
+
+
+def _en_hits(pattern: str) -> list[str]:
+    return sorted(k for k, v in EN.items() if not k.startswith("evdesc_") and re.search(pattern, v))
+
+
+@pytest.mark.parametrize("pattern", list(EN_ONE_NAME))
+def test_en_calls_each_thing_by_one_name(pattern):
+    assert _en_hits(pattern) == [], f"use {EN_ONE_NAME[pattern]!r}"
+
+
+def test_en_one_name_gate_catches_the_old_names():
+    def old(text: str) -> bool:
+        return any(re.search(p, text) for p in EN_ONE_NAME)
+    assert old("the Rule Set") and old("rule-set") and not old("the ruleset")
+    assert old("Agent Suspended") and not old("Lost agent found") and not old("VEN suspended")
+    assert old("Login Failures") and not old("the login service") and not old("remote login") and not old("Sign-in failures")
+    assert old("No GUI address") and not old("the web UI")
+    assert old("organisation") and old("relabelled") and not old("organization")
+
+
 def test_one_name_gate_catches_the_old_names():
     def old(text: str) -> bool:
         return any(re.search(p, _words(text)) for p in ONE_NAME)
@@ -159,7 +190,9 @@ def test_the_space_gate_catches_glued_words():
 
 WEB = ROOT / "web" / "src"
 _NAV = re.compile(r"registerNav\(\{(.*?)\}\)", re.DOTALL)
-_TAB = re.compile(r'tabButton\("\w+", "(\w+)"\)|data-tab="\w+">\{t\("(\w+)"\)')
+# a tab's label key: tabButton("id", "key"), tabItem("id", "key"), the Tabs items' { value: "id", label: t("key") },
+# or a button's data-tab="id">{t("key")}
+_TAB = re.compile(r'tab(?:Button|Item)\("\w+", "(\w+)"\)|value: "\w+", label: t\("(\w+)"\)|data-tab="\w+">\{t\("(\w+)"\)')
 
 
 def _menu() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -179,7 +212,7 @@ def _menu() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
             sections.setdefault(section, set()).add(key)
             shown.append(key)
         for key in shown:
-            tabs.setdefault(key, set()).update(a or b for a, b in _TAB.findall(text))
+            tabs.setdefault(key, set()).update(next(g for g in groups if g) for groups in _TAB.findall(text))
     return sections, tabs
 
 

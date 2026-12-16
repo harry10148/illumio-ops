@@ -109,14 +109,14 @@ def test_a_custom_report_has_no_things_to_do():
 
 def test_no_link_without_external_url():
     r = render_email(make_doc(), tz=UTC)
-    assert "No GUI address is set" in r.text and "href" not in r.html.split("<body", 1)[1].split("illumio-ops", 1)[0]
+    assert "No web UI address is set" in r.text and "href" not in r.html.split("<body", 1)[1].split("illumio-ops", 1)[0]
     assert "attached report" not in r.text and "attached report" not in r.html  # nothing said to be attached
 
 
 def test_no_link_points_at_the_attachment_when_there_is_one():
     r = render_email(make_doc(findings=_findings(2)), tz=UTC, attached=True)
     for part in (r.text, r.html):
-        assert "No GUI address is set" in part and "The full findings are in the attached report." in part
+        assert "No web UI address is set" in part and "The full findings are in the attached report." in part
     linked = render_email(make_doc(findings=_findings(2), gui_link="https://ops.example/reports?id=9"), tz=UTC,
                           attached=True)
     assert "attached report" not in linked.text and "attached report" not in linked.html
@@ -128,7 +128,7 @@ def test_no_findings_are_said_to_be_in_the_attachment_when_there_are_none():
     for doc in (make_doc(), custom):
         r = render_email(doc, tz=UTC, attached=True)
         for part in (r.text, r.html):
-            assert "No GUI address is set" in part and "attached report" not in part
+            assert "No web UI address is set" in part and "attached report" not in part
 
 
 def test_the_note_about_dropped_attachments_stays():

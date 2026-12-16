@@ -147,7 +147,7 @@ def test_without_a_link_the_email_points_at_its_attachment(tmp_path, monkeypatch
     sent = _mail(tmp_path, monkeypatch)
     assert len(sent["attachments"]) == 2
     for part in (sent["text"], sent["html"]):
-        assert "No GUI address is set" in part and "The full findings are in the attached report." in part
+        assert "No web UI address is set" in part and "The full findings are in the attached report." in part
 
 
 def test_with_only_the_html_attached_both_sentences_are_said(tmp_path, monkeypatch):

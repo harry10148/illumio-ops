@@ -393,8 +393,8 @@ function Reach({ ex, name, focus }: { ex: ExposureResult; name: (k: string) => s
             <ul className="plain-list" data-role="pivots">
               {pivots.map((h) => (
                 <li key={h.key}>
-                  <input type="checkbox" checked={picked.has(h.key)} disabled={!WORKLOAD.test(h.key)}
-                    onChange={() => toggle(h.key)} aria-label={name(h.key)} />{" "}
+                  <label className="hit-target"><input type="checkbox" checked={picked.has(h.key)} disabled={!WORKLOAD.test(h.key)}
+                    onChange={() => toggle(h.key)} aria-label={name(h.key)} /></label>{" "}
                   <HostLink hostKey={h.key} name={name(h.key)} section="connections" />{" "}
                   <span className="hint">{h.pivot_enforced ? t("lat_pivot_still") : t("lat_pivot_gone")}</span>
                 </li>

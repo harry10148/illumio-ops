@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Changed
+
+- Accessibility (WCAG 2.1 AA), from an audit of every page:
+  - The tabs on Reports, Alert rules and Workbench are real tabs: the arrow keys, Home and End move between them, and
+    a screen reader hears "tab 2 of 3, selected" and reaches the panel they control. They used to say "pressed".
+  - The keyboard focus ring uses the darker accent (`--focus-ring`). The bright accent measured 2.8:1 on the warm
+    surfaces, below the 3:1 a focus ring needs; the darker one is above 4.4:1 on all of them. `<summary>` and other
+    focusable elements now show the ring too.
+  - The browser tab names the page ("Alerts · illumio-ops"), not just the product, so tabs and history can be told
+    apart.
+  - A form field that failed to save is marked invalid (`aria-invalid`) and gets a red border, on PCE connection,
+    Security, TLS, report schedules and alert rules. A screen reader used to hear the error but not which field.
+  - Every checkbox, radio, chip remove × and the Fleet row checkboxes have a target of at least 24×24px (WCAG 2.5.8).
+    The boxes keep their 16px look; their label rows grow by 2px.
+- Wording, from a UX-copy review:
+  - A confirmation names its action. "Delete rule", "Delete schedule", "Turn on and Provision", "Purge all" and so on
+    replace "Confirm" and the DLQ's "Yes". Delete schedule, delete custom report, remove known cause and stop known
+    detection now ask a question first; before, they showed only two buttons.
+  - System › Lateral movement settings: the button that stops treating a detection as known reads "Notify again"
+    (恢復通知). It used to read 取消 in Chinese, next to a 取消 that meant the opposite.
+  - The Lost Agent rule reads 發現 Lost Agent. 已找回 sounded like the problem was solved; it means the PCE deleted
+    the host while its VEN still runs. The alert's explain button reads "Show the rules that apply" (查看適用的規則).
+  - Errors say what to do next: the PCE cannot be reached (now with the reason, such as timeout or dns), the PCE is
+    not set up, HTTP 403, a server error (look up the reference in the log), the Rule Hit Count report could not be
+    pulled, and more. Every missing-write-key message points to System › PCE connection.
+  - Empty lists say how to start: report schedules, SIEM destinations, rule schedules, notification channels, known
+    detections and critical assets.
+  - English: one name per thing. These are "ruleset" (it had ten spellings), "VEN" (not agent) and "sign-in" (not
+    login). The product's address is the "web UI" (not GUI), and the label is the "Quarantine Label". US spelling
+    throughout. `tests/i18n` checks this now.
+  - Traditional Chinese: a host is 主機 (some pages said 設備; 設備 now means only a network device). The reader is
+    always 你. The product calls itself illumio-ops, not 本工具, 本產品 or 這套工具.
+- Layout, from a design review:
+  - A card's section name ("Known causes", "Footholds", "Where each destination stands") is a 14px heading in the body
+    color. It was an 11px grey label, smaller than the text under it, so long pages (Detection, a host) were hard to
+    scan. What it names now starts 8px under it; the gap was up to 48px.
+  - System shows its section name, then its pages as pills with the current one filled, then the page's own title.
+    The underlined tabs above the title looked unlike the tabs on Reports and Alert rules.
+  - The new-rule event picker shows its category counts in the body color. Orange stays for actions and the current
+    place.
+
+- Design system, from a design-system review:
+  - The radio is drawn like the checkbox (a 16px ring, a filled dot when chosen), not in the browser's own look.
+  - Fields darken their border under the pointer and look disabled when they are. Buttons and fields share one
+    disabled look (it was .7 for buttons and .45 for checkboxes). Buttons show a pressed state.
+  - A button drawn as words is ink with an underline, never the accent. The rule picker's "already in" link was
+    orange. Built-in and changed rules are marked with the standard tags.
+  - Under the hood: the tabs, Segmented and filter rows share one set of styles. The quarantine and VEN rate
+    dialogs share one `InlineDialog` (focus, Escape, close). The unused `Button`/`LinkButton`, 12 unused tokens and
+    dead CSS are gone. Weights, letter spacing, durations, rails, rings and small control heights are tokens, and
+    `tests/gates/test_css_tokens.py` fails on a hard-coded value. The current place is marked by `aria-current`.
+    `ui_rules` now also catches a button drawn in the accent and a framed `*-tag`.
+
+### Notes
+
+- The English names of 16 built-in alert rules change to sentence case, with VEN and sign-in. Examples: "Agent
+  Tampering Detected" → "VEN tampering detected", "Login Failures" → "Sign-in failures", "Rule Set Changed" →
+  "Ruleset changed". The name is the alert's title in email, chat and SIEM lines, so update any SIEM search or
+  mail filter that matches the old title. The SIEM signature (`alert.<type>`) and `rule_id` do not change.
+
 ## [6.20.10] - 2026-12-16
 
 ### Added

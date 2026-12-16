@@ -28,7 +28,7 @@ def test_turn_on_after_confirming(context, live_app, fake_pce):
     confirm = page.locator("[data-role=rhc-confirm]")
     assert confirm.locator("li").count() == 3 and "every VEN" in confirm.inner_text()
     assert f"{ORG}/sec_policy" not in fake_pce.calls  # nothing sent before confirming
-    page.click("[data-role=rhc-confirm] >> text=Confirm")
+    page.click("[data-role=rhc-confirm] .btn-primary")
     page.wait_for_selector("text=All steps finished.")
     assert fake_pce.calls.count(f"{ORG}/sec_policy") == 1
 
@@ -41,7 +41,7 @@ def test_saas_refusal_says_ask_illumio(context, live_app, fake_pce):
     _open(page, live_app)
     assert "Cannot tell" in page.inner_text("[data-role=rhc-state]")
     page.click("text=Turn on Rule Hit Count")
-    page.click("[data-role=rhc-confirm] >> text=Confirm")
+    page.click("[data-role=rhc-confirm] .btn-primary")
     err = page.locator("[data-role=rhc-error]")
     err.wait_for()
     assert "support case" in err.inner_text() and "Steps done: none" in err.inner_text()

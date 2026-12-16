@@ -4,7 +4,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { type ApiError, call } from "../../../api/client";
 import type { ConditionChoices, EvaluateRequested, PackRule, RuleListItem, RulesView } from "../../../api/generated";
 import { formatTime } from "../../../components/ProbeResults";
-import { Disclosure } from "../../../components/ui";
+import { Disclosure, Tag } from "../../../components/ui";
 import { t, useLang } from "../../../i18n";
 import { registerNav } from "../../../shell/nav";
 import { SEVERITY_KEYS, STATUS_KEYS, word } from "../common";
@@ -195,7 +195,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
           {view.pack_missing > 0 && <p className="notice">{t("rules_pack_missing", { n: String(view.pack_missing) })}</p>}
           {confirm ? <div className="row">
             <span>{t(confirm === "replace" ? "rules_pack_replace_confirm" : "rules_pack_append_confirm")}</span>
-            <button type="button" className="btn-quiet" onClick={() => void applyPack(confirm)}>{t("btn_confirm")}</button>
+            <button type="button" className="btn-quiet" onClick={() => void applyPack(confirm)}>{t(confirm === "replace" ? "rules_pack_replace" : "rules_pack_append")}</button>
             <button type="button" className="btn-quiet" onClick={() => setConfirm(null)}>{t("btn_cancel")}</button>
           </div> : <div className="row">
             <button type="button" className="btn-quiet" onClick={() => setConfirm("append_missing")}>{t("rules_pack_append")}</button>
@@ -232,8 +232,8 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
                   const stateResult = savingId === rule.id ? "saving" : savedId === rule.id ? "saved" : failedId === rule.id ? "failed" : undefined;
                   return <tr key={rule.id} data-rule-id={rule.id} data-rule-type={rule.type}>
                     <td className="rules-name-cell"><div className="rules-name"><span>{item.display_name}</span>
-                      {rule.pack_key && <span className="rules-built-in-tag">{t("rules_builtin_tag")}</span>}
-                      {differsFromPack(rule, pack) && <span className="rules-changed-tag">{t("rules_differs_tag")}</span>}
+                      {rule.pack_key && <Tag tone="accum">{t("rules_builtin_tag")}</Tag>}
+                      {differsFromPack(rule, pack) && <Tag tone="high">{t("rules_differs_tag")}</Tag>}
                     </div>
                     <div className="rules-activity">
                       <span>{item.summary?.last_fired_at ? formatTime(item.summary.last_fired_at, lang) : t("rules_no_fired")}</span>
@@ -247,7 +247,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
                         { n: String(item.held.subjects), time: formatTime(item.held.until, lang) })}{" "}
                       {resetting === rule.id ? <>
                         <span>{t("rules_reset_confirm")}</span>{" "}
-                        <button type="button" className="btn-quiet" data-role="reset-confirm" onClick={() => void reset(rule.id)}>{t("btn_confirm")}</button>{" "}
+                        <button type="button" className="btn-quiet" data-role="reset-confirm" onClick={() => void reset(rule.id)}>{t("rules_reset")}</button>{" "}
                         <button type="button" className="btn-quiet" onClick={() => setResetting(null)}>{t("btn_cancel")}</button>
                       </> : <button type="button" className="btn-quiet" data-role="reset" onClick={() => setResetting(rule.id)}>{t("rules_reset")}</button>}
                     </div>}</td>

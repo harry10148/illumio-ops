@@ -237,8 +237,8 @@ def test_pack_append_missing(context, live_app):
     pack = page.locator("[data-role=pack]")
     expect(pack).to_contain_text("1 built-in rule(s) were deleted.")
     pack.get_by_role("button", name="Add missing built-in rules").click()
-    pack.get_by_role("button", name="Confirm").click()
-    expect(page.locator(f"[data-role=rules-event] tr[data-rule-id='{rid}']")).to_contain_text("Agent Clone Detected")
+    pack.get_by_role("button", name="Add missing built-in rules").last.click()
+    expect(page.locator(f"[data-role=rules-event] tr[data-rule-id='{rid}']")).to_contain_text("VEN clone detected")
 
 
 def test_direct_link_detail_note(context, live_app):
@@ -273,14 +273,14 @@ def test_lateral_alert_marked_known_then_removed(context, live_app):
     form = page.locator("[data-role=mark-known]")
     form.locator("input[name=known_reason]").fill("Nightly backup host")
     form.get_by_label("Every detection of this kind about this host (or account)").check()
-    form.get_by_role("button", name="Stop notifying for this kind").click()
+    form.get_by_role("button", name="Stop notifying about this kind").click()
     expect(form.locator(".form-ok")).to_have_text("Marked known; this alert now counts as handled.")
     page.click(".sidenav .nav-item[data-nav='/system']")
     page.click(".subnav >> a[href=\"/system/lateral\"]")
     known = page.locator("[data-role=known-detections]")
     expect(known).to_contain_text("Nightly backup host")
     expect(known).to_contain_text("every detection of this kind about /orgs/1/workloads/w1")
-    known.get_by_role("button", name="Remove").click()
+    known.locator("[data-role=known-delete]").click()
     expect(known).to_contain_text("Nightly backup host")  # 6.16.2: a removal asks first
     known.locator("[data-role=known-delete-confirm]").click()
     expect(known).to_contain_text("No detection is marked known.")

@@ -25,7 +25,7 @@ def test_list_has_pack_with_names(client):
     login(client)
     data = rules(client)
     names = {i["rule"]["id"]: i["display_name"] for i in data["items"]}
-    assert names[pack_rule_id("rule_agent_tampering")] == "Agent Tampering Detected" and data["pack_missing"] == 0
+    assert names[pack_rule_id("rule_agent_tampering")] == "VEN tampering detected" and data["pack_missing"] == 0
 
 
 def test_create_assigns_id(client):

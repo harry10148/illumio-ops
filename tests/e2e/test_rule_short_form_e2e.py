@@ -419,7 +419,7 @@ def test_an_edit_page_shows_every_field_and_folds_none(page, live_app):
 def test_the_short_form_names_the_channels_that_are_on(page, live_app):
     form = _open(page, live_app, "system:disk_low")
     line = form.locator("[data-role=short-form] [data-role=notify-channels]")
-    expect(line).to_contain_text("No notification channel is turned on.")
+    expect(line).to_contain_text("No notification channel is turned on:")
     expect(line.locator("a")).to_have_attribute("href", "/alert-rules?tab=channels")
     s = live_app.ctx.settings
 

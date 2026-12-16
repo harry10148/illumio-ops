@@ -40,9 +40,10 @@ function One({ rep, onChanged, generate }: {
         <div className="row">
           <button type="button" className="btn-quiet" onClick={() => setRenaming(!renaming)}>{t("cust_rename")}</button>
           {confirmDelete ? <>
+            <span>{t("cust_delete_confirm")}</span>
             <button type="button" className="btn-danger" data-role="custom-delete-confirm"
               onClick={() => { setConfirmDelete(false); void act(call("custom_reports.delete", undefined, { report_id: String(rep.id) })); }}>
-              {t("btn_confirm")}
+              {t("cust_delete_report")}
             </button>
             <button type="button" className="btn-quiet" onClick={() => setConfirmDelete(false)}>{t("btn_cancel")}</button>
           </> : <button type="button" className="btn-danger" data-role="custom-delete" onClick={() => setConfirmDelete(true)}>

@@ -203,7 +203,7 @@ def test_rule_sets_are_browsed_from_rule_schedules(context, live_app, monkeypatc
 
     def browse(ctx, q):
         # Answers the search it was asked, as the PCE does: the count on screen changes only when the answer to
-        # that search is drawn. With one answer for every search, "Rule sets: 1" was already on screen from the
+        # that search is drawn. With one answer for every search, "Rulesets: 1" was already on screen from the
         # first load and the test read `asked` before the search had reached the server.
         asked.append(q)
         items = [i for i in (backups, web) if q.lower() in i.name.lower()]
@@ -213,7 +213,7 @@ def test_rule_sets_are_browsed_from_rule_schedules(context, live_app, monkeypatc
     page.locator("[data-role=rs-browse-rulesets]").click()
     panels = page.locator("[data-role=rsb-ruleset]")
     expect(panels).to_have_count(2)
-    expect(page.locator("[data-role=rsb-count]")).to_contain_text("Rule sets: 2")
+    expect(page.locator("[data-role=rsb-count]")).to_contain_text("Rulesets: 2")
     panel = panels.nth(0)
     expect(panel).to_contain_text("Backups")
     expect(panel).to_contain_text("Override deny")
@@ -222,7 +222,7 @@ def test_rule_sets_are_browsed_from_rule_schedules(context, live_app, monkeypatc
     assert page.locator("[data-role=rulesets] button:has-text('Delete')").count() == 0  # read-only
     page.fill("input[name=rsb_q]", "back")
     page.get_by_role("button", name="Search").click()
-    expect(page.locator("[data-role=rsb-count]")).to_contain_text("Rule sets: 1")
+    expect(page.locator("[data-role=rsb-count]")).to_contain_text("Rulesets: 1")
     expect(panels).to_have_count(1)
     expect(panels).to_contain_text("Backups")
     assert asked == ["", "back"]

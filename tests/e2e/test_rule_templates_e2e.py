@@ -47,7 +47,7 @@ def test_template_query_applies_template_and_shows_explanation(context, live_app
     page.goto(f"{live_app.url}/alert-rules?rule=new&template=rule_login_failed")
     form = page.locator("[data-role=rule-form]")
     expect(form.locator("select[name=template]")).to_have_value("rule_login_failed")
-    expect(form.locator("input[name=name]")).to_have_value("Login Failures (copy)")
+    expect(form.locator("input[name=name]")).to_have_value("Sign-in failures (copy)")
     expect(form).to_contain_text(
         "Failed sign-ins to the PCE. Only many failures in a short time alert; a single mistyped password does not."
     )

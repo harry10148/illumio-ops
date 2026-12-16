@@ -152,7 +152,8 @@ function KnownMarks() {
               <p className="hint">
                 {t("alert_note_by", { who: m.created_by, at: formatTime(m.created_at, lang) })}{" "}
                 {confirming === m.id ? <>
-                  <button type="button" className="btn-danger" data-role="known-delete-confirm" disabled={busyId !== null} aria-busy={busyId === m.id || undefined} onClick={() => void remove(m.id)}>{t("btn_confirm")}</button>{" "}
+                  <span>{t("lateral_known_remove_confirm")}</span>{" "}
+                  <button type="button" className="btn-danger" data-role="known-delete-confirm" disabled={busyId !== null} aria-busy={busyId === m.id || undefined} onClick={() => void remove(m.id)}>{t("lateral_known_remove")}</button>{" "}
                   <button type="button" className="btn-quiet" onClick={() => setConfirming(null)}>{t("btn_cancel")}</button>
                 </> : <button type="button" className="btn-text" data-role="known-delete" onClick={() => setConfirming(m.id)}>{t("lateral_known_remove")}</button>}
               </p>

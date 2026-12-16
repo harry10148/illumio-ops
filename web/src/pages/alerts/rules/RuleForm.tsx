@@ -162,6 +162,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
   const set = (patch: Partial<Rule>) => { setRule((current) => current ? { ...current, ...patch } as Rule : current); setPreview(null); };
   const fieldError = (name: string): ReactElement | null => error?.field && error.field.includes(name)
     ? <span className="field-error" data-field={error.field} role="alert">{t(error.message_key, error.params)}</span> : null;
+  const invalid = (name: string) => Boolean(error?.field?.includes(name)) || undefined;
 
   function close() {
     if (dirty && !window.confirm(t("rule_form_unsaved_confirm"))) return;
@@ -361,10 +362,10 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
           </label>)}
         </div>
         {eventRule.threshold === "immediate" ? <p className="sentence">{t("rule_form_event_same_check")}{" "}
-          <Num name="threshold_count" ariaLabel={t("rule_form_event_accumulate")} value={eventRule.threshold_count} onChange={(n) => set({ threshold_count: n })} /> {t("rule_unit_events")}</p>
+          <Num name="threshold_count" aria-invalid={invalid("threshold_count")} ariaLabel={t("rule_form_event_accumulate")} value={eventRule.threshold_count} onChange={(n) => set({ threshold_count: n })} /> {t("rule_unit_events")}</p>
           : <p className="sentence">{t("rule_window_in")}{" "}
-            <Num name="window_minutes" ariaLabel={t("rule_minutes_at_least")} value={eventRule.window_minutes} onChange={(n) => set({ window_minutes: n })} /> {t("rule_minutes_at_least")}{" "}
-            <Num name="threshold_count" ariaLabel={t("rule_form_event_accumulate")} value={eventRule.threshold_count} onChange={(n) => set({ threshold_count: n })} /> {t("rule_unit_events")}</p>}
+            <Num name="window_minutes" aria-invalid={invalid("window_minutes")} ariaLabel={t("rule_minutes_at_least")} value={eventRule.window_minutes} onChange={(n) => set({ window_minutes: n })} /> {t("rule_minutes_at_least")}{" "}
+            <Num name="threshold_count" aria-invalid={invalid("threshold_count")} ariaLabel={t("rule_form_event_accumulate")} value={eventRule.threshold_count} onChange={(n) => set({ threshold_count: n })} /> {t("rule_unit_events")}</p>}
         {fieldError("threshold_count")}{eventRule.threshold === "count" && fieldError("window_minutes")}
       </div> : flowRule && <div className="rule-form-threshold">
         <div className="rule-form-segments" role="radiogroup" aria-label={t("rule_form_step_threshold")}>
@@ -374,7 +375,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
           </label>)}
         </div>
         <p className="sentence">{t("rule_form_flow_lookback")}{" "}
-          <Num name="window_minutes" ariaLabel={t("rule_form_flow_lookback")} value={flowRule.window_minutes} onChange={(n) => {
+          <Num name="window_minutes" aria-invalid={invalid("window_minutes")} ariaLabel={t("rule_form_flow_lookback")} value={flowRule.window_minutes} onChange={(n) => {
             setTouched((value) => ({ ...value, window: true })); set({ window_minutes: n });
           }} />{" "}
           {flowClause(flowRule.type)}{" "}
@@ -396,12 +397,12 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     <Step number={4} label={t("rule_form_step_alert")}>
       <div className="form-grid rule-form-alert-fields">
         <label className="rule-form-name">{t("rule_name")}
-          <input name="name" required={customNameRequired} maxLength={120} value={rule.name} placeholder={rule.pack_key ? t(rule.pack_key) : ""}
+          <input name="name" aria-invalid={invalid("name")} required={customNameRequired} maxLength={120} value={rule.name} placeholder={rule.pack_key ? t(rule.pack_key) : ""}
             onChange={(event) => set({ name: event.target.value })} />
           {hasNameError && fieldError("name")}
         </label>
         <label>{t("rule_severity")}
-          <select name="severity" required={flow} value={rule.severity ?? ""}
+          <select name="severity" aria-invalid={invalid("severity")} required={flow} value={rule.severity ?? ""}
             onChange={(event) => set({ severity: (event.target.value || null) as Severity | null })}>
             {rule.type === "event" && <option value="">{t("rule_severity_from_event")}</option>}
             {SEVERITIES.map((severity) => <option key={severity} value={severity}>{word(SEVERITY_KEYS, severity)}</option>)}
@@ -419,7 +420,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
         open={advancedDiffers || Boolean(error?.field && (error.field.includes("cooldown") || error.field.includes("throttle")))}>
         <div className="form-grid">
           <label>{t("rule_cooldown")}
-            <Num name="cooldown_minutes" value={rule.cooldown_minutes} onChange={(n) => set({ cooldown_minutes: n })} />
+            <Num name="cooldown_minutes" aria-invalid={invalid("cooldown_minutes")} value={rule.cooldown_minutes} onChange={(n) => set({ cooldown_minutes: n })} />
             <span className="hint">{t("rule_cooldown_hint")}</span>{fieldError("cooldown_minutes")}
           </label>
           <label className="check"><input type="checkbox" name="throttle_on" checked={rule.throttle !== null}
@@ -450,7 +451,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
       {canRestore && <button type="button" className="btn-quiet" onClick={restoreDefault}>{t("rule_restore_default")}</button>}
       {!isNew && (confirmDelete ? <>
         <span>{t("rule_delete_confirm")}</span>
-        <button type="button" className="btn-danger" data-role="delete-confirm" onClick={() => void remove()}>{t("btn_confirm")}</button>
+        <button type="button" className="btn-danger" data-role="delete-confirm" onClick={() => void remove()}>{t("rule_delete")}</button>
         <button type="button" className="btn-quiet" onClick={() => setConfirmDelete(false)}>{t("btn_cancel")}</button>
       </> : <button type="button" className="btn-danger" onClick={() => setConfirmDelete(true)}>{t("rule_delete")}</button>)}
       <button type="button" className="btn-quiet" onClick={() => void runPreview()}>{t("rule_preview")}</button>

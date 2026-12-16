@@ -159,19 +159,19 @@ export function PceConnection() {
       <form className="card form-grid" onSubmit={save}>
         <label>
           {t("pce_url")}
-          <input name="url" value={form.url} onChange={(e) => set("url", e.target.value)}
+          <input name="url" aria-invalid={fieldOf(error) === "url" || undefined} value={form.url} onChange={(e) => set("url", e.target.value)}
                  placeholder={saas ? "https://xx-scpN.illum.io:443" : "https://pce.example.com:8443"} />
           <span className="hint">{t(saas ? "pce_url_hint_saas" : "pce_url_hint_on_prem")}</span>
           <FieldError name="url" error={error} />
         </label>
         <label>
           {t("pce_org_id")}
-          <input name="org_id" inputMode="numeric" value={form.org_id} onChange={(e) => set("org_id", e.target.value)} />
+          <input name="org_id" aria-invalid={fieldOf(error) === "org_id" || undefined} inputMode="numeric" value={form.org_id} onChange={(e) => set("org_id", e.target.value)} />
           <FieldError name="org_id" error={error} />
         </label>
         <label>
           {t("pce_api_key")}
-          <input name="api_key" autoComplete="off" value={form.api_key} onChange={(e) => set("api_key", e.target.value)} />
+          <input name="api_key" aria-invalid={fieldOf(error) === "api_key" || undefined} autoComplete="off" value={form.api_key} onChange={(e) => set("api_key", e.target.value)} />
           <span className="hint">{t("pce_key_role_hint")}</span>
           <span className="hint">{t("pce_secret_hint")}</span>
           <FieldError name="api_key" error={error} />
@@ -192,7 +192,7 @@ export function PceConnection() {
         </label>
         <label>
           {t("pce_console_url")}
-          <input name="console_url" value={form.console_url} onChange={(e) => set("console_url", e.target.value)}
+          <input name="console_url" aria-invalid={fieldOf(error) === "console_url" || undefined} value={form.console_url} onChange={(e) => set("console_url", e.target.value)}
                  placeholder={saas ? SAAS_CONSOLE : form.url} />
           <span className="hint">{t(saas ? "pce_console_url_hint_saas" : "pce_console_url_hint_on_prem")}</span>
           <FieldError name="console_url" error={error} />
@@ -208,14 +208,14 @@ export function PceConnection() {
         {form.tls === "bundle" && (
           <label>
             {t("pce_ca_path")}
-            <input name="ca_path" value={form.ca_path} onChange={(e) => set("ca_path", e.target.value)}
+            <input name="ca_path" aria-invalid={fieldOf(error) === "ca_path" || undefined} value={form.ca_path} onChange={(e) => set("ca_path", e.target.value)}
                    placeholder="/etc/pki/tls/certs/pce-ca.pem" />
             <FieldError name="ca_path" error={error} />
           </label>
         )}
         <label>
           {t("pce_events_timeout")}
-          <input name="events_timeout" type="number" min={5} max={600} inputMode="numeric" value={form.events_timeout}
+          <input name="events_timeout" aria-invalid={fieldOf(error) === "events_timeout_seconds" || undefined} type="number" min={5} max={600} inputMode="numeric" value={form.events_timeout}
                  onChange={(e) => set("events_timeout", e.target.value)} placeholder={saas ? "180" : "30"} />
           <span className="hint">{t("pce_events_timeout_hint", { seconds: saas ? "180" : "30" })}</span>
           <FieldError name="events_timeout_seconds" error={error} />
@@ -225,7 +225,7 @@ export function PceConnection() {
           <p className="hint">{t("pce_write_key_hint")}</p>
           <label>
             {t("pce_write_api_key")}
-            <input name="write_api_key" autoComplete="off" value={form.write_api_key} disabled={form.clear_write_key}
+            <input name="write_api_key" aria-invalid={fieldOf(error) === "write_api_key" || undefined} autoComplete="off" value={form.write_api_key} disabled={form.clear_write_key}
                    onChange={(e) => set("write_api_key", e.target.value)} />
             <FieldError name="write_api_key" error={error} />
           </label>

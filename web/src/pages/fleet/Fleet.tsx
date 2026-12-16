@@ -6,7 +6,7 @@ import { type ApiError, call } from "../../api/client";
 import type { FleetAction, FleetHost, FleetHostList, FleetOutcome, FleetOverview, FleetTarget, HostHit, RateCheck, Tally } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
-import { DataTable, Disclosure, KpiStrip, PageHead, Panel, Segmented, Tag } from "../../components/ui";
+import { DataTable, Disclosure, InlineDialog, KpiStrip, PageHead, Panel, Segmented, Tag } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { modeWord as plainMode } from "../../terms";
 import { registerNav } from "../../shell/nav";
@@ -122,15 +122,7 @@ function RateDialog({ chosen, onClose, onDone }: { chosen: FleetHost[]; onClose:
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<FleetOutcome | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
   const keys = JSON.stringify(chosen.map((h) => h.key));
-
-  useEffect(() => {
-    opener.current ??= document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    heading.current?.focus();
-    return () => { if (opener.current?.isConnected) opener.current.focus(); };
-  }, []);
 
   useEffect(() => {
     let live = true;
@@ -158,12 +150,7 @@ function RateDialog({ chosen, onClose, onDone }: { chosen: FleetHost[]; onClose:
 
   const usable = check?.targets.filter((x) => x.ok) ?? [];
   return (
-    <div className="card stack" data-role="fleet-rate" role="dialog" aria-labelledby="fleet-rate-heading"
-         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
-      <div className="row">
-        <h2 id="fleet-rate-heading" ref={heading} tabIndex={-1}>{t("fleet_rate_title")}</h2>
-        <button type="button" className="btn-quiet" onClick={onClose}>{t("q_close")}</button>
-      </div>
+    <InlineDialog role="fleet-rate" headingId="fleet-rate-heading" title={t("fleet_rate_title")} onClose={onClose}>
       {check && <p className="hint">{t("fleet_rate_intro", { minutes: String(check.minutes) })}</p>}
       {check && !check.write_key && <p className="notice" data-role="fleet-no-write-key">{t("fleet_no_write_key")}</p>}
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
@@ -178,7 +165,7 @@ function RateDialog({ chosen, onClose, onDone }: { chosen: FleetHost[]; onClose:
       )}
       {outcome && <Outcome outcome={outcome} lang={lang} />}
       {outcome?.until && <p className="hint">{t("fleet_rate_again")}</p>}
-    </div>
+    </InlineDialog>
   );
 }
 
@@ -342,8 +329,10 @@ function Fleet() {
           rows={list?.hosts ?? []} rowKey={(h) => h.key} empty={list ? t("fleet_none") : t("loading")}
           columns={[
             { key: "pick", label: t("fleet_col_pick"), render: (h) => (
-              <input type="checkbox" aria-label={hostName(h.name, h.key)} checked={chosen.has(h.key)}
-                     disabled={!chosen.has(h.key) && chosen.size >= MAX} onChange={() => toggle(h)} />) },
+              <label className="hit-target">
+                <input type="checkbox" aria-label={hostName(h.name, h.key)} checked={chosen.has(h.key)}
+                       disabled={!chosen.has(h.key) && chosen.size >= MAX} onChange={() => toggle(h)} />
+              </label>) },
             { key: "host", label: t("fleet_col_host"), render: (h) => (
               <div data-host={h.key}>
                 <HostLink hostKey={h.key} name={hostName(h.name, h.key)} section="status" />

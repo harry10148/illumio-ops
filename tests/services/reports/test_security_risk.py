@@ -185,7 +185,7 @@ def test_ransomware_chapters_and_number_are_part_of_security_risk(tmp_path):
     kpi = {k.key: k for k in doc.kpis}["ransomware_protected_pct"]
     assert kpi.value == 50.0 and kpi.note is None
     # no PCE organisation figure: no sentence about it (6.20.0: "reported none for either period" was noise)
-    assert "organisation ransomware protection coverage" not in (_section(doc, "rw_priority").intro or "")
+    assert "organization ransomware protection coverage" not in (_section(doc, "rw_priority").intro or "")
     # each chapter of the part says it is about ransomware (6.20.0: "Priority" and "Trend" read as the report's own)
     assert all(s.title.startswith("Ransomware: ") for s in doc.sections if s.id.startswith("rw_"))
     # the score still counts the part: 1 of the 2 critical and high services is protected, 5 of its 10 points
@@ -228,7 +228,7 @@ def test_pce_organisation_coverage_is_a_sentence_with_only_available_values(ctx,
     sentence = _section(_build(ctx), "rw_priority").intro or ""
     assert all(part in sentence for part in expected)
     if not expected:  # nothing from the PCE: nothing said about it
-        assert "organisation ransomware protection coverage" not in sentence
+        assert "organization ransomware protection coverage" not in sentence
     assert "None" not in sentence and "{now}" not in sentence and "{before}" not in sentence
 
 

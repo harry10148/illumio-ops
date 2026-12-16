@@ -100,12 +100,12 @@ function SettingsCard({ status, onSaved }: { status: TlsStatus; onSaved: (s: Tls
         <>
           <label>
             {t("tls_cert_file")}
-            <input name="cert_file" value={form.cert_file} onChange={(e) => set("cert_file", e.target.value)} />
+            <input name="cert_file" aria-invalid={error?.field === "cert_file" || undefined} value={form.cert_file} onChange={(e) => set("cert_file", e.target.value)} />
             {fieldError("cert_file")}
           </label>
           <label>
             {t("tls_key_file")}
-            <input name="key_file" value={form.key_file} onChange={(e) => set("key_file", e.target.value)} />
+            <input name="key_file" aria-invalid={error?.field === "key_file" || undefined} value={form.key_file} onChange={(e) => set("key_file", e.target.value)} />
             {fieldError("key_file")}
           </label>
         </>

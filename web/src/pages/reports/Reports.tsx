@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { type ApiError, call } from "../../api/client";
 import type { BulkDeleted, Catalog, CatalogEntry, FlowCondition, ReportItem, ReportPage } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
-import { EmptyState, PageHead, Tag } from "../../components/ui";
+import { EmptyState, PageHead, TabPanel, Tabs, Tag } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import {
@@ -450,9 +450,9 @@ function History({ data, highlight, onChanged, retired }: {
                 </td>
                 <td>
                   {confirmingOne?.id === r.id ? <>
-                    <span>{t("gui_reports_delete_confirm", { n: "1" })}</span>{" "}
+                    <span>{t("gui_reports_delete_confirm_one")}</span>{" "}
                     <button type="button" className="btn-danger" data-role="report-delete-confirm" disabled={deletingId !== null || bulkDeleting} aria-busy={deletingId === r.id || undefined} onClick={() => void remove(confirmingOne)}>
-                      {t("btn_confirm")}
+                      {t("gui_reports_delete_one")}
                     </button>{" "}
                     <button type="button" className="btn-quiet" onClick={() => setConfirmingOne(null)}>{t("btn_cancel")}</button>
                   </> : <button type="button" className="btn-danger" disabled={r.status === "running"}
@@ -525,18 +525,14 @@ export function Reports() {
       )}
     </>
   );
-  const tabButton = (id: Tab, key: string) => (
-    <button type="button" role="tab" aria-selected={tab === id} aria-pressed={tab === id} className="chip-btn" data-tab={id}
-      onClick={() => setParams(id === "templates" ? {} : { tab: id })}>{t(key)}</button>
-  );
+  const tabItem = (id: Tab, key: string) => ({ value: id, label: t(key), attrs: { "data-tab": id } });
   return (
     <section className="page stack" data-role="reports-page">
       <PageHead title={t("nav_reports")} purpose={t("purpose_reports")} />
-      <div className="chips-row tabs" role="tablist">
-        {tabButton("templates", "rpt_tab_templates")}
-        {tabButton("schedules", "gui_reports_tab_schedules")}
-        {tabButton("produced", "rpt_tab_produced")}
-      </div>
+      <Tabs id="reports" value={tab} label={t("nav_reports")} onChange={(id) => setParams(id === "templates" ? {} : { tab: id })}
+            items={[tabItem("templates", "rpt_tab_templates"), tabItem("schedules", "gui_reports_tab_schedules"),
+                    tabItem("produced", "rpt_tab_produced")]} />
+      <TabPanel id="reports" value={tab} className="stack">
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
       {tab === "schedules" && (
         <>
@@ -552,6 +548,7 @@ export function Reports() {
         </>
       )}
       {tab === "produced" && list}
+      </TabPanel>
     </section>
   );
 }

@@ -153,7 +153,7 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
         onChange={() => { if (scopeAll) set({ event_types: [""] }); }} />{t("rule_event_scope_picked")}</label>
     </fieldset>
     {fieldError("event_types")}
-    <div className="event-chips" aria-label={t("rule_event_types")}>
+    <div className="event-chips" role="group" aria-label={t("rule_event_types")}>
       {rule.event_types.filter(Boolean).map((type, index) => {
         const known = byType.has(type);
         const label = isPattern(type) || type.includes("|") || type === "*" ? t("rule_event_chip_pattern") : t("rule_event_chip_external");

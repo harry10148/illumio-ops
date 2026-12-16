@@ -1,27 +1,34 @@
 // The console's building blocks (UI redesign spec §7, samples 01–11). Pages compose these; colours come only from
 // tokens.css through data-tone.
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, type LinkProps } from "react-router-dom";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { t } from "../i18n";
 
 export { shortTime } from "../time";
 
-/** The three levels of action, and the dangerous one (purpose-led UI spec §5.2): one primary in a region, the rest
- * secondary, text for going somewhere or for what is seldom done. */
-export type ButtonKind = "primary" | "secondary" | "text" | "danger";
-const BUTTON_CLASS: Record<ButtonKind, string> = {
-  primary: "btn-primary", secondary: "btn-quiet", text: "btn-text", danger: "btn-danger",
-};
-
-export function Button({ kind = "secondary", className, type = "button", ...rest }:
-    ButtonHTMLAttributes<HTMLButtonElement> & { kind?: ButtonKind }) {
-  return <button type={type} className={className ? `${BUTTON_CLASS[kind]} ${className}` : BUTTON_CLASS[kind]} {...rest} />;
-}
-
-/** A link that reads as a button of that level. */
-export function LinkButton({ kind = "secondary", className, ...rest }: LinkProps & { kind?: ButtonKind }) {
-  return <Link className={className ? `${BUTTON_CLASS[kind]} ${className}` : BUTTON_CLASS[kind]} {...rest} />;
+/** A dialog set into the page, not over it: focus moves to its heading when it opens and back to what opened it
+ * when it closes; Escape and the close button close it. */
+export function InlineDialog({ role, headingId, title, onClose, children }: {
+  role: string; headingId: string; title: string; onClose: () => void; children: ReactNode;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    opener.current ??= document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    heading.current?.focus();
+    return () => { if (opener.current?.isConnected) opener.current.focus(); };
+  }, []);
+  return (
+    <div className="card stack" data-role={role} role="dialog" aria-labelledby={headingId}
+         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
+      <div className="row">
+        <h2 id={headingId} ref={heading} tabIndex={-1}>{title}</h2>
+        <button type="button" className="btn-quiet" onClick={onClose}>{t("q_close")}</button>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 /** Why an action will not do what its name says (or cannot be taken), on its own line under the action. */
@@ -76,6 +83,39 @@ export function Segmented<T extends string>({ value, options, onChange, label, r
       ))}
     </div>
   );
+}
+
+export interface TabItem<T extends string> { value: T; label: string; attrs?: Record<string, string> }
+
+/** Views of one page that replace each other below the row (WAI-ARIA tabs): one tab in the Tab order, the arrow keys,
+ * Home and End move between them and show the one they land on. Pair it with a TabPanel of the same id. */
+export function Tabs<T extends string>({ id, value, items, onChange, label, className }: {
+  id: string; value: T; items: TabItem<T>[]; onChange: (v: T) => void; label: string; className?: string;
+}) {
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const at = items.findIndex((item) => item.value === value);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: items.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const next = items[(to + items.length) % items.length];
+    if (!next) return;
+    onChange(next.value);
+    event.currentTarget.querySelector<HTMLButtonElement>(`#${CSS.escape(`${id}-tab-${next.value}`)}`)?.focus();
+  }
+  return (
+    <div className={className ? `chips-row tabs ${className}` : "chips-row tabs"} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      {items.map((item) => (
+        <button key={item.value} type="button" role="tab" id={`${id}-tab-${item.value}`} className="chip-btn"
+                aria-selected={item.value === value} aria-controls={`${id}-panel`} tabIndex={item.value === value ? 0 : -1}
+                onClick={() => onChange(item.value)} {...item.attrs}>{item.label}</button>
+      ))}
+    </div>
+  );
+}
+
+/** What the selected tab of Tabs with the same id shows. */
+export function TabPanel({ id, value, children, className }: { id: string; value: string; children: ReactNode; className?: string }) {
+  return <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${value}`} className={className}>{children}</div>;
 }
 
 const ADDRESS = /^(ip:)?(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:]+)(\/\d+)?$/i;

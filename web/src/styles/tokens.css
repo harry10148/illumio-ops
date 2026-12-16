@@ -6,16 +6,17 @@
    · 5.x Direction D look: warm paper, hairlines, no shadows; Illumio orange marks actions and
      the current place only. Titles are set in Montserrat. JetBrains Mono is for values to copy
      (an address, a port, a certificate); times, figures and host names are in the reading face
-     with digits of one width (purpose-led UI spec §5.3). Both fonts are bundled with the
+     with digits of one width (purpose-led UI spec §5.3): --font-num is that face. Both fonts are bundled with the
      frontend (no request leaves the server).
      Chinese uses the system font: a Chinese web font is several MB and the emailed report HTML
      could not embed one either.
 
-   CONTRACT (components may use ONLY tokens declared here):
-     --tone-{ok,warn,crit,high,med,low,accum,adv,info,neutral}-{bg,fg,border}
-     --surface-{0,1,2}  --text-{1,2,3}  --line-control  --space-{1..8}  --font-{ui,display,num,mono}  --radius-{s,m,l}
-   EXTENDED SET: --line, --line-soft, --surface-hover, --surface-active, --accent*, --brand-deep,
-   --chrome*, --track, --overlay, --shadow-{1,2}, --fs-*, --row-h, --ctl-h, --chrome-h, --nav-w, --lead.
+   CONTRACT (components may use ONLY tokens declared here; tests/gates/test_css_tokens.py holds base.css to it):
+     --tone-{ok,crit,high,med,low,accum,adv,neutral}-{bg,fg,border}  (data-tone also takes warn = high, info = accum)
+     --surface-{0,1,2}  --text-{1,2,3}  --line-control  --space-{1..8}  --font-{ui,display,num,mono}
+     --radius-{s,m,l,pill}  --fs-*  --fw-*  --ls-*  --dur-*
+   EXTENDED SET: --line, --line-soft, --line-strong, --surface-hover, --surface-active, --accent*, --focus-*,
+   --brand-deep, --ctl-h, --ctl-h-sm, --nav-w, --lead, --rule-w, --ring-w, --underline-offset, --disabled-opacity.
    ============================================================================ */
 
 @font-face {
@@ -33,11 +34,12 @@
   --font-ui: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", system-ui, sans-serif;
   --font-display: "Montserrat", var(--font-ui);
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
-  --font-num: "Montserrat", var(--font-ui);
+  --font-num: var(--font-ui);  /* figures: the reading face, set with font-variant-numeric: tabular-nums */
 
   --radius-s: 4px;
   --radius-m: 6px;
   --radius-l: 8px;
+  --radius-pill: 999px;
 
   --space-1: 2px;
   --space-2: 4px;
@@ -55,13 +57,31 @@
   --fs-lead: 17px;
   --fs-num: 22px;
   --fs-title: 26px;
-  --fs-display: 32px;
   --lead: 1.5;
 
-  --row-h: 40px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-strong: 600;
+  --fw-bold: 700;
+  --ls-tight: -.01em;   /* titles in Montserrat */
+  --ls-eyebrow: .08em;  /* the small spaced labels: menu groups */
+
+  /* motion: short, and none at all under prefers-reduced-motion */
+  --dur-fast: .12s;
+  --dur-slow: .2s;
+  --dur-flash: 1.5s;
+
   --ctl-h: 34px;
-  --chrome-h: 60px;
+  --ctl-h-sm: 30px;   /* the segments of a segmented control, the System page list */
   --nav-w: 212px;
+
+  /* lines that are not borders: the rail that marks the current place or a notice, the halo a switch shows when a
+     change was kept or failed, the focus outline, a link's underline */
+  --rule-w: 3px;
+  --ring-w: 3px;
+  --focus-w: 2px;
+  --underline-offset: 3px;
+  --disabled-opacity: .55;
 
   /* paper: white surfaces, warm hairlines; the warm tint marks hover, the current place and empty states */
   --surface-0: #FFFFFF;
@@ -78,7 +98,6 @@
   --line-soft: #F0EDE6;
   --line-strong: #D9D3C7;
   --line-control: #8F897F;
-  --track: #EEEAE2;
 
   /* Illumio orange is for actions and the current place only. Filled controls use the deeper
      #C24300 (white on it 5.1:1); #FF5500 is a mark, never under text. */
@@ -87,17 +106,8 @@
   --accent-fg-hover: #A83A00;
   --accent-on: #FFFFFF;
   --accent-text: #BA4000;  /* links: 4.5:1 on white, the warm rows and the tinted notices */
+  --focus-ring: var(--accent-fg);  /* 4.4:1 or more on every surface; #FF5500 fell to 2.8:1 on the warm ones (WCAG 1.4.11) */
   --brand-deep: #2D454C;
-
-  --chrome: #FFFFFF;
-  --chrome-edge: #E6E2DA;
-  --chrome-text-1: #313638;
-  --chrome-text-2: #5B6164;
-  --chrome-text-3: #646B6E;
-
-  --overlay: rgba(49, 54, 56, .38);
-  --shadow-1: none;
-  --shadow-2: 0 12px 32px rgba(49, 54, 56, .16);
 
   /* severity: text colours pass 4.5:1 on white and on their own fill */
   --tone-crit-border: #BE122F;
@@ -122,16 +132,10 @@
   --tone-adv-border: #7A5AA6;
   --tone-adv-bg: #F2EEF7;
   --tone-adv-fg: #5E3F8A;
-  /* older names the pages still use: warn reads as high, info as accumulating */
-  --tone-warn-border: var(--tone-high-border);
-  --tone-warn-bg: var(--tone-high-bg);
-  --tone-warn-fg: var(--tone-high-fg);
-  --tone-info-border: var(--tone-accum-border);
-  --tone-info-bg: var(--tone-accum-bg);
-  --tone-info-fg: var(--tone-accum-fg);
-  --tone-neutral-border: #9AA3A6;
-  --tone-neutral-bg: #F1F0EC;
-  --tone-neutral-fg: #5B6164;
+  /* neutral is low's grey under its own name */
+  --tone-neutral-border: var(--tone-low-border);
+  --tone-neutral-bg: var(--tone-low-bg);
+  --tone-neutral-fg: var(--tone-low-fg);
 }
 
 /* Tone carrier: any element with data-tone exposes --mark / --ink / --fill so components never name a tone. */

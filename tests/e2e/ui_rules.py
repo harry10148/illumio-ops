@@ -61,8 +61,8 @@ _JS = r"""
     if ((cs.appearance || cs.webkitAppearance) !== 'none') add('styled_checkbox', el, `appearance ${cs.appearance}`);
   }
 
-  // tag_not_button: a state tag has no frame and stays on one line
-  for (const el of all('.tag, .badge')) {
+  // tag_not_button: a state tag has no frame and stays on one line (a page's own *-tag class counts too)
+  for (const el of all('.tag, .badge, [class*="-tag"]')) {
     const cs = getComputedStyle(el), r = el.getBoundingClientRect();
     const border = Math.max(px(cs.borderTopWidth), px(cs.borderRightWidth), px(cs.borderBottomWidth), px(cs.borderLeftWidth));
     if (border > 0) add('tag_not_button', el, `border ${border}px`);
@@ -131,10 +131,13 @@ _JS = r"""
     if (size !== '14px') add('button_font', el, size);
   }
 
-  // link_not_accent: a link is ink with an underline; the accent is for the one main action
-  for (const el of all('a')) {
-    if (/(^|\s)btn/.test(typeof el.className === 'string' ? el.className : '')) continue;
-    if (getComputedStyle(el).color === ACCENT_TEXT) add('link_not_accent', el, 'drawn in the accent colour');
+  // link_not_accent: a link, or a button drawn as words, is ink with an underline; the accent is for the one main
+  // action (a filled button carries it as its fill, never as the colour of its words)
+  for (const el of all('a, button')) {
+    if (/(^|\s)btn-(primary|danger)/.test(typeof el.className === 'string' ? el.className : '')) continue;
+    if (el.tagName === 'A' && /(^|\s)btn/.test(typeof el.className === 'string' ? el.className : '')) continue;
+    const color = getComputedStyle(el).color;
+    if (color === ACCENT_TEXT || color === PRIMARY_FILL) add('link_not_accent', el, 'drawn in the accent colour');
   }
 
   // buttons_apart: two buttons side by side have air between them (the segments of one control are one control)
