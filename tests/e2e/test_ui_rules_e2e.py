@@ -186,3 +186,23 @@ def test_rules_hold_in_english_and_at_760(live_app, fake_pce, browser):
     found = walk(page, live_app.url, (*PATHS, *extra))
     ctx.close()
     _holds(found)
+
+
+def test_the_rules_catch_an_accent_button_and_a_framed_tag(live_app, browser):
+    """2026-12 design-system review: a button drawn as words in the accent, and a page's own *-tag with a frame, got
+    past link_not_accent (it measured only <a>) and tag_not_button (only .tag and .badge)."""
+    ctx = browser.new_context(locale="en-US", viewport=WIDE, bypass_csp=True)
+    page = ctx.new_page()
+    sign_in(page, live_app.url)
+    page.goto(f"{live_app.url}/alerts")
+    page.wait_for_selector("main h1")
+    page.evaluate(f"""() => {{
+      const main = document.querySelector('main');
+      main.insertAdjacentHTML('beforeend',
+        '<button type="button" style="color: {ui_rules.ACCENT_TEXT}; background: none; border: 0">Open</button>' +
+        '<span class="planted-tag" style="border: 1px solid">Built-in</span>');
+    }}""")
+    found = ui_rules.violations(page)
+    ctx.close()
+    assert any('"Open"' in v for v in found.get("link_not_accent", []))
+    assert any("planted-tag" in v for v in found.get("tag_not_button", []))

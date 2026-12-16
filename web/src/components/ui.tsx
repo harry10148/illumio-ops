@@ -1,27 +1,34 @@
 // The console's building blocks (UI redesign spec §7, samples 01–11). Pages compose these; colours come only from
 // tokens.css through data-tone.
-import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, type LinkProps } from "react-router-dom";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { t } from "../i18n";
 
 export { shortTime } from "../time";
 
-/** The three levels of action, and the dangerous one (purpose-led UI spec §5.2): one primary in a region, the rest
- * secondary, text for going somewhere or for what is seldom done. */
-export type ButtonKind = "primary" | "secondary" | "text" | "danger";
-const BUTTON_CLASS: Record<ButtonKind, string> = {
-  primary: "btn-primary", secondary: "btn-quiet", text: "btn-text", danger: "btn-danger",
-};
-
-export function Button({ kind = "secondary", className, type = "button", ...rest }:
-    ButtonHTMLAttributes<HTMLButtonElement> & { kind?: ButtonKind }) {
-  return <button type={type} className={className ? `${BUTTON_CLASS[kind]} ${className}` : BUTTON_CLASS[kind]} {...rest} />;
-}
-
-/** A link that reads as a button of that level. */
-export function LinkButton({ kind = "secondary", className, ...rest }: LinkProps & { kind?: ButtonKind }) {
-  return <Link className={className ? `${BUTTON_CLASS[kind]} ${className}` : BUTTON_CLASS[kind]} {...rest} />;
+/** A dialog set into the page, not over it: focus moves to its heading when it opens and back to what opened it
+ * when it closes; Escape and the close button close it. */
+export function InlineDialog({ role, headingId, title, onClose, children }: {
+  role: string; headingId: string; title: string; onClose: () => void; children: ReactNode;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    opener.current ??= document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    heading.current?.focus();
+    return () => { if (opener.current?.isConnected) opener.current.focus(); };
+  }, []);
+  return (
+    <div className="card stack" data-role={role} role="dialog" aria-labelledby={headingId}
+         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
+      <div className="row">
+        <h2 id={headingId} ref={heading} tabIndex={-1}>{title}</h2>
+        <button type="button" className="btn-quiet" onClick={onClose}>{t("q_close")}</button>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 /** Why an action will not do what its name says (or cannot be taken), on its own line under the action. */

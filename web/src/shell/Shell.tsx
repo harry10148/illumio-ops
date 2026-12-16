@@ -137,11 +137,11 @@ export function Shell({ me, onSignedOut }: Props) {
                   <div className="nav-section">{t(titleKey)}</div>
                   {own.map((item) => <Item key={item.path} item={item} status={status} onPick={close} />)}
                   {system && (
-                    <NavLink to={system} className={inSystem ? "nav-item active" : "nav-item"}
-                             onClick={(event) => { confirmNavigation(event); if (!event.defaultPrevented) setMenuOpen(false); }}
-                             data-nav="/system">
+                    <Link to={system} className="nav-item" aria-current={inSystem ? "page" : undefined}
+                          onClick={(event) => { confirmNavigation(event); if (!event.defaultPrevented) setMenuOpen(false); }}
+                          data-nav="/system">
                       <span>{t("nav_system")}</span>
-                    </NavLink>
+                    </Link>
                   )}
                 </div>
               );
@@ -149,7 +149,7 @@ export function Shell({ me, onSignedOut }: Props) {
             <div className="nav-spacer" />
             <div className="nav-user">
               <span>{me.username}</span>
-              <button type="button" className="btn-link" onClick={signOut}>{t("user_menu_logout")}</button>
+              <button type="button" className="btn-text" onClick={signOut}>{t("user_menu_logout")}</button>
             </div>
             {status && (
               <div className="nav-version num" data-role="product-version">{t("shell_version", { version: status.version })}</div>

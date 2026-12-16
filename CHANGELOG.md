@@ -50,6 +50,18 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   - The new-rule event picker shows its category counts in the body color. Orange stays for actions and the current
     place.
 
+- Design system, from a design-system review:
+  - The radio is drawn like the checkbox (a 16px ring, a filled dot when chosen), not in the browser's own look.
+  - Fields darken their border under the pointer and look disabled when they are. Buttons and fields share one
+    disabled look (it was .7 for buttons and .45 for checkboxes). Buttons show a pressed state.
+  - A button drawn as words is ink with an underline, never the accent. The rule picker's "already in" link was
+    orange. Built-in and changed rules are marked with the standard tags.
+  - Under the hood: the tabs, Segmented and filter rows share one set of styles. The quarantine and VEN rate
+    dialogs share one `InlineDialog` (focus, Escape, close). The unused `Button`/`LinkButton`, 12 unused tokens and
+    dead CSS are gone. Weights, letter spacing, durations, rails, rings and small control heights are tokens, and
+    `tests/gates/test_css_tokens.py` fails on a hard-coded value. The current place is marked by `aria-current`.
+    `ui_rules` now also catches a button drawn in the accent and a framed `*-tag`.
+
 ### Notes
 
 - The English names of 16 built-in alert rules change to sentence case, with VEN and sign-in. Examples: "Agent
