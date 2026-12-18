@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Changed
+
+- The offline bundle is half the size (59 MB to 32 MB). It carries python-build-standalone's stripped build of the
+  same CPython 3.12.15 (the executable without symbol tables), and leaves out the libpython shared library, which
+  the executable does not load (CPython is linked into it), Tcl/Tk 9.0, which the slimming had missed since it
+  matched 8.x only, and ensurepip. The bundle is still whole: any earlier version upgrades with it, and
+  `restore-previous.sh` works as before.
+
 ## [6.20.12] - 2026-12-18
 
 ### Changed
