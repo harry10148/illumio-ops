@@ -9,6 +9,13 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 ## [Unreleased]
 
+### Changed
+
+- The offline bundle is reproducible: building one commit again gives the same SHA256, so a bundle can be checked
+  against a rebuild. Entries are sorted, carry the commit's time (`SOURCE_DATE_EPOCH` overrides it), and are
+  root-owned with group and other write cleared (they followed the builder's umask, often 664/775); gzip stores no
+  name or time. Two builds of 6.20.11 differed only in these.
+
 ### Fixed
 
 - Two of the 16 built-in event rule names 6.20.11 put in sentence case still had Title Case in English:
