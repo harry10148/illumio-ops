@@ -11,11 +11,15 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 ### Changed
 
-- The offline bundle is half the size (59 MB to 32 MB). It carries python-build-standalone's stripped build of the
+- The offline bundle is half the size (59 MB to 29 MB). It carries python-build-standalone's stripped build of the
   same CPython 3.12.15 (the executable without symbol tables), and leaves out the libpython shared library, which
   the executable does not load (CPython is linked into it), Tcl/Tk 9.0, which the slimming had missed since it
   matched 8.x only, and ensurepip. The bundle is still whole: any earlier version upgrades with it, and
   `restore-previous.sh` works as before.
+- The bundle carries no Python bytecode. What the build wrote named the build directory, so builds of one commit in
+  different directories differed (and carried the builder's path); now they are identical. `install.sh` compiles
+  the standard library in place instead (about half a second), and clears group and other write on what it and pip
+  wrote, whatever the umask.
 
 ## [6.20.12] - 2026-12-18
 
