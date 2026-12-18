@@ -18,6 +18,10 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 ### Fixed
 
+- English counts agree with their nouns: "Purge all 1 lines?", "Delete 1 reports" and "1 hosts do not report" read
+  "1 line", "1 report" and "1 host does not report"; the "(s)" endings are gone. A dictionary string names the
+  noun's two forms as `{n|line|lines}` (zh_TW needs none), and a test flags a count put before a plural noun
+  without it. Report text and alert titles change for a count of 1.
 - Two of the 16 built-in event rule names 6.20.11 put in sentence case still had Title Case in English:
   "Ruleset Changed" → "Ruleset changed" (as the 6.20.11 note already said) and "API Key Created / Deleted" →
   "API key created / deleted". Update a SIEM search or mail filter that matches either old title; the SIEM
