@@ -492,7 +492,7 @@ def test_findings_say_how_they_were_chosen_beside_the_detections_counted(ctx):
     doc = build_lateral_posture(_inp(ctx))
     assert "The period has 2 new detections, 1 of them high or critical" in doc.findings_note
     assert "at most 5 items" in doc.findings_note and "not every detection of the period" in doc.findings_note
-    assert "1 host pairs" in _section(doc, "exposure").intro
+    assert "1 host pair" in _section(doc, "exposure").intro
     assert not any("host pairs" in q for q in doc.data_quality)
     from illumio_ops.services.reports.finish import finish
     from illumio_ops.services.reports.render_html import render_html
@@ -822,9 +822,9 @@ def test_the_reach_ranking_says_how_many_rows_are_earlier_records(ctx):
         conn.commit()
     doc = build_lateral_posture(_inp(ctx))
     section = _section(doc, "reach")
-    assert "1 of the 3 rows are earlier records" in section.intro and "on the internet" not in section.intro
+    assert "1 of the 3 rows is an earlier record" in section.intro and "on the internet" not in section.intro
     # the pivots too (6.19.4 reader test, .106: "5 pivots now", one of them ca's earlier record)
-    assert "1 of the 2 rows are earlier records" in _section(doc, "pivots").intro
+    assert "1 of the 2 rows is an earlier record" in _section(doc, "pivots").intro
     _exposure(ctx)  # no such row: nothing said
     assert "earlier record" not in _section(build_lateral_posture(_inp(ctx)), "reach").intro
 

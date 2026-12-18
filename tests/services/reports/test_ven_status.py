@@ -194,7 +194,7 @@ def test_online_list_and_compat_tally(ctx):
     tally = {r[0]: r[1] for r in _table(doc, "online", 1).rows}
     assert tally == {"Pass": 0, "Warning": 1, "Fail": 1, "Unknown": 1, "Not checked (not Idle)": 2}
     quality = " ".join(doc.data_quality)
-    assert "compatibility report" in quality and "1 hosts" in quality
+    assert "compatibility report" in quality and "1 host has" in quality
     assert "2026-09-17" in quality  # the oldest report the PCE holds, so a stale one is visible
     assert "2026-07-19" not in quality  # a leftover of a host out of Idle is not counted
 
@@ -280,8 +280,8 @@ def test_sync_state_and_tamper_pattern_read_as_words(ctx):
 
 
 @pytest.mark.parametrize(("statuses", "title"), [
-    (("yellow",), "1 Idle hosts have compatibility check warnings"),
-    (("red",), "1 Idle hosts did not pass the compatibility check"),
+    (("yellow",), "1 Idle host has compatibility check warnings"),
+    (("red",), "1 Idle host did not pass the compatibility check"),
     (("yellow", "red"), "2 Idle hosts have compatibility check warnings or failures"),
 ])
 def test_the_compatibility_finding_says_warning_or_failure_as_the_table_does(ctx, statuses, title):

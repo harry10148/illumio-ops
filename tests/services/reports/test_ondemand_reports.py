@@ -214,7 +214,7 @@ def test_lead_truncation_disclosed(tmp_path, pce, monkeypatch):
     ctx = configured_ctx(tmp_path, mode="lightweight")
     pce.rows = [raw(30, day=10), raw(31, day=10), raw(32, day=24)]  # 10-10 is in the baseline, before the period
     html = _html(ctx, _run(ctx, ReportType.NEW_CONNECTIONS))
-    assert "query window(s) between" in html and "reached the PCE" in html
+    assert "query windows between" in html and "reached the PCE" in html
 
 
 def test_new_connections_ondemand_compares_previous_past_baseline_days(tmp_path, pce):

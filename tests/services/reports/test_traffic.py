@@ -89,7 +89,7 @@ def test_findings_from_rules(ctx):
     _write(ctx, [flow(port=5900)])
     doc = _build(ctx)
     first = doc.findings[0]
-    assert first.title == "Traffic on High-Risk Remote-Access Ports Ransomware Often Uses" and "1 allowed flows" in first.what
+    assert first.title == "Traffic on High-Risk Remote-Access Ports Ransomware Often Uses" and "1 allowed flow" in first.what
     assert first.why == "Among these ports, TeamViewer and VNC let someone operate a host remotely."
     assert first.action_code == "narrow_rules" and first.action_short
     # a rule that fired is a finding, never a row of the closing section

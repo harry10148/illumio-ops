@@ -631,7 +631,7 @@ def test_every_rule_that_fired_is_a_finding(ctx, lang):
 def test_findings_say_the_fact_apart_from_the_reason(ctx):
     _write(ctx, [flow(port=5900)])
     (f,) = findings.as_findings(list(run(ctx).values()), Language.EN)  # L006 (no exposure graph) is no finding
-    assert f.what.startswith("1 allowed flows from 1 sources on secondary remote-access ports.")
+    assert f.what.startswith("1 allowed flow from 1 source on secondary remote-access ports.")
     assert f.why == "Among these ports, TeamViewer and VNC let someone operate a host remotely."
     assert f.action.startswith("1) Verify each allowed flow") and f.action_code == "narrow_rules"
     assert f.action_short == ("Let only the sources that need them reach these ports: narrow the rules that allow "
@@ -869,7 +869,7 @@ def test_a_port_list_cut_at_its_top_says_what_it_left_out(ctx):
     _write(ctx, [*(flow(dst=f"t{i}", port=port) for i, port in enumerate((445, 445, 3389, 135, 5985, 5986))),
                  flow(dst="t9", port=3389, proto=17)])
     o = run(ctx)["B001"]
-    assert o.params["named_ports"].endswith(", 1 more port(s) (1)")
+    assert o.params["named_ports"].endswith(", 1 more port (1)")
 
 
 @pytest.mark.parametrize(("ports", "why"), [
