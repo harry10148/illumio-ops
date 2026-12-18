@@ -276,7 +276,7 @@ def test_a_host_no_longer_in_the_inventory_still_opens_and_says_so(context, live
     expect(link).to_be_visible()
     link.click()
     expect(page.locator("[data-role=page-conclusion]")).to_contain_text("not in the current inventory")
-    expect(page.locator("[data-role=page-conclusion]")).to_contain_text("1 alerts in the last 7 days")
+    expect(page.locator("[data-role=page-conclusion]")).to_contain_text("1 alert in the last 7 days")
     expect(page.locator(".form-error")).to_have_count(0)
 
 

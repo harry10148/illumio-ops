@@ -38,13 +38,19 @@ export function applyDictionary(lang: Lang, dict: Dict | null): void {
   document.documentElement.lang = lang === "zh_TW" ? "zh-Hant-TW" : "en";
 }
 
+/** {name|one|other}: an English count's noun, the first form when the value is "1" (illumio_ops/i18n/__init__.py). */
+const PLURAL = /\{(\w+)\|([^{}|]*)\|([^{}|]*)\}/g;
+
 export function t(key: string, params?: Record<string, string>): string {
   const text = current[key];
   if (text === undefined) {
     console.error(`missing i18n key: ${key}`);
     return key;
   }
-  return params ? text.replace(/\{(\w+)\}/g, (m, name: string) => params[name] ?? m) : text;
+  if (!params) return text.replace(PLURAL, (_m, _name: string, _one: string, other: string) => other);
+  return text
+    .replace(PLURAL, (_m, name: string, one: string, other: string) => (params[name] === "1" ? one : other))
+    .replace(/\{(\w+)\}/g, (m, name: string) => params[name] ?? m);
 }
 
 /** Re-render consumers when the language changes. */

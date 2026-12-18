@@ -175,7 +175,7 @@ def test_findings_run_from_the_highest_severity_down(tmp_path):
     from illumio_ops.domain.actions import group_actions
     assert all(f.action_code == "unmanaged" and f.action_short for f in doc.findings)
     (action,) = group_actions(doc.findings)
-    assert action.focus == ("8.8.4.4 reaches 1 managed hosts on management ports.", "10.4.4.4 reaches 3 managed hosts on management ports.")
+    assert action.focus == ("8.8.4.4 reaches 1 managed host on management ports.", "10.4.4.4 reaches 3 managed hosts on management ports.")
 
 
 def test_overlapping_new_admin_connection_has_one_high_finding(tmp_path):

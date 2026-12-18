@@ -133,10 +133,10 @@ def test_findings_critical_first_then_unmanaged(ctx):
     f = build_new_connections(_inp(ctx)).findings
     assert [x.severity.value for x in f] == ["high", "medium"]
     # 6.6.0: one finding per service and kind, counting its connections and naming them in the evidence
-    assert f[0].title == "1 new 3389/TCP management connection(s)" and f[0].what == "Connections: app-01 → fin-db-01."
+    assert f[0].title == "1 new 3389/TCP management connection" and f[0].what == "Connections: app-01 → fin-db-01."
     assert f[0].why == "A management port into a critical asset that the baseline never saw."
     assert "10.9.9.9" in f[1].what and f[1].why == "A host without a VEN started using a management port."
-    assert f[0].action_focus == "1 new 3389/TCP management connection(s): the earliest is app-01 → fin-db-01."
+    assert f[0].action_focus == "1 new 3389/TCP management connection: the earliest is app-01 → fin-db-01."
 
 
 def test_new_connections_of_three_services_are_one_thing_to_do(ctx):

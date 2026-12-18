@@ -70,7 +70,7 @@ def test_alert_detail_shows_delivery_status(context, live_app):
     page.goto(f"{live_app.url}/alerts/{a}")
     d = page.locator("[data-role=deliveries]")
     expect(d.locator("[data-delivery=failed]")).to_contain_text("LINE: failed")
-    expect(d).to_contain_text("3 attempt(s)")
+    expect(d).to_contain_text("3 attempts")
     expect(d.locator("[data-role=delivery-error]")).to_contain_text("status=401")
     expect(page.locator("[data-role=alert-detail]")).to_contain_text("a system check")
 
@@ -235,7 +235,7 @@ def test_pack_append_missing(context, live_app):
     sign_in(page, live_app.url)
     page.goto(f"{live_app.url}/alerts/rules")
     pack = page.locator("[data-role=pack]")
-    expect(pack).to_contain_text("1 built-in rule(s) were deleted.")
+    expect(pack).to_contain_text("1 built-in rule was deleted.")
     pack.get_by_role("button", name="Add missing built-in rules").click()
     pack.get_by_role("button", name="Add missing built-in rules").last.click()
     expect(page.locator(f"[data-role=rules-event] tr[data-rule-id='{rid}']")).to_contain_text("VEN clone detected")

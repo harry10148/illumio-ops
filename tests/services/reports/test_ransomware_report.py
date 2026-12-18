@@ -216,7 +216,7 @@ def test_how_to_read_explains_the_numbers(ctx):
 def test_each_host_says_what_its_numbers_mean(ctx):
     _std(ctx)
     rows = {r[0]: r for r in _tables(_build(ctx), "rw_hosts")[0].rows}
-    assert "1 ransomware-risk service(s) unprotected" in rows["bad"][-1] and "SMB" in rows["bad"][-1]
+    assert "1 ransomware-risk service unprotected" in rows["bad"][-1] and "SMB" in rows["bad"][-1]
     assert "protected" in rows["good"][-1].lower()
     assert "Selective" in rows["liar"][-1] and "Deny Rule" in rows["liar"][-1]  # why, and how to raise it
 
@@ -314,9 +314,9 @@ def test_services_that_take_nothing_off_a_score_are_left_to_the_xlsx(ctx):
     table = _tables(doc, "rw_hosts")[1]
     assert len(table.rows) == 1 and table.html_rows == 0
     html = render_html(doc, tz=UTC)
-    assert "None of the 1 services" in html and 'data-role="xlsx-only"' in html
+    assert "None of the 1 service takes" in html and 'data-role="xlsx-only"' in html
     alone = render_html(doc, tz=UTC, xlsx=False)  # 6.20.1: no XLSX made, still only the count
-    assert "None of the 1 services" in alone and "3389/TCP" not in alone and 'data-role="rows-summarized"' in alone
+    assert "None of the 1 service takes" in alone and "3389/TCP" not in alone and 'data-role="rows-summarized"' in alone
 
 
 def test_without_an_xlsx_the_services_that_take_nothing_off_a_score_are_still_only_counted(ctx):
@@ -357,7 +357,7 @@ def test_a_port_nothing_runs_on_and_nobody_reached_is_not_in_use_not_unknown(ctx
     # still in no list, for the reason the data gives: no port status (6.18.3; 6.18.2 said "no traffic kept")
     assert "the PCE did not say whether anything runs on the ports" in explained["odd"]
     assert "no traffic kept" not in explained["odd"]
-    assert explained["busy"].startswith("1 ransomware-risk service(s) unprotected (SSH)")
+    assert explained["busy"].startswith("1 ransomware-risk service unprotected (SSH)")
     terms = [r[0] for r in _tables(doc, "how")[0].rows]
     assert "Unprotected but not in use" in terms
 
@@ -369,7 +369,7 @@ def test_a_host_with_some_idle_services_names_the_ones_in_use(ctx):
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("mixed", "SSH", 22)],
                   "safe_to_block": [], "suspicious": [], "hosts": [hostrow("mixed", services=services)]})
     text = _tables(_build(ctx), "rw_hosts")[0].rows[0][-1]
-    assert text == ("4 ransomware-risk service(s) unprotected, 3 of them not in use (see “Unprotected but not in "
+    assert text == ("4 ransomware-risk services unprotected, 3 of them not in use (see “Unprotected but not in "
                     "use”); find the others (SSH) for this host in “Fix first”, “Safe to block now” and “Suspicious”.")
 
 

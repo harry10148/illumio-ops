@@ -163,7 +163,7 @@ def test_filter_text_names_every_condition_the_filter_holds():
         transmissions=("broadcast",), exclude_processes=("svchost.exe",), initiator_user="alice",
         exclude_system_accounts=True)
     text = flowsections.filter_text(cond, Language.EN)
-    for part in ("Source is not env = Dev", "Either end: 1 hosts", "Either end: 1 label groups",
+    for part in ("Source is not env = Dev", "Either end: 1 host", "Either end: 1 label group",
                  "Destination: 2 IP lists", "Destination: Public addresses", "Service: 1", "Port is not: 53/UDP",
                  "Windows service: wuauserv", "Transmission: Broadcast", "Process is not: svchost.exe",
                  "Initiating user: alice", "Without system accounts"):

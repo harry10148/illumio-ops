@@ -151,8 +151,8 @@ def test_the_other_sample_keeps_its_rows_too(ctx, monkeypatch):
     assert [q for q in doc.data_quality if "Rule Hit Count" in q or "counted rule" in q or "could not be read" in q] == [
         ("The hit counts in “Hits on the rules in force” come from the PCE's Rule Hit Count report, counted by the "
          "VENs."),
-        "1 row(s) of the PCE's report had a hit count that could not be read; they are left out, not counted as 0.",
-        ("1 counted rule(s) are no longer in the provisioned policy (deleted or changed since); they are listed under "
+        "1 row of the PCE's report had a hit count that could not be read; they are left out, not counted as 0.",
+        ("1 counted rule is no longer in the provisioned policy (deleted or changed since); they are listed under "
          "the ruleset name the PCE reported.")]
 
 
@@ -209,7 +209,7 @@ def test_rule_not_in_active_policy_still_listed(ctx, monkeypatch):
     doc = _build(ctx)
     assert _table(doc, "hit").rows == (("Web", "#10", "Allow", 42, "2026-10-29 10:00", "any → any：any"),
                                       ("Old", "#99", "—", 5, "—", "—"))
-    assert any("1 counted rule(s) are no longer in the provisioned policy" in q for q in doc.data_quality)
+    assert any("1 counted rule is no longer in the provisioned policy" in q for q in doc.data_quality)
 
 
 # ── lab 2026-10-30: the PCE's report also lists Draft-only rules (pending create) under active hrefs, 0, "N/A" ──

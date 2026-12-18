@@ -65,7 +65,7 @@ def test_label_hygiene_from_inventory(ctx):
     missing = {r[0]: r[1] for r in _tables(doc, "label_hygiene")[0].rows}
     assert missing == {"noapp": "app", "bare": "app, env, loc, role"}
     assert {k.key: k.value for k in doc.kpis}["hosts_missing_labels"] == 2
-    assert "1 flows" in _texts(doc, "label_hygiene")
+    assert "1 flow" in _texts(doc, "label_hygiene")
 
 
 @pytest.mark.parametrize(("condition", "shown"), [

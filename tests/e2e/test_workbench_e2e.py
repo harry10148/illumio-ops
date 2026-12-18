@@ -307,7 +307,7 @@ def test_archived_period_says_it_came_from_the_archive(context, live_app):
     text = note.inner_text()
     assert "read from the archive, not from the PCE" in text and "2026-09-20 to 2026-09-22" in text
     assert "1,234 rows" in text
-    assert "no file for these 1 day(s)" in note.locator("[data-role=archive-missing]").inner_text()
+    assert "no file for this 1 day" in note.locator("[data-role=archive-missing]").inner_text()
     assert "2026-09-21" in note.locator("[data-role=archive-missing]").inner_text()
 
 
