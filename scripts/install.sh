@@ -146,6 +146,13 @@ install_program() {
     echo "==> Installing locked dependencies (hash-checked, offline)"
     "$PREFIX/python/bin/python3" -I -m pip install --quiet --no-index --no-warn-script-location --root-user-action=ignore \
         --require-hashes --find-links "$BUNDLE_DIR/wheels" -r "$BUNDLE_DIR/requirements.lock"
+    # The bundle carries no bytecode (it would name the build directory), and the service account cannot write it
+    # here: compiled now, the standard library is not compiled again at every start.
+    "$PREFIX/python/bin/python3" -I -m compileall -q -j0 "$PREFIX"/python/lib/python3.* >/dev/null \
+        || echo "    (the standard library was not precompiled; the service compiles it as it starts)"
+    # pip and compileall wrote after the chmod above, under the caller's umask: bytecode another account could
+    # rewrite is code that account runs as the service.
+    chmod -R go-w "$PREFIX/python"
 }
 
 if (( KEPT )); then

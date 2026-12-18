@@ -23,10 +23,12 @@ LOCK=requirements.lock
 # cutover): v6 checkpoints from a background thread while collectors write, the pattern SQLite's
 # WAL-reset bug needs (3.7.0-3.51.2, sqlite.org/wal.html), so the bundled SQLite must be 3.51.3 or later
 # (this one has 3.53.1; checked below). Bump the three together.
+# The install_only_stripped build: the same interpreter without symbol tables (its executable is 31 MB, not 68 MB);
+# binutils 2.42's strip corrupts the 2026 PBS executable (".dynstr not in segment"), so it is not stripped here.
 PBS_TAG="20261001"
 PBS_PYTHON="3.12.15"
-PBS_SHA256_LINUX_X86_64="0e56475e23f61a9c7d254fe16bc4931544026d591fc1cb8b770712ee94fa6260"
-PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/cpython-${PBS_PYTHON}+${PBS_TAG}-x86_64-unknown-linux-gnu-install_only.tar.gz"
+PBS_SHA256_LINUX_X86_64="7bb1659e3235077b7f63d5b6eb6ce653c6fcd6c5041e9d5f73b42ce10421464d"
+PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/cpython-${PBS_PYTHON}+${PBS_TAG}-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 
 VERSION="$("$PYTHON" -c 'import re,sys; print(re.search(r"__version__ = \"([^\"]+)\"", open("illumio_ops/__init__.py").read()).group(1))')"
 NAME="illumio-ops-${VERSION}"
@@ -92,18 +94,24 @@ PY_LICENSE="$(ls "$STAGE"/python/lib/python3.*/LICENSE.txt 2>/dev/null | head -1
 
 echo "==> Slimming the bundled Python"
 py="$STAGE/python"
-# The library only: binutils 2.42's strip corrupts the 2026 PBS executable (".dynstr not in segment").
-for f in "$py"/lib/libpython3.*.so.*; do
-    [[ -f "$f" ]] && strip --strip-debug "$f" 2>/dev/null || true
-done
-rm -rf "$py"/lib/tcl8* "$py"/lib/tk8* "$py"/lib/Tix* "$py"/lib/itcl* "$py"/lib/thread2* "$py"/include
+# The executable has CPython linked in (ldd names no libpython), so the shared library only serves embedding: 32 MB
+# nobody loads. Tcl/Tk are for tkinter; they went from 8.x to 9.0 in this PBS, so they are matched by any version
+# (tcl8* alone left 7 MB behind). ensurepip: pip is already in site-packages.
+rm -f "$py"/lib/libpython3*.so*
+rm -rf "$py"/lib/tcl* "$py"/lib/tk* "$py"/lib/libtcl* "$py"/lib/libtk* "$py"/lib/Tix* "$py"/lib/itcl* "$py"/lib/thread* \
+       "$py"/include "$py"/lib/pkgconfig
 rm -rf "$py"/lib/python3.*/tkinter "$py"/lib/python3.*/idlelib "$py"/lib/python3.*/lib2to3 \
-       "$py"/lib/python3.*/pydoc_data "$py"/lib/python3.*/test "$py"/lib/python3.*/config-3.*
+       "$py"/lib/python3.*/pydoc_data "$py"/lib/python3.*/test "$py"/lib/python3.*/config-3.* \
+       "$py"/lib/python3.*/ensurepip
 find "$py"/lib -name '*.a' -delete 2>/dev/null || true
 # The slimmed interpreter still starts, and its SQLite is past the WAL-reset bug (see PBS_TAG).
-"$py/bin/python3" -I -c 'import sqlite3, ssl, sys, zlib
+"$py/bin/python3" -I -c 'import ctypes, hashlib, lzma, sqlite3, ssl, sys, zlib
 v = sqlite3.sqlite_version_info
 sys.exit(0 if v >= (3, 51, 3) else f"bundled SQLite {sqlite3.sqlite_version} has the WAL-reset bug; need 3.51.3+")'
+# Running the bundled interpreter above (and pip, earlier) wrote bytecode that names this build directory: two builds
+# in different directories differed in it alone, and the builder's home path went out with the bundle. install.sh
+# compiles the standard library in place instead.
+find "$py" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 # root-owned entries: extracting as root must not hand the code to whoever built it.
 # Reproducible: building one commit again gives the same SHA256. Entries are sorted, every time is the commit's
