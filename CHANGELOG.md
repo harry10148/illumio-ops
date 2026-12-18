@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Fixed
+
+- Two of the 16 built-in event rule names 6.20.11 put in sentence case still had Title Case in English:
+  "Ruleset Changed" → "Ruleset changed" (as the 6.20.11 note already said) and "API Key Created / Deleted" →
+  "API key created / deleted". Update a SIEM search or mail filter that matches either old title; the SIEM
+  signature and `rule_id` do not change. A test now checks all 16 names.
+
 ## [6.20.11] - 2026-12-16
 
 ### Changed

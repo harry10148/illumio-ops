@@ -316,3 +316,23 @@ def test_what_blocks_a_potentially_blocked_connection_is_full_not_enforcement_in
     for lang in (ZH, EN):
         assert "Full" in lang["rpt_sec_coverage_intro"] and "Full" in lang["rpt_act_enforce"]
         assert "Selective" in lang["rpt_act_enforce"] and "Selective" in lang["rpt_sec_measures_enforcement"]
+
+
+# Built-in event rule names are in sentence case (6.20.11 changed 16 of them; two kept Title Case until 6.20.12).
+# A word after the first starts in lower case unless it is an acronym (VEN, API, PCE).
+def _title_cased_words(name: str) -> list[str]:
+    return [w for w in name.split()[1:] if w[:1].isupper() and not w.isupper()]
+
+
+def test_builtin_event_rule_names_are_sentence_case():
+    from illumio_ops.domain.alertpack import _EVENTS
+    keys = [row[0] for row in _EVENTS]
+    assert len(keys) == 16
+    bad = {k: EN[k] for k in keys if _title_cased_words(EN[k]) or not EN[k][:1].isupper()}
+    assert bad == {}, f"sentence case, acronyms kept: {bad}"
+
+
+def test_sentence_case_gate_catches_title_case():
+    assert _title_cased_words("Ruleset Changed") == ["Changed"]
+    assert _title_cased_words("API Key Created / Deleted") == ["Key", "Created", "Deleted"]
+    assert _title_cased_words("VEN tampering detected") == [] and _title_cased_words("API key created / deleted") == []
