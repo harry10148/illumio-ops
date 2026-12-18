@@ -28,10 +28,13 @@ _sleep = time.sleep
 
 
 class PceQueryError(Exception):
-    def __init__(self, stage: Stage, status: int | None = None, detail: str = "") -> None:
+    def __init__(self, stage: Stage, status: int | None = None, detail: str = "", *, query: str = "traffic query") -> None:
+        # query names what failed: /events reads raise this too. Stage "failed" is not said twice
+        # (a log line read "traffic query failed failed (HTTP 401)" for an events read).
         self.stage: Stage = stage
         self.status = status
-        super().__init__(f"traffic query {stage} failed" + (f" (HTTP {status})" if status else "")
+        where = "" if stage == "failed" else f" {stage}"
+        super().__init__(f"{query}{where} failed" + (f" (HTTP {status})" if status else "")
                          + (f": {detail}" if detail else ""))
 
 
