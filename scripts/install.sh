@@ -150,6 +150,9 @@ install_program() {
     # here: compiled now, the standard library is not compiled again at every start.
     "$PREFIX/python/bin/python3" -I -m compileall -q -j0 "$PREFIX"/python/lib/python3.* >/dev/null \
         || echo "    (the standard library was not precompiled; the service compiles it as it starts)"
+    # pip and compileall wrote after the chmod above, under the caller's umask: bytecode another account could
+    # rewrite is code that account runs as the service.
+    chmod -R go-w "$PREFIX/python"
 }
 
 if (( KEPT )); then
