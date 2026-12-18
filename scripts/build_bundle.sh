@@ -105,7 +105,13 @@ find "$py"/lib -name '*.a' -delete 2>/dev/null || true
 v = sqlite3.sqlite_version_info
 sys.exit(0 if v >= (3, 51, 3) else f"bundled SQLite {sqlite3.sqlite_version} has the WAL-reset bug; need 3.51.3+")'
 
-# root-owned entries: extracting as root must not hand the code to whoever built it
-tar --owner=0 --group=0 --numeric-owner -czf "$ARCHIVE" -C "$REPO_ROOT/build/v6" "$NAME"
+# root-owned entries: extracting as root must not hand the code to whoever built it.
+# Reproducible: building one commit again gives the same SHA256. Entries are sorted, every time is the commit's
+# time (SOURCE_DATE_EPOCH, as reproducible-builds.org names it), modes do not follow the builder's umask, and gzip
+# writes no name or time of its own. Two builds of one commit once differed only in these (2026-12-18).
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --format=gnu \
+    --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
+    -cf - -C "$REPO_ROOT/build/v6" "$NAME" | gzip -n > "$ARCHIVE"
 (cd "$(dirname "$ARCHIVE")" && sha256sum "$(basename "$ARCHIVE")") | tee "$ARCHIVE.sha256"  # relative name: checkable anywhere
 echo "==> Built $ARCHIVE"
