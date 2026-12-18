@@ -108,6 +108,10 @@ find "$py"/lib -name '*.a' -delete 2>/dev/null || true
 "$py/bin/python3" -I -c 'import ctypes, hashlib, lzma, sqlite3, ssl, sys, zlib
 v = sqlite3.sqlite_version_info
 sys.exit(0 if v >= (3, 51, 3) else f"bundled SQLite {sqlite3.sqlite_version} has the WAL-reset bug; need 3.51.3+")'
+# Running the bundled interpreter above (and pip, earlier) wrote bytecode that names this build directory: two builds
+# in different directories differed in it alone, and the builder's home path went out with the bundle. install.sh
+# compiles the standard library in place instead.
+find "$py" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 # root-owned entries: extracting as root must not hand the code to whoever built it.
 # Reproducible: building one commit again gives the same SHA256. Entries are sorted, every time is the commit's
