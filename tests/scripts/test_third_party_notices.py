@@ -107,5 +107,5 @@ def test_the_bundle_build_writes_the_notices_into_the_bundle():
     assert "web/src/styles/fonts/OFL-Montserrat.txt" in args and "$PY_LICENSE" in args
     assert (REPO / "web" / "src" / "styles" / "fonts" / "OFL-Montserrat.txt").is_file()
     # after the wheels are downloaded, before the archive is made
-    assert script.index("pip download") < call.start() < script.index('tar --owner=0')
+    assert script.index("pip download") < call.start() < script.index('tar --sort=name')
     assert "THIRD_PARTY_NOTICES" in script.split("set -euo pipefail")[0]  # listed in the bundle's layout
