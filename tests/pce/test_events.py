@@ -52,13 +52,15 @@ def test_events_4xx_raises(client):
     with pytest.raises(PceQueryError) as e:
         fetch_events(client, start=T0, end=T0, timeout=30, deadline=time.monotonic() + 60)
     assert e.value.status == 406
+    assert str(e.value) == "events query failed (HTTP 406)"  # not "traffic query failed failed"
 
 
 @responses.activate
 def test_events_retry_stops_at_deadline(client):
     responses.add(responses.GET, URL, status=503)
-    with pytest.raises(PceQueryError):
+    with pytest.raises(PceQueryError) as e:
         fetch_events(client, start=T0, end=T0, timeout=30, deadline=time.monotonic() + 0.01)
+    assert str(e.value).startswith("events query timeout failed")
 
 
 def test_events_timeout_defaults_by_deployment():

@@ -231,3 +231,8 @@ def test_not_capped_when_matches_below_max_results(client):
     responses.add(responses.GET, f"{Q}/download", body=_gz([{"a": i} for i in range(76)]))
     responses.add(responses.DELETE, Q, status=204)
     assert run_traffic_query(client, _payload(max_results=100), deadline=_deadline()).capped is False
+
+
+def test_query_error_names_the_stage_once():
+    assert str(PceQueryError("poll", 503)) == "traffic query poll failed (HTTP 503)"
+    assert str(PceQueryError("failed", detail="killed")) == "traffic query failed: killed"

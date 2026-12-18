@@ -15,6 +15,8 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   "Ruleset Changed" → "Ruleset changed" (as the 6.20.11 note already said) and "API Key Created / Deleted" →
   "API key created / deleted". Update a SIEM search or mail filter that matches either old title; the SIEM
   signature and `rule_id` do not change. A test now checks all 16 names.
+- A failed PCE events read was logged as "traffic query failed failed (HTTP 401)". It now reads "events query
+  failed (HTTP 401)"; traffic queries still say which stage failed ("traffic query poll failed").
 
 ## [6.20.11] - 2026-12-16
 

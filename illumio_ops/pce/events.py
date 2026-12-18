@@ -41,7 +41,7 @@ def fetch_events(client: PceClient, *, start: datetime, end: datetime, timeout: 
     last_status: int | None = None
     while True:
         if deadline - time.monotonic() <= 0:
-            raise PceQueryError("timeout", last_status)
+            raise PceQueryError("timeout", last_status, query="events query")
         try:
             resp = client.request("GET", f"/events?{query}", timeout=timeout, bounded=True, deadline=deadline)
         except PceTransportError as exc:
@@ -52,9 +52,9 @@ def fetch_events(client: PceClient, *, start: datetime, end: datetime, timeout: 
             if resp.status == 200:
                 items = resp.json()
                 if not isinstance(items, list):
-                    raise PceQueryError("failed", 200, "response is not a list")
+                    raise PceQueryError("failed", 200, "response is not a list", query="events query")
                 return EventsPage(items=items, capped=len(items) >= max_results)
             if resp.status not in _RETRYABLE:
-                raise PceQueryError("failed", resp.status)
+                raise PceQueryError("failed", resp.status, query="events query")
             last_status = resp.status
         _sleep(min(_RETRY_WAIT, max(deadline - time.monotonic(), 0.0)))
