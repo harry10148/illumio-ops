@@ -289,3 +289,23 @@ def test_the_compatibility_finding_says_warning_or_failure_as_the_table_does(ctx
     _inventory(ctx, [host(f"i{n}", mode="idle", compat=(s, ("ipv4_forwarding_enabled",), NOW.isoformat()))
                      for n, s in enumerate(statuses)])
     assert next(f.title for f in _build(ctx).findings if f.action_code == "ven_compat") == title
+
+
+def test_the_bars_draw_the_states_compatibility_and_modes_the_tables_count(ctx):
+    from illumio_ops.domain.report import ShareBlock
+    _inventory(ctx, [host("on", compat=("green", (), db_time(NOW - timedelta(days=1)))), host("i", mode="idle"),
+                     host("d1", online=0, hb=timedelta(hours=5), mode="selective"),
+                     host("old", online=0, hb=timedelta(days=9), mode="visibility_only", compat=("red", (), db_time(NOW))),
+                     host("u", status=None, hb=None, mode=None)])
+    doc = _build(ctx)
+    k = _kpi(doc)
+    state, compat = [b for b in _section(doc, "online").blocks if isinstance(b, ShareBlock)]
+    assert [(p.value, p.tone) for p in state.parts] == [
+        (k["online"], "ok"), (k["lost_24h"], "warn-soft"), (k["lost_48h"], "warn"), (k["long_offline"], "crit"),
+        (k["status_unknown"], "none")]
+    assert sum(p.value for p in state.parts) == k["managed"] == 5
+    assert [(p.label, p.value) for p in compat.parts] == [(r[0], r[1]) for r in _table(doc, "online", 1).rows]
+    (modes,) = [b for b in _section(doc, "modes").blocks if isinstance(b, ShareBlock)]
+    assert {p.label: p.value for p in modes.parts} == {"Full": 1, "Selective": 1, "Visibility Only": 1, "Idle": 1,
+                                                       "Unknown": 1}
+    assert modes.parts[-1].tone == "none"

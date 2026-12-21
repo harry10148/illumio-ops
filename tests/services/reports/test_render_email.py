@@ -287,15 +287,16 @@ def test_the_bars_are_mail_safe_and_in_the_shell_colours():
 
 
 def test_no_two_parts_of_a_bar_share_a_colour():
-    from illumio_ops.services.reports.readiness import _GRADE_PART
-    from illumio_ops.services.reports.weekly_overview import (
-        _BUCKET_PART,
-        _DECISION_PART,
-        _MODE_PART,
-        _SEVERITY_PART,
+    from illumio_ops.services.reports.common import (
+        BUCKET_PART,
+        COMPAT_PART,
+        DECISION_PART,
+        GRADE_PART,
+        MODE_PART,
+        SEVERITY_PART,
     )
-    bars = [[*_SEVERITY_PART.values()], [*_BUCKET_PART.values()], [*_MODE_PART.values()],
-            [*_DECISION_PART.values(), "none"], [*_GRADE_PART.values(), "none"]]
+    bars = [[*SEVERITY_PART.values()], [*BUCKET_PART.values()], [*MODE_PART.values()],
+            [*DECISION_PART.values(), "none"], [*GRADE_PART.values(), "none"], [*COMPAT_PART.values()]]
     for tones in bars:
         colours = [PART_COLOUR[t] for t in tones]
         assert len(set(colours)) == len(colours), tones
@@ -304,5 +305,5 @@ def test_no_two_parts_of_a_bar_share_a_colour():
         c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
         c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-    severity = [lum(PART_COLOUR[t]) for t in _SEVERITY_PART.values()]  # CRITICAL first
+    severity = [lum(PART_COLOUR[t]) for t in SEVERITY_PART.values()]  # CRITICAL first
     assert severity == sorted(severity)

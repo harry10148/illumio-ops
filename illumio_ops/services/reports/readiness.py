@@ -17,7 +17,6 @@ from illumio_ops.domain.readiness import (
 )
 from illumio_ops.domain.report import (
     RANK_ROW_CAP,
-    ChartTone,
     Column,
     Finding,
     Kpi,
@@ -46,7 +45,13 @@ from illumio_ops.services.flowsource import (
     unruled_inbound,
 )
 from illumio_ops.services.reports import flowsections
-from illumio_ops.services.reports.common import mode_word, port_text, rule_label, tr
+from illumio_ops.services.reports.common import (
+    GRADE_PART,
+    mode_word,
+    port_text,
+    rule_label,
+    tr,
+)
 from illumio_ops.services.reports.generate import (
     caveats_in_order,
     coverage_text,
@@ -83,8 +88,6 @@ _FULL_KEYS = {"policy": "rpt_rdy_full_policy", "ringfence": "rpt_rdy_full_ringfe
 _GRADE_KEYS = {"A": ("rpt_rdy_range_a", "rpt_rdy_means_a"), "B": ("rpt_rdy_range_b", "rpt_rdy_means_b"),
                "C": ("rpt_rdy_range_c", "rpt_rdy_means_c"), "D": ("rpt_rdy_range_d", "rpt_rdy_means_d"),
                "F": ("rpt_rdy_range_f", "rpt_rdy_means_f")}
-# The grades as the chart colours them, from ready to furthest from it (domain.report ChartTone).
-_GRADE_PART: dict[str, ChartTone] = {"A": "ok", "B": "ok-soft", "C": "warn-soft", "D": "warn", "F": "crit"}
 _KPI_KEYS = {"apps": "rpt_rdy_kpi_apps", "ready": "rpt_rdy_kpi_ready", "held_back": "rpt_rdy_kpi_held_back",
              "overall": "rpt_rdy_kpi_overall", "predicted_blocked": "rpt_rdy_kpi_predicted"}
 
@@ -222,14 +225,14 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
     graded = Counter(r.grade for _, r, _ in scored)
     grades_share = ShareBlock(
         title=t("rpt_rdy_chart_grades"), empty_text=no_data,
-        parts=(*(Share(label=g, value=graded[g], tone=tone) for g, tone in _GRADE_PART.items()),
+        parts=(*(Share(label=g, value=graded[g], tone=tone) for g, tone in GRADE_PART.items()),
                Share(label=t("rpt_chart_no_score"), value=graded[None], tone="none")))
     # the apps with a score, highest first; the ones without one are the grey part of the bar above
     ranked = sorted(((k, r) for k, r, _ in scored if r.score is not None and r.grade is not None),
                     key=lambda x: (-(x[1].score or 0), name(x[0])))
     scores_rank = RankBlock(
         title=t("rpt_rdy_chart_scores"), rows=tuple((name(k), round(r.score or 0)) for k, r in ranked[:RANK_ROW_CAP]),
-        tones=tuple(_GRADE_PART[r.grade or "F"] for _, r in ranked[:RANK_ROW_CAP]),
+        tones=tuple(GRADE_PART[r.grade or "F"] for _, r in ranked[:RANK_ROW_CAP]),
         total_rows=len(ranked), scale_max=100, empty_text=no_data,
         limit_note=(t("rpt_rdy_chart_scores_capped", n=RANK_ROW_CAP, total=len(ranked))
                     if len(ranked) > RANK_ROW_CAP else None))

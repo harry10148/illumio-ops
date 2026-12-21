@@ -377,7 +377,7 @@ def test_a_period_read_in_pieces_says_so_and_only_then(ctx, monkeypatch):
 
 def test_the_grade_bar_counts_every_app_and_the_ranking_only_those_with_a_score(ctx):
     from illumio_ops.domain.report import RankBlock, ShareBlock
-    from illumio_ops.services.reports.readiness import _GRADE_PART
+    from illumio_ops.services.reports.common import GRADE_PART as _GRADE_PART
     _inventory(ctx, [("w1", "Web", "full"), ("d1", "DB", "idle")])
     _write(ctx, [flow(src_app="Web", dst_app="Web", port=443), flow(src_app="Web", dst_app="DB", port=5432,
                                                                     decision="potentially_blocked")])

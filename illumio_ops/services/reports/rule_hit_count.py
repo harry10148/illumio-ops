@@ -18,11 +18,16 @@ from loguru import logger
 
 from illumio_ops.domain.policy import RuleRef, index_rules
 from illumio_ops.domain.report import (
+    RANK_ROW_CAP,
     Block,
+    ChartTone,
     Column,
     Finding,
     Kpi,
+    RankBlock,
     Section,
+    Share,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -51,6 +56,7 @@ _TYPE_KEYS = {RuleAction.ALLOW: "rpt_rhc_type_allow", RuleAction.DENY: "rpt_rhc_
               RuleAction.OVERRIDE_DENY: "rpt_rhc_type_override_deny"}
 # The chapter's numbers among the report's own (Kpi.key): what its three tables list.
 _KPI_KEYS = {"rhc_hit": "rpt_rhc_kpi_hit", "rhc_zero": "rpt_rhc_kpi_zero", "rhc_no_record": "rpt_rhc_kpi_no_record"}
+_RULES_PART: dict[str, ChartTone] = {"rhc_hit": "ok", "rhc_zero": "warn-soft", "rhc_no_record": "none"}
 _KPI_BETTER: dict[str, Literal["lower", "higher", "neutral"]] = {
     "rhc_hit": "higher", "rhc_zero": "lower", "rhc_no_record": "neutral"}
 
@@ -204,8 +210,18 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
     if gone:
         quality.append(t("rpt_rhc_quality_gone", n=gone))
     # each table under the sentence that says how to read it, as each had when it was a section of its own report
+    # the provisioned rules by what the PCE counted for them (a rule only in Draft is none of these), and the rules
+    # hit most, the first RANK_ROW_CAP of the hit table
+    rules_share = ShareBlock(title=t("rpt_rhc_chart_rules"), empty_text=t("rpt_rhc_chart_rules_none"), parts=tuple(
+        Share(label=t(_KPI_KEYS[k]), value=values[k], tone=tone) for k, tone in _RULES_PART.items()))
+    hits_rank = RankBlock(
+        title=t("rpt_rhc_chart_hits"), rows=tuple((f"{c[0]} · {c[1]}", r.hit_count)
+                                                  for r in hit[:RANK_ROW_CAP] for c in (cells(r),)),
+        total_rows=len(hit), empty_text=t("rpt_rhc_none_hit"),
+        limit_note=t("rpt_limit_top_n", n=RANK_ROW_CAP) if len(hit) > RANK_ROW_CAP else None)
     blocks: tuple[Block, ...] = (
-        TextBlock(paragraphs=(t("rpt_rhc_hit_intro"),)), hit_table,
+        # without a rule hit the ranking would only repeat the table's "no rule was hit"
+        rules_share, TextBlock(paragraphs=(t("rpt_rhc_hit_intro"),)), *((hits_rank,) if hit else ()), hit_table,
         TextBlock(paragraphs=(t("rpt_rhc_zero_intro"),)), zero_table,
         TextBlock(paragraphs=(t("rpt_rhc_no_record_intro", table=unprovisioned_table.title),)), no_record_table,
         *((unprovisioned_table,) if unprovisioned else ()))

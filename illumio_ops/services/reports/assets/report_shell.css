@@ -1440,3 +1440,9 @@ figure.chart-static figcaption {
   .screen-only { display: none; }
   .appendix { break-before: page; }
 }
+
+/* 中文報表不拉字距：上面的字距是給英文小標籤的，中文字被拉開讀起來像一字一斷（「各 等 級 的 app 數」）。
+   只看文件語言，不看字：同一份中文報表裡的英文標籤也一起不拉，整份一致。 */
+:lang(zh) * { letter-spacing: 0 !important; }
+/* 表格與圖的小標題在中文報表用內文字型：等寬字型的英文字母寬，夾在中文裡像被拉開（「已 Provision 的規則」）。 */
+:lang(zh) .subtable-label { font-family: var(--font-ui); }

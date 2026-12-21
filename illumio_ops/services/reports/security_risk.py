@@ -35,6 +35,7 @@ from illumio_ops.domain.report import (
     Kpi,
     ReportDocument,
     Section,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -52,6 +53,8 @@ from illumio_ops.services.reports import findings, flowsections, reads
 from illumio_ops.services.reports.common import (
     DECISION_KEYS,
     MODE_KEYS,
+    decisions_share,
+    modes_share,
     pb_deny_sentence,
     tr,
 )
@@ -337,7 +340,10 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     # Lateral movement has its own report: one sentence here names it. It stands with a chapter that has something
     # to show; in a period without traffic the chapter stays what it was, a table with no rows (finish folds it).
     see_lateral = TextBlock(paragraphs=(t("rpt_sec_see_lateral", report=t("rpt_title_lateral_posture")),))
-    coverage_blocks: tuple[TableBlock | TextBlock, ...] = (*((see_lateral,) if totals.flows else ()), coverage)
+    decisions_bar = decisions_share(lang, t("rpt_wk_chart_decisions"), ((d.decision, d.connections) for d in decided),
+                                    totals.undecided.connections if totals.flows else 0, no_flows)
+    coverage_blocks: tuple[TableBlock | TextBlock | ShareBlock, ...] = (
+        *((see_lateral,) if totals.flows else ()), decisions_bar, coverage)
     if decided:  # both shares are of decided flows; without one there is no share to say
         into = sum(d.into_managed for d in decided)
         out = sum(d.from_managed for d in decided)
@@ -456,7 +462,9 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
                     intro=t("rpt_sec_uncovered_intro", section=t("rpt_sec_sec_pb")),
                     blocks=(uncovered, port_gaps), workbench_link=link(UNCOVERED, by_app_src, by_app_dst)),
             Section(id="enforcement", title=t("rpt_sec_sec_enforcement"), intro=t("rpt_sec_enforcement_intro"),
-                    blocks=(enforcement,)),
+                    blocks=(modes_share(lang, t("rpt_wk_chart_modes"), Counter(
+                        h.enforcement_mode if h.enforcement_mode in MODES else "unknown" for h in hosts),
+                        t("rpt_sec_no_hosts")), enforcement)),
             *rw_sections,
             Section(id="pb", title=t("rpt_sec_sec_pb"), intro=t("rpt_sec_pb_intro"),
                     blocks=(pb, *((TextBlock(paragraphs=(pb_deny_said,)),) if pb_deny_said else ())),
