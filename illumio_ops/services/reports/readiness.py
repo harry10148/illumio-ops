@@ -16,11 +16,16 @@ from illumio_ops.domain.readiness import (
     score_with,
 )
 from illumio_ops.domain.report import (
+    RANK_ROW_CAP,
+    ChartTone,
     Column,
     Finding,
     Kpi,
+    RankBlock,
     ReportDocument,
     Section,
+    Share,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -78,6 +83,8 @@ _FULL_KEYS = {"policy": "rpt_rdy_full_policy", "ringfence": "rpt_rdy_full_ringfe
 _GRADE_KEYS = {"A": ("rpt_rdy_range_a", "rpt_rdy_means_a"), "B": ("rpt_rdy_range_b", "rpt_rdy_means_b"),
                "C": ("rpt_rdy_range_c", "rpt_rdy_means_c"), "D": ("rpt_rdy_range_d", "rpt_rdy_means_d"),
                "F": ("rpt_rdy_range_f", "rpt_rdy_means_f")}
+# The grades as the chart colours them, from ready to furthest from it (domain.report ChartTone).
+_GRADE_PART: dict[str, ChartTone] = {"A": "ok", "B": "ok-soft", "C": "warn-soft", "D": "warn", "F": "crit"}
 _KPI_KEYS = {"apps": "rpt_rdy_kpi_apps", "ready": "rpt_rdy_kpi_ready", "held_back": "rpt_rdy_kpi_held_back",
              "overall": "rpt_rdy_kpi_overall", "predicted_blocked": "rpt_rdy_kpi_predicted"}
 
@@ -212,6 +219,20 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
         rows=tuple((name(k), round(r.score) if r.score is not None else None, r.grade or "—", explain(r), advice(r))
                    for k, r, m in scored),
         total_rows=len(scored), empty_text=no_data)
+    graded = Counter(r.grade for _, r, _ in scored)
+    grades_share = ShareBlock(
+        title=t("rpt_rdy_chart_grades"), empty_text=no_data,
+        parts=(*(Share(label=g, value=graded[g], tone=tone) for g, tone in _GRADE_PART.items()),
+               Share(label=t("rpt_chart_no_score"), value=graded[None], tone="none")))
+    # the apps with a score, highest first; the ones without one are the grey part of the bar above
+    ranked = sorted(((k, r) for k, r, _ in scored if r.score is not None and r.grade is not None),
+                    key=lambda x: (-(x[1].score or 0), name(x[0])))
+    scores_rank = RankBlock(
+        title=t("rpt_rdy_chart_scores"), rows=tuple((name(k), round(r.score or 0)) for k, r in ranked[:RANK_ROW_CAP]),
+        tones=tuple(_GRADE_PART[r.grade or "F"] for _, r in ranked[:RANK_ROW_CAP]),
+        total_rows=len(ranked), scale_max=100, empty_text=no_data,
+        limit_note=(t("rpt_rdy_chart_scores_capped", n=RANK_ROW_CAP, total=len(ranked))
+                    if len(ranked) > RANK_ROW_CAP else None))
     # What each verdict rests on, in a table of its own: one of eleven columns was unreadable (6.6.0 Task 6).
     basis = TableBlock(
         title=t("rpt_rdy_tbl_basis"),
@@ -308,6 +329,6 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                                  undecided=flowsections.undecided_caveat(lang, saw, chapter=False)),
         sections=(Section(id="how", title=t("rpt_rdy_sec_how"), intro=t("rpt_rdy_how_intro"), blocks=(factors, grades)),
                   Section(id="next", title=t("rpt_rdy_sec_next"), intro=t("rpt_rdy_next_intro"), blocks=(next_steps,)),
-                  Section(id="scores", title=t("rpt_rdy_sec_scores"), intro=t("rpt_rdy_scores_intro"), blocks=(scores, basis)),
+                  Section(id="scores", title=t("rpt_rdy_sec_scores"), intro=t("rpt_rdy_scores_intro"), blocks=(grades_share, scores_rank, scores, basis)),
                   Section(id="predicted", title=t("rpt_rdy_sec_predicted"), intro=t("rpt_rdy_predicted_intro"),
                           blocks=predicted_blocks), *visibility_sections(inp)))

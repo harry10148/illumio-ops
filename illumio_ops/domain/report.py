@@ -1,5 +1,5 @@
 """A report as data (spec §6.5.5): cover, key metrics with the previous period, findings, data quality and
-sections of tables, bar charts and text. Builders fill it with already-translated text; the HTML, XLSX and
+sections of tables, charts and text. Builders fill it with already-translated text; the HTML, XLSX and
 email renderers read only this, so the three outputs of one report cannot disagree.
 
 Length rules (project rule: no silent truncation): a table holds every row it has (the XLSX writes them
@@ -16,7 +16,9 @@ The XLSX summary writes every caveat, number and finding whole.
 On paper a table lists its first PRINT_ROW_CAP rows (the first in the report's own order, whatever column the page
 was sorted by on screen) and a sentence under it says how many there are and where: the XLSX sheet, or the report on
 screen. Sorting on screen orders the rows the HTML holds; a table that holds fewer than it has says so beside it. The tables of "how to read this report"
-are printed whole. Every finding is a card (no cap: the rules are 19 at most, a builder adds a handful).
+are printed whole. A chart sits beside the table that holds its numbers and draws no more than it can show: a bar
+chart its last BAR_POINT_CAP points, a ranking its first RANK_ROW_CAP rows (saying so), a share every part. The XLSX
+and the email draw no chart; the numbers are in their tables. Every finding is a card (no cap: the rules are 19 at most, a builder adds a handful).
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ HTML_ROW_CAP = 200
 XLSX_ROW_CAP = 1_000_000
 CELL_SOFT_MAX = 2_000
 BAR_POINT_CAP = 90
+RANK_ROW_CAP = 15  # bars of a ranking; the table beside it lists every row
 CAVEATS_MAX = 2
 PRINT_ROW_CAP = 10
 # Section ids a builder may not use: 'notes' is the data notes chapter the HTML renderer writes at the end.
@@ -145,12 +148,56 @@ class BarBlock(_Model):
     empty_text: str
 
 
+# The colour of a part of a chart, said as what it means (render_html maps it to the shell's tones; no colour here).
+# crit and high are one red, high hatched (a lighter HIGH reads as less severe than MEDIUM); none is the part
+# that has no answer (no decision, no mode, no score), grey and hatched, never left out of the whole.
+ChartTone = Literal["crit", "high", "warn", "warn-soft", "ok", "ok-soft", "info", "neutral", "none"]
+
+
+class Share(_Model):
+    label: str
+    value: int = Field(ge=0)
+    tone: ChartTone
+
+
+class ShareBlock(_Model):
+    """How one whole is made up: one bar of its parts, each part named with its count and share beside it. Every part
+    is drawn and listed, however small (a part too thin to see is still in the legend with its number)."""
+    kind: Literal["share"] = "share"
+    title: str
+    parts: tuple[Share, ...] = Field(min_length=1)
+    empty_text: str  # what a whole of 0 says
+
+
+class RankBlock(_Model):
+    """The largest values, one bar each, largest first. `rows` are the ones drawn (RANK_ROW_CAP at most); total_rows
+    counts the ones there are, and limit_note says which are drawn when that is fewer."""
+    kind: Literal["rank"] = "rank"
+    title: str
+    rows: tuple[tuple[str, int | float], ...] = Field(max_length=RANK_ROW_CAP)
+    total_rows: int
+    # A fixed full bar (a score out of 100); None: the largest value fills it.
+    scale_max: float | None = None
+    # One colour per row, said as what it means (a score's grade); empty: every bar in the one neutral colour.
+    tones: tuple[ChartTone, ...] = ()
+    limit_note: str | None = None
+    empty_text: str
+
+    @model_validator(mode="after")
+    def _shape(self) -> RankBlock:
+        if self.total_rows < len(self.rows):
+            raise ValueError("total_rows counts at least the rows drawn")
+        if self.tones and len(self.tones) != len(self.rows):
+            raise ValueError("tones gives one colour per row, or none")
+        return self
+
+
 class TextBlock(_Model):
     kind: Literal["text"] = "text"
     paragraphs: tuple[str, ...]
 
 
-Block = TableBlock | BarBlock | TextBlock
+Block = TableBlock | BarBlock | ShareBlock | RankBlock | TextBlock
 
 
 class Section(_Model):

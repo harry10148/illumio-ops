@@ -373,3 +373,18 @@ def test_a_period_read_in_pieces_says_so_and_only_then(ctx, monkeypatch):
     monkeypatch.setattr(readiness_report, "predicted_summary", lambda ctx, spec, **kw: summary())
     doc = _build(ctx)
     assert not [b for b in next(s for s in doc.sections if s.id == "predicted").blocks if hasattr(b, "paragraphs")]
+
+
+def test_the_grade_bar_counts_every_app_and_the_ranking_only_those_with_a_score(ctx):
+    from illumio_ops.domain.report import RankBlock, ShareBlock
+    from illumio_ops.services.reports.readiness import _GRADE_PART
+    _inventory(ctx, [("w1", "Web", "full"), ("d1", "DB", "idle")])
+    _write(ctx, [flow(src_app="Web", dst_app="Web", port=443), flow(src_app="Web", dst_app="DB", port=5432,
+                                                                    decision="potentially_blocked")])
+    doc = _build(ctx)
+    grades, ranking = [b for b in _section(doc, "scores").blocks if isinstance(b, (ShareBlock, RankBlock))]
+    rows = _table(doc, "scores").rows
+    assert sum(p.value for p in grades.parts) == len(rows)
+    scored = sorted(((r[0], r[1], r[2]) for r in rows if r[1] is not None), key=lambda r: (-r[1], r[0]))
+    assert list(ranking.rows) == [(a, s) for a, s, _ in scored] and ranking.scale_max == 100
+    assert list(ranking.tones) == [_GRADE_PART[g] for _, _, g in scored]

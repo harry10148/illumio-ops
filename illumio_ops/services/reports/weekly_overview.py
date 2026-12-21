@@ -34,11 +34,15 @@ from illumio_ops.domain.filter import FilterSpec
 from illumio_ops.domain.findings_rules import RuleOutcome
 from illumio_ops.domain.report import (
     Block,
+    ChartTone,
     Column,
     Finding,
     Kpi,
+    RankBlock,
     ReportDocument,
     Section,
+    Share,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -108,6 +112,12 @@ _CATEGORY_KEYS = {"lateral": "alert_cat_lateral", "anomaly": "alert_cat_anomaly"
                   "event": "alert_cat_event", "system": "alert_cat_system"}
 _NEW_LABELS = {"new": "rpt_new_kpi_new", "admin": "rpt_new_kpi_admin"}
 _SEVERITIES = tuple(reversed(SEVERITY_ORDER))  # the most severe first
+# What each part of the charts means (domain.report ChartTone): severity as the badges say it, the VEN states from
+# reporting to long out of contact, the modes from enforcing to not, the decisions as the PCE colours them.
+_SEVERITY_PART: dict[Severity, ChartTone] = {Severity.CRITICAL: "crit", Severity.HIGH: "high", Severity.MEDIUM: "warn", Severity.LOW: "info"}
+_BUCKET_PART: dict[str, ChartTone] = {"online": "ok", "lost_24h": "warn-soft", "lost_48h": "warn", "long_offline": "crit", "unknown": "none"}
+_MODE_PART: dict[str, ChartTone] = {"full": "ok", "selective": "ok-soft", "visibility_only": "info", "idle": "neutral", "unknown": "none"}
+_DECISION_PART: dict[str, ChartTone] = {"allowed": "ok", "potentially_blocked": "warn", "blocked": "crit", "unknown": "neutral"}
 
 
 @dataclass(frozen=True)
@@ -300,9 +310,17 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                      if hosts_since is not None and hosts_since > inp.start else None)
     alert_words = (t("rpt_wk_alerts_total", n=f"{alerts.total:,}"), *((partial,) if partial else ()),
                    *(() if alerts_before is not None else (t("rpt_wk_alerts_no_previous"),)))
+    severity_share = ShareBlock(
+        title=t("rpt_wk_chart_severity"), empty_text=t("rpt_wk_alert_hosts_none"),
+        parts=tuple(Share(label=severity_name(lang, sv.value), value=alerts.by_severity.get(sv.value, 0),
+                          tone=_SEVERITY_PART[sv]) for sv in _SEVERITIES))
+    hosts_rank = RankBlock(
+        title=t("rpt_wk_chart_alert_hosts"), rows=tuple((names.get(r["key"], r["key"]), r["n"]) for r in top),
+        total_rows=len(alerted), limit_note=hosts_table.limit_note, empty_text=hosts_table.empty_text)
     alerts_section = Section(
         id="alerts", title=t("rpt_wk_sec_alerts"), intro=t("rpt_wk_alerts_intro"),
-        blocks=(TextBlock(paragraphs=alert_words), severity_table, category_table, hosts_table,
+        blocks=(TextBlock(paragraphs=alert_words), severity_share, severity_table, category_table, hosts_rank,
+                hosts_table,
                 TextBlock(paragraphs=(*((hosts_partial,) if hosts_partial else ()), t("rpt_wk_see_alerts")))))
 
     # ── VENs ────────────────────────────────────────────────────────────────
@@ -359,7 +377,14 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     ven_words = (t("rpt_wk_vens_now_only"), *(() if modes_before is not None else (t("rpt_wk_modes_no_previous"),)))
     vens_section = Section(
         id="vens", title=t("rpt_wk_sec_vens"), intro=t("rpt_wk_vens_intro"),
-        blocks=(bucket_table, lost_table, modes_table, TextBlock(paragraphs=ven_words),
+        blocks=(ShareBlock(title=t("rpt_wk_chart_ven_state"), empty_text=t("rpt_sec_no_hosts"),
+                           parts=tuple(Share(label=t(_BUCKET_LABELS[b]), value=fleet.counts[b], tone=_BUCKET_PART[b])
+                                       for b in BUCKETS)),
+                bucket_table, lost_table,
+                ShareBlock(title=t("rpt_wk_chart_modes"), empty_text=t("rpt_sec_no_hosts"),
+                           parts=tuple(Share(label=mode_word(lang, m) if m != "unknown" else t("rpt_ven_unknown"),
+                                             value=modes_now[m], tone=_MODE_PART[m]) for m in mode_rows)),
+                modes_table, TextBlock(paragraphs=ven_words),
                 see("rpt_title_ven_status")))
 
     # ── traffic, new connections and the rules ──────────────────────────────
@@ -411,7 +436,14 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                          pct_connections=flowsections.share_text(lang, undecided.connections, saw.connections),
                          report=t("rpt_title_traffic")),) if undecided.flows
                       else (t("rpt_wk_all_decided"),) if totals.flows else ())
-        flow_blocks = (decisions_table,
+        # the connections without a decision are a part of the bar: a whole of the decided ones alone would hide them
+        decisions_share = ShareBlock(
+            title=t("rpt_wk_chart_decisions"), empty_text=t("rpt_no_flows"),
+            parts=(*(Share(label=t(DECISION_KEYS[d.decision]), value=d.connections,
+                           tone=_DECISION_PART.get(d.decision, "neutral")) for d in decided),
+                   Share(label=t("rpt_chart_undecided"), value=totals.undecided.connections if totals.flows else 0,
+                         tone="none")))
+        flow_blocks = (decisions_share, decisions_table,
                        TextBlock(paragraphs=(*flow_words,
                                              *(() if traffic.before is not None or not totals.flows
                                                else (no_previous("rpt_wk_flows_no_previous"),)))),

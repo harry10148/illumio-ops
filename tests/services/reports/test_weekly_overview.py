@@ -273,8 +273,10 @@ def test_modes_are_compared_with_the_snapshot_of_the_previous_periods_last_day(t
     _inventory(ctx, [host("a", mode="full"), host("b", mode="visibility_only")])
     doc = _build(ctx)
     assert all(r[2] is None for r in _table(doc, "vens", 2).rows)
-    assert [c.key for c in finish(doc).sections[1].blocks[2].columns] == ["mode", "now"]  # no column of blanks
-    assert "no host snapshot" in " ".join(_section(doc, "vens").blocks[3].paragraphs)
+    vens_tables = [b for b in finish(doc).sections[1].blocks if isinstance(b, TableBlock)]
+    assert [c.key for c in vens_tables[2].columns] == ["mode", "now"]  # no column of blanks
+    words = [b for b in _section(doc, "vens").blocks if isinstance(b, TextBlock)]
+    assert "no host snapshot" in " ".join(words[0].paragraphs)
     with ctx.flows().connect() as conn:
         conn.execute("INSERT INTO workload_snapshot_daily (day, href, enforcement_mode, managed) VALUES "
                      "('2026-10-19', '/orgs/1/workloads/a', 'visibility_only', 1), "
@@ -601,3 +603,34 @@ def test_how_many_alerts_went_out_is_not_said_to_make_the_week_better_or_worse(f
     assert {_kpi(doc, key).better for key in ("new_alerts", "critical_high_alerts")} == {"neutral"}
     said = compared(doc)
     assert all(_kpi(doc, key).label not in said for key in ("new_alerts", "critical_high_alerts"))
+
+
+def test_the_charts_draw_the_tables_numbers_and_the_flows_without_a_decision(full):
+    """Each chart sits beside the table holding its numbers and draws the same ones; the bar of decisions also draws
+    the connections without one (a whole of the decided ones alone would hide them)."""
+    from illumio_ops.domain.report import RankBlock, ShareBlock
+    doc = _build(full)
+    charts = {s.id: [b for b in s.blocks if isinstance(b, (ShareBlock, RankBlock))] for s in doc.sections}
+    sev, hosts = charts["alerts"]
+    assert [p.value for p in sev.parts] == [r[1] for r in _table(doc, "alerts", 0).rows]
+    assert [p.tone for p in sev.parts] == ["crit", "high", "warn", "info"]
+    assert list(hosts.rows) == [(r[0], r[1]) for r in _table(doc, "alerts", 2).rows]
+    state, modes = charts["vens"]
+    assert [p.value for p in state.parts] == [r[1] for r in _table(doc, "vens", 0).rows]
+    assert [p.value for p in modes.parts] == [r[1] for r in _table(doc, "vens", 2).rows]
+    (decisions,) = charts["flows"]
+    totals = flow_totals(full, FilterSpec(start=START, end=END))
+    assert [p.value for p in decisions.parts[:-1]] == [r[1] for r in _table(doc, "flows").rows]
+    assert decisions.parts[-1].tone == "none" and decisions.parts[-1].value == totals.undecided.connections
+
+
+def test_the_decisions_bar_draws_the_connections_without_a_decision(tmp_path):
+    from illumio_ops.domain.report import ShareBlock
+    from tests.services.reports.test_findings import undecided_sample
+    ctx = configured_ctx(tmp_path)
+    undecided_sample(ctx)
+    totals = flow_totals(ctx, FilterSpec(start=START, end=END))
+    assert totals.undecided.connections > 0
+    (bar,) = [b for b in _section(_build(ctx), "flows").blocks if isinstance(b, ShareBlock)]
+    assert (bar.parts[-1].tone, bar.parts[-1].value) == ("none", totals.undecided.connections)
+    assert sum(p.value for p in bar.parts) == sum(d.connections for d in totals.decided()) + totals.undecided.connections
