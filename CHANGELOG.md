@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.15] - 2026-12-21
+
+### Changed
+
+- APScheduler 3.11.4 (was 3.11.3). 6.20.14 has no bundle: its build refused a lock older than a fresh compile, as
+  it should; 6.20.15 is 6.20.14 with the fresh lock.
+
 ## [6.20.14] - 2026-12-21
 
 ### Added
