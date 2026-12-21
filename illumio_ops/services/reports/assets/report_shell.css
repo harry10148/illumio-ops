@@ -691,7 +691,10 @@ h2.chapter-title {
 /* 組成條與排名條（domain.report ShareBlock／RankBlock）。顏色只在這裡：data-part 是意義（嚴重度、判定、等級），
    CRITICAL 與 HIGH 同紅、HIGH 加斜線；none 是「沒有答案」的那一份（未判定、沒有分數），灰底斜線。
    用 SVG 的 fill 而非背景色：列印時不必靠瀏覽器的「列印背景」。 */
-.report-share, .report-rank { margin: 0 0 var(--space-5); break-inside: avoid; }
+.report-share, .report-rank { margin: 0 0 var(--space-5); }
+/* 組成條整塊不拆；排名條可以跨頁（整塊推到下一頁會在前一頁留白，長表格踩過同一個坑），標題跟著第一列。 */
+.report-share { break-inside: avoid; }
+.report-rank > .subtable-label { break-after: avoid; }
 .chart-share-bar { display: block; border-radius: var(--radius-s); background: var(--line-soft); }
 .chart-share-bar rect { stroke: var(--paper); stroke-width: 1; }
 [data-part="crit"], [data-part="high"] .hatch-bg { fill: var(--tone-crit-fg); }

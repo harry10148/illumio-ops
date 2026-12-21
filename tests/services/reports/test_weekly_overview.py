@@ -613,7 +613,7 @@ def test_the_charts_draw_the_tables_numbers_and_the_flows_without_a_decision(ful
     charts = {s.id: [b for b in s.blocks if isinstance(b, (ShareBlock, RankBlock))] for s in doc.sections}
     sev, hosts = charts["alerts"]
     assert [p.value for p in sev.parts] == [r[1] for r in _table(doc, "alerts", 0).rows]
-    assert [p.tone for p in sev.parts] == ["crit", "high", "warn", "info"]
+    assert [p.tone for p in sev.parts] == ["crit", "high", "warn-soft", "neutral"]
     assert list(hosts.rows) == [(r[0], r[1]) for r in _table(doc, "alerts", 2).rows]
     state, modes = charts["vens"]
     assert [p.value for p in state.parts] == [r[1] for r in _table(doc, "vens", 0).rows]

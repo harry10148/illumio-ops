@@ -112,9 +112,11 @@ _CATEGORY_KEYS = {"lateral": "alert_cat_lateral", "anomaly": "alert_cat_anomaly"
                   "event": "alert_cat_event", "system": "alert_cat_system"}
 _NEW_LABELS = {"new": "rpt_new_kpi_new", "admin": "rpt_new_kpi_admin"}
 _SEVERITIES = tuple(reversed(SEVERITY_ORDER))  # the most severe first
-# What each part of the charts means (domain.report ChartTone): severity as the badges say it, the VEN states from
-# reporting to long out of contact, the modes from enforcing to not, the decisions as the PCE colours them.
-_SEVERITY_PART: dict[Severity, ChartTone] = {Severity.CRITICAL: "crit", Severity.HIGH: "high", Severity.MEDIUM: "warn", Severity.LOW: "info"}
+# What each part of the charts means (domain.report ChartTone): severity darker as it is more severe (a darker LOW
+# read as worse than MEDIUM), the VEN states from reporting to long out of contact, the modes from enforcing to not,
+# the decisions as the PCE colours them.
+_SEVERITY_PART: dict[Severity, ChartTone] = {Severity.CRITICAL: "crit", Severity.HIGH: "high",
+                                              Severity.MEDIUM: "warn-soft", Severity.LOW: "neutral"}
 _BUCKET_PART: dict[str, ChartTone] = {"online": "ok", "lost_24h": "warn-soft", "lost_48h": "warn", "long_offline": "crit", "unknown": "none"}
 _MODE_PART: dict[str, ChartTone] = {"full": "ok", "selective": "ok-soft", "visibility_only": "info", "idle": "neutral", "unknown": "none"}
 _DECISION_PART: dict[str, ChartTone] = {"allowed": "ok", "potentially_blocked": "warn", "blocked": "crit", "unknown": "neutral"}
