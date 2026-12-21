@@ -6,9 +6,22 @@ from datetime import UTC
 
 import pytest
 
-from illumio_ops.domain.report import Finding, Kpi, Section
+from illumio_ops.domain.report import (
+    Finding,
+    Kpi,
+    RankBlock,
+    Section,
+    Share,
+    ShareBlock,
+)
 from illumio_ops.domain.values import Language, ReportType, Severity
-from illumio_ops.services.reports.render_email import render_email
+from illumio_ops.services.reports.render_email import (
+    MAIL_SHARES,
+    PART_COLOUR,
+    TOKENS,
+    render_email,
+)
+from illumio_ops.services.reports.render_html import CONSOLE_PALETTE
 from tests.services.reports.conftest import make_doc
 from tests.services.reports.test_render_html import _f, _unevaluated
 
@@ -21,6 +34,20 @@ KPIS = (Kpi(key="a", label="Pivot hosts", value=4, previous=1, better="lower"),
 def _findings(n):
     return tuple(Finding(severity=Severity.HIGH, title=f"Finding {i}", why=f"Why {i}", action=f"Do {i}")
                  for i in range(n))
+
+
+def _bar(title, *parts, empty="Nothing this period."):
+    return ShareBlock(title=title, empty_text=empty, parts=tuple(Share(label=l, value=v, tone=t) for l, v, t in parts))
+
+
+def _charts(n=MAIL_SHARES + 2):
+    """A section of n share bars (the second holds nothing) and a ranking."""
+    bars = [_bar("Alerts by <severity>", ("Critical", 3, "crit"), ("High <b>", 0, "high"), ("Medium", 1200, "warn-soft"),
+                 ("Low", 1, "neutral")),
+            _bar("Hosts by state", ("Online", 0, "ok"), empty="No <host> in the inventory.")]
+    bars += [_bar(f"Bar {i}", ("Allowed", i, "ok"), ("No decision", 1, "none")) for i in range(2, n)]
+    rank = RankBlock(title="Top hosts", rows=(("ranked-host", 9),), total_rows=1, empty_text="-")
+    return Section(id="charts", title="Charts", blocks=(*bars[:n], rank))
 
 
 def _said(page: str) -> str:
@@ -161,7 +188,7 @@ def test_the_text_and_the_html_say_the_same(lang):
     findings = (_f("Open RDP", "enforce", Severity.CRITICAL), _f("Open SMB", "enforce"),
                 _f("Cross-env flows", "cross_env_rules"), _f("Wide rule", "narrow_rules", Severity.MEDIUM),
                 _f("Unmanaged sources", "unmanaged", Severity.LOW))
-    doc = make_doc(lang=lang, kpis=KPIS, findings=findings, sections=(_unevaluated([("L006", "x")]),)).model_copy(
+    doc = make_doc(lang=lang, kpis=KPIS, findings=findings, sections=(_unevaluated([("L006", "x")]), _charts())).model_copy(
         update={"conclusion": "One thing to do.", "caveats": ("Two stretches were not collected.",)})
     for kw in ({"attached": True}, {"note": "Too large."}):  # (the document has findings)
         r = render_email(doc, tz=UTC, **kw)
@@ -220,3 +247,62 @@ def test_a_subject_says_an_analysis_had_no_result_not_nothing_to_act_on():
     doc = make_doc(findings=()).model_copy(update={"findings_pending": ("exposure analysis",)})
     subject = render_email(doc, tz=UTC).subject
     assert "an analysis has no result this time" in subject and "nothing to act on" not in subject
+
+
+def test_the_first_share_bars_every_part_and_how_many_more():
+    r = render_email(make_doc(sections=(_charts(),)), tz=UTC)
+    said = _said(r.html)
+    assert "What the numbers are made of" in r.text and "What the numbers are made of" in said
+    for bar in ("Alerts by <severity>", "Bar 3"):
+        assert bar in r.text and bar in said
+    assert "Bar 4" not in r.text and "Bar 4" not in said and "2 more charts are in the report." in r.text
+    # every part with its number and share, the one of 0 too; a share under 1% is said so
+    for line in ("- Critical: 3 (<1%)", "- High <b>: 0 (0%)", "- Medium: 1,200 (>99%)", "- Low: 1 (<1%)"):
+        assert line in r.text and line[2:] in said
+    assert "High <b>" not in r.html and "&lt;1%" in r.html and "&gt;99%" in r.html
+    # a bar whose parts are all 0 says so and draws nothing; a ranking is not in the email
+    assert "No <host> in the inventory." in r.text and "No <host> in the inventory." in said
+    assert "ranked-host" not in r.text and "ranked-host" not in r.html
+    # three parts with a value: three cells, widths adding up to the whole
+    first = r.html.split("Alerts by &lt;severity&gt;", 1)[1].split("</table>", 1)[0]
+    widths = [float(w) for w in re.findall(r'<td width="([\d.]+)%"', first)]
+    assert len(widths) == 3 and abs(sum(widths) - 100) < 0.1
+
+
+def test_a_report_without_share_bars_has_no_charts_heading():
+    r = render_email(make_doc(sections=(_charts(0),)), tz=UTC)
+    assert "What the numbers are made of" not in r.text + r.html
+    r = render_email(make_doc(sections=(_charts(MAIL_SHARES),)), tz=UTC)
+    assert "more chart" not in r.text + r.html and "Bar 3" in r.text
+
+
+def test_the_bars_are_mail_safe_and_in_the_shell_colours():
+    r = render_email(make_doc(sections=(_charts(),)), tz=UTC)
+    for raw in ("<svg", "var(", "background-image", "class=", "url("):
+        assert raw not in r.html
+    # the shell's tokens, and in the bars the colours the report draws them in
+    colours = {c.upper() for c in re.findall(r"#[0-9A-Fa-f]{6}", r.html)}
+    assert colours <= {c.upper() for c in (*TOKENS.values(), *CONSOLE_PALETTE.values(), "#FFFFFF")}
+    assert {PART_COLOUR["crit"], PART_COLOUR["warn-soft"], PART_COLOUR["neutral"]} <= colours
+
+
+def test_no_two_parts_of_a_bar_share_a_colour():
+    from illumio_ops.services.reports.readiness import _GRADE_PART
+    from illumio_ops.services.reports.weekly_overview import (
+        _BUCKET_PART,
+        _DECISION_PART,
+        _MODE_PART,
+        _SEVERITY_PART,
+    )
+    bars = [[*_SEVERITY_PART.values()], [*_BUCKET_PART.values()], [*_MODE_PART.values()],
+            [*_DECISION_PART.values(), "none"], [*_GRADE_PART.values(), "none"]]
+    for tones in bars:
+        colours = [PART_COLOUR[t] for t in tones]
+        assert len(set(colours)) == len(colours), tones
+    # and severity is darker as it is more severe, in grey too
+    def lum(h):
+        c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    severity = [lum(PART_COLOUR[t]) for t in _SEVERITY_PART.values()]  # CRITICAL first
+    assert severity == sorted(severity)

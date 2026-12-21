@@ -1209,6 +1209,8 @@
   "rpt_mail_status_det_low": "new detections: {n}, none high or critical",
   "rpt_mail_status_det_none": "no new detections",
   "rpt_mail_kpis": "Key metrics",
+  "rpt_mail_charts": "What the numbers are made of",
+  "rpt_mail_charts_more": "{n} more {n|chart is|charts are} in the report.",
   "rpt_mail_link": "Open this report in illumio-ops: {url}",
   "rpt_mail_no_link": "No web UI address is set (Reports › Schedules, report settings), so this email has no link.",
   "rpt_mail_xlsx_too_large": "The XLSX is too large to attach (over {mb} MB together); download it from the Reports page.",

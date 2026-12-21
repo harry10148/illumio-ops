@@ -5,26 +5,39 @@ here. What it says about things to do is render_html.to_do's judgement, the one 
 The text and the HTML are written from the same parts, so they say the same.
 
 Length rules: MAIL_KPIS numbers (the others are in the report); the first TOP_ACTIONS things to do and how many
-more there are; one thing names the titles of its first ACTION_TITLES_MAX findings and counts the rest. Only the
+more there are; one thing names the titles of its first ACTION_TITLES_MAX findings and counts the rest; the report's
+first MAIL_SHARES share bars, every part of each, and how many more bars there are (a ranking is in the report only:
+its numbers are a table's). Only the
 subject is ever cut (SUBJECT_MAX), with an ellipsis.
 
 Colours are the report shell's own tokens (email clients do not read CSS variables, so the values are taken from
-report_shell.css, never a second palette)."""
+report_shell.css, never a second palette). A share bar is in the colours the report draws it in (render_html's
+CONSOLE_PALETTE), as a table of coloured cells, not the report's SVG: mail clients drop inline SVG and background
+images, so there is no hatching — HIGH, hatched red in the report, is the dark orange here (PART_COLOUR), darker as
+it is worse, and the part with no answer is white with a dashed edge."""
 from __future__ import annotations
 
 import html
 from datetime import tzinfo
 
-from illumio_ops.domain.report import Kpi, ReportDocument, period_text
+from illumio_ops.domain.report import (
+    ChartTone,
+    Kpi,
+    ReportDocument,
+    ShareBlock,
+    period_text,
+)
 from illumio_ops.domain.values import Language
 from illumio_ops.services.alerts.messages import Rendered
 from illumio_ops.services.mail_tokens import SEVERITY_BORDER, TOKENS
 from illumio_ops.services.reports.render_html import (
     BETTER_KEYS,
+    CONSOLE_PALETTE,
     LEAD_KPIS,
     compared,
     fmt_number,
     kpi_trend,
+    share_pct,
     solves_titles,
     status_words,
     to_do,
@@ -46,6 +59,60 @@ MAIL_KPIS = LEAD_KPIS  # the numbers the first page leads with
 
 def _e(value: object) -> str:
     return html.escape(str(value), quote=True)
+
+
+MAIL_SHARES = 4
+# a part's colour in a mail (the report's chart colours, report_shell.css [data-part], without hatching): severity
+# darker as more severe, and so the grades and states; HIGH and a warning share one (they are never in one bar), every
+# other two differ
+_PART_TOKEN: dict[ChartTone, str] = {
+    "crit": "tone-crit-fg", "high": "tone-warn-fg", "warn": "tone-warn-fg", "warn-soft": "tone-warn-border",
+    "ok": "tone-ok-fg", "ok-soft": "tone-ok-border", "info": "tone-info-fg", "neutral": "tone-info-border"}
+PART_COLOUR: dict[ChartTone, str] = {**{k: CONSOLE_PALETTE[v] for k, v in _PART_TOKEN.items()}, "none": "#FFFFFF"}
+
+
+def _swatch(tone: ChartTone, size: str) -> str:
+    edge = f'1px dashed {CONSOLE_PALETTE["tone-info-border"]}' if tone == "none" else f"1px solid {PART_COLOUR[tone]}"
+    return f"background:{PART_COLOUR[tone]};border:{edge};{size}"
+
+
+def _shares(doc: ReportDocument) -> tuple[list[str], str]:
+    """The first MAIL_SHARES share bars of the report, as text lines and HTML; nothing when it has none."""
+    bars = [b for s in doc.sections for b in s.blocks if isinstance(b, ShareBlock)]
+    if not bars:
+        return [], ""
+    t, lang = TOKENS, doc.lang
+    title = tr(lang, "rpt_mail_charts")
+    lines, parts = [title], [f"<h3>{_e(title)}</h3>"]
+    for b in bars[:MAIL_SHARES]:
+        lines.append(b.title)
+        parts.append(f'<div style="color:{t["text-1"]};font-weight:600;margin:10px 0 4px">{_e(b.title)}</div>')
+        whole = sum(p.value for p in b.parts)
+        if not whole:
+            lines.append(b.empty_text)
+            parts.append(f'<div style="color:{t["text-2"]}">{_e(b.empty_text)}</div>')
+            continue
+        cells = "".join(
+            f'<td width="{100 * p.value / whole:.2f}%" bgcolor="{PART_COLOUR[p.tone]}" '
+            f'style="{_swatch(p.tone, "height:14px;padding:0;font-size:0;line-height:0")}"></td>'
+            for p in b.parts if p.value)
+        parts.append(f'<table role="presentation" style="border-collapse:collapse;width:100%;table-layout:fixed">'
+                     f"<tr>{cells}</tr></table>")
+        legend = []
+        for p in b.parts:
+            pct = share_pct(p.value, whole)
+            lines.append(f"- {p.label}: {p.value:,} ({pct})")
+            legend.append(
+                f'<span style="display:inline-block;margin:4px 14px 0 0;white-space:nowrap">'
+                f'<span style="display:inline-block;vertical-align:middle;{_swatch(p.tone, "width:10px;height:10px")}">'
+                f'</span> {_e(p.label)}: <b>{p.value:,}</b> <span style="color:{t["text-2"]}">({_e(pct)})</span></span>')
+        parts.append(f'<div style="font-size:13px">{"".join(legend)}</div>')
+    if len(bars) > MAIL_SHARES:
+        more = tr(lang, "rpt_mail_charts_more", n=len(bars) - MAIL_SHARES)
+        lines.append(more)
+        parts.append(f'<p style="color:{t["text-2"]}">{_e(more)}</p>')
+    lines.append("")
+    return lines, "".join(parts)
 
 
 def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = None,
@@ -132,6 +199,11 @@ def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = N
             said.append(todo.held)
         lines += [*said, ""]
         parts += [f'<p style="color:{t["text-2"]}">{_e(x)}</p>' for x in said]
+
+    shared, shown = _shares(doc)
+    lines += shared
+    if shown:
+        parts.append(shown)
 
     # the last lines: an attachment left out for its size, then the link — or, without one, that there is none and
     # (when the report is attached) where the findings are

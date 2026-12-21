@@ -10,15 +10,15 @@ A report has at most 2 caveats ("know this before reading the numbers"). Which t
 lacks); the one left out is still said — in the data notes, or in its chapter. A document handed a third is refused
 when it is built, never cut. One thing to do (domain/actions.py) lists the titles of its first 4 findings and says how many
 more there are; the first page lists the first 3 things to do and says how many more there are.
-The email is the first page: 3 numbers (the others are in the report), the first 3 things to do and how many more;
-it lists no finding and no data note, and only its subject is ever cut (render_email.SUBJECT_MAX, with an ellipsis).
+The email is the first page: 3 numbers (the others are in the report), the first 3 things to do and how many more,
+and the report's first 4 share bars (saying how many more there are); it lists no finding and no data note, and only its subject is ever cut (render_email.SUBJECT_MAX, with an ellipsis).
 The XLSX summary writes every caveat, number and finding whole.
 On paper a table lists its first PRINT_ROW_CAP rows (the first in the report's own order, whatever column the page
 was sorted by on screen) and a sentence under it says how many there are and where: the XLSX sheet, or the report on
 screen. Sorting on screen orders the rows the HTML holds; a table that holds fewer than it has says so beside it. The tables of "how to read this report"
 are printed whole. A chart sits beside the table that holds its numbers and draws no more than it can show: a bar
 chart its last BAR_POINT_CAP points, a ranking its first RANK_ROW_CAP rows (saying so), a share every part. The XLSX
-and the email draw no chart; the numbers are in their tables. Every finding is a card (no cap: the rules are 19 at most, a builder adds a handful).
+draws no chart; the numbers are in its tables. Every finding is a card (no cap: the rules are 19 at most, a builder adds a handful).
 """
 from __future__ import annotations
 

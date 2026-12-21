@@ -202,6 +202,9 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
 /* A table sorted on screen shows the sorted copy of its rows, not the rows as listed. */
 @media screen { table[data-sorted] > tbody:not([data-role="sorted"]) { display: none; } }
 """
+# that palette by name, for a medium that reads no CSS variable (render_email draws the report's share bars with it)
+CONSOLE_PALETTE: dict[str, str] = dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})", _CSS.split(":root", 1)[1].split("}", 1)[0]))
+
 EXTRA_CSS = _CSS.replace("__AFTER_CAP__", str(PRINT_ROW_CAP + 1))
 LONG_TABLE_ROWS = 15
 
@@ -551,7 +554,7 @@ def _bars(b: BarBlock, lang: Language) -> str:
     return head + bar_svg(points) + note
 
 
-def _pct(n: int, whole: int) -> str:
+def share_pct(n: int, whole: int) -> str:
     """A part's share for a chart's legend, in whole percent; one that is there but under 1%, or not everything but
     over 99%, is said so rather than as 0% or 100%."""
     p = 100 * n / whole if whole else 0.0
@@ -569,7 +572,7 @@ def _share(b: ShareBlock, uid: str) -> str:
         return head + f'<p class="note">{_esc(b.empty_text)}</p>'
     legend = "".join(
         f'<li>{swatch_svg(p.tone, uid=f"{uid}-k{i}")}<span class="chart-share-label">{_esc(p.label)}</span>'
-        f'<span class="chart-share-n">{p.value:,}</span><span class="chart-share-pct">{_esc(_pct(p.value, whole))}</span></li>'
+        f'<span class="chart-share-n">{p.value:,}</span><span class="chart-share-pct">{_esc(share_pct(p.value, whole))}</span></li>'
         for i, p in enumerate(b.parts))
     return (f'<figure class="report-share">{head}{share_svg([(p.label, p.value, p.tone) for p in b.parts], uid=uid)}'
             f'<ul class="chart-share-legend">{legend}</ul></figure>')

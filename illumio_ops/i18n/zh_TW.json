@@ -1209,6 +1209,8 @@
   "rpt_mail_status_det_low": "{n} 則新偵測，沒有高或嚴重的",
   "rpt_mail_status_det_none": "沒有新偵測",
   "rpt_mail_kpis": "關鍵指標",
+  "rpt_mail_charts": "數字的組成",
+  "rpt_mail_charts_more": "另有 {n} 張圖在報表裡。",
   "rpt_mail_link": "在 illumio-ops 開啟此報表：{url}",
   "rpt_mail_no_link": "未設定網頁介面對外網址（「報表 › 排程」的報表設定），郵件不含連結。",
   "rpt_mail_xlsx_too_large": "XLSX 太大無法附加（合計超過 {mb} MB），請到「報表」頁下載。",
