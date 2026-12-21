@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.20.14] - 2026-12-21
+
+### Added
+
+- Reports draw more of their numbers. A share bar shows what a whole is made of, every part in its legend with its
+  number and share (the part with no answer — flows without a decision, apps without a score — is drawn, never left
+  out of the whole); a ranking draws the first 15 rows of a table and says so when there are more. Weekly overview:
+  alerts by severity, VEN states, modes, connections by decision. Readiness: apps by grade, the scores. VEN status:
+  states, compatibility reports, modes. Security risk: connections by decision, modes. Rule hit counts: provisioned
+  rules by what the PCE counted, the rules hit most. Severity is darker as it is more severe, in colour and in grey;
+  the charts print without the browser's background option, and a ranking may continue on the next page.
+- The report email draws the report's first four share bars after the things to do, and says how many more there
+  are; the plain text says the same numbers. They are coloured table cells (mail clients drop SVG and background
+  images), in the report's colours; HIGH, hatched red in the report, is dark orange in the email.
+
+### Changed
+
+- A Chinese report spaces no letters and titles its tables and charts in the text font: spaced monospace read as
+  broken words.
+
 ## [6.20.13] - 2026-12-19
 
 ### Changed
