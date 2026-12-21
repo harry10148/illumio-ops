@@ -14,9 +14,9 @@ from urllib.parse import quote_plus
 from illumio_ops.domain.lateral import HostInfo
 from illumio_ops.domain.policy import ActorRef, RuleRef
 from illumio_ops.domain.protocols import service_label
-from illumio_ops.domain.report import HTML_ROW_CAP
+from illumio_ops.domain.report import HTML_ROW_CAP, ChartTone, Share, ShareBlock
 from illumio_ops.domain.tamper import TAMPER_PATTERN_KEYS
-from illumio_ops.domain.values import DetectorKind, Language, PortClass
+from illumio_ops.domain.values import DetectorKind, Language, PortClass, Severity
 from illumio_ops.i18n import translate
 
 DETECTOR_NAME_KEYS: Mapping[str, str] = {
@@ -245,6 +245,41 @@ def mode_word(lang: Language, mode: str) -> str:
     """An enforcement mode name (web/src/terms.ts modeWord); a mode this table does not know is shown as it is."""
     key = MODE_KEYS.get(mode)
     return tr(lang, key) if key else mode
+
+
+# What each part of a chart means (domain.report ChartTone; the colours are report_shell.css's and render_email's), one
+# answer for every report: severity darker as it is more severe (a darker LOW read as worse than MEDIUM); the VEN states
+# from reporting to long out of contact; the modes from enforcing to not; the decisions as the PCE colours them; the
+# grades from ready to furthest from it; a compatibility report from passed to failed. "none" is the part with no answer.
+SEVERITY_PART: dict[Severity, ChartTone] = {Severity.CRITICAL: "crit", Severity.HIGH: "high",
+                                            Severity.MEDIUM: "warn-soft", Severity.LOW: "neutral"}
+BUCKET_PART: dict[str, ChartTone] = {"online": "ok", "lost_24h": "warn-soft", "lost_48h": "warn", "long_offline": "crit",
+                                     "unknown": "none"}
+MODE_PART: dict[str, ChartTone] = {"full": "ok", "selective": "ok-soft", "visibility_only": "info", "idle": "neutral",
+                                   "unknown": "none"}
+DECISION_PART: dict[str, ChartTone] = {"allowed": "ok", "potentially_blocked": "warn", "blocked": "crit",
+                                       "unknown": "neutral"}
+GRADE_PART: dict[str, ChartTone] = {"A": "ok", "B": "ok-soft", "C": "warn-soft", "D": "warn", "F": "crit"}
+COMPAT_PART: dict[str, ChartTone] = {"pass": "ok", "warn": "warn-soft", "fail": "crit", "na": "neutral", "unknown": "none"}
+
+
+def modes_share(lang: Language, title: str, counts: Mapping[str, int], empty_text: str,
+                modes: Sequence[str] | None = None) -> ShareBlock:
+    """Hosts by enforcement mode, enforcing first. `modes`: the parts, in order; by default the four modes, and the
+    hosts whose mode is not known when there are some."""
+    shown = modes if modes is not None else (*MODE_PART.keys(),)[:4] + (("unknown",) if counts.get("unknown") else ())
+    return ShareBlock(title=title, empty_text=empty_text, parts=tuple(
+        Share(label=mode_word(lang, m) if m != "unknown" else tr(lang, "rpt_ven_unknown"), value=counts.get(m, 0),
+              tone=MODE_PART[m]) for m in shown))
+
+
+def decisions_share(lang: Language, title: str, decided: Iterable[tuple[str, int]], undecided: int,
+                    empty_text: str) -> ShareBlock:
+    """Connections by decision, and those without one as a part of their own: a whole of the decided ones alone
+    would hide them."""
+    return ShareBlock(title=title, empty_text=empty_text, parts=(
+        *(Share(label=tr(lang, DECISION_KEYS[d]), value=n, tone=DECISION_PART.get(d, "neutral")) for d, n in decided),
+        Share(label=tr(lang, "rpt_chart_undecided"), value=undecided, tone="none")))
 
 
 def port_text(port: int | None, proto: int | None, to_port: int | None = None) -> str:

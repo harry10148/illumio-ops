@@ -365,3 +365,29 @@ def test_a_failed_read_of_the_active_rules_is_said_like_an_unreachable_pce(ctx, 
     assert text.paragraphs == (("The hit counts and the rules in force could not be read from the PCE "
                                 "(PceTransportError: PCE request /sec_policy/active/rule_sets failed: refused)."),)
     assert _numbers(doc, HITS) == (None, None, None) and _numbers(doc, OWN_KEYS) == OWN
+
+
+def test_the_bar_counts_the_rules_as_the_numbers_do_and_the_ranking_draws_the_first_rows_hit(ctx, monkeypatch):
+    from illumio_ops.domain.report import RANK_ROW_CAP, RankBlock, ShareBlock
+    doc = _build(ctx)
+    (bar,) = [b for b in _chapter(doc).blocks if isinstance(b, ShareBlock)]
+    assert [(p.value, p.tone) for p in bar.parts] == [(n, tone) for n, tone in
+                                                     zip(_numbers(doc, HITS), ("ok", "warn-soft", "none"), strict=True)]
+    (rank,) = [b for b in _chapter(doc).blocks if isinstance(b, RankBlock)]
+    assert rank.rows == (("Web · #10", 42),) and rank.limit_note is None
+    # more rules hit than a ranking draws: the first RANK_ROW_CAP, as the table orders them, and it says so
+    many = [RhcRow(rule_href=f"{A}/sec_rules/{900 + i}", ruleset_name="Old", description="", hit_count=100 - i,
+                   last_hit_at=None) for i in range(RANK_ROW_CAP + 2)]
+    monkeypatch.setattr(rule_hit_count, "pull_rhc", lambda ctx, start, end: _pull(rows=[*_pull().rows, *many]))
+    doc = _build(ctx)
+    (rank,) = [b for b in _chapter(doc).blocks if isinstance(b, RankBlock)]
+    table = _table(doc, "hit")
+    assert rank.rows == tuple((f"{r[0]} · {r[1]}", r[3]) for r in table.rows[:RANK_ROW_CAP])
+    assert rank.total_rows == table.total_rows == RANK_ROW_CAP + 3 and rank.limit_note
+
+
+def test_without_a_rule_hit_there_is_no_ranking_to_repeat_the_table(ctx, monkeypatch):
+    from illumio_ops.domain.report import RankBlock
+    monkeypatch.setattr(rule_hit_count, "pull_rhc", lambda ctx, start, end: _pull(rows=[_pull().rows[1]]))
+    doc = _build(ctx)
+    assert not [b for b in _chapter(doc).blocks if isinstance(b, RankBlock)] and _table(doc, "hit").rows == ()

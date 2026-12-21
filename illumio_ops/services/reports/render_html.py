@@ -28,8 +28,10 @@ from illumio_ops.domain.report import (
     Column,
     Finding,
     Kpi,
+    RankBlock,
     ReportDocument,
     Section,
+    ShareBlock,
     TableBlock,
     TextBlock,
     period_text,
@@ -40,7 +42,12 @@ from illumio_ops.services.reports import glossary
 from illumio_ops.services.reports.common import host_url
 from illumio_ops.services.reports.finish import NOT_RUN_REASONS, NOTHING, UNEVALUATED
 from illumio_ops.services.reports.sheets import sheet_names
-from illumio_ops.services.reports.svg import bar_svg
+from illumio_ops.services.reports.svg import (
+    bar_svg,
+    rank_bar_svg,
+    share_svg,
+    swatch_svg,
+)
 
 SEVERITY_TONE = {Severity.CRITICAL: "crit", Severity.HIGH: "crit", Severity.MEDIUM: "warn", Severity.LOW: "info"}
 # The top rule of the first page shows the report's highest severity (spec §8); no finding: grey.
@@ -195,6 +202,9 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
 /* A table sorted on screen shows the sorted copy of its rows, not the rows as listed. */
 @media screen { table[data-sorted] > tbody:not([data-role="sorted"]) { display: none; } }
 """
+# that palette by name, for a medium that reads no CSS variable (render_email draws the report's share bars with it)
+CONSOLE_PALETTE: dict[str, str] = dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})", _CSS.split(":root", 1)[1].split("}", 1)[0]))
+
 EXTRA_CSS = _CSS.replace("__AFTER_CAP__", str(PRINT_ROW_CAP + 1))
 LONG_TABLE_ROWS = 15
 
@@ -544,6 +554,42 @@ def _bars(b: BarBlock, lang: Language) -> str:
     return head + bar_svg(points) + note
 
 
+def share_pct(n: int, whole: int) -> str:
+    """A part's share for a chart's legend, in whole percent; one that is there but under 1%, or not everything but
+    over 99%, is said so rather than as 0% or 100%."""
+    p = 100 * n / whole if whole else 0.0
+    return "<1%" if 0 < p < 1 else ">99%" if 99 < p < 100 else f"{p:.0f}%"
+
+
+def _number(v: float) -> str:
+    return f"{v:,}" if isinstance(v, int) else f"{v:,.0f}"
+
+
+def _share(b: ShareBlock, uid: str) -> str:
+    head = f'<h3 class="subtable-label">{_esc(b.title)}</h3>'
+    whole = sum(p.value for p in b.parts)
+    if not whole:
+        return head + f'<p class="note">{_esc(b.empty_text)}</p>'
+    legend = "".join(
+        f'<li>{swatch_svg(p.tone, uid=f"{uid}-k{i}")}<span class="chart-share-label">{_esc(p.label)}</span>'
+        f'<span class="chart-share-n">{p.value:,}</span><span class="chart-share-pct">{_esc(share_pct(p.value, whole))}</span></li>'
+        for i, p in enumerate(b.parts))
+    return (f'<figure class="report-share">{head}{share_svg([(p.label, p.value, p.tone) for p in b.parts], uid=uid)}'
+            f'<ul class="chart-share-legend">{legend}</ul></figure>')
+
+
+def _rank(b: RankBlock, uid: str) -> str:
+    head = f'<h3 class="subtable-label">{_esc(b.title)}</h3>'
+    if not b.rows:
+        return head + f'<p class="note">{_esc(b.empty_text)}</p>'
+    scale = b.scale_max if b.scale_max is not None else max(v for _, v in b.rows)
+    rows = "".join(f'<div class="rank-row"><span class="rank-label">{_esc(label)}</span>'
+                   f'{rank_bar_svg(v, scale, tone=b.tones[i] if b.tones else None, uid=f"{uid}-r{i}")}'
+                   f'<span class="rank-value">{_number(v)}</span></div>' for i, (label, v) in enumerate(b.rows))
+    note = f'<p class="note">{_esc(b.limit_note)}</p>' if b.limit_note else ""
+    return f'<figure class="report-rank">{head}<div class="rank-rows">{rows}</div>{note}</figure>'
+
+
 NARROW_COLUMNS = 3  # a table this narrow takes half the page at most
 
 
@@ -575,8 +621,14 @@ def _section_body(s: Section, names: dict[int, str], tz: tzinfo | None, lang: La
             parts.append(one(block))
         elif isinstance(block, BarBlock):
             parts.append(_bars(block, lang))
+        elif isinstance(block, ShareBlock):
+            parts.append(_share(block, f"chart-{s.id}-{i}"))
+        elif isinstance(block, RankBlock):
+            parts.append(_rank(block, f"chart-{s.id}-{i}"))
         elif isinstance(block, TextBlock):
             parts.extend(f"<p>{_esc(p)}</p>" for p in block.paragraphs)
+        else:  # a block kind added to the model and not here would be left out of the report without a word
+            raise TypeError(f"no HTML for a {type(block).__name__}")
     return "".join(parts)
 
 

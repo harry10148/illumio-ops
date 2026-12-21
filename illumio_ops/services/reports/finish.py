@@ -20,8 +20,10 @@ from illumio_ops.domain.report import (
     BarBlock,
     Block,
     Kpi,
+    RankBlock,
     ReportDocument,
     Section,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -45,6 +47,10 @@ def _empty(block: Block) -> bool:
         return not block.rows
     if isinstance(block, BarBlock):
         return all(v is None or v == 0 for _, v in block.points)
+    if isinstance(block, ShareBlock):
+        return not any(p.value for p in block.parts)
+    if isinstance(block, RankBlock):
+        return not block.rows
     return False  # words are content
 
 
@@ -55,7 +61,7 @@ def holds_nothing(section: Section) -> bool:
 
 
 def _line(section: Section) -> str:
-    said = next((b.empty_text for b in section.blocks if isinstance(b, (TableBlock, BarBlock)) and b.empty_text), "")
+    said = next((b.empty_text for b in section.blocks if isinstance(b, (TableBlock, BarBlock, ShareBlock, RankBlock)) and b.empty_text), "")
     return f"{section.title}: {said}" if said else section.title
 
 

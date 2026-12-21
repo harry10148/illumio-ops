@@ -688,6 +688,40 @@ h2.chapter-title {
 }
 
 /* == 10. 量表與小型資料圖元 ================================================= */
+/* 組成條與排名條（domain.report ShareBlock／RankBlock）。顏色只在這裡：data-part 是意義（嚴重度、判定、等級），
+   CRITICAL 與 HIGH 同紅、HIGH 加斜線；none 是「沒有答案」的那一份（未判定、沒有分數），灰底斜線。
+   用 SVG 的 fill 而非背景色：列印時不必靠瀏覽器的「列印背景」。 */
+.report-share, .report-rank { margin: 0 0 var(--space-5); }
+/* 組成條整塊不拆；排名條可以跨頁（整塊推到下一頁會在前一頁留白，長表格踩過同一個坑），標題跟著第一列。 */
+.report-share { break-inside: avoid; }
+.report-rank > .subtable-label { break-after: avoid; }
+.chart-share-bar { display: block; border-radius: var(--radius-s); background: var(--line-soft); }
+.chart-share-bar rect { stroke: var(--paper); stroke-width: 1; }
+[data-part="crit"], [data-part="high"] .hatch-bg { fill: var(--tone-crit-fg); }
+[data-part="high"] .hatch-line { fill: var(--paper); }
+[data-part="warn"] { fill: var(--tone-warn-fg); }
+[data-part="warn-soft"] { fill: var(--tone-warn-border); }
+[data-part="ok"] { fill: var(--tone-ok-fg); }
+[data-part="ok-soft"] { fill: var(--tone-ok-border); }
+[data-part="info"] { fill: var(--tone-info-fg); }
+[data-part="neutral"] { fill: var(--tone-info-border); }
+[data-part="none"] .hatch-bg { fill: var(--paper); }
+[data-part="none"] .hatch-line { fill: var(--tone-info-border); }
+.chart-share-legend { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6); font-size: var(--fs-ui); }
+.chart-share-legend li { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.chart-share-legend .swatch { flex: none; border: 1px solid var(--line); }
+.chart-share-label { overflow-wrap: anywhere; }
+.chart-share-n { font-variant-numeric: tabular-nums; font-weight: 600; }
+.chart-share-pct { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rank-rows { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4);
+  align-items: center; font-size: var(--fs-ui); }
+.rank-row { display: contents; }
+.rank-label { overflow-wrap: anywhere; }
+.rank-track { fill: var(--line-soft); }
+.rank-fill:not([data-part]) { fill: var(--tone-info-fg); }
+.rank-value { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+
 .summary-pill-row,
 .coverage-grid {
   display: flex;
@@ -1406,3 +1440,9 @@ figure.chart-static figcaption {
   .screen-only { display: none; }
   .appendix { break-before: page; }
 }
+
+/* 中文報表不拉字距：上面的字距是給英文小標籤的，中文字被拉開讀起來像一字一斷（「各 等 級 的 app 數」）。
+   只看文件語言，不看字：同一份中文報表裡的英文標籤也一起不拉，整份一致。 */
+:lang(zh) * { letter-spacing: 0 !important; }
+/* 表格與圖的小標題在中文報表用內文字型：等寬字型的英文字母寬，夾在中文裡像被拉開（「已 Provision 的規則」）。 */
+:lang(zh) .subtable-label { font-family: var(--font-ui); }

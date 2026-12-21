@@ -786,3 +786,17 @@ def test_a_part_short_of_full_marks_never_reads_as_full_marks():
     from illumio_ops.services.reports.security_risk import points
     assert [points("lateral", s) for s in (0.989, 1.0, 0.9975, 0.0)] == ["14.8", "15", "14.96", "0"]
     assert points("enforcement", 0.475) == "19"
+
+
+def test_the_bars_draw_the_decisions_with_those_without_one_and_the_hosts_by_mode(ctx):
+    from illumio_ops.domain.report import ShareBlock
+    _inventory(ctx, [("a1", "full", "Web", "Prod"), ("a2", "selective", "Web", "Prod"), ("b1", "idle", "DB", "Prod")])
+    _write(ctx, decided_and_not())
+    doc = _build(ctx)
+    (decisions,) = [b for b in _section(doc, "coverage").blocks if isinstance(b, ShareBlock)]
+    table = _tables(doc, "coverage")[0]
+    assert [(p.label, p.value) for p in decisions.parts[:-1]] == [(r[0], r[3]) for r in table.rows]
+    assert (decisions.parts[-1].tone, decisions.parts[-1].value) == ("none", 60)  # the 2 flows without a decision
+    (modes,) = [b for b in _section(doc, "enforcement").blocks if isinstance(b, ShareBlock)]
+    assert [(p.label, p.value) for p in modes.parts] == [("Full", 1), ("Selective", 1), ("Visibility Only", 0),
+                                                         ("Idle", 1)]

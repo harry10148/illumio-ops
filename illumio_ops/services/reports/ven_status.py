@@ -17,6 +17,8 @@ from illumio_ops.domain.report import (
     Kpi,
     ReportDocument,
     Section,
+    Share,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -26,10 +28,13 @@ from illumio_ops.services.analysis.tamper import list_annotations
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
+    BUCKET_PART,
+    COMPAT_PART,
     MODE_KEYS,
     host_key,
     host_keys,
     mode_word,
+    modes_share,
     sync_state_name,
     tamper_pattern_name,
     tr,
@@ -272,6 +277,12 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
                    for w in online),
         total_rows=len(online), empty_text=t("rpt_ven_none_online"),
         host_keys=host_keys(host=(w.href for w in online)), host_section="status")
+    # the states, reporting first; the hosts of each are counted in the numbers above (and listed in the tables)
+    state_share = ShareBlock(title=t("rpt_wk_chart_ven_state"), empty_text=t("rpt_ven_none_hosts"), parts=tuple(
+        Share(label=t(_KPI_KEYS["status_unknown" if b == "unknown" else b]), value=counts[b], tone=BUCKET_PART[b])
+        for b in BUCKET_PART))
+    compat_share = ShareBlock(title=t("rpt_ven_chart_compat"), empty_text=t("rpt_ven_none_hosts"), parts=tuple(
+        Share(label=t(_COMPAT_KEYS[c]), value=compat_counts[c], tone=COMPAT_PART[c]) for c in COMPAT_STATES))
     compat_table = TableBlock(
         title=t("rpt_ven_tbl_compat"),
         columns=(Column(key="state", label=t("rpt_ven_col_compat")),
@@ -359,11 +370,13 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
         findings_pending=((t("rpt_analysis_tamper"),) if tamper is None else ()),
         data_quality=(*quality, *(() if tamper is not None else (hint(lang, "rpt_hint_pending_ven_tamper"),))),
         sections=(Section(id="online", title=t("rpt_ven_sec_online"), intro=t("rpt_ven_online_intro"),
-                          blocks=(online_table, compat_table)),
+                          blocks=(state_share, online_table, compat_share, compat_table)),
                   Section(id="offline", title=t("rpt_ven_sec_offline"), intro=t("rpt_ven_offline_intro"),
                           blocks=(offline_table,)),
                   Section(id="sync", title=t("rpt_ven_sec_sync"), intro=t("rpt_ven_sync_intro"), blocks=(sync_table,)),
                   Section(id="versions", title=t("rpt_ven_sec_versions"), blocks=(versions, systems)),
-                  Section(id="modes", title=t("rpt_sec_sec_enforcement"), blocks=(modes,)),
+                  Section(id="modes", title=t("rpt_sec_sec_enforcement"),
+                          blocks=(modes_share(lang, t("rpt_wk_chart_modes"), sum(groups.values(), Counter()),
+                                              t("rpt_ven_none_hosts")), modes)),
                   *((Section(id="tamper", title=t("rpt_ven_sec_tamper"), intro=t("rpt_ven_tamper_intro"),
                              blocks=tamper_blocks),) if tamper is not None else ())))
