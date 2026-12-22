@@ -217,6 +217,19 @@ def test_detail_timeline_orders_by_time(tmp_path):
     assert "Blocked" in d.timeline[0].text or "blocked" in d.timeline[0].text.lower()
 
 
+def test_timeline_says_a_repeated_thing_once(tmp_path):
+    """Sixteen of one detection filled the timeline of one .106 alert and hid the rest."""
+    ctx = _ctx(tmp_path)
+    for h in (9, 6, 2):
+        _detection(ctx, WEB, "blocked_surge", first=NOW - timedelta(hours=h))
+    alert = _lateral(ctx, "fanout", det_id=_detection(ctx, WEB, "fanout", first=NOW - timedelta(hours=3)), at=NOW)
+    d = views.alert_detail(ctx, alert)
+    assert d is not None
+    assert [(e.kind, e.count) for e in d.timeline] == [("detection", 3), ("detection", 1), ("alert", 1)]
+    assert (d.timeline[0].at, d.timeline[0].until) == (NOW - timedelta(hours=9), NOW - timedelta(hours=2))
+    assert d.timeline[1].until is None
+
+
 def test_detail_beyond_vendor_from_detection_summary(tmp_path):
     ctx = _ctx(tmp_path)
     alert = _lateral(ctx, "peer_deviation",

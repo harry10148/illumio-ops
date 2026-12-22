@@ -22,7 +22,7 @@ from illumio_ops.services.fleet_write import (
 from illumio_ops.services.ondemand import OnDemandFailed
 from illumio_ops.store.flowdb.db import StaleGeneration
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, operation, pce_failure
 
 Key = str
 
@@ -53,7 +53,7 @@ def _mapped(exc: Exception) -> ApiFailure:
     if isinstance(exc, PceNotConfigured):
         return ApiFailure(409, "pce_not_configured", "q_err_pce_not_configured")
     if isinstance(exc, PCE_FAILURES):
-        return ApiFailure(502, "pce_failed", "fleet_err_pce", params={"error": str(exc)[:300]})
+        return pce_failure(exc, "pce_failed", "fleet_err_pce")
     return ApiFailure(400, "invalid_input", "err_invalid_input", field="keys")  # ValueError: input never echoed
 
 

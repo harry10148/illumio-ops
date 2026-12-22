@@ -201,6 +201,18 @@ def test_visibility_host_marked_no_effect(context, live_app):
     sign_in(page, live_app.url)
     page.goto(f"{live_app.url}/hosts?key={DB}")
     expect(page.locator("[data-role=q-no-effect]")).to_contain_text("no effect")
+    expect(page.locator("[data-role=q-open]")).to_be_visible()
+    expect(page.locator("[data-role=q-remove]")).to_have_count(0)  # not quarantined: nothing to take off
+
+
+def test_a_host_quarantined_here_since_the_inventory_was_read_can_be_released(context, live_app):
+    _seed(live_app)
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.route("**/api/quarantine/history*", lambda r: r.fulfill(json={"ok": True, "error": None, "data": {"actions": [
+        {"id": 1, "at": "2026-12-22T01:00:00Z", "by": "illumio", "action": "apply", "level": "full", "result": "ok",
+         "detail": None, "key": DB, "name": "db"}]}, "meta": {"partial": False, "truncated": False, "notes": []}}))
+    page.goto(f"{live_app.url}/hosts?key={DB}")
     expect(page.locator("[data-role=q-remove]")).to_have_class("btn-danger")
 
 
@@ -245,7 +257,7 @@ def test_arriving_with_an_anchor_lands_on_that_section(context, live_app):
     sign_in(page, live_app.url)
     page.goto(f"{live_app.url}/hosts?key={DB}#tamper")
     section = page.locator("#tamper")
-    expect(section.locator("[data-role=tamper-readings]")).to_be_visible()
+    expect(section.locator("[data-role=tamper-groups]")).to_be_visible()
     expect(section).to_be_in_viewport()
     box = section.bounding_box()
     assert 0 <= box["y"] < 900, box

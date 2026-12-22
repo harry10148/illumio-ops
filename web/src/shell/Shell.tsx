@@ -86,6 +86,17 @@ function Item({ item, status, onPick }: { item: NavItem; status: ShellStatus | n
   );
 }
 
+/** An address nothing answers to is said: moving to the alerts page without a word read as "this is what you asked for". */
+function NotFound() {
+  const { pathname } = useLocation();
+  return (
+    <section className="page" data-role="not-found">
+      <h1>{t("notfound_title")}</h1>
+      <p>{t("notfound_text", { path: pathname })} <Link to="/">{t("nav_alerts")}</Link></p>
+    </section>
+  );
+}
+
 /** The System page's own list: every system page, in the order the spec gives (§3). */
 function SystemNav() {
   return (
@@ -172,7 +183,8 @@ export function Shell({ me, onSignedOut }: Props) {
             {allNavItems().map(({ path, component: Page }) => (
               <Route key={path} path={path} element={<Page />} />
             ))}
-            <Route path="*" element={<Navigate to="/" replace />} />
+            {systemFirst && <Route path="/system" element={<Navigate to={systemFirst} replace />} />}
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </main>
       </div>

@@ -189,6 +189,22 @@ const GROUP_KEYS: Record<Exclude<Group, "">, string> = {
   alerted: "fleet_group_alerted", lost: "fleet_group_lost", quarantined: "fleet_group_quarantined",
 };
 
+const ADDRESSES_SHOWN = 2;
+
+/** What a person would look a host up by comes first: IPv4, then other addresses, then the link-local ones every
+ * interface has (a container host listed twenty). The rest are one click away. */
+function Addresses({ all }: { all: string[] }) {
+  const rank = (a: string) => (a.toLowerCase().startsWith("fe80:") || a.startsWith("169.254.") ? 2 : a.includes(":") ? 1 : 0);
+  const sorted = [...all].sort((a, b) => rank(a) - rank(b));
+  const rest = sorted.slice(ADDRESSES_SHOWN);
+  return (
+    <div className="hint" data-role="host-addresses">
+      <span className="mono">{sorted.slice(0, ADDRESSES_SHOWN).join("  ")}</span>
+      {rest.length > 0 && <Disclosure summary={t("fleet_more_addresses", { n: String(rest.length) })}><span className="mono wrap-any">{rest.join("  ")}</span></Disclosure>}
+    </div>
+  );
+}
+
 function Fleet() {
   const lang = useLang();
   const [overview, setOverview] = useState<FleetOverview | null>(null);
@@ -334,7 +350,7 @@ function Fleet() {
               <div data-host={h.key}>
                 <HostLink hostKey={h.key} name={hostName(h.name, h.key)} section="status" />
                 {h.quarantine && <> <Tag tone="high">{t("fleet_host_quarantined", { level: h.quarantine })}</Tag></>}
-                {h.addresses.length > 0 && <div className="hint mono" data-role="host-addresses">{h.addresses.join("  ")}</div>}
+                {h.addresses.length > 0 && <Addresses all={h.addresses} />}
                 {h.alerts > 0 && (
                   <div className="hint"><Link to={`/?${new URLSearchParams({ device: h.key }).toString()}`}>
                     {t("fleet_host_alerts", { n: String(h.alerts) })}

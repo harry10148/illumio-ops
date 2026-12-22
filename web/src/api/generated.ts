@@ -784,13 +784,18 @@ no_enforcement: boolean
 reason: (("unmanaged" | "not_in_inventory" | "no_subject") | null)
 }
 /**
+ * What happened once, or the same thing several times over: one line, with how often and until when.
+ *
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "TimelineEntry".
  */
 export interface TimelineEntry {
 at: string
+count?: number
+detail?: (string | null)
 kind: ("alert" | "detection" | "event")
 text: string
+until?: (string | null)
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema

@@ -249,7 +249,6 @@ function NewSchedule({ writeKey, onCreated }: { writeKey: boolean; onCreated: ()
   return (
     <div className="stack" data-role="rs-new">
       <h2>{t("rs_new_title")}</h2>
-      {!writeKey && <p className="notice">{t("rs_no_write_key")}</p>}
       <form className="row" onSubmit={(e) => void search(e)}>
         <label className="block">
           {t("rs_target_search")}
@@ -320,7 +319,6 @@ function EditSchedule({ schedule, writeKey, onDone }: { schedule: ScheduleView; 
       <h2>{t("rs_edit_title")}</h2>
       <p>{schedule.is_ruleset ? t("rs_whole_ruleset", { name: schedule.name }) : `${schedule.name} · ${schedule.ruleset_name}`}</p>
       <p className="hint">{schedule.summary}</p>
-      {!writeKey && <p className="notice">{t("rs_no_write_key")}</p>}
       {fields}
       <label className="check"><input type="checkbox" name="rs_provision" checked={provision}
         onChange={(e) => setProvision(e.target.checked)} />{t("rs_provision_when")}</label>

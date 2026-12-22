@@ -19,6 +19,7 @@ export function Display() {
   const [timezone, setTimezone] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   useUnsavedChanges(Boolean(view && (language !== view.language || timezone !== view.timezone)));
 
   useEffect(() => {
@@ -40,8 +41,9 @@ export function Display() {
     if (env.ok && env.data) {
       setView(env.data);
       setError(null);
+      setSaved(true);
       notifyMeChanged(); // the app reloads the dictionary for the new language
-    } else setError(env.error);
+    } else { setError(env.error); setSaved(false); }
   }
 
   return (
@@ -52,7 +54,7 @@ export function Display() {
         <form className="card form-grid" onSubmit={save}>
           <label>
             {t("display_language")}
-            <select name="language" value={language} onChange={(e) => setLanguage(e.target.value as DisplayView["language"])}>
+            <select name="language" value={language} onChange={(e) => { setLanguage(e.target.value as DisplayView["language"]); setSaved(false); }}>
               <option value="en">English</option>
               <option value="zh_TW">繁體中文</option>
             </select>
@@ -61,12 +63,13 @@ export function Display() {
           <label>
             {t("display_timezone")}
             <input name="timezone" value={timezone} list="timezones" autoComplete="off" spellCheck={false}
-                   aria-invalid={error?.field === "timezone"} onChange={(e) => setTimezone(e.target.value)} />
+                   aria-invalid={error?.field === "timezone"} onChange={(e) => { setTimezone(e.target.value); setSaved(false); }} />
             <datalist id="timezones">
               {ZONES.map((z) => <option key={z} value={z} />)}
             </datalist>
             <span className="hint">{t("display_timezone_hint", { zone: view.server_zone })}</span>
           </label>
+          {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
           <div className="actions">
             <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
           </div>

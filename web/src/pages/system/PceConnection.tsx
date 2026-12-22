@@ -175,14 +175,15 @@ export function PceConnection() {
           {t("pce_api_key")}
           <input name="api_key" aria-invalid={fieldOf(error) === "api_key" || undefined} autoComplete="off" value={form.api_key} onChange={(e) => set("api_key", e.target.value)} />
           <span className="hint">{t("pce_key_role_hint")}</span>
-          <span className="hint">{t("pce_secret_hint")}</span>
+          {loadedForm?.api_key && <span className="hint">{t("pce_secret_hint")}</span>}
           <FieldError name="api_key" error={error} />
         </label>
         <label>
           {t("pce_api_secret")}
-          <input name="api_secret" type="password" autoComplete="new-password" value={form.api_secret}
+          <input name="api_secret" aria-invalid={fieldOf(error) === "api_secret" || undefined} type="password" autoComplete="new-password" value={form.api_secret}
                  onChange={(e) => set("api_secret", e.target.value)} />
-          <span className="hint">{t("pce_secret_hint")}</span>
+          {loadedForm?.api_secret && <span className="hint">{t("pce_secret_hint")}</span>}
+          <FieldError name="api_secret" error={error} />
         </label>
         <label>
           {t("pce_deployment")}
@@ -235,7 +236,7 @@ export function PceConnection() {
             {t("pce_write_api_secret")}
             <input name="write_api_secret" type="password" autoComplete="new-password" value={form.write_api_secret}
                    disabled={form.clear_write_key} onChange={(e) => set("write_api_secret", e.target.value)} />
-            <span className="hint">{t("pce_secret_hint")}</span>
+            {form.write_saved && <span className="hint">{t("pce_secret_hint")}</span>}
           </label>
           {form.write_saved && (
             <label>

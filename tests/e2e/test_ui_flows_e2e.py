@@ -181,3 +181,88 @@ def test_a_detection_alert_opens_the_form_its_rule_has(context, live_app):
     page.goto(live_app.url + "/alert-rules")
     page.locator(f"[data-role=rules-special] a[href='/alerts/rules/{rule.id}']").click()
     expect(page.locator("[data-role=rule-editor]")).to_be_visible()
+
+
+# ── the second batch: what a page leads with, and what an error says ─────────────────────────────────────────────
+
+def test_an_unknown_address_is_said(context, live_app):
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.goto(live_app.url + "/no-such-page")
+    expect(page.locator("[data-role=not-found]")).to_contain_text("/no-such-page")
+    page.goto(live_app.url + "/system")  # the System menu's own address opens its first page
+    expect(page).to_have_url(live_app.url + "/system/collection")
+
+
+def test_a_refused_value_says_what_is_wrong_beside_it(context, live_app):
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.goto(live_app.url + "/system/pce")
+    save = page.get_by_role("button", name="Save", exact=True)
+    expect(page.get_by_text("Leave unchanged")).to_have_count(0)
+    save.click()
+    expect(page.locator("label:has(input[name=url]) [role=alert]")).to_have_text("This field is required.")
+    page.fill("input[name=url]", "pce.lab")
+    for name in ("org_id", "api_key", "api_secret"):
+        page.fill(f"input[name={name}]", "1")
+    save.click()
+    expect(page.locator("label:has(input[name=url]) [role=alert]")).to_contain_text("https://")
+    page.fill("input[name=url]", "https://127.0.0.1:9")
+    save.click()
+    expect(page.locator("main .form-ok")).to_be_visible()
+    page.goto(live_app.url + "/alert-rules?tab=channels")
+    page.locator("input[name=smtp_enabled]").check()
+    page.get_by_role("button", name="Save", exact=True).click()
+    said = page.locator("[data-channel=smtp] [role=alert]")
+    expect(said).to_contain_text("also fill in")
+    assert "sender" not in said.inner_text()  # its label, not the field's name
+    page.goto(live_app.url + "/system/display")
+
+
+def test_the_display_page_says_it_saved(context, live_app):
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.goto(live_app.url + "/system/display")
+    page.fill("input[name=timezone]", "Asia/Taipei")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator("main .form-ok")).to_be_visible()
+
+
+def test_one_host_s_findings_of_a_kind_are_one_entry(context, live_app):
+    page = context.new_page()
+    sign_in(page, live_app.url)
+
+    def answer(route):
+        r = route.fetch()
+        body = r.json()
+        d = {"detector": "new_service_port", "severity": "medium", "subject": "k", "subject_name": "mac", "critical_asset": False,
+             "first_seen": "2026-12-21T01:00:00Z", "last_seen": "2026-12-21T02:00:00Z", "title_key": "lat_happening",
+             "params": {}, "link_q": None}
+        body["data"].update(detections_available=True, detect_state="ok", detections_total=4, detections=[
+            {**d, "subject": f"k{i}"} for i in range(3)] + [{**d, "subject": "o", "subject_name": "other"}])
+        route.fulfill(response=r, json=body)
+    page.route("**/api/lateral", answer)
+    page.goto(live_app.url + "/detect")
+    items = page.locator("[data-role=detections] > li")
+    expect(items).to_have_count(2)
+    expect(items.first).to_have_attribute("data-count", "3")
+    more = items.first.locator("[data-role=detection-more]")
+    expect(more.locator("li")).to_have_count(2)
+    more.locator("summary").click()
+    expect(more.locator("li").first).to_be_visible()
+
+
+def test_leaving_a_page_ends_its_reads(context, live_app):
+    """Six reads waiting on the PCE held every connection the browser opens: the next page did not load."""
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    ended = []
+    page.on("requestfailed", lambda r: ended.append(r.url))
+    page.route("**/api/workbench/*", lambda r: None if r.request.method == "POST" else r.continue_())  # never answered
+    page.goto(live_app.url + "/investigate")
+    expect(page.locator("[data-role=workbench], main h1").first).to_be_visible()
+    page.wait_for_timeout(500)
+    page.click(".sidenav .nav-item[data-nav='/reports']")
+    expect(page.locator("[data-role=reports-page]")).to_be_visible()
+    page.wait_for_timeout(200)
+    assert [u for u in ended if "/api/workbench/" in u]

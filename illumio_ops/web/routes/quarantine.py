@@ -22,7 +22,7 @@ from illumio_ops.services.quarantine import (
 )
 from illumio_ops.store.flowdb.db import StaleGeneration
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, operation, pce_failure
 
 Keys = list[str]
 
@@ -64,7 +64,7 @@ def _mapped(exc: Exception) -> ApiFailure:
     if isinstance(exc, quarantine.NoPolicy):
         return ApiFailure(409, "no_policy", "q_err_no_policy")
     if isinstance(exc, PCE_FAILURES):
-        return ApiFailure(502, "pce_failed", "q_err_pce", params={"error": str(exc)[:300]})
+        return pce_failure(exc, "pce_failed", "q_err_pce")
     return ApiFailure(400, "invalid_input", "err_invalid_input", field="keys")  # ValueError: input never echoed
 
 

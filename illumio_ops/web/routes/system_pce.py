@@ -131,6 +131,9 @@ def update_connection(body: PceConnectionUpdate) -> PceConnectionSaved:
     # a session could point the saved credentials at their own host and read them off
     # the next connection test.
     saved = get_ctx().settings.current().pce
+    for k in ("url", "org_id", "api_key", "api_secret"):  # with one missing nothing can be collected: said at the field
+        if not (fields.get(k) or (k in kept and getattr(saved, k))):
+            raise ApiFailure(400, "invalid_input", "err_v_required", field=k)
     moved = (body.url.rstrip("/") != saved.url or body.verify_tls != saved.verify_tls)
     if kept and moved and (saved.api_key or saved.api_secret):
         raise ApiFailure(400, "credentials_required", "err_credentials_required", field="api_key")

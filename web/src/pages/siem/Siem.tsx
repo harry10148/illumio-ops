@@ -206,7 +206,7 @@ function DestinationCard({ d, lightweight, onChange, onRemove }: {
           <label>{t("siem_hec_token")}
             <input name="siem_hec_token" type="password" autoComplete="off" value={d.hec_token}
                    onChange={(e) => set("hec_token", e.target.value)} />
-            <span className="hint">{t("channel_secret_hint")}</span>
+            {d.hec_token && <span className="hint">{t("channel_secret_hint")}</span>}
           </label>
         )}
       </div>

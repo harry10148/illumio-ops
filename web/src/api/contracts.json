@@ -15027,11 +15027,29 @@
             "type": "string"
           },
           "TimelineEntry": {
+            "description": "What happened once, or the same thing several times over: one line, with how often and until when.",
             "properties": {
               "at": {
                 "format": "date-time",
                 "title": "At",
                 "type": "string"
+              },
+              "count": {
+                "default": 1,
+                "title": "Count",
+                "type": "integer"
+              },
+              "detail": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Detail"
               },
               "kind": {
                 "enum": [
@@ -15045,6 +15063,19 @@
               "text": {
                 "title": "Text",
                 "type": "string"
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Until"
               }
             },
             "required": [
@@ -16170,11 +16201,29 @@
             "type": "string"
           },
           "TimelineEntry": {
+            "description": "What happened once, or the same thing several times over: one line, with how often and until when.",
             "properties": {
               "at": {
                 "format": "date-time",
                 "title": "At",
                 "type": "string"
+              },
+              "count": {
+                "default": 1,
+                "title": "Count",
+                "type": "integer"
+              },
+              "detail": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Detail"
               },
               "kind": {
                 "enum": [
@@ -16188,6 +16237,19 @@
               "text": {
                 "title": "Text",
                 "type": "string"
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Until"
               }
             },
             "required": [

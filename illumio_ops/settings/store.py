@@ -16,7 +16,7 @@ import json
 import os
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,10 +34,12 @@ from illumio_ops.settings.upgrade import (
 
 
 class SettingsInvalid(Exception):
-    """errors: (dotted path, message); messages never contain the offending value."""
+    """errors: (dotted path, message); messages never contain the offending value. details: the validation errors they
+    were written from (without the input), for a caller that says them in its own words."""
 
-    def __init__(self, errors: list[tuple[str, str]]) -> None:
+    def __init__(self, errors: list[tuple[str, str]], details: Sequence[Mapping[str, Any]] = ()) -> None:
         self.errors = errors
+        self.details = details
         super().__init__("; ".join(f"{loc or '<root>'}: {msg}" for loc, msg in errors))
 
 
@@ -70,7 +72,7 @@ def validate_settings(data: Any) -> Settings:
     try:
         return Settings.model_validate(data)
     except ValidationError as exc:
-        raise SettingsInvalid(_errors(exc)) from None
+        raise SettingsInvalid(_errors(exc), exc.errors(include_input=False, include_url=False)) from None
 
 
 class SettingsStore:

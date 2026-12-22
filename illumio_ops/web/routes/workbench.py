@@ -21,7 +21,7 @@ from illumio_ops.services.workbench import (
 )
 from illumio_ops.store.flowdb.db import StaleGeneration
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, operation, pce_failure
 
 
 class WorkbenchRun(BaseModel):
@@ -68,7 +68,7 @@ def run(body: WorkbenchRun) -> WorkbenchResult:
     except (ValidationError, ValueError) as exc:
         raise _invalid(exc) from None
     except OnDemandFailed as exc:
-        raise ApiFailure(502, "pull_failed", "wb_pull_failed", params={"error": str(exc)[:300]}) from None
+        raise pce_failure(exc, "pull_failed", "wb_pull_failed") from None
 
 
 @api_route(bp, OP_DIMENSION)
@@ -78,7 +78,7 @@ def dimension(body: WorkbenchDimension) -> DimensionTop:
     except (StaleGeneration, BindingMismatch):
         raise ApiFailure(409, "pce_switched", "wb_pce_switched") from None
     except OnDemandFailed as exc:
-        raise ApiFailure(502, "pull_failed", "wb_pull_failed", params={"error": str(exc)[:300]}) from None
+        raise pce_failure(exc, "pull_failed", "wb_pull_failed") from None
     except (ValidationError, ValueError) as exc:
         raise _invalid(exc) from None
 
@@ -98,6 +98,6 @@ def predicted(body: WorkbenchRun) -> PredictedView:
     except (StaleGeneration, BindingMismatch):
         raise ApiFailure(409, "pce_switched", "wb_pce_switched") from None
     except (PceQueryError, PceCollectionIncomplete, PceTransportError, PceBudgetExhausted) as exc:
-        raise ApiFailure(502, "predicted_failed", "wb_predicted_failed", params={"error": str(exc)[:300]}) from None
+        raise pce_failure(exc, "predicted_failed", "wb_predicted_failed") from None
     except (ValidationError, ValueError) as exc:
         raise _invalid(exc) from None

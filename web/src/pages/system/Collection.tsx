@@ -274,7 +274,49 @@ export function Collection() {
   return (
     <section className="page stack">
       <div className="page-title"><h1>{t("nav_system_collection")}</h1><Purpose>{t("purpose_system_collection")}</Purpose></div>
-      <Modes />
+      <Modes>
+      {form && (
+        <form className="card form-grid" onSubmit={save} data-role="collection-settings">
+          <h2 className="span-all">{t("collection_settings_title")}</h2>
+          <label className="check">
+            <input type="checkbox" name="enabled" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
+            {t("collection_enabled")}
+          </label>
+          <label className="span-all">
+            {t("collection_mode")}
+            <select name="mode" value={form.mode} onChange={(e) => chooseMode(e.target.value as CollectionMode)}>
+              {MODES.map((m) => <option key={m.value} value={m.value}>{t(m.labelKey)}</option>)}
+            </select>
+            <span className="hint">{t(MODES.find((m) => m.value === form.mode)?.hintKey ?? "mode_full_hint")}</span>
+          </label>
+          {num("traffic_min", t("collection_traffic_minutes"))}
+          {num("events_min", t("collection_events_minutes"))}
+          {num("inventory_min", t("collection_inventory_minutes"))}
+          {num("rate", t("collection_rate_limit"))}
+          {num("backfill_days", t("collection_backfill_days"))}
+          {num("disk_gb", t("collection_disk_warn_gb"))}
+          {num("flow_days", t("retention_flow_days"))}
+          {num("event_days", t("retention_event_days"))}
+          {num("rollup_days", t("retention_rollup_days"))}
+          {num("baseline_days", t("retention_baseline_days"))}
+          <label className="check">
+            <input type="checkbox" name="archive_enabled" checked={form.archive_enabled}
+                   onChange={(e) => set("archive_enabled", e.target.checked)} />
+            {t("archive_enabled")}
+          </label>
+          {num("archive_days", t("archive_retention_days"))}
+          {error && (
+            <div className="form-error" role="alert">
+              {settingsError(error)}
+            </div>
+          )}
+          {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
+          <div className="actions">
+            <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
+          </div>
+        </form>
+      )}
+      </Modes>
       {status && (
         <div className="card" data-role="collection-status">
           <h2>{t("collection_status_title")}</h2>
@@ -350,47 +392,6 @@ export function Collection() {
             ))}
           </ul>
         </div>
-      )}
-      {form && (
-        <form className="card form-grid" onSubmit={save} data-role="collection-settings">
-          <h2 className="span-all">{t("collection_settings_title")}</h2>
-          <label className="check">
-            <input type="checkbox" name="enabled" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
-            {t("collection_enabled")}
-          </label>
-          <label className="span-all">
-            {t("collection_mode")}
-            <select name="mode" value={form.mode} onChange={(e) => chooseMode(e.target.value as CollectionMode)}>
-              {MODES.map((m) => <option key={m.value} value={m.value}>{t(m.labelKey)}</option>)}
-            </select>
-            <span className="hint">{t(MODES.find((m) => m.value === form.mode)?.hintKey ?? "mode_full_hint")}</span>
-          </label>
-          {num("traffic_min", t("collection_traffic_minutes"))}
-          {num("events_min", t("collection_events_minutes"))}
-          {num("inventory_min", t("collection_inventory_minutes"))}
-          {num("rate", t("collection_rate_limit"))}
-          {num("backfill_days", t("collection_backfill_days"))}
-          {num("disk_gb", t("collection_disk_warn_gb"))}
-          {num("flow_days", t("retention_flow_days"))}
-          {num("event_days", t("retention_event_days"))}
-          {num("rollup_days", t("retention_rollup_days"))}
-          {num("baseline_days", t("retention_baseline_days"))}
-          <label className="check">
-            <input type="checkbox" name="archive_enabled" checked={form.archive_enabled}
-                   onChange={(e) => set("archive_enabled", e.target.checked)} />
-            {t("archive_enabled")}
-          </label>
-          {num("archive_days", t("archive_retention_days"))}
-          {error && (
-            <div className="form-error" role="alert">
-              {settingsError(error)}
-            </div>
-          )}
-          {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
-          <div className="actions">
-            <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
-          </div>
-        </form>
       )}
       <form className="card form-grid" onSubmit={startBackfill} data-role="backfill">
         <h2 className="span-all">{t("backfill_title")}</h2>

@@ -1,6 +1,6 @@
 // System › Modes and data sources, top half (UI redesign spec §4.10, sample 11): the two modes side by side with
 // what each does and needs, the current one marked; then how far collection has read and what it takes on disk.
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { type ApiError, call } from "../../api/client";
 import type { DataStatus } from "../../api/generated";
@@ -32,7 +32,8 @@ function ModeCard({ mode, current }: { mode: "basic" | "advanced"; current: bool
   );
 }
 
-export function Modes() {
+/** children: the settings that choose the mode, right under what each mode does (they were four cards further down). */
+export function Modes({ children }: { children?: ReactNode }) {
   const lang = useLang();
   const [d, setD] = useState<DataStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -42,8 +43,8 @@ export function Modes() {
       else setError(env.error);
     });
   }, []);
-  if (error) return <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>;
-  if (!d) return <p className="muted">{t("loading")}</p>;
+  if (error) return <><p className="form-error" role="alert">{t(error.message_key, error.params)}</p>{children}</>;
+  if (!d) return <><p className="muted">{t("loading")}</p>{children}</>;
   const basicWhy = t("modes_basic_no_traffic");
   return (
     <div className="stack" data-role="modes">
@@ -52,6 +53,7 @@ export function Modes() {
         <ModeCard mode="advanced" current={d.mode === "advanced"} />
       </div>
       <p className="hint">{t("modes_switch_below")}</p>
+      {children}
       <Panel title={t("modes_data_title")} role="data-status">
         <dl className="kv-list">
           <dt>{t("modes_events_latest")}</dt>
@@ -65,14 +67,6 @@ export function Modes() {
           <dt>{t("modes_live_hours")}</dt>
           <dd>{d.live_hours_days === null ? <Reason text={basicWhy} />
             : t("modes_live_hours_days", { n: String(d.live_hours_days) })}</dd>
-          <dt>{t("modes_gaps")}</dt>
-          <dd data-role="gaps">{d.gaps.length === 0 ? t("modes_gaps_none") : (
-            <ul className="plain-list">
-              {d.gaps.map((g, i) => (
-                <li key={i} className="num">{g.source} · {g.kind} · {formatTime(g.start, lang)} – {formatTime(g.end, lang)}</li>
-              ))}
-            </ul>
-          )}</dd>
         </dl>
       </Panel>
       <Panel title={t("modes_disk_title")} role="disk">

@@ -26,7 +26,13 @@ from illumio_ops.services.rule_schedules import (
     ScheduleView,
 )
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, Empty, api_route, operation
+from illumio_ops.web.contract import (
+    ApiFailure,
+    Empty,
+    api_route,
+    operation,
+    pce_failure,
+)
 
 
 class RuleSchedulesView(BaseModel):
@@ -120,7 +126,7 @@ def browse_rulesets() -> rulesets.RulesetBrowse:
     except PceNotConfigured:
         raise ApiFailure(409, "pce_not_configured", "err_pce_not_configured") from None
     except (PceCollectionIncomplete, PceTransportError, PceBudgetExhausted) as exc:
-        raise ApiFailure(502, "pce_read_failed", "rs_err_rulesets_read", params={"error": str(exc)[:300]}) from None
+        raise pce_failure(exc, "pce_read_failed", "rs_err_rulesets_read") from None
 
 
 @api_route(bp, OP_RUNS)

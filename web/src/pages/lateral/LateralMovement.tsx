@@ -7,7 +7,7 @@ import { type ApiError, call } from "../../api/client";
 import type { AssetExposure, Cut, DenyProposal, EndpointFilter, ExposureResult, Initiator, LateralInitiators, LateralPage } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
-import { KpiStrip, NeedsAdvanced, PageHead, type Tone } from "../../components/ui";
+import { Disclosure, KpiStrip, NeedsAdvanced, PageHead, type Tone } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { decisionWord, portWord } from "../../terms";
@@ -102,6 +102,8 @@ export default function LateralMovement() {
       <PageHead title={t("nav_detect")} purpose={t("purpose_detect")} />
       <Toc stamp={page.computed_at ?? ""} />
       <Surface page={page} />
+      {/* what was just detected comes before the surface it moves on; with no detection here, the surface is the page */}
+      {page.detections_available && <Happening page={page} />}
       <div className="card stack" data-section="status">
         {page.state === "not_computed" && (
           <p className="notice">{t("lat_not_computed")} <Link to="/system/jobs">{t("lat_open_jobs")}</Link></p>
@@ -201,7 +203,7 @@ export default function LateralMovement() {
             )}
         </FoldCard>
       )}
-      <Happening page={page} />
+      {!page.detections_available && <Happening page={page} />}
       <Initiators />
       <Attention />
     </section>
@@ -527,8 +529,81 @@ function Initiators() {
   );
 }
 
-function Happening({ page }: { page: LateralPage }) {
+type Detection = LateralPage["detections"][number];
+
+/** One detector's findings about one host are one entry: listed one by one, a host that opened nine connections on one
+ * port filled a screen. The page's order stays (the first of a group places it). */
+function grouped(all: Detection[]): Detection[][] {
+  const groups = new Map<string, Detection[]>();
+  for (const d of all) {
+    const key = `${d.detector}|${d.subject_name}`;
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
+  return [...groups.values()];
+}
+
+function DetectionLine({ d }: { d: Detection }) {
+  const p = Object.fromEntries(Object.entries(d.params).filter(([, v]) => v !== null && typeof v !== "object")
+    .map(([k, v]) => [k, String(v).startsWith("ip:") ? String(v).slice(3) : String(v)]));
+  return <>{t(d.title_key, p)}</>;
+}
+
+function DetectionGroup({ group }: { group: Detection[] }) {
   const lang = useLang();
+  const first = group[0]!;
+  const seen = (d: Detection) => t("lat_seen", { first: formatTime(d.first_seen, lang), last: formatTime(d.last_seen, lang) });
+  const open = (d: Detection) => d.link_q && <Link to={`/investigate?${new URLSearchParams({ q: d.link_q }).toString()}`}>{t("lat_open_workbench")}</Link>;
+  return (
+    <li className="focus-item" data-count={group.length}>
+      <div className="row">
+        <span className="badge" data-tone={SEVERITY_TONES[first.severity]}>{word(SEVERITY_KEYS, first.severity)}</span>
+        {group.some((d) => d.critical_asset) && <span className="badge">{t("lat_critical_badge")}</span>}
+        <strong><DetectionLine d={first} /></strong>
+      </div>
+      <p className="hint">{seen(first)} {open(first)}</p>
+      {group.length > 1 && (
+        <Disclosure role="detection-more" summary={t("detect_group_more", { n: String(group.length - 1) })}>
+          <ul className="plain-list">
+            {group.slice(1).map((d) => (
+              <li key={`${d.subject}|${d.first_seen}`}>
+                <span className="badge" data-tone={SEVERITY_TONES[d.severity]}>{word(SEVERITY_KEYS, d.severity)}</span> <DetectionLine d={d} />
+                <div className="hint">{seen(d)} {open(d)}</div>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+    </li>
+  );
+}
+
+/** The detectors' states: the ones that do not run or say something about what they can see first; the rest are
+ * working as they should, which one line says. */
+function Detectors({ page }: { page: LateralPage }) {
+  if (page.detectors.length === 0) return null;
+  const quiet = (d: LateralPage["detectors"][number]) => d.state === "ok" && !page.unalerted.includes(d.detector);
+  const running = page.detectors.filter((d) => d.state === "ok").length;
+  const row = (d: LateralPage["detectors"][number]) => (
+    <li key={d.detector} data-detector={d.detector} data-state={d.state}>
+      <span className="status-name">{word(DETECTOR_KEYS, d.detector)}</span>
+      <span className="badge" data-tone={STATE_TONES[d.state] ?? "neutral"}>{word(STATE_KEYS, d.state)}</span>
+      {d.reason_key && <span className="hint">{t(d.reason_key, Object.fromEntries(Object.entries(d.params).map(([k, v]) => [k, String(v)])))}</span>}
+      {page.unalerted.includes(d.detector) && <span className="hint" data-role="no-rule">{t("detect_no_rule")}</span>}
+    </li>
+  );
+  const attention = page.detectors.filter((d) => !quiet(d));
+  const fine = page.detectors.filter(quiet);
+  return (
+    <div className="stack" data-role="detector-states">
+      <h3>{t("detect_detectors_title", { on: String(running), all: String(page.detectors.length) })} <Link to="/system/lateral" className="hint">{t("detect_tune")}</Link></h3>
+      {attention.length > 0 && <ul className="status-list">{attention.map(row)}</ul>}
+      {fine.length > 0 && <Disclosure role="detectors-fine" summary={t("detect_detectors_fine", { n: String(fine.length) })}>
+        <ul className="status-list">{fine.map(row)}</ul></Disclosure>}
+    </div>
+  );
+}
+
+function Happening({ page }: { page: LateralPage }) {
   return (
     <div className="card stack" id="lat-detections" data-section="detections">
       <h2>{t("lat_happening")}</h2>
@@ -536,43 +611,17 @@ function Happening({ page }: { page: LateralPage }) {
         <div data-role="detections-need-mode"><NeedsAdvanced what={t("lat_detections_need_mode")} /></div>
       ) : (
         <>
-          {page.detectors.length > 0 && (
-            <ul className="status-list" data-role="detector-states">
-              {page.detectors.map((d) => (
-                <li key={d.detector} data-detector={d.detector} data-state={d.state}>
-                  <span className="status-name">{word(DETECTOR_KEYS, d.detector)}</span>
-                  <span className="badge" data-tone={STATE_TONES[d.state] ?? "neutral"}>{word(STATE_KEYS, d.state)}</span>
-                  {d.reason_key && <span className="hint">{t(d.reason_key, Object.fromEntries(Object.entries(d.params).map(([k, v]) => [k, String(v)])))}</span>}
-                  {page.unalerted.includes(d.detector) && <span className="hint" data-role="no-rule">{t("detect_no_rule")}</span>}
-                  <Link to="/system/lateral" className="hint">{t("detect_tune")}</Link>
-                </li>
-              ))}
-            </ul>
-          )}
           {page.detect_state === "failed" && <p className="notice" data-role="detect-failed">{t("lat_detect_failed")} <Link to="/system/jobs">{t("lat_open_jobs")}</Link></p>}
           {page.detect_state === "not_run" && page.detections.length === 0 ? <p className="notice" data-role="detect-not-run">{t("lat_detect_not_run")}</p>
             : page.detections.length === 0 ? <p className="muted">{t(page.detect_state === "failed" ? "lat_detections_none_before" : "lat_detections_none")}</p> : (
             <ul className="focus-list" data-role="detections">
-              {page.detections.map((d) => {
-                const p = Object.fromEntries(Object.entries(d.params).filter(([, v]) => v !== null && typeof v !== "object")
-                  .map(([k, v]) => [k, String(v).startsWith("ip:") ? String(v).slice(3) : String(v)]));
-                return (
-                  <li key={`${d.detector}|${d.subject}|${d.first_seen}`} className="focus-item">
-                    <div className="row">
-                      <span className="badge" data-tone={SEVERITY_TONES[d.severity]}>{word(SEVERITY_KEYS, d.severity)}</span>
-                      {d.critical_asset && <span className="badge">{t("lat_critical_badge")}</span>}
-                      <strong>{t(d.title_key, p)}</strong>
-                    </div>
-                    <p className="hint">{t("lat_seen", { first: formatTime(d.first_seen, lang), last: formatTime(d.last_seen, lang) })}</p>
-                    {d.link_q && <Link to={`/investigate?${new URLSearchParams({ q: d.link_q }).toString()}`}>{t("lat_open_workbench")}</Link>}
-                  </li>
-                );
-              })}
+              {grouped(page.detections).map((group) => <DetectionGroup key={`${group[0]!.detector}|${group[0]!.subject_name}`} group={group} />)}
             </ul>
           )}
           {page.detections_total > page.detections.length && (
             <p className="hint">{t("lat_detections_more", { shown: String(page.detections.length), total: String(page.detections_total) })}</p>
           )}
+          <Detectors page={page} />
         </>
       )}
     </div>
@@ -616,8 +665,8 @@ function LateralRedirect() {
 // ── the page's table of contents, and the sections that start folded (purpose-led UI spec §6.5) ──
 
 const TOC: [string, string][] = [
-  ["lat-assets", "lat_assets"], ["lat-pivots", "lat_pivots"], ["lat-cross_env", "lat_cross_env"],
-  ["lat-detections", "lat_happening"], ["lat-reach", "lat_reach"], ["lat-groups", "lat_groups"],
+  ["lat-detections", "lat_happening"], ["lat-assets", "lat_assets"], ["lat-pivots", "lat_pivots"], ["lat-cross_env", "lat_cross_env"],
+  ["lat-reach", "lat_reach"], ["lat-groups", "lat_groups"],
   ["lat-footholds", "lat_footholds"], ["lat-initiators", "lat_init_title"],
 ];
 

@@ -9,7 +9,7 @@ import type {
 } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
-import { HostName, NeedsAdvanced, Panel, Purpose, SeverityTag, shortTime } from "../../components/ui";
+import { Disclosure, HostName, NeedsAdvanced, Panel, Purpose, SeverityTag, shortTime } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { syncWord, modeWord, portWord, serviceWord } from "../../terms";
 import { registerNav } from "../../shell/nav";
@@ -54,6 +54,24 @@ function portStatusWord(status: string): string {
 const ALLOW_KEYS: Record<string, string> = { error: "rpt_rw_allow_error", partial: "rpt_rw_allow_partial" };
 const PERIODS: [string, number][] = [["wb_period_1h", 1], ["wb_period_1d", 24], ["wb_period_7d", 168]];
 const READINGS_SHOWN = 50;
+const GROUPS_SHOWN = 10;
+
+interface TamperGroup { key: string; at: string; process: string | null; actions: string[]; count: number }
+
+/** The readings one program left within a minute are one change to the firewall: replacing a rule set leaves a reading
+ * for each rule, and fifty such rows hid that it happened three times. */
+function byChange(readings: HostTamper["readings"]): TamperGroup[] {
+  const out = new Map<string, TamperGroup>();
+  for (const r of readings) {
+    const process = r.has_process_info ? r.process : null;
+    const key = `${r.at.slice(0, 16)}|${process ?? ""}`;
+    const g = out.get(key) ?? { key, at: r.at, process, actions: [], count: 0 };
+    g.count += 1;
+    for (const a of r.actions) if (!g.actions.includes(a)) g.actions.push(a);
+    out.set(key, g);
+  }
+  return [...out.values()];
+}
 const ALERT_DAYS = 7;
 const ALERTS_SHOWN = 10;
 const HISTORY_SHOWN = 10;
@@ -106,16 +124,17 @@ function HostTop({ title, req, dimension, hostLinks, onPulled }: {
 
   useEffect(() => {
     let live = true;
+    const left = new AbortController();
     setTop(null);
     setError(null);
-    void call("workbench.dimension", { request: JSON.parse(body) as Req, dimension, label_key: null }).then((env) => {
+    void call("workbench.dimension", { request: JSON.parse(body) as Req, dimension, label_key: null }, undefined, undefined, left.signal).then((env) => {
       if (!live) return;
       if (env.ok && env.data) {
         setTop(env.data);
         if (env.data.pulled) onPulled(env.data.pulled);
       } else setError(env.error);
     });
-    return () => { live = false; };
+    return () => { live = false; left.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [body, dimension]);
 
@@ -161,8 +180,9 @@ function Events({ href, span, onPulled }: { href: string; span: { start: string;
 
   useEffect(() => {
     let live = true;
+    const left = new AbortController();
     setRows(null);
-    void call("workbench.run", { request: req }).then((env) => {
+    void call("workbench.run", { request: req }, undefined, undefined, left.signal).then((env) => {
       if (!live) return;
       if (env.ok && env.data) {
         setRows((env.data.result.detail ?? []) as EventRow[]);
@@ -170,7 +190,7 @@ function Events({ href, span, onPulled }: { href: string; span: { start: string;
         if (env.data.pulled) onPulled(env.data.pulled);
       } else setError(env.error);
     });
-    return () => { live = false; };
+    return () => { live = false; left.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [req]);
 
@@ -209,6 +229,7 @@ function Tamper({ hostKey, href, tamper, onChange }: {
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const readings = [...tamper.readings].reverse();
+  const groups = byChange(readings);
   const notes = tamper.annotations.filter((a) => a.host_href === href || a.host_href === null);
   const kind = tamper.pattern.kind;
 
@@ -240,6 +261,23 @@ function Tamper({ hostKey, href, tamper, onChange }: {
           </p>
           {tamper.signal_capability !== "supported" && <p className="hint">{t("hosts_tamper_no_signal")}</p>}
           <h3>{t("hosts_tamper_readings")}</h3>
+          <p className="hint">{t("hosts_tamper_grouped")}</p>
+          <div className="table-wrap">
+            <table className="table" data-role="tamper-groups">
+              <thead><tr><th>{t("evidence_col_time")}</th><th>{t("hosts_tamper_process")}</th><th>{t("hosts_tamper_actions")}</th></tr></thead>
+              <tbody>
+                {groups.slice(0, GROUPS_SHOWN).map((g) => (
+                  <tr key={g.key}>
+                    <td className="nowrap">{formatTime(g.at, lang)}</td>
+                    <td>{g.process ?? t("hosts_tamper_no_process")}</td>
+                    <td>{[g.actions.map((a) => word(ACTION_KEYS, a)).join("、"), t("hosts_tamper_group_count", { n: String(g.count) })].filter(Boolean).join(" · ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {groups.length > GROUPS_SHOWN && <p className="hint">{t("hosts_tamper_groups_shown", { n: String(GROUPS_SHOWN), total: String(groups.length) })}</p>}
+          <Disclosure role="tamper-each" summary={t("hosts_tamper_each", { n: String(readings.length) })}>
           <div className="table-wrap">
             <table className="table" data-role="tamper-readings">
               <thead><tr><th>{t("evidence_col_time")}</th><th>{t("hosts_tamper_process")}</th><th>{t("hosts_tamper_actions")}</th></tr></thead>
@@ -256,19 +294,20 @@ function Tamper({ hostKey, href, tamper, onChange }: {
             </table>
           </div>
           {readings.length > READINGS_SHOWN && <p className="hint">{t("hosts_tamper_shown", { n: String(READINGS_SHOWN), total: String(readings.length) })}</p>}
+          </Disclosure>
           {tamper.timeline.length > 0 && (
             <>
               <h3>{t("hosts_tamper_timeline")}</h3>
-              <table className="table">
+              <div className="table-wrap"><table className="table">
                 <tbody>
                   {tamper.timeline.map((e, i) => (
                     <tr key={i}><td className="nowrap">{formatTime(e.at, lang)}</td><td>{e.event_type}</td><td>{e.summary}</td></tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             </>
           )}
-          <h3>{t("hosts_tamper_guidance")}</h3>
+          <Disclosure summary={t("hosts_tamper_guidance")}>
           <ul className="stack" data-role="tamper-guidance">
             {tamper.guidance.map((c) => (
               <li key={c.text}>
@@ -282,6 +321,7 @@ function Tamper({ hostKey, href, tamper, onChange }: {
               </li>
             ))}
           </ul>
+          </Disclosure>
         </>
       )}
       <h3>{t("hosts_tamper_notes")}</h3>
@@ -333,22 +373,17 @@ function Ransomware({ hostKey, initial }: { hostKey: string; initial: HostRansom
     } else setError(env.error);
   };
   const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v)}%`);
-  return (
-    <div className="card stack" data-section="ransomware">
-      <h2>{t("hosts_ransomware")}</h2>
-      <p>
-        {t("rpt_rw_col_pce_percent")}：{pct(b.pce_percent)}　{t("rpt_rw_col_computed")}：{pct(b.computed_percent)}
-      </p>
-      {b.contradiction && <p className="notice">{t("hosts_rw_contradiction")}</p>}
-      {b.approximate && <p className="hint">{t("hosts_rw_approx")}</p>}
-      {b.services.length === 0 ? <p className="muted">{t("hosts_rw_none")}</p> : (
+  // the services nothing uses (sixty of seventy on one lab host) are kept, folded: they cost no score
+  const used = b.services.filter((s) => !idleService(s));
+  const idle = b.services.filter(idleService);
+  const table = (services: typeof b.services) => (
         <div className="table-wrap">
           <table className="table" data-role="rw-services">
             <thead><tr><th>{t("rpt_col_name")}</th><th>{t("rpt_col_service")}</th><th>{t("evidence_col_severity")}</th>
               <th>{t("rpt_rw_col_state")}</th><th>{t("rpt_rw_col_weight")}</th><th>{t("rpt_rw_col_coverage")}</th>
               <th>{t("rpt_rw_col_contribution")}</th><th>{t("hosts_rw_traffic")}</th>{asked && <th>{t("rpt_rw_col_rules")}</th>}</tr></thead>
             <tbody>
-              {b.services.map((s) => {
+              {services.map((s) => {
                 const k = `${s.port}/${s.proto}`;
                 const rules = rw.allow_rules[k];
                 const status = rw.allow_status?.[k];
@@ -375,7 +410,18 @@ function Ransomware({ hostKey, initial }: { hostKey: string; initial: HostRansom
             </tbody>
           </table>
         </div>
-      )}
+  );
+  return (
+    <div className="card stack" data-section="ransomware">
+      <h2>{t("hosts_ransomware")}</h2>
+      <p>
+        {t("rpt_rw_col_pce_percent")}：{pct(b.pce_percent)}　{t("rpt_rw_col_computed")}：{pct(b.computed_percent)}
+      </p>
+      {b.contradiction && <p className="notice">{t("hosts_rw_contradiction")}</p>}
+      {b.approximate && <p className="hint">{t("hosts_rw_approx")}</p>}
+      {b.services.length === 0 ? <p className="muted">{t("hosts_rw_none")}</p> : used.length === 0
+        ? <p className="muted" data-role="rw-none-used">{t("hosts_rw_none_used")}</p> : table(used)}
+      {idle.length > 0 && <Disclosure role="rw-idle" summary={t("hosts_rw_idle_more", { n: String(idle.length) })}>{table(idle)}</Disclosure>}
       <p className="hint">{t("hosts_rw_allow_hint")}</p>
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
       {!asked && b.services.length > 0 && (
@@ -422,16 +468,19 @@ function QuarantineSection({ hostKey, name, current, noEffect }: {
     setVersion((v) => v + 1);
   }
 
+  // Offered when there may be something to take off: the inventory is up to an hour old, so a host quarantined since is
+  // known from what was done last here, and an unread history leaves the button in place.
+  const removable = Boolean(current) || Boolean(historyError) || history?.[0]?.action === "apply";
+
   return (
     <div className="card stack" data-section="quarantine">
       <h2>{t("q_title")}</h2>
       <p data-role="q-current">{current ? t("q_current", { level: t(LEVEL_KEYS[current] ?? current) }) : t("q_current_none")}</p>
       {noEffect && <p className="notice" data-role="q-no-effect">{t("hosts_q_no_effect")}</p>}
-      <p className="hint">{t("q_policy_decides")}</p>
-      <p className="hint">{t("q_inventory_lag")}</p>
+      <p className="hint">{t("q_policy_decides")} {t("q_inventory_lag")}</p>
       <div className="row">
         <button type="button" className="btn-quiet" data-role="q-open" onClick={() => setOpen(true)}>{t("q_open")}</button>
-        {!confirming && (
+        {removable && !confirming && (
           <button type="button" className="btn-danger" data-role="q-remove" onClick={() => setConfirming(true)}>{t("q_remove")}</button>
         )}
         {confirming && (
@@ -594,11 +643,24 @@ export function HostProfile() {
           </p>
         )}
       </div>
+      <div id="quarantine" className="host-section">
+        {profile.quarantine?.eligible ? (
+          <QuarantineSection hostKey={profile.key} name={seenAs ?? profile.name} current={profile.labels["Quarantine"] ?? null}
+                             noEffect={profile.quarantine.no_enforcement} />
+        ) : (
+          <p className="card hint" data-role="q-not-eligible">
+            {t(profile.quarantine?.reason === "unmanaged" ? "alert_q_unmanaged" : "alert_q_not_in_inventory")}
+          </p>
+        )}
+      </div>
       <div id="alerts" className="host-section">
         <Panel title={t("hosts_alerts_title")} role="host-alerts"><HostAlerts hostKey={profile.key} alerts={alerts} /></Panel>
       </div>
       <div id="different" className="host-section">
-        <Panel title={t("hosts_different_title")} role="different-panel"><Different profile={profile} /></Panel>
+        <Panel title={t("hosts_different_title")} role="different-panel"><Different profile={profile} said={alerts?.items.slice(0, ALERTS_SHOWN).map((a) => a.summary) ?? []} /></Panel>
+      </div>
+      <div id="tamper" className="host-section">
+        {profile.tamper && <Tamper hostKey={profile.key} href={profile.key} tamper={profile.tamper} onChange={setProfile} />}
       </div>
       <div id="usual" className="host-section">
         <Panel title={t("hosts_usual_title")} role="usual"><Usual profile={profile} /></Panel>
@@ -621,19 +683,6 @@ export function HostProfile() {
         )}
         {profile.ransomware && profile.ransomware_details !== "not_rated" && profile.ransomware_details !== "missing" && (
           <Ransomware key={profile.key} hostKey={profile.key} initial={profile.ransomware} />
-        )}
-      </div>
-      <div id="tamper" className="host-section">
-        {profile.tamper && <Tamper hostKey={profile.key} href={profile.key} tamper={profile.tamper} onChange={setProfile} />}
-      </div>
-      <div id="quarantine" className="host-section">
-        {profile.quarantine?.eligible ? (
-          <QuarantineSection hostKey={profile.key} name={seenAs ?? profile.name} current={profile.labels["Quarantine"] ?? null}
-                             noEffect={profile.quarantine.no_enforcement} />
-        ) : (
-          <p className="card hint" data-role="q-not-eligible">
-            {t(profile.quarantine?.reason === "unmanaged" ? "alert_q_unmanaged" : "alert_q_not_in_inventory")}
-          </p>
         )}
       </div>
       {profile.managed && <Events href={profile.key} span={span} onPulled={setPulled} />}
@@ -715,11 +764,13 @@ function Usual({ profile }: { profile: Profile }) {
   );
 }
 
-function Different({ profile }: { profile: Profile }) {
+/** said: the alerts listed right above. A detection that raised one of them is not listed a second time. */
+function Different({ profile, said }: { profile: Profile; said: string[] }) {
   const lang = useLang();
   if (profile.usual_state === "basic_mode") return <NeedsAdvanced what={t("hosts_different_basic")} />;
-  const different = profile.different ?? [];
-  if (different.length === 0) return <p className="muted" data-role="different-none">{t("hosts_different_none")}</p>;
+  const all = profile.different ?? [];
+  const different = all.filter((d) => !said.includes(d.text));
+  if (different.length === 0) return <p className="muted" data-role="different-none">{t(all.length > 0 ? "hosts_different_said" : "hosts_different_none")}</p>;
   return (
     <ul className="plain-list" data-role="different">
       {different.map((d) => (

@@ -60,7 +60,7 @@ def test_invalid_body_returns_field_error(tmp_path, static_dir, ctx):
     (SettingsInvalid([("web.port", "bad")]), 400, "invalid_settings", {}),
     (SettingsConflict(3, 4), 409, "stale_revision", {"expected": "3", "actual": "4"}),
     (PceNotConfigured(), 409, "pce_not_configured", {}),
-    (PceTransportError("/noop", "dns"), 502, "pce_unreachable", {"kind": "dns"}),
+    (PceTransportError("/noop", "dns"), 502, "pce_unreachable", {}),
     (ApiFailure(422, "custom", "err_custom", field="f", params={"a": "b"}), 422, "custom", {"a": "b"}),
 ])
 def test_exceptions_map_to_envelopes(tmp_path, static_dir, ctx, exc, status, code, params):

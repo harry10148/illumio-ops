@@ -7,7 +7,7 @@ import type {
 } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
-import { Purpose, Reason, TabPanel, Tabs } from "../../components/ui";
+import { Disclosure, Purpose, Reason, TabPanel, Tabs } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { decisionWord, portWord, serviceWord } from "../../terms";
 import { useSearchParamsHere } from "../../shell/here";
@@ -64,11 +64,15 @@ function hostOf(row: FlowRow, side: "src" | "dst"): string {
 }
 
 function Coverage({ result, bytes }: { result: SegmentResult; bytes: boolean }) {
+  const lang = useLang();
   const c = result.coverage;
   const fc = result.field_coverage;
   return (
     <div className="stack" data-role="coverage">
-      {c.gaps.length > 0 && <p className="notice">{t("wb_gaps", { n: String(c.gaps.length) })}</p>}
+      {c.gaps.length > 0 && <div className="notice" data-role="wb-gaps">{t("wb_gaps", { n: String(c.gaps.length) })}
+        <Disclosure summary={t("wb_gaps_list")}><ul className="plain-list">
+          {(c.gaps as [string, string, unknown][]).map(([from, to]) => <li key={`${from}|${to}`} className="num">{formatTime(from, lang)} – {formatTime(to, lang)}</li>)}
+        </ul></Disclosure></div>}
       {c.truncated && <p className="notice">{t("wb_truncated")}</p>}
       {c.source !== "store" && <p className="hint">{t("wb_from_pce")}</p>}
       {result.limit_hit && <p className="hint">{t("wb_limit_hit")}</p>}
@@ -115,7 +119,8 @@ export function Pulled({ info }: { info: PullInfo }) {
   );
 }
 
-function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine }: {
+function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine, mainError }: {
+  /** the page's own read failed: the same reason in each of these boxes is not said again */ mainError: ApiError | null;
   req: Req; dim: Dim; open: boolean; onToggle: () => void; onPick: (d: Dim, row: AggRow) => void;
   names: Record<string, string>; onQuarantine: (h: QuarantineHost) => void;
 }) {
@@ -126,15 +131,16 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine }:
   useEffect(() => {
     if (!open) return;
     let live = true;
+    const left = new AbortController();
     setTop(null);
     setError(null);
     void call("workbench.dimension", { request: JSON.parse(body) as Req, dimension: dim.dimension,
-      label_key: dim.labelKey ?? null }).then((env) => {
+      label_key: dim.labelKey ?? null }, undefined, undefined, left.signal).then((env) => {
       if (!live) return;
       if (env.ok && env.data) setTop(env.data);
       else setError(env.error);
     });
-    return () => { live = false; };
+    return () => { live = false; left.abort(); };
   }, [open, body, dim.dimension, dim.labelKey]);
 
   const name = t(DIM_KEYS[dim.dimension] ?? dim.dimension);
@@ -144,7 +150,8 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine }:
       <button type="button" className="wb-dim-head" aria-expanded={open} onClick={onToggle}>{title}</button>
       {open && (
         <div className="wb-dim-body">
-          {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+          {error && (mainError?.message_key === error.message_key ? <p className="muted" data-role="wb-dim-unread">{t("wb_dim_unread")}</p>
+            : <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>)}
           {!top && !error && <p className="muted">{t("loading")}</p>}
           {top && top.rows.length === 0 && <p className="muted">{t("wb_dim_none")}</p>}
           {top && top.rows.map((row) => {
@@ -352,10 +359,14 @@ export function Workbench() {
 
   // only the latest query's answer is shown: a slower earlier one arriving last must not replace it
   const runSeq = useRef(0);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   const run = useCallback(async (r: Req) => {
     const seq = ++runSeq.current;
     setBusy(true);
-    const env = await call("workbench.run", { request: r });
+    running.current?.abort();
+    running.current = new AbortController();
+    const env = await call("workbench.run", { request: r }, undefined, undefined, running.current.signal);
     if (seq !== runSeq.current) return;
     setBusy(false);
     if (env.ok && env.data) {
@@ -464,7 +475,7 @@ export function Workbench() {
           <p className="hint">{t("wb_dims_hint")}</p>
           {dims.map((d) => (
             <DimensionBox key={`${req.mode}:${dimId(d)}`} req={{ ...req, view: "detail", group_by: [] } as Req} dim={d}
-              open={open.has(dimId(d))} names={names} onPick={pick} onQuarantine={setQuarantine}
+              open={open.has(dimId(d))} mainError={error} names={names} onPick={pick} onQuarantine={setQuarantine}
               onToggle={() => {
                 const s = new Set(open);
                 if (s.has(dimId(d))) s.delete(dimId(d));

@@ -15,6 +15,7 @@ from illumio_ops.domain.alert_devices import Device, Role, is_host_key
 from illumio_ops.domain.alertcategory import AlertCategory, category, category_filter
 from illumio_ops.domain.beyond_vendor import beyond_vendor
 from illumio_ops.domain.echo import MIRROR_WINDOW
+from illumio_ops.domain.event_catalog import EVENT_DESC_KEYS
 from illumio_ops.domain.filter import FilterSpec, PortProto
 from illumio_ops.domain.segment import EventSegment, FlowSegment
 from illumio_ops.domain.values import AlertRuleType, DetectorKind, Language, Severity
@@ -50,7 +51,7 @@ from illumio_ops.store.flowdb import workloads
 PAGE = 50
 EVIDENCE_LIMIT = 200
 TIMELINE_BEFORE = timedelta(hours=24)  # how far before the alert's first sight the timeline reaches
-TIMELINE_LIMIT = 20                    # detections, and events, each
+TIMELINE_LIMIT = 500  # detections, and events, each: read whole, then said once per kind (_said_once)
 
 
 class DeliveryView(BaseModel):
@@ -135,9 +136,13 @@ class SeenBefore(BaseModel):
 
 
 class TimelineEntry(BaseModel):
-    at: datetime
+    """What happened once, or the same thing several times over: one line, with how often and until when."""
+    at: datetime  # the first time
     kind: Literal["alert", "detection", "event"]
     text: str
+    count: int = 1
+    until: datetime | None = None  # the last time, when there was more than one
+    detail: str | None = None  # what a PCE event of this type means: its name alone is a code
 
 
 class NoteView(BaseModel):
@@ -453,9 +458,22 @@ def _timeline(ctx: AppContext, row: sqlite3.Row, rule: str, detection: sqlite3.R
                                                  "severity": translate(lang, SEVERITY_WORDS[d["severity"]])})))
     for e in evs:
         cls = f" ({e['tamper_classification']})" if e["tamper_classification"] else ""
+        meaning = EVENT_DESC_KEYS.get(e["event_type"])
         out.append(TimelineEntry(at=datetime.fromisoformat(e["timestamp"]), kind="event",
-                                 text=f"{e['event_type']}{cls}"))
-    return sorted(out, key=lambda e: (e.at, e.kind != "detection"))
+                                 text=f"{e['event_type']}{cls}", detail=translate(lang, meaning) if meaning else None))
+    return _said_once(sorted(out, key=lambda e: (e.at, e.kind != "detection")))
+
+
+def _said_once(entries: Sequence[TimelineEntry]) -> list[TimelineEntry]:
+    """The same words are one line at their first time: a host that repeats itself (sixteen of one detection, five
+    interface updates on .106) filled the timeline and pushed the rest out of sight."""
+    out: dict[tuple[str, str], TimelineEntry] = {}
+    for e in entries:
+        first = out.setdefault((e.kind, e.text), e)
+        if first is not e:
+            first.count += 1
+            first.until = e.at
+    return list(out.values())
 
 
 SEVERITY_WORDS = {"low": "severity_low", "medium": "severity_medium", "high": "severity_high",

@@ -128,6 +128,8 @@ export function AlertBody({ d, full }: { d: AlertDetail; full: boolean }) {
           {d.timeline.map((e, i) => (
             <li key={i} data-kind={e.kind}>
               <span className="num" title={formatTime(e.at, lang)}>{full ? formatTime(e.at, lang) : shortTime(e.at)}</span> {e.text}
+              {e.until && <span className="hint" data-role="repeated"> {t("alert_timeline_repeated", { n: String(e.count), until: full ? formatTime(e.until, lang) : shortTime(e.until) })}</span>}
+              {e.detail && <div className="hint">{e.detail}</div>}
             </li>
           ))}
         </ol>

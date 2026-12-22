@@ -19,7 +19,7 @@ from illumio_ops.services.lateral_view import (
 from illumio_ops.services.ondemand import OnDemandFailed
 from illumio_ops.store.flowdb.db import StaleGeneration
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, operation, pce_failure
 
 
 class LateralCompute(BaseModel):
@@ -43,7 +43,7 @@ def _switched() -> ApiFailure:
 
 
 def _pull_failed(exc: OnDemandFailed) -> ApiFailure:
-    return ApiFailure(502, "pull_failed", "wb_pull_failed", params={"error": str(exc)[:300]})
+    return pce_failure(exc, "pull_failed", "wb_pull_failed")
 
 
 def _invalid(exc: Exception) -> ApiFailure:

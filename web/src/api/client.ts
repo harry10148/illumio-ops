@@ -82,6 +82,9 @@ export async function call<Op extends OpId>(
   body?: Requests[Op],
   params?: Record<string, string>,
   query?: Record<string, string>,
+  /** Ends the request when its page is left: a browser opens six connections to a server at a time, and a few reads
+   * waiting on a slow PCE kept every page after them from loading. The answer is then a network failure nobody reads. */
+  signal?: AbortSignal,
 ): Promise<Envelope<Responses[Op]>> {
   const { method, path } = OPERATIONS[op];
   const search = query ? new URLSearchParams(Object.entries(query).filter(([, v]) => v !== "")).toString() : "";
@@ -98,6 +101,7 @@ export async function call<Op extends OpId>(
       method,
       credentials: "same-origin",
       headers,
+      signal,
       body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
     });
   };

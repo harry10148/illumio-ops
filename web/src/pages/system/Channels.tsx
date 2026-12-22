@@ -110,6 +110,16 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
     setResults(Object.fromEntries(env.data.results.map((r) => [r.channel, { ok: r.ok, error: r.error }])));
   }
 
+  // the server names the field (alerts.channels.smtp…, channels.smtp.port): said in that channel's card, by its label
+  const errorKind = KINDS.find((kind) => error?.field?.split(".").includes(kind)) ?? null;
+  const said = (e: ApiError) => {
+    const labels = errorKind ? FIELDS[errorKind] : [];
+    const label = (field: string) => { const key = labels.find(([name]) => name === field)?.[1]; return key ? t(key) : field; };
+    const field = e.field?.split(".").find((part) => labels.some(([name]) => name === part));
+    const text = t(e.message_key, { ...e.params, ...(e.params.missing ? { missing: e.params.missing.split(", ").map(label).join(t("list_separator")) } : {}) });
+    return field ? `${label(field)}：${text}` : text;
+  };
+
   return (
     <section className="page stack">
       {!embedded && <h1>{t("nav_system_channels")}</h1>}
@@ -140,7 +150,7 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
                              value={String(c[field] ?? "")}
                              onChange={(e) => set(kind, field, field === "port" ? Number(e.target.value) : e.target.value)} />
                     )}
-                    {secret && <span className="hint">{t("channel_secret_hint")}</span>}
+                    {secret && Boolean((view.channels[kind] as unknown as Record<string, unknown>)[field]) && <span className="hint">{t("channel_secret_hint")}</span>}
                   </label>
                 ))}
                 {kind === "smtp" && (
@@ -152,6 +162,7 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
                   </label>
                 )}
               </div>
+              {error && errorKind === kind && <p className="form-error" data-field={error.field ?? ""} role="alert">{said(error)}</p>}
               {state?.last_error && (
                 <p className="hint" data-role="channel-last-error">
                   {t("channel_last_error", { error: state.last_error })}
@@ -169,7 +180,8 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
             </div>
           );
         })}
-        {error && <p className="form-error" data-field={error.field ?? ""} role="alert">{t(error.message_key, error.params)}</p>}
+        {error && !errorKind && <p className="form-error" data-field={error.field ?? ""} role="alert">{t(error.message_key, error.params)}</p>}
+        {error && errorKind && <p className="form-error" role="status">{t("channels_error_above", { channel: t(TITLE_KEYS[errorKind]) })}</p>}
         {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
         {allNone && <p className="hint" role="status" data-role="test-all-none">{t("channels_test_all_none")}</p>}
         <div className="actions">

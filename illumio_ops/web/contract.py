@@ -14,9 +14,11 @@ from illumio_ops.pce.client import (
     PceBudgetExhausted,
     PceNotConfigured,
     PceTransportError,
+    TransportKind,
 )
 from illumio_ops.settings.store import SettingsConflict, SettingsInvalid
 from illumio_ops.web.errors import api_error
+from illumio_ops.web.invalid import reason
 
 T = TypeVar("T")
 Method = Literal["GET", "POST", "PUT", "DELETE", "PATCH"]
@@ -65,6 +67,25 @@ class ApiFailure(Exception):
         super().__init__(code)
 
 
+# why the PCE could not be reached: the kind is a code, and str(exc) a path in English
+UNREACHABLE_KEYS: dict[TransportKind, str] = {
+    "dns": "err_pce_dns", "refused": "err_pce_refused", "timeout": "err_pce_timeout", "tls": "err_pce_tls",
+    "ca_bundle": "err_pce_ca_bundle", "other": "err_pce_other"}
+
+
+def pce_failure(exc: BaseException, code: str, message_key: str) -> ApiFailure:
+    """A read of the PCE that failed: in plain words when the PCE was not reached or too many requests were waiting
+    (however many layers raised it), else message_key with what was said."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, PceTransportError):
+            return ApiFailure(502, code, UNREACHABLE_KEYS[cause.kind])
+        if isinstance(cause, PceBudgetExhausted):
+            return ApiFailure(502, code, "err_pce_busy")
+        cause = cause.__cause__
+    return ApiFailure(502, code, message_key, params={"error": str(exc)[:300]})
+
+
 REGISTRY: dict[str, Operation] = {}
 _ENDPOINT_TO_OP: dict[str, str] = {}
 
@@ -91,15 +112,15 @@ def _failure_response(exc: Exception) -> tuple[Response, int] | None:
     if isinstance(exc, ApiFailure):
         return api_error(exc.status, exc.code, exc.message_key, field=exc.field, params=exc.params, data=exc.data)
     if isinstance(exc, SettingsInvalid):
-        return api_error(400, "invalid_settings", "err_invalid_settings",
-                         field=exc.errors[0][0] if exc.errors else None)
+        key, params = reason(exc.details) or ("err_invalid_settings", {})
+        return api_error(400, "invalid_settings", key, params=params, field=exc.errors[0][0] if exc.errors else None)
     if isinstance(exc, SettingsConflict):
         return api_error(409, "stale_revision", "err_stale_revision",
                          params={"expected": str(exc.expected), "actual": str(exc.actual)})
     if isinstance(exc, PceNotConfigured):
         return api_error(409, "pce_not_configured", "err_pce_not_configured")
     if isinstance(exc, PceTransportError):
-        return api_error(502, "pce_unreachable", "err_pce_unreachable", params={"kind": exc.kind})
+        return api_error(502, "pce_unreachable", UNREACHABLE_KEYS[exc.kind])
     if isinstance(exc, PceBudgetExhausted):
         return api_error(503, "pce_busy", "err_pce_busy")
     return None
@@ -121,7 +142,8 @@ def api_route(bp: Blueprint, op: Operation, *,
                 try:
                     args.append(op.request.model_validate(request.get_json(silent=True) or {}))
                 except ValidationError as exc:  # never echo input: bodies carry secrets
-                    return api_error(400, "invalid_input", "err_invalid_input", field=_field(exc))
+                    key, params = reason(exc.errors(include_input=False)) or ("err_invalid_input", {})
+                    return api_error(400, "invalid_input", key, params=params, field=_field(exc))
             try:
                 result = handler(*args, **path_params)
             except Exception as exc:
