@@ -44938,6 +44938,9 @@
           }
         },
         "properties": {
+          "defaults": {
+            "$ref": "#/$defs/LateralSettings"
+          },
           "effective_ports": {
             "items": {
               "$ref": "#/$defs/AdminPortView"
@@ -44963,6 +44966,13 @@
             "title": "Pce Admin Max Ports",
             "type": "integer"
           },
+          "port_choices": {
+            "items": {
+              "$ref": "#/$defs/AdminPortView"
+            },
+            "title": "Port Choices",
+            "type": "array"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -44984,7 +44994,9 @@
         "required": [
           "revision",
           "settings",
+          "defaults",
           "effective_ports",
+          "port_choices",
           "skipped_pce_services",
           "pce_admin_max_ports",
           "label_choices",
@@ -46269,6 +46281,9 @@
           }
         },
         "properties": {
+          "defaults": {
+            "$ref": "#/$defs/LateralSettings"
+          },
           "effective_ports": {
             "items": {
               "$ref": "#/$defs/AdminPortView"
@@ -46294,6 +46309,13 @@
             "title": "Pce Admin Max Ports",
             "type": "integer"
           },
+          "port_choices": {
+            "items": {
+              "$ref": "#/$defs/AdminPortView"
+            },
+            "title": "Port Choices",
+            "type": "array"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -46315,7 +46337,9 @@
         "required": [
           "revision",
           "settings",
+          "defaults",
           "effective_ports",
+          "port_choices",
           "skipped_pce_services",
           "pce_admin_max_ports",
           "label_choices",

@@ -30,6 +30,7 @@ StaleSelector = tuple[Literal["critical_assets", "admin_groups"], str, str]
 class LateralContext:
     settings: LateralSettings
     admin_ports: AdminPortSet
+    port_choices: AdminPortSet                  # built in and from the PCE, before the settings add or remove any
     hosts: Mapping[str, HostInfo]               # endpoint_key(href) -> host, current inventory only
     address_hosts: Mapping[str, HostInfo]       # interface address -> its one current inventory host, if unique
     label_sets: Mapping[int, Mapping[str, str]]  # the inventory's label sets
@@ -107,6 +108,7 @@ def load_lateral_context(ctx: AppContext, *, now: datetime) -> LateralContext:
         admin_ports=effective_admin_ports(
             LATERAL_PORTS_DEFAULT, pce_admin, extra=[(e.port, e.proto, e.category) for e in lat.extra_admin_ports],
             removed=[(e.port, e.proto) for e in lat.removed_admin_ports], include_pce=lat.include_pce_admin_services),
+        port_choices=effective_admin_ports(LATERAL_PORTS_DEFAULT, pce_admin, extra=(), removed=(), include_pce=True),
         hosts=hosts, address_hosts=address_hosts, label_sets=sets, known_labels=known,
         collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC),
         baseline_days=_baseline_days(ranges, reaches, required), baseline_required=required,

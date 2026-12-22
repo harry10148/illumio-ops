@@ -1,11 +1,11 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, Fragment, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
-import type { DetectorStatusView, KnownView, LabelChoice, LabelSelector, LateralSettings, LateralView, PortClass, PortEntry } from "../../api/generated";
+import type { AdminPortView, DetectorStatusView, KnownView, LabelChoice, LabelSelector, LateralSettings, LateralView, PortClass, PortEntry } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import type { Tone } from "../../components/ui";
-import { Purpose } from "../../components/ui";
+import { Disclosure, Purpose } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { useUnsavedChanges } from "../../shell/unsaved";
@@ -30,35 +30,48 @@ export const STATE_KEYS: Record<string, string> = {
 export const STATE_TONES: Record<string, Tone> = { ok: "ok", incomplete: "warn", no_data: "warn", accumulating: "info" };
 const SOURCE_KEYS: Record<string, string> = { builtin: "port_source_builtin", pce: "port_source_pce", added: "port_source_added" };
 const SETTING_KEYS: Record<string, string> = { critical_assets: "lateral_critical_title", admin_groups: "lateral_admin_title" };
-// Detector thresholds and graph settings, shown as text while edited.
-const NUMBERS: { key: string; labelKey: string }[] = [
-  { key: "graph_hops", labelKey: "lateral_graph_hops" },
-  { key: "observation_days", labelKey: "lateral_observation_days" },
-  { key: "fanout_targets", labelKey: "det_fanout_targets" },
-  { key: "fanout_window_minutes", labelKey: "det_fanout_window" },
-  { key: "account_fanout_targets", labelKey: "det_account_targets" },
-  { key: "account_fanout_window_minutes", labelKey: "det_account_window" },
-  { key: "chain_window_minutes", labelKey: "det_chain_window" },
-  { key: "blocked_targets", labelKey: "det_blocked_targets" },
-  { key: "blocked_window_minutes", labelKey: "det_blocked_window" },
-  { key: "blocked_surge_factor", labelKey: "det_blocked_factor" },
-  { key: "precursor_hours", labelKey: "det_precursor_hours" },
-  { key: "peer_min_group", labelKey: "det_peer_min_group" },
-  { key: "volume_surge_factor", labelKey: "det_volume_factor" },
-  { key: "volume_min_connections", labelKey: "det_volume_min_connections" },
-  { key: "volume_min_mb", labelKey: "det_volume_min_mb" },
-  { key: "directory_min_connections", labelKey: "det_directory_min_connections" },
-  { key: "directory_min_sources", labelKey: "det_directory_min_sources" },
-  { key: "directory_followup_minutes", labelKey: "det_directory_followup" },
-  { key: "account_history_days", labelKey: "det_account_history" },
-  { key: "process_history_days", labelKey: "det_process_history" },
-  { key: "quiet_days", labelKey: "det_quiet_days" },
-  { key: "quiet_min_connections", labelKey: "det_quiet_min_connections" },
-  { key: "staging_min_sources", labelKey: "det_staging_min_sources" },
-  { key: "staging_min_mb", labelKey: "det_staging_min_mb" },
-  { key: "off_hours_min_connections", labelKey: "det_off_hours_min_connections" },
-  { key: "off_hours_min_days", labelKey: "det_off_hours_min_days" },
+// Detector thresholds and graph settings by what they tune, shown as text while edited.
+const NUMBER_GROUPS: { id: string; titleKey: string; numbers: { key: string; labelKey: string }[] }[] = [
+  { id: "exposure", titleKey: "lateral_group_exposure", numbers: [
+    { key: "graph_hops", labelKey: "lateral_graph_hops" },
+    { key: "observation_days", labelKey: "lateral_observation_days" },
+  ] },
+  { id: "fanout", titleKey: "lateral_group_fanout", numbers: [
+    { key: "fanout_targets", labelKey: "det_fanout_targets" },
+    { key: "fanout_window_minutes", labelKey: "det_fanout_window" },
+    { key: "account_fanout_targets", labelKey: "det_account_targets" },
+    { key: "account_fanout_window_minutes", labelKey: "det_account_window" },
+    { key: "account_history_days", labelKey: "det_account_history" },
+  ] },
+  { id: "blocked", titleKey: "lateral_group_blocked", numbers: [
+    { key: "chain_window_minutes", labelKey: "det_chain_window" },
+    { key: "blocked_targets", labelKey: "det_blocked_targets" },
+    { key: "blocked_window_minutes", labelKey: "det_blocked_window" },
+    { key: "blocked_surge_factor", labelKey: "det_blocked_factor" },
+    { key: "precursor_hours", labelKey: "det_precursor_hours" },
+  ] },
+  { id: "volume", titleKey: "lateral_group_volume", numbers: [
+    { key: "volume_surge_factor", labelKey: "det_volume_factor" },
+    { key: "volume_min_connections", labelKey: "det_volume_min_connections" },
+    { key: "volume_min_mb", labelKey: "det_volume_min_mb" },
+    { key: "staging_min_sources", labelKey: "det_staging_min_sources" },
+    { key: "staging_min_mb", labelKey: "det_staging_min_mb" },
+  ] },
+  { id: "directory", titleKey: "lateral_group_directory", numbers: [
+    { key: "directory_min_connections", labelKey: "det_directory_min_connections" },
+    { key: "directory_min_sources", labelKey: "det_directory_min_sources" },
+    { key: "directory_followup_minutes", labelKey: "det_directory_followup" },
+  ] },
+  { id: "habit", titleKey: "lateral_group_habit", numbers: [
+    { key: "peer_min_group", labelKey: "det_peer_min_group" },
+    { key: "process_history_days", labelKey: "det_process_history" },
+    { key: "quiet_days", labelKey: "det_quiet_days" },
+    { key: "quiet_min_connections", labelKey: "det_quiet_min_connections" },
+    { key: "off_hours_min_connections", labelKey: "det_off_hours_min_connections" },
+    { key: "off_hours_min_days", labelKey: "det_off_hours_min_days" },
+  ] },
 ];
+const NUMBERS = NUMBER_GROUPS.flatMap((g) => g.numbers);
 const GRAPH_FIELDS = new Set(["graph_hops", "observation_days"]);
 
 function label(keys: Record<string, string>, value: string): string {
@@ -99,18 +112,25 @@ function splitList(text: string): string[] {
  *  sentence once per detector (6.20.8: 21 times on a lightweight install). */
 function DetectorList({ items, titleKey, said }: { items: DetectorStatusView[]; titleKey: string; said: boolean }) {
   if (items.length === 0) return null;
+  const row = (d: DetectorStatusView) => (
+    <li key={d.detector} data-detector={d.detector}>
+      <span className="status-name">{label(DETECTOR_KEYS, d.detector)}</span>
+      <span className="badge" data-tone={STATE_TONES[d.state] ?? "neutral"}>{label(STATE_KEYS, d.state)}</span>
+      {d.reason_key && !(said && d.state === "collection_off") && <span className="hint">{detectorLine(d)}</span>}
+    </li>
+  );
+  // Folded as on the detection page: only those that run and have nothing to say.
+  const fine = items.filter((d) => d.state === "ok" && !d.reason_key);
+  const attention = items.filter((d) => !fine.includes(d));
   return (
     <>
       <h3>{t(titleKey)}</h3>
-      <ul className="status-list">
-        {items.map((d) => (
-          <li key={d.detector} data-detector={d.detector}>
-            <span className="status-name">{label(DETECTOR_KEYS, d.detector)}</span>
-            <span className="badge" data-tone={STATE_TONES[d.state] ?? "neutral"}>{label(STATE_KEYS, d.state)}</span>
-            {d.reason_key && !(said && d.state === "collection_off") && <span className="hint">{detectorLine(d)}</span>}
-          </li>
-        ))}
-      </ul>
+      {attention.length > 0 && <ul className="status-list">{attention.map(row)}</ul>}
+      {fine.length > 0 && (
+        <Disclosure role="detectors-fine" summary={t(attention.length > 0 ? "detect_detectors_fine" : "lateral_detectors_all_fine", { n: String(fine.length) })}>
+          <ul className="status-list">{fine.map(row)}</ul>
+        </Disclosure>
+      )}
     </>
   );
 }
@@ -267,6 +287,7 @@ export function Lateral() {
     e.preventDefault();
     if (!settings || !view) return;
     setBusy(true);
+    setError(null);  // refused again, the thresholds open again
     const env = await call("system.lateral.update", { revision: view.revision, settings: collect(settings) });
     setBusy(false);
     if (env.ok && env.data) {
@@ -289,12 +310,25 @@ export function Lateral() {
   }
   const st = view.status;
   const removed = settings.removed_admin_ports;
+  // The ports as the form has them now, saved or not: the rules of effective_admin_ports (domain/lateral.py).
+  const ports: AdminPortView[] = [
+    ...view.port_choices.filter((p) => p.source !== "pce" || settings.include_pce_admin_services),
+    ...settings.extra_admin_ports.map((x) => ({ ...x, category: x.category ?? "remote", source: "added" as const, name: null })),
+  ].filter((p) => !removed.some((x) => x.port === p.port && (x.proto === null || x.proto === p.proto)));
+  // One port counts in one class: the first entry decides, as for the detectors (AdminPortSet._lookup).
+  const classOf = new Map<string, string>();
+  for (const p of ports) if (!classOf.has(portText(p))) classOf.set(portText(p), p.category);
+  const defaults = toNumbers(view.defaults);
+  const systemAccountsChanged = settings.detectors.exclude_system_accounts !== view.defaults.detectors.exclude_system_accounts;
+  const changed = NUMBERS.filter(({ key }) => (numbers[key] ?? "").trim() === "" || Number(numbers[key]) !== Number(defaults[key]));
+  const refused = NUMBERS.find(({ key }) => error?.field?.split(".").includes(key))?.key;
   const addPort = () => {
     const port = Number(newPort.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) return;
     const entry: PortEntry = { port, proto: newPort.proto === "" ? null : Number(newPort.proto), category: newPort.category };
     if (settings.extra_admin_ports.some((p) => samePort(p, entry))) return;
-    change({ ...settings, extra_admin_ports: [...settings.extra_admin_ports, entry] });
+    change({ ...settings, extra_admin_ports: [...settings.extra_admin_ports, entry],
+             removed_admin_ports: removed.filter((x) => !samePort(x, entry)) });
     setNewPort({ port: "", proto: "6", category: "remote" });
   };
   return (
@@ -329,12 +363,37 @@ export function Lateral() {
         <h2>{t("lateral_settings_title")}</h2>
 
         <div className="block">
+        <h3>{t("lateral_critical_title")}</h3>
+        <p className="hint">{t("lateral_critical_hint")}</p>
+        <LabelPicker name="critical_assets" choices={view.label_choices} selected={settings.critical_assets}
+                     onChange={(next) => change({ ...settings, critical_assets: next })} />
+        </div>
+        <div className="block">
+        <h3>{t("lateral_admin_title")}</h3>
+        <p className="hint">{t("lateral_admin_hint")}</p>
+        <LabelPicker name="admin_groups" choices={view.label_choices} selected={settings.admin_groups}
+                     onChange={(next) => change({ ...settings, admin_groups: next })} />
+        </div>
+        <label>
+          {t("lateral_env_key")}
+          <input name="environment_label_key" value={settings.environment_label_key}
+                 onChange={(e) => change({ ...settings, environment_label_key: e.target.value })} />
+        </label>
+
+        <div className="block">
         <h3>{t("lateral_ports_title")}</h3>
         <p className="hint">{t("lateral_ports_hint")}</p>
+        <dl className="kv-list" data-role="ports-by-class">
+          {Object.keys(CLASS_KEYS).map((c) => {
+            const own = [...classOf].filter(([, category]) => category === c).map(([port]) => port);
+            return <Fragment key={c}><dt>{label(CLASS_KEYS, c)}</dt><dd data-ports={c}>{own.join(", ") || t("lateral_ports_none")}</dd></Fragment>;
+          })}
+        </dl>
+        <Disclosure role="ports-list" summary={t("lateral_ports_list", { n: String(ports.length) })}>
         <div className="table-wrap">
         <table className="table" data-role="admin-ports">
           <tbody>
-            {view.effective_ports.map((p) => (
+            {ports.map((p) => (
               <tr key={`${p.source}-${p.port}-${p.proto}`} data-port={p.port}>
                 <td>{portText(p)}</td>
                 <td>{p.name ?? ""}</td>
@@ -343,7 +402,9 @@ export function Lateral() {
                 <td>
                   <button type="button" className="btn-quiet" onClick={() => p.source === "added"
                     ? change({ ...settings, extra_admin_ports: settings.extra_admin_ports.filter((x) => !samePort(x, p)) })
-                    : change({ ...settings, removed_admin_ports: [...removed, { port: p.port, proto: p.proto }] })}>
+                    // the same port added by hand goes too: settings that both add and remove a port are refused
+                    : change({ ...settings, removed_admin_ports: [...removed, { port: p.port, proto: p.proto }],
+                               extra_admin_ports: settings.extra_admin_ports.filter((x) => !samePort(x, p)) })}>
                     {t("lateral_port_remove")}
                   </button>
                 </td>
@@ -352,6 +413,7 @@ export function Lateral() {
           </tbody>
         </table>
         </div>
+        </Disclosure>
         {removed.length > 0 && (
           <p className="hint">
             {t("lateral_removed_ports")}{" "}
@@ -389,7 +451,7 @@ export function Lateral() {
                  onChange={(e) => change({ ...settings, include_pce_admin_services: e.target.checked })} />
           {t("lateral_include_pce")}
         </label>
-        {view.skipped_pce_services.length > 0 && (
+        {settings.include_pce_admin_services && view.skipped_pce_services.length > 0 && (
           <p className="hint" data-role="pce-skipped">
             {t("lateral_pce_skipped", {
               max: String(view.pce_admin_max_ports),
@@ -399,24 +461,6 @@ export function Lateral() {
           </p>
         )}
         </div>
-
-        <div className="block">
-        <h3>{t("lateral_critical_title")}</h3>
-        <p className="hint">{t("lateral_critical_hint")}</p>
-        <LabelPicker name="critical_assets" choices={view.label_choices} selected={settings.critical_assets}
-                     onChange={(next) => change({ ...settings, critical_assets: next })} />
-        </div>
-        <div className="block">
-        <h3>{t("lateral_admin_title")}</h3>
-        <p className="hint">{t("lateral_admin_hint")}</p>
-        <LabelPicker name="admin_groups" choices={view.label_choices} selected={settings.admin_groups}
-                     onChange={(next) => change({ ...settings, admin_groups: next })} />
-        </div>
-        <label>
-          {t("lateral_env_key")}
-          <input name="environment_label_key" value={settings.environment_label_key}
-                 onChange={(e) => change({ ...settings, environment_label_key: e.target.value })} />
-        </label>
 
         <div className="block" data-role="anomaly-settings">
         <h3>{t("lateral_anomaly_title")}</h3>
@@ -441,23 +485,47 @@ export function Lateral() {
         </label>
         </div>
 
+        <div className="block" data-role="thresholds">
         <h3>{t("lateral_detectors_settings_title")}</h3>
-        <div className="form-grid">
-          {NUMBERS.map(({ key, labelKey }) => (
-            <label key={key}>
-              {t(labelKey)}
-              <input name={key} inputMode="decimal" value={numbers[key] ?? ""}
-                     onChange={(e) => { setNumbers({ ...numbers, [key]: e.target.value }); setSaved(false); }} />
-              {key === "observation_days" && Number(numbers[key]) > st.observation_days_used && (
-                <span className="hint">{t("lateral_observation_capped", { days: String(st.observation_days_used) })}</span>
-              )}
-            </label>
+        {changed.length === 0 && !systemAccountsChanged ? <p className="hint">{t("lateral_thresholds_default")}</p> : (
+          <div data-role="thresholds-changed">
+            <p className="hint">{t("lateral_thresholds_changed", { n: String(changed.length + (systemAccountsChanged ? 1 : 0)) })}</p>
+            <ul className="plain-list">
+              {changed.map(({ key, labelKey }) => (
+                <li key={key}>{t("lateral_threshold_changed", { name: t(labelKey), value: (numbers[key] ?? "").trim() || "—", standard: defaults[key] ?? "" })}</li>
+              ))}
+              {systemAccountsChanged && <li>{t("lateral_threshold_changed", { name: t("det_exclude_system"),
+                value: t(settings.detectors.exclude_system_accounts ? "lateral_switch_on" : "lateral_switch_off"),
+                standard: t(view.defaults.detectors.exclude_system_accounts ? "lateral_switch_on" : "lateral_switch_off") })}</li>}
+            </ul>
+          </div>
+        )}
+        {Number(numbers.observation_days) > st.baseline_required && (
+          <p className="hint" data-role="observation-capped">{t("lateral_observation_capped", { days: String(st.baseline_required) })}</p>
+        )}
+        <Disclosure role="thresholds-all" open={Boolean(refused)} summary={t("lateral_thresholds_all", { n: String(NUMBERS.length + 1) })}>
+          {NUMBER_GROUPS.map((group) => (
+            <fieldset key={group.id} data-group={group.id}>
+              <legend>{t(group.titleKey)}</legend>
+              <div className="form-grid">
+                {group.numbers.map(({ key, labelKey }) => (
+                  <label key={key}>
+                    {t(labelKey)}
+                    <input name={key} inputMode="decimal" value={numbers[key] ?? ""} aria-invalid={refused === key || undefined}
+                           onChange={(e) => { setNumbers({ ...numbers, [key]: e.target.value }); setSaved(false); }} />
+                  </label>
+                ))}
+                {group.id === "fanout" && (
+                  <label className="check">
+                    <input type="checkbox" name="exclude_system_accounts" checked={settings.detectors.exclude_system_accounts}
+                           onChange={(e) => change({ ...settings, detectors: { ...settings.detectors, exclude_system_accounts: e.target.checked } })} />
+                    {t("det_exclude_system")}
+                  </label>
+                )}
+              </div>
+            </fieldset>
           ))}
-          <label className="check">
-            <input type="checkbox" name="exclude_system_accounts" checked={settings.detectors.exclude_system_accounts}
-                   onChange={(e) => change({ ...settings, detectors: { ...settings.detectors, exclude_system_accounts: e.target.checked } })} />
-            {t("det_exclude_system")}
-          </label>
+        </Disclosure>
         </div>
 
         <h3>{t("lateral_expected_title")}</h3>

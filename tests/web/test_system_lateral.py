@@ -51,6 +51,11 @@ def test_get_lists_skipped_wide_pce_admin_services(client, ctx):
     assert data["skipped_pce_services"] == [{"name": "Wide RMM", "ports": 17}]
     assert data["pce_admin_max_ports"] == 16
     assert not any(p["name"] == "Wide RMM" for p in data["effective_ports"])
+    data["settings"]["include_pce_admin_services"] = False
+    assert _put(client, {"revision": data["revision"], "settings": data["settings"]}).status_code == 200
+    left_out = _get(client)  # what the page needs to show the switch turned back on
+    assert left_out["skipped_pce_services"] == data["skipped_pce_services"]
+    assert left_out["port_choices"] == data["port_choices"] and left_out["defaults"]["graph_hops"] == 3
 
 
 def test_put_validates_and_bumps_revision(client, ctx):

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from illumio_ops.domain.lateral import PCE_ADMIN_MAX_PORTS
+from illumio_ops.domain.lateral import PCE_ADMIN_MAX_PORTS, AdminPortSet
 from illumio_ops.domain.values import DetectorKind, DetectorState, PortClass
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.context import AppContext
@@ -107,7 +107,8 @@ class LateralStatus(BaseModel):
 
 class LateralOverview(BaseModel):
     effective_ports: list[AdminPortView]
-    skipped_pce_services: list[SkippedPceService]
+    port_choices: list[AdminPortView]  # built in and from the PCE, whatever the settings leave out
+    skipped_pce_services: list[SkippedPceService]  # too wide to use, also while the PCE's are left out
     pce_admin_max_ports: int
     label_choices: list[LabelChoice]
     ip_list_choices: list[IpListChoice]  # the PCE's active IP lists, for an alert rule's exclusion
@@ -127,6 +128,11 @@ def detector_states(conn: Any) -> list[DetectorStatusView]:
             for s in statuses.values()]
 
 
+def _port_views(ports: AdminPortSet) -> list[AdminPortView]:
+    return [AdminPortView(port=e.port, proto=e.proto, name=e.name, source=e.source, category=e.category)
+            for e in ports.entries]
+
+
 def lateral_overview(ctx: AppContext, *, now: datetime | None = None) -> LateralOverview:
     at = (now or datetime.now(UTC)).astimezone(UTC)
     lc = load_lateral_context(ctx, now=at)
@@ -138,11 +144,9 @@ def lateral_overview(ctx: AppContext, *, now: datetime | None = None) -> Lateral
     for k, v in sorted(lc.known_labels):
         by_key.setdefault(k, []).append(v)
     return LateralOverview(
-        effective_ports=[AdminPortView(port=e.port, proto=e.proto, name=e.name, source=e.source,
-                                                   category=e.category)
-                         for e in lc.admin_ports.entries],
+        effective_ports=_port_views(lc.admin_ports), port_choices=_port_views(lc.port_choices),
         skipped_pce_services=[SkippedPceService(name=name, ports=count)
-                              for name, count in lc.admin_ports.skipped_pce],
+                              for name, count in lc.port_choices.skipped_pce],
         pce_admin_max_ports=PCE_ADMIN_MAX_PORTS,
         label_choices=[LabelChoice(key=k, values=vs[:MAX_LABEL_VALUES], truncated=len(vs) > MAX_LABEL_VALUES)
                        for k, vs in sorted(by_key.items())],

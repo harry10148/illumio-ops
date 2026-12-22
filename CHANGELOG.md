@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Changed
+
+- Lateral movement settings: the page is much shorter. The labels only you can give come first, the management
+  ports are listed by class, and the 27 thresholds are folded and grouped by what they tune. Thresholds that differ from
+  the default are always listed, with the default. Detectors that run as they should are folded.
+
+### Fixed
+
+- The browser's Back and Forward ask before they leave a changed form, as links and tabs do.
+- Lateral movement settings: a management port just added is shown before the settings are saved.
+
 ## [6.23.0] - 2026-12-22
 
 ### Added

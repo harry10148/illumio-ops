@@ -7,7 +7,7 @@ import type { Tone } from "../components/ui";
 import { t } from "../i18n";
 import { NAV_GROUPS, allNavItems, navItems, type NavItem } from "./nav";
 import { ShellStatusContext, useShellStatusPoll } from "./status";
-import { confirmLeave, guardLinks } from "./unsaved";
+import { confirmLeave, guardLinks, useShownPlace } from "./unsaved";
 
 /** Pages fire this after changing something /api/auth/me reports (password, language). */
 export const ME_CHANGED_EVENT = "illumio-ops:me-changed";
@@ -114,6 +114,7 @@ export function Shell({ me, onSignedOut }: Props) {
   usePageTitle();
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+  useShownPlace(location);
   const systemFirst = navItems("system")[0]?.path;
   const inSystem = location.pathname.startsWith("/system");
 

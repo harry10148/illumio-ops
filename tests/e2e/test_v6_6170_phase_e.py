@@ -40,6 +40,84 @@ def test_dirty_siem_navigation_can_be_declined(live_app, context):
     assert page.url.endswith("/siem")
 
 
+def _changed_siem_form(page, base_url):
+    """The host list, then the SIEM page with a changed field: one step back leaves the form."""
+    sign_in(page, base_url)
+    page.locator('.sidenav .nav-item[data-nav="/fleet"]').click()
+    expect(page.locator("[data-role=fleet-list]")).to_be_visible()
+    page.locator('.sidenav .nav-item[data-nav="/siem"]').click()
+    page.locator('[data-role="siem-settings"] details summary').click()
+    page.locator('input[name="siem_tick_seconds"]').fill("31")
+
+
+def test_back_from_a_changed_form_asks_and_no_keeps_it(live_app, context):
+    page = context.new_page()
+    _changed_siem_form(page, live_app.url)
+    asked = []
+    page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+    for times in (1, 2):  # the second one too: the first "no" must leave the history as it was
+        page.evaluate("history.back()")
+        page.wait_for_timeout(300)
+        assert len(asked) == times
+        expect(page).to_have_url(live_app.url + "/siem")
+        expect(page.locator('input[name="siem_tick_seconds"]')).to_have_value("31")
+
+
+def test_back_from_a_changed_form_leaves_on_yes_and_forward_works(live_app, context):
+    page = context.new_page()
+    _changed_siem_form(page, live_app.url)
+    asked = []
+    page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    page.evaluate("history.back()")
+    expect(page.locator("[data-role=fleet-list]")).to_be_visible()
+    page.evaluate("history.forward()")
+    expect(page.locator("[data-role=siem-settings]")).to_be_visible()
+    assert len(asked) == 1  # nothing is unsaved any more
+
+
+def test_forward_and_a_jump_of_two_are_undone_in_full(live_app, context):
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    for path in ("/fleet", "/siem", "/fleet"):
+        page.locator(f'.sidenav .nav-item[data-nav="{path}"]').click()
+        expect(page).to_have_url(live_app.url + path)
+    page.evaluate("history.back()")
+    page.locator('[data-role="siem-settings"] details summary').click()
+    page.locator('input[name="siem_tick_seconds"]').fill("31")
+    asked = []
+    page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+    for step in (1, -2):
+        page.evaluate(f"history.go({step})")
+        page.wait_for_timeout(300)
+        expect(page).to_have_url(live_app.url + "/siem")
+        expect(page.locator('input[name="siem_tick_seconds"]')).to_have_value("31")
+    assert len(asked) == 2
+
+
+def test_forward_is_undone_after_a_jump_on_the_page(live_app, context):
+    """The skip link makes a history entry the router did not number."""
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.locator('.sidenav .nav-item[data-nav="/siem"]').click()
+    expect(page.locator("[data-role=siem-settings]")).to_be_visible()
+    page.locator(".skip-link").focus()
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(live_app.url + "/siem#main-content")
+    page.locator('.sidenav .nav-item[data-nav="/fleet"]').click()
+    expect(page.locator("[data-role=fleet-list]")).to_be_visible()
+    page.evaluate("history.back()")
+    page.locator('[data-role="siem-settings"] details summary').click()
+    page.locator('input[name="siem_tick_seconds"]').fill("31")
+    asked = []
+    page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+    for step in (1, -2):
+        page.evaluate(f"history.go({step})")
+        page.wait_for_timeout(300)
+        expect(page).to_have_url(live_app.url + "/siem#main-content")
+        expect(page.locator('input[name="siem_tick_seconds"]')).to_have_value("31")
+    assert len(asked) == 2
+
+
 def test_fleet_search_waits_for_typing_to_pause(live_app, context):
     page = context.new_page()
     sign_in(page, live_app.url)

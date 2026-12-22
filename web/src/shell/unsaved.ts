@@ -34,6 +34,45 @@ export function guardLinks(event: MouseEvent<HTMLElement>): void {
   event.stopPropagation();
 }
 
+// The page drawn now, as the browser's history has it: where Back or Forward is undone to.
+let shown: { place: string; index: number | null } | null = null;
+
+function place(): string {
+  return window.location.pathname + window.location.search;
+}
+
+/** The router's number for this entry of the history. */
+function historyIndex(): number | null {
+  const index: unknown = (window.history.state as { idx?: unknown } | null)?.idx;
+  return typeof index === "number" ? index : null;
+}
+
+/** Back and Forward have moved the address before anyone can object, so a "no" moves it back. The router must not
+ * hear of the move until then: it would draw the other page, and the form would be gone. */
+function onPopState(event: PopStateEvent): void {
+  if (!shown) return;
+  if (place() === shown.place) {  // also the move back itself: the page drawn is already this one
+    // A jump to a place on the page makes an entry the router did not number. It is numbered here, so a later step
+    // over it can still be told Back from Forward.
+    if (historyIndex() === null && shown.index !== null) {
+      window.history.replaceState({ ...window.history.state as object | null, idx: shown.index + 1 }, "");
+    }
+    shown.index = historyIndex();
+    return;
+  }
+  if (confirmLeave()) return;
+  event.stopImmediatePropagation();
+  const to = historyIndex();
+  window.history.go(shown.index === null || to === null ? 1 : shown.index - to);
+}
+// Bound as the module loads, before the router binds its own.
+window.addEventListener("popstate", onPopState, { capture: true });
+
+/** For the shell: notes the page each time another one is drawn. */
+export function useShownPlace(location: { pathname: string; search: string; key: string }): void {
+  useEffect(() => { shown = { place: place(), index: historyIndex() }; }, [location.pathname, location.search, location.key]);
+}
+
 export function useUnsavedChanges(dirty: boolean): void {
   useEffect(() => {
     const id = Symbol("dirty-form");

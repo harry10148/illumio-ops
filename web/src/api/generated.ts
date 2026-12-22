@@ -3301,10 +3301,12 @@ ports: number
  * via the `definition` "LateralView".
  */
 export interface LateralView {
+defaults: LateralSettings
 effective_ports: AdminPortView[]
 ip_list_choices: IpListChoice[]
 label_choices: LabelChoice[]
 pce_admin_max_ports: number
+port_choices: AdminPortView[]
 revision: number
 settings: LateralSettings
 skipped_pce_services: SkippedPceService[]
