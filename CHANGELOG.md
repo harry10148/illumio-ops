@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.23.0] - 2026-12-22
+
+### Added
+
+- A new installation is told what to set up, in order, and every page says while the PCE connection is not set. It used
+  to read "no alerts in the last 7 days".
+- The alerts page says when no notification channel is turned on. An alert links to its rule, and says when the rule
+  only recorded it.
+- "Schedule it" on a report's card opens the form on that report.
+
+### Changed
+
+- Detection page: what is happening comes first, one entry for what one detector found about one host. Detectors that
+  run as they should are folded; those that are off or see only part of the data stay listed.
+- Host page: quarantine and the host's alerts come first, tampering is listed by change instead of by record, and the
+  ransomware services nothing uses are folded. "Release" is offered only when there may be something to release.
+- An alert's timeline says a repeated thing once, with how often, and what a PCE event means.
+- A refused value says what is wrong with it, beside its field. A PCE that was not reached says why (refused, timed
+  out, certificate) instead of an API path.
+- Investigate: the program and user of a connection are under its hosts, and the table fits the page. Times that were
+  not collected can be listed.
+- VEN overview: two addresses of a host, the rest one click away. Modes and data sources: the settings come right after
+  what the modes do.
+- An address with no page says so instead of opening the alerts page.
+
+### Fixed
+
+- Detection page: "Who initiates management-port connections" took two minutes on 2.8 million flows; it takes two or
+  three seconds. The upgrade adds an index for it (lab: 5 to 13 seconds).
+- Leaving a changed form by a link or a tab of the page lost the changes without asking; only the side menu asked. The
+  browser's own Back button still does not ask.
+- Detection and system rules opened in the event and traffic form, where the severity they notify from was missing.
+- A PCE connection could be saved with nothing filled in, and the display settings did not say they were saved.
+- Data-loss alerts gave UTC times and codes; they use the display time zone.
+- Leaving a page that waits on a slow PCE no longer keeps the next one from loading.
+
 ## [6.22.1] - 2026-12-22
 
 ### Changed
