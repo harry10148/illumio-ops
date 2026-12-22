@@ -121,3 +121,14 @@ def test_maintenance_runs_retention_and_clears_with_the_typed_word(context, live
     button.click()
     expect(clear.locator(".form-ok")).to_contain_text("The collected data was cleared")
     assert _events(live_app.ctx) == 0
+
+
+def test_the_retention_link_works_without_the_data_status(context, live_app):
+    """What was read before is not shown as now, and the settings can still be reached."""
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.route("**/api/system/collection/data", lambda route: route.fulfill(status=409, json={
+        "ok": False, "data": None, "error": {"code": "pce_switched", "message_key": "wb_pce_switched", "params": {}, "field": None}}))
+    page.goto(f"{live_app.url}/system/collection#retention")
+    expect(page.locator("input[name=report_days]")).to_be_in_viewport()
+    expect(page.locator("[data-disk]")).to_have_count(0)

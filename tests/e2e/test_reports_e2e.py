@@ -475,7 +475,7 @@ def test_the_settings_have_their_own_tab(context, live_app):
     page.goto(live_app.url + "/system/reports")
     page.wait_for_url("**/reports?tab=settings")
     expect(page.locator("[data-role=report-settings]")).to_have_count(1)
-    expect(page.locator("[data-role=report-retention]")).to_contain_text("kept for 90 days")
+    expect(page.locator("[data-role=report-retention]")).to_contain_text("kept for 90 days at most")
     page.click("[data-tab=schedules]")
     expect(page.locator("[data-role=report-settings]")).to_have_count(0)
 

@@ -175,8 +175,9 @@ def test_retention_runs_now_through_its_job(client, ctx):
     ctx.scheduler = build_scheduler(ctx)
     r = _send(client, "POST", "/api/system/collection/retention/run", {})
     assert r.status_code == 200 and r.get_json()["data"]["queued"] is True
-    nxt = ctx.scheduler.get_job("collect_retention").next_run_time
-    assert abs(nxt - datetime.now(UTC)) < timedelta(seconds=10)
+    for job in ("collect_retention", "alerts_retention", "reports_retention"):  # all the page sets the days of
+        nxt = ctx.scheduler.get_job(job).next_run_time
+        assert abs(nxt - datetime.now(UTC)) < timedelta(seconds=10), job
 
 
 def test_retention_runs_beside_the_request_without_a_scheduler(client, ctx, monkeypatch):
@@ -184,10 +185,11 @@ def test_retention_runs_beside_the_request_without_a_scheduler(client, ctx, monk
 
     from illumio_ops.web.routes import system_collection
     login(client)
-    ran = threading.Event()
-    monkeypatch.setattr(system_collection, "run_retention", lambda c: ran.set() or {})
+    ran = [threading.Event() for _ in range(3)]
+    for name, done in zip(("run_retention", "run_alert_retention", "run_report_retention"), ran, strict=True):
+        monkeypatch.setattr(system_collection, name, lambda c, done=done: done.set() or {})
     r = _send(client, "POST", "/api/system/collection/retention/run", {})
-    assert r.status_code == 200 and ran.wait(5)
+    assert r.status_code == 200 and all(done.wait(5) for done in ran)
 
 
 def _collected(ctx):

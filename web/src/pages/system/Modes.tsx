@@ -49,7 +49,7 @@ export function useDataStatus(stamp: string): { data: DataStatus | null; error: 
   useEffect(() => {
     void call("system.collection.data").then((env) => {
       if (env.ok && env.data) { setData(env.data); setError(null); }
-      else setError(env.error);
+      else { setData(null); setError(env.error); }  // what was read before may be another PCE's: not shown as now
     });
   }, [stamp]);
   return { data, error };

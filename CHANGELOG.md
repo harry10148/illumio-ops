@@ -14,6 +14,7 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 - How long everything is kept is set in one place, Modes and data sources, and saved together: traffic, events, archives,
   alert records and reports. The alert rules and the reports pages say the number and link there. The API operation
   `alert_rules.retention` is gone; `system.collection.update` takes both numbers.
+  "Run the clean-up now" cleans alert records and reports too.
 - Reports: the address for links in emails and Rule Hit Count have a Settings tab; they were under the schedules.
 - System: the pages that set something and those that only show how things are going are listed apart, and the PCE
   connection comes first. What collection has read, its gaps and its state are one card.

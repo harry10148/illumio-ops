@@ -272,10 +272,10 @@ export function Collection() {
     </label>
   );
   const { data, error: dataError } = useDataStatus(JSON.stringify([status?.open_gaps, status?.mode, status?.binding_host,
-    status?.sources.find((s) => s.source === "backfill")?.last_ok_at]));
+    status?.sources.map((s) => s.last_ok_at)]));
   // the alert rules and the reports pages send the reader here for how long they are kept
   const { hash } = useLocation();
-  const loaded = form !== null && data !== null;
+  const loaded = form !== null && (data !== null || dataError !== null);
   useEffect(() => {
     if (loaded && hash === "#retention") document.getElementById("retention")?.scrollIntoView({ block: "start" });
   }, [loaded, hash]);

@@ -9,8 +9,9 @@ from flask import Blueprint
 from pydantic import BaseModel, Field
 
 from illumio_ops.domain.values import IngestSource
-from illumio_ops.jobs.scheduler import apply_schedule, instrument
+from illumio_ops.jobs.scheduler import apply_schedule, instrument, run_steps
 from illumio_ops.services import data_status, logs
+from illumio_ops.services.alerts.retention import run_alert_retention
 from illumio_ops.services.collect import backfill
 from illumio_ops.services.collect.guard import BindingMismatch
 from illumio_ops.services.collect.mode import backfill_sources, in_mode
@@ -18,6 +19,7 @@ from illumio_ops.services.collect.reset import clear_collected
 from illumio_ops.services.collect.retention import run_retention
 from illumio_ops.services.collect.status import CollectionStatus, collection_status
 from illumio_ops.services.data_status import DataStatus
+from illumio_ops.services.reports.retention import run_report_retention
 from illumio_ops.settings.schema import CollectionSettings, Settings
 from illumio_ops.store.flowdb.db import FlowDbBusy
 from illumio_ops.web.auth import get_ctx
@@ -181,18 +183,23 @@ def start_backfill(body: BackfillRequest) -> BackfillAccepted:
     return BackfillAccepted(start=start, end=end)
 
 
-RETENTION_JOB = "collect_retention"
+# everything the page says how long to keep: collected data, alert records, reports
+RETENTION_JOBS = ("collect_retention", "alerts_retention", "reports_retention")
 
 
 @api_route(bp, OP_RETENTION)
 def run_retention_now(body: Empty) -> RetentionQueued:
-    """5.x POST /retention/run: the daily retention job runs now (job health records it like any run); it waits for
-    a running backfill, as it always does."""
+    """5.x POST /retention/run: the daily retention jobs run now (job health records them like any run); the collected
+    data's waits for a running backfill, as it always does."""
     ctx = get_ctx()
-    if ctx.scheduler is not None and ctx.scheduler.get_job(RETENTION_JOB) is not None:
-        ctx.scheduler.modify_job(RETENTION_JOB, next_run_time=datetime.now(UTC))
+    if ctx.scheduler is not None:
+        for job in RETENTION_JOBS:
+            if ctx.scheduler.get_job(job) is not None:
+                ctx.scheduler.modify_job(job, next_run_time=datetime.now(UTC))
     else:  # not serving (tests, tools): run beside the request
-        threading.Thread(target=lambda: run_retention(ctx), daemon=True, name="retention").start()
+        threading.Thread(target=lambda: run_steps(lambda: run_retention(ctx), lambda: run_alert_retention(ctx),
+                                                  lambda: run_report_retention(ctx)),
+                         daemon=True, name="retention").start()
     return RetentionQueued(queued=True)
 
 
