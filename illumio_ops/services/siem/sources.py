@@ -48,6 +48,7 @@ from illumio_ops.siem.mask import (
     people_in,
 )
 from illumio_ops.siem.records import Endpoint, SiemRecord
+from illumio_ops.store.flowdb.analysis import LIVE
 from illumio_ops.store.flowdb.labels import label_sets
 from illumio_ops.store.siem import FLOW_SOURCES
 
@@ -100,8 +101,8 @@ def _audit(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDesti
 def _alerts(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
     pce = s.pce
     with ctx.db() as conn:
-        rows = conn.execute("SELECT * FROM alerts WHERE id > ? AND notify = 1 AND pce_url = ? AND org_id = ? "
-                            "ORDER BY id LIMIT ?", (after, pce.url, pce.org_id, limit)).fetchall()
+        rows = conn.execute("SELECT * FROM alerts WHERE id > ? AND notify = 1 AND withdrawn_at IS NULL "
+                            "AND pce_url = ? AND org_id = ? ORDER BY id LIMIT ?", (after, pce.url, pce.org_id, limit)).fetchall()
     if not rows:
         return []
     lang = _lang(s)
@@ -130,7 +131,12 @@ def _alerts(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDest
 
 def _detections(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
     with ctx.flows().connect() as conn:
-        rows = conn.execute("SELECT * FROM detections WHERE id > ? ORDER BY id LIMIT ?", (after, limit)).fetchall()
+        # In id order, up to the first one still waiting to be let through (services/analysis/settle.py): the cursor
+        # must not pass it. One withdrawn is not sent.
+        rows = conn.execute(
+            f"SELECT * FROM detections WHERE id > ? AND {LIVE} AND id < COALESCE((SELECT MIN(id) FROM detections "
+            "WHERE settled = 0 AND available_at IS NULL), 9223372036854775807) ORDER BY id LIMIT ?",
+            (after, limit)).fetchall()
     if not rows:
         return []
     lang = _lang(s)
@@ -220,9 +226,10 @@ class Source:
 SOURCES: Mapping[str, Source] = {
     AUDIT: Source(AUDIT, _audit, "", "", True),
     ALERTS: Source(ALERTS, _alerts, "SELECT COALESCE(MAX(id), 0) FROM alerts",
-                   "SELECT COUNT(*) FROM alerts WHERE id > ? AND notify = 1 AND pce_url = ? AND org_id = ?", False),
+                   "SELECT COUNT(*) FROM alerts WHERE id > ? AND notify = 1 AND withdrawn_at IS NULL AND pce_url = ? "
+                   "AND org_id = ?", False),
     DETECTIONS: Source(DETECTIONS, _detections, "SELECT COALESCE(MAX(id), 0) FROM detections",
-                       "SELECT COUNT(*) FROM detections WHERE id > ?", True),
+                       f"SELECT COUNT(*) FROM detections WHERE id > ? AND {LIVE}", True),
     NEW_CONNECTIONS: Source(NEW_CONNECTIONS, _new_connections, "SELECT COALESCE(MAX(id), 0) FROM new_connection_log",
                             "SELECT COUNT(*) FROM new_connection_log WHERE id > ?", True),
 }

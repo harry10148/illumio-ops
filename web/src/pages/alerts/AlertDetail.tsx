@@ -23,6 +23,10 @@ const COLUMN_KEYS: Record<string, string> = {
   status: "evidence_col_status", severity: "evidence_col_severity", created_by_name: "evidence_col_actor",
 };
 
+const NOTE_KEYS: Record<NonNullable<AlertEvidence["note"]>, string> = {
+  reply: "evidence_reply", nearby: "evidence_nearby", expired: "evidence_expired", missing: "evidence_missing",
+};
+
 function cell(row: Row, column: string, lang: string): string {
   const v = row[column];
   if (v === null || v === undefined) {
@@ -104,7 +108,8 @@ function Evidence({ alertId, kind }: { alertId: string; kind: string | null }) {
     <div data-role="evidence">
       {gaps.length > 0 && <p className="notice">{t("evidence_gaps", { n: String(gaps.length) })}</p>}
       {ev.limit_hit && <p className="hint">{t("evidence_limit", { n: String(ev.rows.length) })}</p>}
-      {ev.rows.length === 0 ? <p className="muted">{t("evidence_empty")}</p> : (
+      {ev.note && ev.rows.length > 0 && <p className="notice" data-role="evidence-note">{t(NOTE_KEYS[ev.note])}</p>}
+      {ev.rows.length === 0 ? <p className="muted">{t(ev.note ? NOTE_KEYS[ev.note] : "evidence_empty")}</p> : (
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -238,7 +243,7 @@ export function AlertDetail() {
           ))}
         </ul>
       </div>
-      {d.rule_type === "lateral" && <MarkKnown alertId={id} />}
+      {d.rule_type === "lateral" && !d.withdrawn && <MarkKnown alertId={id} />}
       <form className="card stack" onSubmit={addNote} data-role="notes">
         <h2>{t("alert_notes_title")}</h2>
         {d.notes.length === 0 ? <p className="muted">{t("alert_notes_none")}</p> : (

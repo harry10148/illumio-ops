@@ -459,6 +459,36 @@ def test_detection_older_than_alerting_does_not_alert_on_update(ctx):
     assert evaluate_lateral(ctx, now=NOW + minutes(4)).fired == 1
 
 
+@pytest.mark.parametrize(("severity", "fired"), [("high", 1), ("critical", 1), ("medium", 0)])
+def test_a_high_detection_still_going_alerts_a_rule_that_never_saw_it(ctx, severity, fired):
+    """.106: an account on ten hosts' management ports since 12-01 said nothing to the rule 6.21.0 added for it."""
+    _detect(ctx, severity=severity, at=NOW - minutes(10))
+    evaluate_lateral(ctx, now=NOW)
+    _detect(ctx, severity=severity, at=NOW + minutes(1))
+    with ctx.flows().connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 1  # the same one, seen again
+    assert evaluate_lateral(ctx, now=NOW + minutes(2)).fired == fired
+    _detect(ctx, severity=severity, at=NOW + minutes(3))
+    assert evaluate_lateral(ctx, now=NOW + minutes(4)).fired == 0  # once
+
+
+def test_a_high_detection_that_stopped_is_history(ctx):
+    _detect(ctx, severity="high", at=NOW - timedelta(days=3))
+    evaluate_lateral(ctx, now=NOW - timedelta(days=2))
+    with ctx.flows().connect() as conn:  # changed since, though last seen days ago (a late pass)
+        conn.execute("UPDATE detections SET updated_at = ?", (NOW.isoformat(timespec="milliseconds"),))
+    assert evaluate_lateral(ctx, now=NOW + minutes(1)).fired == 0
+
+
+def test_a_rule_can_send_only_from_a_severity(ctx):
+    _lateral_rules(ctx, notify=True, notify_min_severity="high")
+    evaluate_lateral(ctx, now=NOW)
+    _detect(ctx, fp="fanout|a", at=NOW + minutes(1))
+    _detect(ctx, fp="fanout|b", severity="high", at=NOW + minutes(1))
+    evaluate_lateral(ctx, now=NOW + minutes(2))
+    assert {(r["severity"], r["notify"]) for r in _alerts(ctx)} == {("medium", 0), ("high", 1)}
+
+
 def test_rise_held_by_cooldown_alerts_after_it(ctx):
     """A rise the cooldown held back is not marked seen: once the cooldown is over, the next update alerts
     (security review: the escalation was lost)."""

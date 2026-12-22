@@ -108,8 +108,10 @@ def _where(*, pce_url: str, org_id: str, since: datetime, rule_types: Sequence[s
            severity: str | None = None, rule_id: str | None = None, detectors_in: Sequence[str] | None = None,
            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
            device: str | None = None, fired_after: datetime | None = None,
-           until: datetime | None = None) -> tuple[str, list[Any]]:
+           until: datetime | None = None, withdrawn: bool = False) -> tuple[str, list[Any]]:
+    """withdrawn: the alerts withdrawn since they fired, and only those; else every read leaves them out."""
     clauses, params = ["pce_url = ?", "org_id = ?", "fired_at >= ?"], [pce_url, org_id, _t(since)]
+    clauses.append(f"withdrawn_at IS {'NOT ' if withdrawn else ''}NULL")
     if until is not None:  # a period's end, not included
         clauses.append("fired_at < ?")
         params.append(_t(until))
@@ -145,17 +147,36 @@ def set_grouped(conn: sqlite3.Connection, alert_id: int, annotation_id: int, *, 
                  "AND grouped_annotation IS NULL", (annotation_id, alert_id, pce_url, org_id))
 
 
+def withdraw_alerts(conn: sqlite3.Connection, detections: Sequence[tuple[int, str]], at: datetime, *, pce_url: str,
+                    org_id: str) -> int:
+    """Mark the alerts raised for these detections (id, fingerprint) withdrawn; one marked before keeps its time.
+    A message still waiting to be sent for one is not sent."""
+    n = 0
+    with conn:
+        for detection_id, fingerprint in detections:
+            found = [r[0] for r in conn.execute(
+                "SELECT id FROM alerts WHERE rule_type = 'lateral' AND subject_key = ? AND pce_url = ? AND org_id = ? "
+                "AND withdrawn_at IS NULL AND json_extract(facts_json, '$.detection_id') = ?",
+                (fingerprint, pce_url, org_id, detection_id))]
+            for alert_id in found:
+                conn.execute("UPDATE alerts SET withdrawn_at = ? WHERE id = ?", (_t(at), alert_id))
+                conn.execute("UPDATE alert_deliveries SET status = ?, next_attempt_at = NULL WHERE alert_id = ? "
+                             "AND status = ?", (DeliveryStatus.NOT_NOTIFIED.value, alert_id, DeliveryStatus.PENDING.value))
+            n += len(found)
+    return n
+
+
 def list_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime, rule_type: str | None = None,
                 severity: str | None = None, rule_id: str | None = None, rule_types: Sequence[str] | None = None,
                 detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                 ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
-                limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
+                withdrawn: bool = False, limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
     """rule_types / detectors_in / detectors_not_in: a category's filter (domain/alertcategory.py); detectors are the
     lateral alert's `detector` parameter. device: only the alerts about this host (its key)."""
     types = rule_types if rule_types else ((rule_type,) if rule_type else None)
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
-                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after)
+                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn)
     rows = conn.execute(f"SELECT * FROM alerts WHERE {where} ORDER BY fired_at DESC, id DESC LIMIT ? OFFSET ?",
                         [*params, limit, offset]).fetchall()
     total = conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where}", params).fetchone()[0]
@@ -166,12 +187,13 @@ def alert_group_candidates(conn: sqlite3.Connection, *, pce_url: str, org_id: st
                            rule_type: str | None = None, severity: str | None = None, rule_id: str | None = None,
                            rule_types: Sequence[str] | None = None, detectors_in: Sequence[str] | None = None,
                            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
-                           device: str | None = None, fired_after: datetime | None = None) -> list[sqlite3.Row]:
+                           device: str | None = None, fired_after: datetime | None = None,
+                           withdrawn: bool = False) -> list[sqlite3.Row]:
     """Light rows used to group the already-filtered alerts on the alerts home page."""
     types = rule_types if rule_types else ((rule_type,) if rule_type else None)
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
-                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after)
+                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn)
     return conn.execute(
         "SELECT alerts.id, alerts.rule_id, alerts.fired_at, alerts.severity, "
         "COALESCE((SELECT MIN(d.key) FROM alert_devices d WHERE d.alert_id = alerts.id AND d.role = 'subject'), "
@@ -228,7 +250,7 @@ def alerted_devices(conn: sqlite3.Connection, *, pce_url: str, org_id: str, sinc
         "SELECT d.key AS key, COUNT(DISTINCT a.id) AS n, MAX(a.fired_at) AS last, "
         "MAX(CASE a.severity WHEN 'critical' THEN 3 WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END) AS rank "
         "FROM alert_devices d JOIN alerts a ON a.id = d.alert_id "
-        f"WHERE a.pce_url = ? AND a.org_id = ? AND a.fired_at >= ? {before}"
+        f"WHERE a.pce_url = ? AND a.org_id = ? AND a.fired_at >= ? AND a.withdrawn_at IS NULL {before}"
         "GROUP BY d.key ORDER BY n DESC, last DESC, d.key", (pce_url, org_id, _t(since), *more)).fetchall()
 
 
@@ -256,7 +278,8 @@ def mark_seen(conn: sqlite3.Connection, at: datetime) -> datetime:
 
 def count_new(conn: sqlite3.Connection, *, pce_url: str, org_id: str, after: datetime, since: datetime | None = None) -> int:
     """Alerts fired after `after` (and, when given, since `since`): what the page has not shown yet."""
-    row = conn.execute("SELECT COUNT(*) FROM alerts WHERE pce_url = ? AND org_id = ? AND fired_at > ? AND fired_at >= ?",
+    row = conn.execute("SELECT COUNT(*) FROM alerts WHERE pce_url = ? AND org_id = ? AND fired_at > ? AND fired_at >= ? "
+                       "AND withdrawn_at IS NULL",
                        (pce_url, org_id, _t(after), _t(since) if since else "")).fetchone()
     return int(row[0])
 
@@ -265,18 +288,19 @@ def count_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: 
                  rule_types: Sequence[str] | None = None, severity: str | None = None, rule_id: str | None = None,
                  detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                  ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
-                 until: datetime | None = None) -> int:
+                 until: datetime | None = None, withdrawn: bool = False) -> int:
     """How many alerts the same filters as list_alerts match; until: only those fired before it."""
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=rule_types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
-                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, until=until)
+                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, until=until,
+                           withdrawn=withdrawn)
     return int(conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where}", params).fetchone()[0])
 
 
 def count_ungrouped(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime) -> int:
     """Alerts fired since `since` that nobody marked as known (no grouped annotation): the shell's unprocessed count."""
     row = conn.execute("SELECT COUNT(*) FROM alerts WHERE pce_url = ? AND org_id = ? AND fired_at >= ? "
-                       "AND grouped_annotation IS NULL", (pce_url, org_id, _t(since))).fetchone()
+                       "AND grouped_annotation IS NULL AND withdrawn_at IS NULL", (pce_url, org_id, _t(since))).fetchone()
     return int(row[0])
 
 

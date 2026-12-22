@@ -543,6 +543,7 @@ function Happening({ page }: { page: LateralPage }) {
                   <span className="status-name">{word(DETECTOR_KEYS, d.detector)}</span>
                   <span className="badge" data-tone={STATE_TONES[d.state] ?? "neutral"}>{word(STATE_KEYS, d.state)}</span>
                   {d.reason_key && <span className="hint">{t(d.reason_key, Object.fromEntries(Object.entries(d.params).map(([k, v]) => [k, String(v)])))}</span>}
+                  {page.unalerted.includes(d.detector) && <span className="hint" data-role="no-rule">{t("detect_no_rule")}</span>}
                   <Link to="/system/lateral" className="hint">{t("detect_tune")}</Link>
                 </li>
               ))}

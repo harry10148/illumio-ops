@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from illumio_ops.domain.alert_devices import Device, Role, is_host_key
 from illumio_ops.domain.alertcategory import AlertCategory, category, category_filter
 from illumio_ops.domain.beyond_vendor import beyond_vendor
+from illumio_ops.domain.filter import FilterSpec
 from illumio_ops.domain.segment import EventSegment, FlowSegment
 from illumio_ops.domain.values import AlertRuleType, DetectorKind, Language, Severity
 from illumio_ops.i18n import translate
@@ -32,10 +33,11 @@ from illumio_ops.services.analysis.explain import (
     explain_flow,
 )
 from illumio_ops.services.collect.guard import BindingMismatch, require_same_pce
+from illumio_ops.services.collect.traffic import OVERLAP
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.coverage import Coverage
 from illumio_ops.services.eventsource import event_detail
-from illumio_ops.services.flowsource import query_flows
+from illumio_ops.services.flowsource import FlowQuery, query_flows
 from illumio_ops.services.hosts import HOST_HREF, QuarantineEligibility, display_names
 from illumio_ops.services.reports.common import DETECTOR_NAME_KEYS
 from illumio_ops.store import alerts as store
@@ -83,6 +85,7 @@ class AlertItem(BaseModel):
     caveats: list[str]
     late: bool
     grouped: bool
+    withdrawn: bool  # its connections turned out to be the reply halves of others (services/analysis/settle.py)
     deliveries: list[DeliveryView]
     category: AlertCategory
     src: str | None  # the source and destination the alert's parameters name (none for rule-wide alerts)
@@ -101,12 +104,14 @@ class AlertItem(BaseModel):
 
 
 class AlertCounts(BaseModel):
-    """The period's alerts per severity and how many were marked as known, before the page's filters."""
+    """The period's alerts per severity and how many were marked as known, before the page's filters. withdrawn: how
+    many more there were that were withdrawn since; no other number holds them."""
     critical: int
     high: int
     medium: int
     low: int
     grouped: int
+    withdrawn: int
 
 
 class AlertList(BaseModel):
@@ -163,7 +168,14 @@ class AlertDetail(AlertItem):
     device_facts: dict[str, DeviceFacts]  # per workload among `devices`, what the inventory holds about it now
 
 
+# Why the rows are not the ones the alert was raised on: "reply" — those were a reply half, the rows are the connection
+# it belongs to; "nearby" — the time they were seen at has been corrected since, the rows are the same hosts' within
+# NEARBY of it; "expired" — older than what is kept; "missing" — none of these.
+EvidenceNote = Literal["reply", "nearby", "expired", "missing"]
+
+
 class AlertEvidence(BaseModel):
+    note: EvidenceNote | None = None
     kind: Literal["flow", "event"] | None
     rows: list[dict[str, Any]]
     limit_hit: bool
@@ -182,6 +194,7 @@ class AlertQuery(BaseModel):
     # the page keeps that time while it is open, so its own opening does not age the alerts it is showing.
     new_after: datetime | None = None
     only_new: bool = False
+    withdrawn: bool = False  # the withdrawn alerts instead of those that stand
     group: bool = False
     page: int = Field(default=1, ge=1, le=100000)
 
@@ -265,7 +278,8 @@ def _item(ctx: AppContext, row: sqlite3.Row, deliveries: list[sqlite3.Row],
     return AlertItem(id=v.id, fired_at=v.fired_at, severity=v.severity, rule_id=row["rule_id"],
                      rule_type=rule_type, rule_name=rule_title(v, lang),
                      subject_key=v.subject_key, summary=summary(v, lang), caveats=caveats(v, lang), late=v.late,
-                     grouped=row["grouped_annotation"] is not None, deliveries=_deliveries(deliveries),
+                     grouped=row["grouped_annotation"] is not None,
+                     withdrawn=row["withdrawn_at"] is not None, deliveries=_deliveries(deliveries),
                      category=category(rule_type, params.get("detector")), src=src, dst=dst,
                      pack_key=row["pack_key"], devices=_devices(found, names or {}),
                      devices_more=int(row["devices_more"]),
@@ -307,7 +321,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                 conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
                 rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
                 severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
-                fired_after=q.new_after if q.only_new else None)
+                fired_after=q.new_after if q.only_new else None, withdrawn=q.withdrawn)
             candidates.sort(key=lambda candidate: (datetime.fromisoformat(candidate["fired_at"]), candidate["id"]),
                             reverse=True)
             zone, _ = display_zone(ctx.settings.current().display)
@@ -345,6 +359,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                                             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
                                             severity=q.severity.value if q.severity else None, rule_id=q.rule,
                                             device=q.device, fired_after=q.new_after if q.only_new else None,
+                                            withdrawn=q.withdrawn,
                                             limit=PAGE, offset=(q.page - 1) * PAGE)
             alerts_total = total
             member_rows = rows
@@ -356,14 +371,16 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
             conn, pce_url=url, org_id=org, since=since, rule_types=types or ((q.type.value,) if q.type else None),
             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
             severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
-            fired_after=q.new_after) if q.new_after is not None else 0)
+            fired_after=q.new_after, withdrawn=q.withdrawn) if q.new_after is not None else 0)
         found = store.deliveries(conn, [r["id"] for r in rows])
         about = store.devices(conn, [r["id"] for r in member_rows])
         counted = store.period_counts(conn, pce_url=url, org_id=org, since=since)
+        counted["withdrawn"] = store.count_alerts(conn, pce_url=url, org_id=org, since=since, withdrawn=True)
     by_alert: dict[int, list[sqlite3.Row]] = {}
     for d in found:
         by_alert.setdefault(d["alert_id"], []).append(d)
-    counts = AlertCounts(**{k: counted.get(k, 0) for k in ("critical", "high", "medium", "low", "grouped")})
+    counts = AlertCounts(**{k: counted.get(k, 0) for k in ("critical", "high", "medium", "low", "grouped",
+                                                              "withdrawn")})
     names = display_names(ctx, _hrefs(member_rows) | {d.key for ds in about.values() for d in ds}
                           | ({q.device} if q.device and is_host_key(q.device) else set()))
     items = [_item(ctx, r, by_alert.get(r["id"], []), names, about.get(r["id"], ()), q.new_after) for r in rows]
@@ -526,28 +543,66 @@ def _device_facts(ctx: AppContext, keys: Sequence[str]) -> dict[str, DeviceFacts
     return none
 
 
-def evidence_segment(ctx: AppContext, alert_id: int) -> tuple[str | None, dict[str, Any] | None] | None:
+# How far from the alert's own time its connection is looked for again: a connection's records arrive over the
+# collector's overlap, and when the VEN's comes after a firewall's, the VEN's is the one kept — with its own time (lab
+# .106, alert 1677: raised on 17:30:19, the connection then stood at 17:33:08, and the alert showed no evidence).
+NEARBY = OVERLAP
+
+
+def _flow_evidence(ctx: AppContext, row: sqlite3.Row, seg: FlowSegment, now: datetime,
+                   ) -> tuple[FlowSegment, FlowQuery, EvidenceNote | None]:
+    """The connections a flow alert was raised on, as the store has them now, and the segment that shows them."""
+    def read(spec: FilterSpec) -> FlowQuery:
+        return query_flows(ctx, spec, limit=EVIDENCE_LIMIT, order="last_detected_desc")
+
+    f = seg.filter
+    first = read(f)
+    if first.rows:
+        return seg, first, None
+    near = f.model_copy(update={"start": f.start - NEARBY, "end": f.end + NEARBY})
+    if row["withdrawn_at"] is not None:  # the other half: the same two hosts the other way, on any port
+        spec = near.model_copy(update={"src": f.dst, "dst": f.src, "ports": ()})
+        note: EvidenceNote = "reply"
+    else:
+        spec, note = near, "nearby"
+    found = read(spec)
+    if found.rows:
+        return seg.model_copy(update={"filter": spec}), found, note
+    kept_from = ctx.traffic_floor(ctx.settings.current().collection.retention.flow_days, now)
+    return seg, first, "expired" if f.end < kept_from else "missing"
+
+
+def _evidence_row(ctx: AppContext, alert_id: int) -> sqlite3.Row | None:
     url, org = _pce(ctx)
     with ctx.db() as conn:
-        row = store.get_alert(conn, alert_id, pce_url=url, org_id=org)
+        return store.get_alert(conn, alert_id, pce_url=url, org_id=org)
+
+
+def evidence_segment(ctx: AppContext, alert_id: int) -> tuple[str | None, dict[str, Any] | None] | None:
+    """What the Investigate page opens for an alert: the segment its evidence is read with."""
+    row = _evidence_row(ctx, alert_id)
     if row is None:
         return None
     if not row["evidence_json"]:
         return None, None
     evidence = json.loads(row["evidence_json"])
-    return evidence["kind"], evidence["segment"]
+    if evidence["kind"] != "flow":
+        return evidence["kind"], evidence["segment"]
+    seg, _, _ = _flow_evidence(ctx, row, FlowSegment.model_validate(evidence["segment"]), datetime.now(UTC))
+    return "flow", seg.model_dump(mode="json")
 
 
-def alert_evidence(ctx: AppContext, alert_id: int) -> AlertEvidence | None:
-    found = evidence_segment(ctx, alert_id)
-    if found is None:
+def alert_evidence(ctx: AppContext, alert_id: int, *, now: datetime | None = None) -> AlertEvidence | None:
+    row = _evidence_row(ctx, alert_id)
+    if row is None:
         return None
-    kind, segment = found
+    evidence = json.loads(row["evidence_json"]) if row["evidence_json"] else {"kind": None, "segment": None}
+    kind, segment = evidence["kind"], evidence["segment"]
     if kind == "flow" and segment is not None:
-        seg = FlowSegment.model_validate(segment)
-        q = query_flows(ctx, seg.filter, limit=EVIDENCE_LIMIT, order="last_detected_desc")
+        _, q, note = _flow_evidence(ctx, row, FlowSegment.model_validate(segment),
+                                    (now or datetime.now(UTC)).astimezone(UTC))
         return AlertEvidence(kind="flow", rows=[r.model_dump(mode="json") for r in q.rows], limit_hit=q.limit_hit,
-                             coverage=q.coverage)
+                             coverage=q.coverage, note=note)
     if kind == "event" and segment is not None:
         eseg = EventSegment.model_validate(segment).model_copy(update={"limit": EVIDENCE_LIMIT})
         e = event_detail(ctx, eseg)
@@ -565,10 +620,10 @@ def add_note(ctx: AppContext, alert_id: int, *, body: str, by: str) -> AlertDeta
 
 
 def explain(ctx: AppContext, alert_id: int, req: ExplainRequest) -> PolicyExplanation | None:
-    found = evidence_segment(ctx, alert_id)
-    if found is None:
+    row = _evidence_row(ctx, alert_id)
+    if row is None:
         return None
-    if found[0] != "flow":
+    if not row["evidence_json"] or json.loads(row["evidence_json"])["kind"] != "flow":
         raise NotFlowAlert
     return explain_flow(ctx, Endpoint(href=req.src_href, ip=req.src_ip), Endpoint(href=req.dst_href, ip=req.dst_ip),
                         req.port, req.proto)

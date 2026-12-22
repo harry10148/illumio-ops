@@ -10,8 +10,13 @@ from typing import Literal
 from pydantic import BaseModel
 
 from illumio_ops.domain.alerting import gate, lateral_rule_reason
-from illumio_ops.domain.alertrules import EventRule, LateralRule, event_matches
-from illumio_ops.domain.values import DetectorKind, Language, ThresholdType
+from illumio_ops.domain.alertrules import (
+    EventRule,
+    LateralRule,
+    event_matches,
+    notifies,
+)
+from illumio_ops.domain.values import DetectorKind, Language, Severity, ThresholdType
 from illumio_ops.i18n import translate
 from illumio_ops.services.alerts.channels import enabled_channels
 from illumio_ops.services.alerts.evaluate import detection_fact, event_fact, inventory
@@ -67,7 +72,7 @@ def _detection_title(row: object, lang: Language) -> str:
 
 
 def _result(ctx: AppContext, rule: LateralRule | EventRule, subject: str, miss: str | None, *, now: datetime,
-            params: dict[str, str] | None = None) -> RuleMatch:
+            params: dict[str, str] | None = None, severity: Severity | None = None) -> RuleMatch:
     s = ctx.settings.current()
     lang = s.display.language
     name = _name(rule, lang)
@@ -83,7 +88,7 @@ def _result(ctx: AppContext, rule: LateralRule | EventRule, subject: str, miss: 
     if not g.allowed:
         return RuleMatch(rule_id=rule.id, rule_name=name, would_alert=False, reason_key=GATE_KEYS[g.reason],
                          params={}, channels=[])
-    if not rule.notify:
+    if not (rule.notify if severity is None else notifies(rule, severity)):
         return RuleMatch(rule_id=rule.id, rule_name=name, would_alert=True, reason_key="rule_test_record_only",
                          params={}, channels=[])
     return RuleMatch(rule_id=rule.id, rule_name=name, would_alert=True, reason_key=None, params={},
@@ -105,7 +110,8 @@ def _detection(ctx: AppContext, record_id: int, now: datetime) -> RuleTestResult
     items = []
     for rule in rules:
         why = lateral_rule_reason(rule, fact, ip_lists=nets, label_groups=groups)
-        items.append(_result(ctx, rule, fact.fingerprint, MISS_KEYS[why] if why else None, now=now))
+        items.append(_result(ctx, rule, fact.fingerprint, MISS_KEYS[why] if why else None, now=now,
+                             severity=rule.severity or fact.severity))
     return RuleTestResult(source="detection", record_id=record_id, title=_detection_title(row, s.display.language),
                           items=items)
 

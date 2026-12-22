@@ -82,6 +82,7 @@ export function AlertsHome() {
   const cat = (params.get("category") ?? "") as Category;
   const onlyNew = params.get("only_new") === "true";
   const severity = params.get("severity") ?? "";
+  const withdrawn = params.get("withdrawn") === "true";
   const page = Math.max(1, Number(params.get("page") ?? 1) || 1);
   const selectedId = params.get("alert");
   const scrollDetailOnSelection = useRef(false);
@@ -136,6 +137,7 @@ export function AlertsHome() {
     if (cat) query.category = cat;
     if (onlyNew) query.only_new = "true";
     if (severity) query.severity = severity;
+    if (withdrawn) query.withdrawn = "true";
     if (device) query.device = device;
     else query.group = "true";
     let live = true;
@@ -147,7 +149,7 @@ export function AlertsHome() {
       } else setError(env.error);
     });
     return () => { live = false; };
-  }, [days, cat, onlyNew, severity, page, seenBefore, device]);
+  }, [days, cat, onlyNew, severity, withdrawn, page, seenBefore, device]);
 
   useEffect(() => {
     if (!data) return;
@@ -211,14 +213,23 @@ export function AlertsHome() {
       {data && (
         <div className="split">
           <div className="stack">
-            <p className="hint" data-role="alert-total">{t("alerts_total", { n: String(data.alerts_total) })}</p>
+            {withdrawn && <p className="notice" data-role="withdrawn-note">{t("alerts_withdrawn_showing")}</p>}
+            <p className="hint" data-role="alert-total">
+              {t("alerts_total", { n: String(data.alerts_total) })}
+              {withdrawn
+                ? <> · <button type="button" className="btn-text" data-role="withdrawn-back"
+                    onClick={() => updateView({ withdrawn: null, page: "1" })}>{t("alerts_withdrawn_back")}</button></>
+                : data.counts.withdrawn > 0 && <> · <button type="button" className="btn-text" data-role="withdrawn-show"
+                    onClick={() => updateView({ withdrawn: "true", severity: null, only_new: null, category: null, page: "1" })}>
+                    {t("alerts_withdrawn_more", { n: String(data.counts.withdrawn) })}</button></>}
+            </p>
             <div data-role="alert-list">
               <DataTable<AlertItem>
                 rows={data.items}
                 rowKey={(a) => String(a.id)}
                 selected={data.items.find((a) => a.group_ids.includes(Number(selectedId)))?.id.toString() ?? null}
                 onRowClick={(a) => selectAlert(String(a.id))}
-                empty={onlyNew ? t("alerts_none_new") : t("alerts_none")}
+                empty={withdrawn ? t("alerts_none_withdrawn") : onlyNew ? t("alerts_none_new") : t("alerts_none")}
                 columns={[
                   { key: "time", label: t("alerts_col_time"), kind: "time", render: (a) => (
                     <span title={formatTime(a.fired_at, lang)} data-new={a.is_new || undefined}>

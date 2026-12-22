@@ -155,7 +155,12 @@ def test_pack_lateral_notify_follows_flag():
              DetectorKind.PEER_DEVIATION, DetectorKind.VOLUME_SURGE, DetectorKind.ACCOUNT_NEW_SOURCE,
              DetectorKind.SUSPICIOUS_TOOL, DetectorKind.AUTH_TO_NON_DC, DetectorKind.NEW_DC_CLIENT,
              DetectorKind.DIRECTORY_SURGE, DetectorKind.DIRECTION_REVERSAL, DetectorKind.NEW_PAIR_PORT,
-             DetectorKind.QUIET_HOST_WAKES, DetectorKind.DATA_STAGING])
+             DetectorKind.QUIET_HOST_WAKES, DetectorKind.DATA_STAGING, DetectorKind.ACCOUNT_FANOUT,
+             DetectorKind.UNEXPECTED_INITIATOR, DetectorKind.PIVOT_CHAIN, DetectorKind.BLOCKED_SURGE,
+             DetectorKind.NON_ADMIN_GROUP])
+        # what no rule reads is on the detection page only: these two are always low
+        assert {d for d in DetectorKind} - {d for r in lateral for d in r.detectors} == {
+            DetectorKind.NEW_PROCESS, DetectorKind.OFF_HOURS}
         assert all(r.notify is flag for r in lateral)
         assert all(r.notify for r in rules if r.type != "lateral")
     systems = sorted(r.check.value for r in best_practice_rules(notify_new_defaults=True) if r.type == "system")

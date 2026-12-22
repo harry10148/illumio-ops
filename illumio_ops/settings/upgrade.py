@@ -14,7 +14,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from illumio_ops.domain.alertpack import ANOMALY_BATCH2, anomaly_rules, system_rule
+from illumio_ops.domain.alertpack import (
+    ANOMALY_BATCH2,
+    anomaly_rules,
+    system_rule,
+    unwatched_rules,
+)
 from illumio_ops.settings.schema import (
     SCHEMA_VERSION,
     default_alerts,
@@ -369,6 +374,16 @@ def _v15_to_v16(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _v17_to_v18(data: dict[str, Any]) -> dict[str, Any]:
+    # The five detectors no rule read get one each (6.21.0), recording only, as the earlier batches did. A rule may
+    # say from which severity it sends (notify_min_severity); the rules there send as before.
+    alerts = data.get("alerts")
+    if isinstance(alerts, dict) and isinstance(alerts.get("rules"), list):
+        have = {r.get("pack_key") for r in alerts["rules"] if isinstance(r, dict)}
+        alerts["rules"] += [r.model_dump(mode="json") for r in unwatched_rules(notify=False) if r.pack_key not in have]
+    return data
+
+
 # source version -> function producing source version + 1
 UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _v1_to_v2,
@@ -387,6 +402,7 @@ UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     14: _v14_to_v15,
     15: _v15_to_v16,
     16: _v16_to_v17,
+    17: _v17_to_v18,
 }
 
 

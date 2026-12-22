@@ -33,6 +33,7 @@ from illumio_ops.services.analysis.context import (
     host_for,
     load_lateral_context,
 )
+from illumio_ops.services.analysis.settle import ONE_CONNECTION, settle
 from illumio_ops.services.collect.traffic import OVERLAP
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.eventsource import precursor_events
@@ -94,7 +95,8 @@ def _write(d: Detection) -> DetectionWrite:
         detector=d.detector.value, fingerprint=d.fingerprint, subject_key=d.subject_key, severity=d.severity.value,
         first_seen=d.first_seen, last_seen=d.last_seen, critical_asset=d.critical_asset,
         summary_json=json.dumps(d.summary, default=str), segment_json=d.segment.model_dump_json(),
-        confidence_json=json.dumps(asdict(d.confidence), default=str), ends_json=json.dumps(d.ends))
+        confidence_json=json.dumps(asdict(d.confidence), default=str), ends_json=json.dumps(d.ends),
+        waits=d.detector in ONE_CONNECTION)
 
 
 def _lookback(cfg: DetectorConfig) -> timedelta:
@@ -123,6 +125,7 @@ def run_detection(ctx: AppContext, *, now: datetime | None = None, window: tuple
                 run = analysis.get_run(conn, KIND)
             previous = datetime.fromisoformat(run["watermark"]) if run is not None and run["watermark"] else None
             if hi is None or (previous is not None and hi <= previous):
+                settle(ctx, generation=lc.generation, now=at)  # what waits is not held up by a collection that stopped
                 return empty
             lo = (previous if previous is not None else hi - cfg.fanout_window) - OVERLAP
         else:
@@ -163,6 +166,7 @@ def run_detection(ctx: AppContext, *, now: datetime | None = None, window: tuple
                                                       late=late, at=at)
             analysis.set_run(conn, KIND, watermark=None if window is not None else hi, ok_at=at,
                              status={s["detector"]: s for s in status_rows})
+        settle(ctx, generation=lc.generation, now=at)
         return DetectionRun(window=(lo, hi), new=new, updated=updated, statuses=status_rows, gaps=list(gaps),
                             late=late)
     except StaleGeneration:

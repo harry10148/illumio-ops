@@ -275,6 +275,8 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     partial = (t("rpt_wk_alerts_partial", since=fmt_time(known_from.isoformat(), inp.tz))
                if known_from is not None and inp.start < known_from else None)
     with base.db() as conn:
+        withdrawn = alert_store.count_alerts(conn, pce_url=pce.url, org_id=pce.org_id, since=inp.start, until=inp.end,
+                                             withdrawn=True)
         alerted = alert_store.alerted_devices(conn, pce_url=pce.url, org_id=pce.org_id, since=inp.start, until=inp.end)
         hosts_since = alert_store.devices_recorded_since(conn, pce_url=pce.url, org_id=pce.org_id)
     top = alerted[:TOP_HOSTS]
@@ -304,7 +306,8 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     # alerts raised before hosts were recorded with them name no host: the ranking cannot count those
     hosts_partial = (t("rpt_wk_alert_hosts_since", since=fmt_time(hosts_since.isoformat(), inp.tz))
                      if hosts_since is not None and hosts_since > inp.start else None)
-    alert_words = (t("rpt_wk_alerts_total", n=f"{alerts.total:,}"), *((partial,) if partial else ()),
+    alert_words = (t("rpt_wk_alerts_total", n=f"{alerts.total:,}"),
+                   *((t("rpt_wk_alerts_withdrawn", n=withdrawn),) if withdrawn else ()), *((partial,) if partial else ()),
                    *(() if alerts_before is not None else (t("rpt_wk_alerts_no_previous"),)))
     severity_share = ShareBlock(
         title=t("rpt_wk_chart_severity"), empty_text=t("rpt_wk_alert_hosts_none"),

@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Added
+
+- Five detectors get a built-in alert rule: account fan-out, unexpected initiating process, pivot chain, surge of
+  blocked attempts and management protocol outside admin groups. No rule read them, so even a high detection stayed on
+  the Detection page (lab: an account on management ports to ten hosts for three weeks). They send high and critical
+  alerts and record the rest. An upgraded install gets them recording only; turn sending on per rule in "Alert rules".
+- A detection rule can say from which severity it sends ("Send from severity"); below it an alert is recorded only.
+- The Detection page says which detectors no alert rule reads.
+
+### Changed
+
+- A detection about one connection that only a network device reported (NetFlow through Flowlink) waits 15 minutes
+  before it alerts, is listed or goes to the SIEM: until then its record may turn out to be the reply half of another
+  connection. One a VEN reported does not wait. On the lab, 28 of a week's 62 medium alerts were such reply halves.
+- An alert already raised for a reply half is withdrawn: kept and marked, out of the list, the counts, the reports and
+  the SIEM ("N withdrawn" under the alert list shows them). The first runs after the upgrade go through the detections
+  kept, so the alert counts of past days go down; the weekly overview says how many were withdrawn.
+- A rule that never saw a high or critical detection alerts once when that detection is still going on (seen in the
+  last 24 hours). It used to be taken as history and never alerted.
+
+### Fixed
+
+- An alert's evidence is found again. It was looked for in the second the alert was raised on, and was empty when a
+  VEN's record replaced the network device's, or when the record was a reply half (31 of 68 alerts on the lab). It now
+  shows the same hosts' connections within 30 minutes, or for a withdrawn alert the connection it was the reply of;
+  when there is none it says whether the traffic is past its retention.
+
 ## [6.20.15] - 2026-12-21
 
 ### Changed

@@ -118,7 +118,7 @@ def test_every_built_in_rule_opens_and_saves_unchanged(context, live_app):
     before = _rules(live_app)
     pack = {rule.id: rule.model_dump(mode="json") for rule in best_practice_rules(notify_new_defaults=True)}
     assert before == pack
-    assert len(before) == 36 and all(r["pack_key"] for r in before.values())
+    assert len(before) == 41 and all(r["pack_key"] for r in before.values())
     page = context.new_page()
     sign_in(page, live_app.url)
     revision = live_app.ctx.settings.current().revision
@@ -198,7 +198,7 @@ OTHER_SHAPES = [
      "throttle": None, "type": "volume", "threshold_mb": 2048.5, "window_minutes": 120, "condition": {}},
     {"name": "lateral with nothing left out", "pack_key": None, "enabled": True, "notify": True, "severity": "critical",
      "cooldown_minutes": 15, "throttle": None, "type": "lateral", "detectors": ["off_hours", "fanout", "data_staging"],
-     "min_severity": "low", "critical_assets_only": True, "exclude": None},
+     "min_severity": "low", "notify_min_severity": "critical", "critical_assets_only": True, "exclude": None},
     {"name": "lateral leaving out addresses", "pack_key": None, "enabled": True, "notify": False, "severity": None,
      "cooldown_minutes": 0, "throttle": None, "type": "lateral", "detectors": ["cross_env"], "min_severity": "high",
      "critical_assets_only": False, "exclude": {"ips": ["10.9.9.9", "10.8.0.0/16"], "labels": [{"key": "role", "values": ["Scanner"]}]}},

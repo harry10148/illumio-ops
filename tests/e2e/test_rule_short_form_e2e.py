@@ -14,7 +14,7 @@ from tests.e2e.conftest import sign_in
 SCENARIOS = {"detector:pivot_chain": "lateral", "system:disk_low": "system"}
 # what the short form shows, by the controls' names (the event checklist's boxes carry data-event-type, not a name)
 SHORT = {"event": {"name", "threshold", "notify"}, "traffic": {"name", "window_minutes", "threshold", "notify"},
-         "lateral": {"name", "min_severity", "notify"}, "system": {"name", "notify"}}
+         "lateral": {"name", "min_severity", "notify", "notify_min_severity"}, "system": {"name", "notify"}}
 # what the full form has and the scenario's form does not: the type is the scenario's, and "each occurrence" is one event
 NOT_CARRIED = {"event": {"type", "threshold_count"}, "traffic": {"type"}, "lateral": {"type"}, "system": {"type"}}
 
@@ -159,7 +159,7 @@ SHORT_PROPS = {
     "bandwidth": {"name", "notify", "condition", "threshold_mbps", "window_minutes"},
     "volume": {"name", "notify", "condition", "threshold_mb", "window_minutes"},
     "system": {"name", "notify"},
-    "lateral": {"name", "notify", "min_severity"},
+    "lateral": {"name", "notify", "notify_min_severity", "min_severity"},
 }
 _VALUE = "(e) => e.type === 'checkbox' ? e.checked : e.value"
 _COMMON = {
@@ -199,6 +199,7 @@ BLANK = {   # blank(type) of RuleEditor.tsx
     "volume": _BASE | {"type": "volume", "severity": "medium", "condition": {}, "threshold_mb": 1024, "window_minutes": 60},
     "system": _BASE | {"type": "system", "severity": "high", "check": "pce_health", "cooldown_minutes": 60},
     "lateral": _BASE | {"type": "lateral", "severity": None, "detectors": ["fanout"], "min_severity": "medium",
+                        "notify_min_severity": None,
                         "critical_assets_only": False, "exclude": {"public": True}, "cooldown_minutes": 0},
 }
 
