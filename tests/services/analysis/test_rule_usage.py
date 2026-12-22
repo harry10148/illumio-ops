@@ -217,3 +217,20 @@ def test_a_network_devices_record_of_a_reply_is_no_connection(ctx, pce):
     reply["src"], reply["dst"] = asked["dst"], asked["src"]
     pce.rows[:] = [asked, reply]
     assert rule_usage.rule_usage(ctx, start=START, end=END, now=NOW).no_rule_connections == 2
+
+
+def test_replies_are_judged_with_one_read_per_pair_of_hosts(ctx):
+    """.106: a read per candidate made a week of rule usage run past 20 minutes; its candidates are a few pairs' thousands."""
+    from illumio_ops.domain.flows import normalize_flow, record_key
+    from illumio_ops.services.flowsource import record_echoes
+    first = datetime(2026, 10, 27, 5, tzinfo=UTC)
+    records = {}
+    for i in range(50):
+        raw = raw_flow(1, first + timedelta(minutes=i), first + timedelta(minutes=i), direction="outbound", port=40000 + i)
+        r = normalize_flow(raw | {"client_type": "flowlink", "policy_decision": "unknown"})
+        records[record_key(r)] = r
+    reads = []
+    with ctx.flows().connect() as conn:
+        conn.set_trace_callback(lambda sql: reads.append(sql) if "FROM flows" in sql else None)
+        record_echoes(conn, records)
+    assert len(reads) == 2  # the two directions

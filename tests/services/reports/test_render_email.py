@@ -58,7 +58,7 @@ def _said(page: str) -> str:
 
 def test_subject_counts_findings():
     r = render_email(make_doc(findings=_findings(3)), tz=UTC)
-    assert "Lateral movement and detections" in r.subject and "2026-10-20 – 2026-10-26" in r.subject and "3" in r.subject
+    assert "Lateral movement and detections" in r.subject and "10/20–10/26: 3 to look at" in r.subject
 
 
 def test_three_numbers_each_with_change_direction_and_note():
@@ -83,7 +83,7 @@ def test_the_three_things_to_do_not_every_finding():
     r = render_email(make_doc(findings=findings), tz=UTC)
     for part in (r.text, _said(r.html)):
         assert "What to do first (3)" in part
-        assert "Short enforce." in part and "Findings this addresses (2): Open RDP, Open SMB" in part
+        assert "Short enforce." in part and "Open SMB" not in part  # one sentence each
         assert "Short cross_env_rules." in part and "Short narrow_rules." in part
         assert "1 more to do; see the report." in part
         assert "Short unmanaged." not in part  # the fourth thing is counted, not listed
@@ -172,7 +172,7 @@ def test_link_with_external_url():
 def test_html_escapes_and_uses_shell_colours_only():
     doc = make_doc(
         title="<i>t</i>", kpis=(Kpi(key="a", label="<u>k</u>", value=1, previous=None, note="<s>n</s>"),),
-        findings=(_f("<b>x</b>", "enforce", action_short="<em>short</em>"),),
+        findings=(_f("x", "enforce", action_short="<em>short</em>", action_focus="<b>x</b>"),),
     ).model_copy(update={"conclusion": "<p>c</p>", "caveats": ("<a>cav</a>",)})
     r = render_email(doc, tz=UTC, note="<q>note</q>")
     for raw in ("<b>x</b>", "<i>t</i>", "<u>k</u>", "<s>n</s>", "<em>short</em>", "<p>c</p>", "<a>cav</a>",
@@ -205,7 +205,7 @@ def test_the_text_and_the_html_say_the_same(lang):
 
 def test_zh_tw_body():
     r = render_email(make_doc(lang=Language.ZH_TW, kpis=KPIS), tz=UTC)
-    assert "無上期資料" not in r.text and "［illumio-ops］" in r.subject
+    assert "無上期資料" not in r.text and r.subject.endswith("10/20–10/26：沒有需要處理的項目")
     assert "越低越好" in r.text and "本期沒有需要處理的項目。" in r.html
 
 
@@ -223,17 +223,16 @@ def test_a_report_with_no_key_number_prints_no_heading_over_nothing():
 
 
 def test_the_subject_never_says_nothing_to_act_on_when_rules_were_not_evaluated_or_for_a_custom_report():
-    assert "nothing to act on" in render_email(make_doc(findings=()), tz=UTC).subject
+    assert "nothing to act on" in render_email(make_doc(findings=(), kpis=()), tz=UTC).subject
     held = render_email(make_doc(findings=(), sections=(_unevaluated([("L006", "x")]),)), tz=UTC).subject
     assert "nothing to act on" not in held and "rules not evaluated" in held
     custom = render_email(make_doc(findings=(), report_type=ReportType.CUSTOM), tz=UTC).subject
-    assert "nothing to act on" not in custom and "2026-10-26" in custom and ": " not in custom.split("2026-10-26", 1)[1][:3]
+    assert "nothing to act on" not in custom and custom.endswith(" 10/20–10/26")
 
 
 @pytest.mark.parametrize(("new", "high", "said"), [
-    (157, 7, "high or critical new detections: 7"),
-    (3, 0, "new detections: 3, none high or critical"),
-    (0, 0, "no new detections"),
+    (157, 7, "7 new high-risk detections"),
+    (3, 0, "0 new high-risk detections"),
 ])
 def test_a_detections_subject_says_its_detections_not_nothing_to_act_on(new, high, said):
     doc = make_doc(findings=(), report_type=ReportType.LATERAL_POSTURE, kpis=(

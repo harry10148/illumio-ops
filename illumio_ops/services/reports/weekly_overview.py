@@ -1,6 +1,7 @@
-"""The weekly overview (UI redesign spec §9.2): one page for a manager or a shift handover — the period's alerts,
-the VENs' state, the traffic by decision, the new connections and the policy provisions, each chapter ending with the
-report that holds its detail, and the things to do first from the 19 findings rules and the VENs' state.
+"""The weekly overview (UI redesign spec §9.2): two pages for a manager or a shift handover — the key
+numbers, the things to do first from the 19 findings rules and the VENs' state, the high detections that go on, the
+apps whose traffic changed the most, and four bars of how the week is made up (6.22.0; it had nine pages, half of them
+tables of the numbers the bars draw). The tables behind the numbers are in the XLSX only.
 
 Every number is one a topic report gives for the same data, counted by the same function: alerts by the alert
 store's reads, VENs by ven_status.read_fleet, traffic by flowsource.flow_totals, new connections by
@@ -9,9 +10,9 @@ new_connections.count_new, provisions by eventsource.audit_counts.
 Traffic. Alerts, the inventory and events are read from the install in every mode. Traffic is read from the install's
 store when that keeps the period, else pulled from the PCE here, once, for the previous period and the new
 connections' baseline as well. When the PCE cannot give it — the pull fails, stops at its row limit before the period,
-or returns no flow at all (a period older than what the PCE keeps looks like that) — the two traffic chapters
-say why in one sentence, their two numbers are None with that reason, the rules are reported as not run for that
-reason, and the other three chapters stand: the report is made. A PCE switched meanwhile fails the report as it fails
+or returns no flow at all (a period older than what the PCE keeps looks like that) — the places
+traffic would be say why in one sentence, its numbers are None with that reason, the rules are reported as not run
+for that reason, and the rest stands: the report is made. A PCE switched meanwhile fails the report as it fails
 any other (BindingMismatch, StaleGeneration and the generator's own check are not caught here).
 
 A number of the previous period is given only where that period's records are known to be whole — never a 0 for
@@ -24,6 +25,7 @@ A number of the previous period is given only where that period's records are kn
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -44,14 +46,22 @@ from illumio_ops.domain.report import (
     TableBlock,
     TextBlock,
 )
-from illumio_ops.domain.values import SEVERITY_ORDER, ReportType, Severity
+from illumio_ops.domain.values import (
+    SEVERITY_ORDER,
+    IngestSource,
+    Language,
+    ReportType,
+    Severity,
+)
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.collect.guard import normalize_target, require_same_pce
+from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.eventsource import audit_counts
 from illumio_ops.services.flowsource import (
     LONG_RECORD_DAYS,
     FlowTotals,
+    connections_by_app,
     flow_totals,
     longest_record_days,
 )
@@ -67,6 +77,7 @@ from illumio_ops.services.reports.common import (
     BUCKET_PART,
     DECISION_KEYS,
     SEVERITY_PART,
+    detector_name,
     host_key,
     host_keys,
     mode_word,
@@ -101,10 +112,13 @@ from illumio_ops.services.reports.ven_status import (
 )
 from illumio_ops.settings.schema import PceSettings
 from illumio_ops.store import alerts as alert_store
-from illumio_ops.store.flowdb import binding, workloads
+from illumio_ops.store import detection_annotations
+from illumio_ops.store.detection_annotations import marked
+from illumio_ops.store.flowdb import analysis, binding, workloads
 from illumio_ops.store.flowdb.db import db_day
 
 TOP_HOSTS = 5  # the hosts with the most alerts that are listed
+TOP_ROWS = 5  # detections and apps the page lists; the XLSX lists every one
 PROVISION_USERS = 3  # eventsource.audit_counts keeps an event type's first three users
 DETAIL_MAX = 300  # characters of the PCE's own error the data notes keep; a longer one ends with an ellipsis
 NEW_KINDS = ("new", "admin")
@@ -122,6 +136,8 @@ class Traffic:
     totals: FlowTotals
     before: FlowTotals | None  # the previous period's; None: it cannot be compared with
     new: NewCounts
+    apps: dict[str, int]  # destination app -> connections
+    apps_before: dict[str, int] | None  # None with `before`
     outcomes: list[RuleOutcome]  # the rules' outcomes; empty when the period holds no flow (they did not run)
     coverage: CoverageText
     notes: tuple[str, ...] = ()  # the data notes of a pull
@@ -201,6 +217,10 @@ def _read_traffic(inp: BuildInput, ctx: AppContext, prev_start: datetime, pulled
     before = (flow_totals(ctx, spec.model_copy(update={"start": prev_start, "end": inp.start}))
               if reaches and not long_before and traffic_covered(ctx, prev_start, inp.start, now=inp.now, flows=True)
               else None)
+    app_key = "app"  # the label key the traffic report groups by
+    apps = connections_by_app(ctx, spec, app_key=app_key)
+    apps_before = (connections_by_app(ctx, spec.model_copy(update={"start": prev_start, "end": inp.start}),
+                                      app_key=app_key) if before is not None else None)
     lc = load_lateral_context(ctx, now=inp.now)
     with reads.reading(ctx) as conn:
         new = count_new(ctx, conn, lc, start=inp.start, end=inp.end, tz=inp.tz, now=inp.now, lang=inp.lang,
@@ -209,7 +229,7 @@ def _read_traffic(inp: BuildInput, ctx: AppContext, prev_start: datetime, pulled
         new = dataclasses.replace(new, before=dict.fromkeys(NEW_KINDS), prev_known=False)
     outcomes = (findings.run_rules(ctx, spec, ctx.settings.current().reports.rule_thresholds, inp.lang, now=inp.now)
                 if totals.flows else [])
-    return Traffic(totals=totals, before=before, new=new, outcomes=outcomes,
+    return Traffic(totals=totals, before=before, new=new, apps=apps, apps_before=apps_before, outcomes=outcomes,
                    long_days=longest_record_days(ctx, inp.start, inp.end) if pulled is not None else 0,
                    coverage=coverage_text(ctx, inp.start, inp.end, inp.lang, now=inp.now, tz=inp.tz, flows=True,
                                           reads_log=True),
@@ -247,6 +267,70 @@ def read_traffic(inp: BuildInput, base: AppContext, prev_start: datetime) -> Tra
     return got
 
 
+def _detections(base: AppContext, inp: BuildInput) -> tuple[Section, ...]:
+    """The high and critical detections seen in the period, one row per kind and host, the ones that have gone on the
+    longest first; those marked as known are counted, not listed. Nothing in lightweight mode, which runs no detector
+    (the first page's findings and the lateral posture report say so)."""
+    lang, settings = inp.lang, base.settings.current()
+
+    def t(msg: str, /, **params: object) -> str:
+        return tr(lang, msg, **params)
+    if not collects(settings, IngestSource.TRAFFIC):
+        return ()
+    with reads.reading(base) as conn:
+        rows = analysis.severe_detections_active(conn, inp.start, inp.end)
+    with base.db() as conn:
+        marks = detection_annotations.for_pce(conn, settings.pce.url, settings.pce.org_id)
+    open_rows = [r for r in rows if not marked(r, marks)]
+    groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
+    for r in open_rows:
+        groups.setdefault((str(r["detector"]), str(r["subject_key"])), []).append(r)
+    names = display_names(base, {k for _, k in groups}, lang=lang, period=(inp.start, inp.end))
+    listed = tuple((severity_name(lang, str(g[0]["severity"])), detector_name(lang, kind), names.get(key, key),
+                    min(str(r["first_seen"]) for r in g), max(str(r["last_seen"]) for r in g))
+                   for (kind, key), g in groups.items())
+    table = TableBlock(
+        title=t("rpt_wk_tbl_detections"),
+        columns=(Column(key="severity", label=t("rpt_col_severity")), Column(key="kind", label=t("rpt_col_detector")),
+                 Column(key="host", label=t("rpt_wk_col_subject"), kind="host"),
+                 Column(key="first", label=t("rpt_col_first_seen"), kind="time"),
+                 Column(key="last", label=t("rpt_col_last_seen"), kind="time")),
+        rows=listed, total_rows=len(listed), empty_text=t("rpt_wk_detections_none"), html_rows=TOP_ROWS,
+        html_rows_always=True, html_note=t("rpt_wk_first_detections", n=TOP_ROWS, total=f"{len(listed):,}"),
+        host_keys=host_keys(host=(host_key({}, key) for _, key in groups)), host_section="alerts")
+    known = len(rows) - len(open_rows)
+    words = (*((t("rpt_wk_detections_known", n=f"{known:,}"),) if known else ()),
+             *((t("rpt_wk_see_report", report=t("rpt_title_lateral_posture")),) if listed else ()))
+    return (Section(id="detections", title=t("rpt_wk_sec_detections"), intro=t("rpt_wk_detections_intro"),
+                    blocks=(table, *((TextBlock(paragraphs=words),) if words else ()))),)
+
+
+def _apps(traffic: Traffic, lang: Language, no_previous: str) -> tuple[Block, ...]:
+    """The apps whose incoming connections changed the most since the previous period; without one, the apps with the
+    most, and why there is nothing to compare with."""
+    def t(msg: str, /, **params: object) -> str:
+        return tr(lang, msg, **params)
+    now, before = traffic.apps, traffic.apps_before
+    app = Column(key="app", label=t("rpt_col_app"))
+    current = Column(key="now", label=t("rpt_wk_col_connections_now"), kind="number")
+    columns: tuple[Column, ...] = (app, current)
+    rows: list[tuple[str | int | float | None, ...]]
+    if before is None:
+        rows = [(a, n) for a, n in sorted(now.items(), key=lambda x: (-x[1], x[0]))]
+        title = t("rpt_wk_tbl_apps_most")
+    else:
+        change = {a: now.get(a, 0) - before.get(a, 0) for a in now.keys() | before.keys()}
+        rows = [(a, now.get(a, 0), before.get(a, 0), n)
+                for a, n in sorted(change.items(), key=lambda x: (-abs(x[1]), x[0])) if n]
+        columns = (*columns, Column(key="before", label=t("rpt_wk_col_connections_before"), kind="number"),
+                   Column(key="change", label=t("rpt_wk_col_change"), kind="number"))
+        title = t("rpt_wk_tbl_apps")
+    table = TableBlock(title=title, columns=columns, rows=tuple(rows), total_rows=len(rows),
+                       empty_text=t("rpt_wk_apps_none"), html_rows=TOP_ROWS, html_rows_always=True,
+                       html_note=t("rpt_wk_first_apps", n=TOP_ROWS, total=f"{len(rows):,}"))
+    return (table, *((TextBlock(paragraphs=(no_previous,)),) if before is None else ()))
+
+
 def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     lang, now = inp.lang, inp.now
     # The install: its alerts, inventory and kept traffic. inp.ctx is the store events are read from — the install's
@@ -257,12 +341,6 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
 
     def t(msg: str, /, **params: object) -> str:
         return tr(lang, msg, **params)
-
-    def see(*reports: str) -> TextBlock:
-        """The sentence a chapter ends with: where its detail is."""
-        titles = [t(r) for r in reports]
-        return TextBlock(paragraphs=(t("rpt_wk_see_report", report=titles[0]) if len(titles) == 1
-                                     else t("rpt_wk_see_reports", first=titles[0], second=titles[1]),))
 
     this, previous = Column(key="now", label=t("rpt_sec_col_this_period"), kind="number"), Column(
         key="before", label=t("rpt_wk_col_previous"), kind="number")
@@ -286,13 +364,13 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         columns=(Column(key="severity", label=t("rpt_col_severity")), this, previous),
         rows=tuple((severity_name(lang, s.value), alerts.by_severity.get(s.value, 0),
                     alerts_before.by_severity.get(s.value, 0) if alerts_before else None) for s in _SEVERITIES),
-        total_rows=len(_SEVERITIES), empty_text="")
+        total_rows=len(_SEVERITIES), empty_text="", xlsx_only=True)
     category_table = TableBlock(
         title=t("rpt_wk_tbl_alerts_category"),
         columns=(Column(key="category", label=t("rpt_col_category")), this, previous),
         rows=tuple((t(key), alerts.by_category[c], alerts_before.by_category[c] if alerts_before else None)
                    for c, key in _CATEGORY_KEYS.items()),
-        total_rows=len(_CATEGORY_KEYS), empty_text="")
+        total_rows=len(_CATEGORY_KEYS), empty_text="", xlsx_only=True)
     hosts_table = TableBlock(
         title=t("rpt_wk_tbl_alert_hosts"),
         columns=(Column(key="host", label=t("rpt_col_host"), kind="host"),
@@ -302,22 +380,14 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         # alerts but none about a host (.135: 3 system alerts) are no "no alert" (6.19.3 acceptance)
         empty_text=t("rpt_wk_alert_hosts_hostless" if sum(alerts.by_severity.values()) else "rpt_wk_alert_hosts_none"),
         limit_note=t("rpt_limit_top_n", n=TOP_HOSTS) if len(alerted) > len(top) else None,
-        host_keys=host_keys(host=(host_key({}, r["key"]) for r in top)), host_section="alerts")
+        host_keys=host_keys(host=(host_key({}, r["key"]) for r in top)), host_section="alerts", xlsx_only=True)
     # alerts raised before hosts were recorded with them name no host: the ranking cannot count those
     hosts_partial = (t("rpt_wk_alert_hosts_since", since=fmt_time(hosts_since.isoformat(), inp.tz))
                      if hosts_since is not None and hosts_since > inp.start else None)
-    alert_words = (t("rpt_wk_alerts_total", n=f"{alerts.total:,}"),
-                   *((t("rpt_wk_alerts_withdrawn", n=withdrawn),) if withdrawn else ()), *((partial,) if partial else ()),
-                   *(() if alerts_before is not None else (t("rpt_wk_alerts_no_previous"),)))
     severity_share = ShareBlock(
         title=t("rpt_wk_chart_severity"), empty_text=t("rpt_wk_alert_hosts_none"),
         parts=tuple(Share(label=severity_name(lang, sv.value), value=alerts.by_severity.get(sv.value, 0),
                           tone=SEVERITY_PART[sv]) for sv in _SEVERITIES))
-    alerts_section = Section(
-        id="alerts", title=t("rpt_wk_sec_alerts"), intro=t("rpt_wk_alerts_intro"),
-        blocks=(TextBlock(paragraphs=alert_words), severity_share, severity_table, category_table, hosts_table,
-                TextBlock(paragraphs=(*((hosts_partial,) if hosts_partial else ()), t("rpt_wk_see_alerts")))))
-
     # ── VENs ────────────────────────────────────────────────────────────────
     fleet = read_fleet(base, now)
     not_online = sum(fleet.counts[b] for b in OUT_OF_CONTACT)
@@ -326,7 +396,7 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         columns=(Column(key="state", label=t("rpt_wk_col_state")),
                  Column(key="n", label=t("rpt_col_managed_hosts"), kind="number")),
         rows=tuple((t(_BUCKET_LABELS[b]), fleet.counts[b]) for b in BUCKETS), total_rows=len(BUCKETS),
-        empty_text="")
+        empty_text="", xlsx_only=True)
     # Out of contact now, with the last heartbeat inside the period: the hosts that went quiet during it.
     lost = [w for w in fleet.offline() if w.last_heartbeat_at
             and inp.start <= datetime.fromisoformat(w.last_heartbeat_at) < inp.end]
@@ -344,7 +414,7 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                  Column(key="bucket", label=t("rpt_ven_col_bucket"))),
         rows=tuple((fleet.name[w.href], w.last_heartbeat_at, t(_BUCKET_KEYS[fleet.buckets[w.href]])) for w in lost),
         total_rows=len(lost), empty_text=lost_none,
-        host_keys=host_keys(host=(w.href for w in lost)), host_section="status")
+        host_keys=host_keys(host=(w.href for w in lost)), host_section="status", xlsx_only=True)
     # The modes of the previous period's last day, from that day's snapshot: only for a period that ends now (the
     # inventory is today's), as the security risk report compares them.
     ends_now = (now.astimezone(inp.tz).date() - inp.end.astimezone(inp.tz).date()).days <= 1
@@ -368,31 +438,26 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                  Column(key="before", label=t("rpt_wk_col_hosts_before"), kind="number")),
         rows=tuple((mode_word(lang, m) if m != "unknown" else t("rpt_ven_unknown"), modes_now[m], mode_before(m))
                    for m in mode_rows),
-        total_rows=len(mode_rows), empty_text="")
-    ven_words = (t("rpt_wk_vens_now_only"), *(() if modes_before is not None else (t("rpt_wk_modes_no_previous"),)))
-    vens_section = Section(
-        id="vens", title=t("rpt_wk_sec_vens"), intro=t("rpt_wk_vens_intro"),
-        blocks=(ShareBlock(title=t("rpt_wk_chart_ven_state"), empty_text=t("rpt_sec_no_hosts"),
-                           parts=tuple(Share(label=t(_BUCKET_LABELS[b]), value=fleet.counts[b], tone=BUCKET_PART[b])
-                                       for b in BUCKETS)),
-                bucket_table, lost_table,
-                modes_share(lang, t("rpt_wk_chart_modes"), modes_now, t("rpt_sec_no_hosts"), modes=mode_rows),
-                modes_table, TextBlock(paragraphs=ven_words),
-                see("rpt_title_ven_status")))
+        total_rows=len(mode_rows), empty_text="", xlsx_only=True)
+    ven_state_share = ShareBlock(
+        title=t("rpt_wk_chart_ven_state"), empty_text=t("rpt_sec_no_hosts"),
+        parts=tuple(Share(label=t(_BUCKET_LABELS[b]), value=fleet.counts[b], tone=BUCKET_PART[b]) for b in BUCKETS))
+    mode_share = modes_share(lang, t("rpt_wk_chart_modes"), modes_now, t("rpt_sec_no_hosts"), modes=mode_rows)
 
     # ── traffic, new connections and the rules ──────────────────────────────
     traffic = read_traffic(inp, base, prev_start)
     with base.flows().connect() as conn:  # the install's store is still this PCE's after a pull that took minutes
         require_same_pce(conn, pce)
-    flow_blocks: tuple[Block, ...]
-    new_blocks: tuple[Block, ...]
+    decision_blocks: tuple[Block, ...]  # the bar on the page, its table in the XLSX
+    new_blocks: tuple[Block, ...] = ()
+    app_blocks: tuple[Block, ...]
     rule_findings: tuple[Finding, ...] = ()
     caveats: tuple[str, ...] = ()
     rules_not_run: str | None  # why the traffic rules did not run (their findings cannot be counted); None: they ran
     if isinstance(traffic, NoTraffic):
         no_flows = t("rpt_wk_no_flows", reason=traffic.reason)
         rules_not_run = no_flows
-        flow_blocks = new_blocks = (TextBlock(paragraphs=(no_flows,)),)
+        decision_blocks = app_blocks = (TextBlock(paragraphs=(no_flows,)),)
         pb: int | None = None
         pb_before: int | None = None
         pb_note: str | None = no_flows
@@ -422,22 +487,13 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                      Column(key="before", label=t("rpt_wk_col_connections_before"), kind="number")),
             rows=tuple((t(DECISION_KEYS[d.decision]), d.connections,
                         by_before[d.decision].connections if by_before is not None else None) for d in decided),
-            total_rows=len(decided), empty_text=t("rpt_no_flows"))
-        undecided = totals.undecided
-        flow_words = ((t("rpt_wk_undecided", flows=f"{undecided.flows:,}", connections=f"{undecided.connections:,}",
-                         pct_flows=flowsections.share_text(lang, undecided.flows, saw.flows),
-                         pct_connections=flowsections.share_text(lang, undecided.connections, saw.connections),
-                         report=t("rpt_title_traffic")),) if undecided.flows
-                      else (t("rpt_wk_all_decided"),) if totals.flows else ())
+            total_rows=len(decided), empty_text=t("rpt_no_flows"), xlsx_only=True)
         # the connections without a decision are a part of the bar: a whole of the decided ones alone would hide them
         decisions_share = decisions_share_block(
             lang, t("rpt_wk_chart_decisions"), ((d.decision, d.connections) for d in decided),
             totals.undecided.connections if totals.flows else 0, t("rpt_no_flows"))
-        flow_blocks = (decisions_share, decisions_table,
-                       TextBlock(paragraphs=(*flow_words,
-                                             *(() if traffic.before is not None or not totals.flows
-                                               else (no_previous("rpt_wk_flows_no_previous"),)))),
-                       see("rpt_title_traffic", "rpt_title_security_risk"))
+        decision_blocks = (decisions_share, decisions_table)
+        app_blocks = _apps(traffic, lang, no_previous("rpt_wk_flows_no_previous") if totals.flows else t("rpt_no_flows"))
         by_now = {d.decision: d for d in decided}
         pb = by_now["potentially_blocked"].connections if totals.flows else None
         pb_before = by_before["potentially_blocked"].connections if by_before is not None and totals.flows else None
@@ -450,12 +506,10 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
             title=t("rpt_wk_tbl_new"),
             columns=(Column(key="kind", label=t("rpt_wk_col_new_kind")), this, previous),
             rows=tuple((t(_NEW_LABELS[k]), new.now[k], new.before[k]) for k in NEW_KINDS),
-            total_rows=len(NEW_KINDS), empty_text="")
-        new_blocks = (new_table,
-                      TextBlock(paragraphs=tuple(x for x in (
-                          new.partial, new.accumulating,
-                          None if new.prev_known else no_previous("rpt_wk_new_no_previous")) if x)),
-                      see("rpt_title_new_connections"))
+            total_rows=len(NEW_KINDS), empty_text="", xlsx_only=True)
+        new_blocks = (new_table,)
+        new_notes = tuple(x for x in (new.partial, new.accumulating,
+                                      None if new.prev_known else no_previous("rpt_wk_new_no_previous")) if x)
         rule_findings = findings.as_findings(traffic.outcomes, lang)
         rules_not_run = None if totals.flows else t("rpt_no_flows")
         rules_section = findings.unevaluated_section(
@@ -463,12 +517,7 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
             table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(totals.flows))
         caveats = caveats_in_order(gaps=traffic.coverage.caveats, undecided=flowsections.undecided_caveat(
             lang, saw, elsewhere=t("rpt_title_traffic")), rollup=rollup_caveat(lang, traffic.long_days))
-        traffic_notes = (*traffic.coverage.lines, *traffic.notes)
-    flows_section = Section(id="flows", title=t("rpt_wk_sec_flows"), intro=t("rpt_wk_flows_intro"),
-                            blocks=tuple(b for b in flow_blocks if not isinstance(b, TextBlock) or b.paragraphs))
-    new_section = Section(id="new_connections", title=t("rpt_wk_sec_new"), intro=t("rpt_wk_new_intro"),
-                          blocks=tuple(b for b in new_blocks if not isinstance(b, TextBlock) or b.paragraphs))
-
+        traffic_notes = (*traffic.coverage.lines, *traffic.notes, *new_notes)
     # ── policy ──────────────────────────────────────────────────────────────
     events = audit_counts(inp.ctx, start=inp.start, end=inp.end, top=0, now=now)
     events_prev = audit_counts(inp.ctx, start=prev_start, end=inp.start, top=0, now=now)
@@ -482,18 +531,19 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         columns=(Column(key="user", label=t("rpt_col_user")),
                  Column(key="n", label=t("rpt_wk_col_provisions"), kind="number")),
         rows=tuple((name, n) for name, n in by_user), total_rows=len(by_user),
-        empty_text=t("rpt_aud_none_provisions") if not provisions else t("rpt_aud_no_user"))
-    policy_section = Section(
-        id="policy", title=t("rpt_wk_sec_policy"), intro=t("rpt_wk_policy_intro"),
-        blocks=(TextBlock(paragraphs=(t("rpt_wk_provisions", n=f"{provisions:,}") if provisions is not None
-                                      else t("rpt_aud_no_events"),)),
-                users_table, see("rpt_title_audit", "rpt_title_policy_diff")))
+        empty_text=t("rpt_aud_none_provisions") if not provisions else t("rpt_aud_no_user"), xlsx_only=True)
+    # ── the chapters: what goes on, what changed, how the week is made up; the tables are in the XLSX ──
+    sections = (
+        *_detections(base, inp),
+        Section(id="apps", title=t("rpt_wk_sec_apps"), intro=t("rpt_wk_apps_intro"), blocks=app_blocks),
+        Section(id="makeup", title=t("rpt_wk_sec_makeup"), blocks=(
+            *decision_blocks, severity_share, ven_state_share, mode_share)),
+        Section(id="detail", title=t("rpt_wk_sec_detail"), blocks=(
+            severity_table, category_table, hosts_table, bucket_table, lost_table, modes_table, *new_blocks,
+            users_table)))
 
     # ── key numbers ─────────────────────────────────────────────────────────
-    # The VENs' findings are the VEN status report's, word for word; the tables they send the reader to are in that
-    # report, so each says so here.
-    in_report = t("rpt_wk_tables_in_report", report=t("rpt_title_ven_status"))
-    of_vens = [f.model_copy(update={"action": f"{f.action} {in_report}"}) for f in ven_findings(fleet, lang)]
+    of_vens = ven_findings(fleet, lang)
     # the rules' findings and the VENs', the most severe first (the rules' before the VENs' of the same severity)
     found = sorted((*rule_findings, *of_vens), key=lambda f: -SEVERITY_ORDER.index(f.severity))
 
@@ -512,7 +562,7 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         Kpi(key="new_alerts", label=t("rpt_wk_kpi_new_alerts"), value=alerts.total,
             previous=alerts_before.total if alerts_before else None, better="neutral", note=partial),
         Kpi(key="vens_not_online", label=t("rpt_wk_kpi_vens_not_online"), value=not_online, previous=None,
-            better="lower", note=t("rpt_wk_vens_now_only")),
+            better="lower", note=None),
         Kpi(key="pb_connections", label=t("rpt_wk_kpi_pb_connections"), value=pb, previous=pb_before, better="lower",
             note=pb_note),
         Kpi(key="critical_high_alerts", label=t("rpt_wk_kpi_critical_high_alerts"), value=alerts.critical_high,
@@ -531,9 +581,12 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         *traffic_notes,
         t("rpt_ven_quality_inventory", at=fmt_time(latest, inp.tz)) if latest else t("rpt_ven_quality_no_inventory"),
         t("rpt_aud_quality_gaps", n=len(events.coverage.gaps)) if events.coverage.gaps else t("rpt_aud_quality_whole"),
-        *((partial,) if partial else ()), *((hosts_partial,) if hosts_partial else ()))
+        *((partial,) if partial else ()), *((hosts_partial,) if hosts_partial else ()),
+        *((t("rpt_wk_alerts_withdrawn", n=withdrawn),) if withdrawn else ()),
+        *(() if alerts_before is not None else (t("rpt_wk_alerts_no_previous"),)),
+        *(() if modes_before is not None else (t("rpt_wk_modes_no_previous"),)))
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_weekly_overview"), period_start=inp.start,
         period_end=inp.end, generated_at=now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(found),
         caveats=caveats, data_quality=quality,
-        sections=(alerts_section, vens_section, flows_section, new_section, policy_section, *rules_section))
+        sections=(*sections, *rules_section))

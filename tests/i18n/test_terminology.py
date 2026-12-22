@@ -315,7 +315,7 @@ def test_what_blocks_a_potentially_blocked_connection_is_full_not_enforcement_in
     assert sorted(k for k, v in EN.items() if vague_en.search(v)) == []
     for lang in (ZH, EN):
         assert "Full" in lang["rpt_sec_coverage_intro"] and "Full" in lang["rpt_act_enforce"]
-        assert "Selective" in lang["rpt_act_enforce"] and "Selective" in lang["rpt_sec_measures_enforcement"]
+        assert "Selective" in lang["rpt_rule_l008_rec"] and "Selective" in lang["rpt_sec_measures_enforcement"]
 
 
 # Built-in event rule names are in sentence case (6.20.11 changed 16 of them; two kept Title Case until 6.20.12).

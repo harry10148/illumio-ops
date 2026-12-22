@@ -129,7 +129,8 @@ def accounting_lines(acc: Accounting, lang: Language, *, kept_from: datetime | N
 
     def n(v: int) -> str:
         return f"{v:,}"
-    lines = [translate(lang, "rpt_quality_records", {"records": n(acc.records), "counted": n(acc.counted),
+    lines = [translate(lang, "rpt_quality_records_short", {"records": n(acc.records), "counted": n(acc.counted)}),
+             translate(lang, "rpt_quality_records", {"records": n(acc.records), "counted": n(acc.counted),
                                                       "other_end": n(acc.other_end), "copies": n(acc.copies),
                                                       "echoes": n(acc.echoes)})]
     if acc.counted_ingested:

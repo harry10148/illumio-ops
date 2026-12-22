@@ -53,7 +53,7 @@ from illumio_ops.domain.report import (
     TableBlock,
     techniques_text,
 )
-from illumio_ops.domain.values import Language, PortClass, Severity
+from illumio_ops.domain.values import Language, PortClass, ReportType, Severity
 from illumio_ops.services import flowsource
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.context import AppContext
@@ -530,7 +530,7 @@ def as_findings(outcomes: list[RuleOutcome], lang: Language) -> tuple[Finding, .
             hosts=o.hosts[:FINDING_HOSTS_MAX], hosts_more=max(0, len(o.hosts) - FINDING_HOSTS_MAX),
             hosts_top=o.hosts_top,
             action_short=tr(lang, ACTION_SHORT_KEYS[code]),
-            action_focus=tr(lang, "rpt_act_focus", finding=name, top=o.focus) if o.focus else ""))
+            action_focus=tr(lang, "rpt_act_focus", top=o.focus) if o.focus else "", home=ReportType.SECURITY_RISK))
     return tuple(out)
 
 

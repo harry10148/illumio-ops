@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Changed
+
+- The weekly overview is two pages instead of nine: the key numbers, three things to do, the high detections that go
+  on, the apps whose connections changed the most and four bars. The tables behind them are in the XLSX.
+- A finding is explained in one report. The others give a critical or high one a line, count the rest and name the
+  report that explains them. Terms are explained once, at the end; data notes past the first two fold, except those
+  that say a number is incomplete.
+- A thing to do is one sentence and where to start. The email subject is the report, its dates and two numbers; the
+  "[illumio-ops]" prefix is gone — change a mail rule that filters on it.
+- Potentially Blocked, Blocked and policy coverage are counted in connections in every report; security risk and the
+  app summary counted flow records. Numbers of a report made before this version are not compared with.
+- Firewall tampering and a cloned agent are "high" in the audit report, as in their alerts.
+
+### Fixed
+
+- A connection's decision is the stricter of the two its hosts reported. One the source let out and the destination
+  would block was counted as allowed (lab: 3.4 of a week's 3.6 million "allowed" connections). The upgrade puts the
+  traffic kept right (lab, 89 seconds); the allowed share goes down and Potentially Blocked goes up.
+- The bytes of a connection still open are no longer added up: the PCE reports them as a running total every five
+  minutes. Its volume counts once, when it closes. The hourly volumes the volume detector learned from before the
+  upgrade stay as they were until they age out, so it is less sensitive for up to 15 days.
+- Rule usage: replies, connections without a VEN at either end and what the VEN lets through by itself are not
+  counted as "no rule allows"; a disabled ruleset's rules are listed as disabled, not as unused.
+- Readiness: an app without a host with a VEN is not scored, "ready" means grade A only, and the connections the
+  draft would block count those blocked at the source.
+- Pending policy changes: a draft that puts a Deny Rule into force is high risk.
+- The opening sentences of VEN status and readiness add up to the total they give.
+
 ## [6.21.0] - 2026-12-22
 
 ### Added

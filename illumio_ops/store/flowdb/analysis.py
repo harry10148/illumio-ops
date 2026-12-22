@@ -277,6 +277,15 @@ def detections_first_seen_between(conn: sqlite3.Connection, start: datetime, end
     return rows, int(total)
 
 
+def severe_detections_active(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[sqlite3.Row]:
+    """The high and critical detections seen in [start, end), whenever they first appeared: the most severe first,
+    then the one that has gone on the longest."""
+    rank = " ".join(f"WHEN '{s.value}' THEN {i}" for i, s in enumerate(SEVERITY_ORDER))
+    return conn.execute(f"SELECT * FROM detections WHERE first_seen < ? AND last_seen >= ? AND severity IN "
+                        f"('high', 'critical') AND {CURRENT} ORDER BY CASE severity {rank} ELSE -1 END DESC, first_seen, id",
+                        (db_time(end), db_time(start))).fetchall()
+
+
 def detection_counts(conn: sqlite3.Connection, start: datetime, end: datetime) -> dict[str, tuple[int, int]]:
     """detector -> (detections first seen in [start, end), how many of them high or critical)."""
     return {r[0]: (r[1], r[2]) for r in conn.execute(

@@ -3,9 +3,7 @@ report, its XLSX and its email all read this one grouping."""
 import pytest
 
 from illumio_ops.domain.actions import (
-    ACTION_FOCUS_MAX,
     ACTION_ORDER,
-    ACTION_TITLES_MAX,
     TOP_ACTIONS,
     action_number,
     group_actions,
@@ -37,7 +35,7 @@ def test_the_registered_codes():
         "new_connections", "ven_offline", "ven_tamper", "ven_sync", "ven_compat", "rw_priority", "rw_unsorted",
         "rw_safe", "rw_idle")
     assert len(set(ACTION_ORDER)) == len(ACTION_ORDER)
-    assert (TOP_ACTIONS, ACTION_TITLES_MAX, ACTION_FOCUS_MAX) == (3, 4, 2)
+    assert TOP_ACTIONS == 3
 
 
 def test_same_code_is_one_thing_and_the_worst_comes_first():
@@ -90,18 +88,15 @@ def test_every_finding_belongs_to_exactly_one_thing(findings):
     for a in got:  # within one thing: the most severe first, then as the report lists them
         ranks = [(-list(Severity).index(findings[i].severity), i) for i in a.findings]
         assert ranks == sorted(ranks) and a.severity is findings[a.findings[0]].severity
-        assert len(a.titles) + a.titles_more == len(a.findings)
 
 
-def test_six_findings_in_one_thing_list_four_titles_and_two_focus_sentences():
+def test_one_thing_is_one_sentence_and_where_the_most_severe_one_says_to_start():
     findings = (f(M, "enforce", title="m1", focus=""), f(H, "enforce", title="h1", focus="Most: app-01."),
-                f(M, "enforce", title="m2", focus="Most: db-01."), f(L, "enforce", title="l1", focus="Most: x."),
-                f(C, "enforce", title="c1", focus=""), f(M, "enforce", title="m3", focus="Most: y."))
+                f(M, "enforce", title="m2", focus="Most: db-01."), f(C, "enforce", title="c1", focus=""))
     (a,) = group_actions(findings)
-    assert a.findings == (4, 1, 0, 2, 5, 3)
-    assert a.titles == ("c1", "h1", "m1", "m2") and a.titles_more == 2
-    assert a.focus == ("Most: app-01.", "Most: db-01.")
-    assert a.short == "do enforce (c1)" and a.severity is C
+    assert a.findings == (3, 1, 0, 2) and a.short == "do enforce (c1)" and a.severity is C
+    assert a.focus == "Most: app-01."  # the most severe one that says so
+    assert group_actions((f(M, "enforce"),))[0].focus == ""
 
 
 def test_the_fourth_thing_has_no_number_on_the_first_page():
@@ -111,17 +106,3 @@ def test_the_fourth_thing_has_no_number_on_the_first_page():
 
 def test_nothing_to_do():
     assert group_actions(()) == () and top_actions(()) == ((), 0) and action_number(()) == {}
-
-
-def test_the_same_focus_sentence_is_said_once():
-    """Two findings of one thing that name the same "most of it" give one sentence, and the next different one
-    takes the freed place (in the order of the findings, the most severe first)."""
-    got = group_actions((f(M, "enforce", title="a", focus="db-01 has the most."),
-                         f(H, "enforce", title="b", focus="db-01 has the most."),
-                         f(M, "enforce", title="c", focus=""),
-                         f(M, "enforce", title="d", focus="web-02 has the most."),
-                         f(M, "enforce", title="e", focus="db-01 has the most."),
-                         f(M, "enforce", title="g", focus="app-03 has the most.")))
-    (action,) = got
-    assert action.focus == ("db-01 has the most.", "web-02 has the most.")
-    assert len(action.focus) <= ACTION_FOCUS_MAX and action.findings == (1, 0, 2, 3, 4, 5)

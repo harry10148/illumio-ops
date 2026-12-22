@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
 
 
@@ -27,3 +28,10 @@ def move_pce(conn: sqlite3.Connection, *, old_url: str, new_url: str, org_id: st
     """The same PCE moved to a new address (System › PCE connection, decision D3): its rows follow it."""
     return int(conn.execute("UPDATE detection_annotations SET pce_url = ? WHERE pce_url = ? AND org_id = ?",
                             (new_url, old_url, org_id)).rowcount)
+
+
+def marked(row: sqlite3.Row, marks: Sequence[sqlite3.Row]) -> bool:
+    """A mark (of for_pce) covers this detection: its fingerprint, or its host for the whole detector."""
+    return any(mark["detector"] == row["detector"] and
+               (mark["fingerprint"] == row["fingerprint"] if mark["fingerprint"] is not None
+                else mark["subject_key"] == row["subject_key"]) for mark in marks)

@@ -22,7 +22,7 @@ from illumio_ops.domain.report import (
     TableBlock,
     TextBlock,
 )
-from illumio_ops.domain.values import SEVERITY_ORDER, Language, Severity
+from illumio_ops.domain.values import SEVERITY_ORDER, Language, ReportType, Severity
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.analysis.tamper import list_annotations
 from illumio_ops.services.context import AppContext
@@ -208,7 +208,7 @@ def ven_findings(fleet: Fleet, lang: Language) -> list[Finding]:
             why=t("rpt_ven_find_compat_why"), action=t("rpt_ven_find_compat_action"), action_code="ven_compat",
             action_short=t("rpt_act_ven_compat")))
     found.sort(key=lambda f: -SEVERITY_ORDER.index(f.severity))
-    return found
+    return [f.model_copy(update={"home": ReportType.VEN_STATUS}) for f in found]
 
 
 def build_ven_status(inp: BuildInput) -> ReportDocument:

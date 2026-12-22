@@ -62,12 +62,6 @@ def _host_rows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list
                         f"AND first_seen < ? AND {analysis.CURRENT}", (db_time(start), db_time(end))).fetchall()
 
 
-def _marked(row: sqlite3.Row, marks: list[sqlite3.Row]) -> bool:
-    return any(mark["detector"] == row["detector"] and
-               (mark["fingerprint"] == row["fingerprint"] if mark["fingerprint"] is not None
-                else mark["subject_key"] == row["subject_key"]) for mark in marks)
-
-
 def _period_alerts(ctx: AppContext, pce_url: str, org_id: str, start: datetime,
                    end: datetime) -> list[sqlite3.Row]:
     out: list[sqlite3.Row] = []
@@ -192,7 +186,7 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
          shown(str(row["subject_key"])),
          row["first_seen"], row["last_seen"], row["occurrences"],
          tr(lang, "rpt_yes") if row["critical_asset"] else tr(lang, "rpt_no"),
-         tr(lang, "rpt_yes") if _marked(row, marks) else tr(lang, "rpt_no"))
+         tr(lang, "rpt_yes") if detection_annotations.marked(row, marks) else tr(lang, "rpt_no"))
         for row in detection_rows)
     detail = TableBlock(
         title=tr(lang, "rpt_det_tbl_list"),

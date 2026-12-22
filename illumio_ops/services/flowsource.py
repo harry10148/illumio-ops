@@ -329,20 +329,29 @@ def record_echoes(conn: Any, records: dict[str, FlowRecord]) -> set[str]:
     candidates = {k for k, row in rows.items() if candidate(row)}
     if not candidates:
         return set()
-    stored: dict[int, EchoRow] = {}
-    for k in sorted(candidates):
+    # One read per two addresses and protocol, over the time all their candidates span: a busy pair has thousands of
+    # candidates a day, and a read for each went over the pair's records every time (one week of rule usage on .106 had
+    # not ended after 20 minutes). Records outside a candidate's own window change nothing: echoes() checks each
+    # candidate's window itself.
+    spans: dict[tuple[str, str, int], tuple[datetime, datetime]] = {}
+    for k in candidates:
         r = records[k]
-        lo, hi = db_time(r.first_detected - MIRROR_WINDOW), db_time(r.last_detected + MIRROR_WINDOW)
-        for s in conn.execute("SELECT id, record_key, src_ip, dst_ip, port, proto, ingest, policy_decision, "
-                              "first_detected, last_detected FROM flows WHERE ((src_ip = ? AND dst_ip = ?) OR (src_ip = ? AND dst_ip = ?)) "
-                              "AND proto = ? AND last_detected >= ? AND first_detected <= ?",
-                              (r.dst_ip, r.src_ip, r.src_ip, r.dst_ip, r.proto, lo, hi)):
-            if s["record_key"] not in records:  # one read live as well is there as read
-                stored[s["id"]] = EchoRow(key=("stored", s["id"]), src_ip=s["src_ip"], dst_ip=s["dst_ip"],
-                                          port=s["port"], proto=s["proto"], ingest=bool(s["ingest"]),
-                                          blocked=s["policy_decision"] == BLOCKED,
-                                          first=datetime.fromisoformat(s["first_detected"]),
-                                          last=datetime.fromisoformat(s["last_detected"]))
+        pair = (min(r.src_ip, r.dst_ip), max(r.src_ip, r.dst_ip), r.proto)
+        lo, hi = spans.get(pair, (r.first_detected, r.last_detected))
+        spans[pair] = (min(lo, r.first_detected), max(hi, r.last_detected))
+    stored: dict[int, EchoRow] = {}
+    for (a, b, proto), (lo, hi) in sorted(spans.items()):
+        for src, dst in {(a, b), (b, a)}:
+            for s in conn.execute("SELECT id, record_key, src_ip, dst_ip, port, proto, ingest, policy_decision, "
+                                  "first_detected, last_detected FROM flows WHERE src_ip = ? AND dst_ip = ? "
+                                  "AND proto = ? AND last_detected >= ? AND first_detected <= ?",
+                                  (src, dst, proto, db_time(lo - MIRROR_WINDOW), db_time(hi + MIRROR_WINDOW))):
+                if s["record_key"] not in records:  # one read live as well is there as read
+                    stored[s["id"]] = EchoRow(key=("stored", s["id"]), src_ip=s["src_ip"], dst_ip=s["dst_ip"],
+                                              port=s["port"], proto=s["proto"], ingest=bool(s["ingest"]),
+                                              blocked=s["policy_decision"] == BLOCKED,
+                                              first=datetime.fromisoformat(s["first_detected"]),
+                                              last=datetime.fromisoformat(s["last_detected"]))
     found = echoes([*rows.values(), *stored.values()], echo_store.recurrence(conn),
                    judge=lambda row: row.key in candidates)
     return {k for k in candidates if k in found}
@@ -853,6 +862,22 @@ def label_mix(ctx: AppContext, spec: FilterSpec, *, app_key: str, env_key: str, 
     return LabelMix(unlabeled_app_flows=r[0] or 0, same_env_connections=r[1] or 0, cross_env_connections=r[2] or 0,
                     unknown_env_connections=r[3] or 0, unmanaged_into_apps=[(a, n, s) for a, n, s in into[:top]],
                     unmanaged_into_apps_total=len(into))
+
+
+def connections_by_app(ctx: AppContext, spec: FilterSpec, *, app_key: str) -> dict[str, int]:
+    """Destination app label -> connections, over the rows flow_totals counts; a destination without the label is
+    left out (an address outside, an unlabeled host: no app)."""
+    fdb, gen, settings = _store_read(ctx)
+    with fdb.connect() as conn:
+        require_same_pce(conn, settings.pce)
+        for name, fn in sql_functions().items():
+            conn.create_function(name, -1, fn, deterministic=True)
+        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        rows = conn.execute(f"SELECT {_label_of('dst')} AS app, SUM(f.num_connections) FROM flows f WHERE {where} "
+                            "GROUP BY 1", [app_key, *params]).fetchall()
+    if fdb.generation != gen:
+        raise StaleGeneration
+    return {str(app): int(n or 0) for app, n in rows if app}
 
 
 class ProtoTotals(BaseModel):

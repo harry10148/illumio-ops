@@ -427,7 +427,7 @@ HOST_TABLES = {  # report type -> (section, column, the part of the host page it
                             ("tamper", "host", "tamper")},
     ReportType.SECURITY_RISK: {("rw_hosts", "host", "ransomware")},
     ReportType.TRAFFIC: {("label_hygiene", "host", None)},
-    ReportType.WEEKLY_OVERVIEW: {("alerts", "host", "alerts"), ("vens", "host", "status")},
+    ReportType.WEEKLY_OVERVIEW: {("detections", "host", "alerts"), ("detail", "host", "alerts"), ("detail", "host", "status")},
 }
 
 

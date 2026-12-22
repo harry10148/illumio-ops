@@ -5,7 +5,8 @@
 - a table column that is blank on every row is not printed;
 - one data note when none of the key numbers has a previous period to compare with (it replaces the "No previous
   period" line that sat under every number);
-- a data note said twice is said once;
+- a data note said twice is said once; the ones that say a number is incomplete come first, and the page shows those
+  (two notes at least) and folds the others;
 - the key numbers a report's first page leads with (domain/conclusion.py LEAD_KPIS) come first, in that order; the
   others follow in the builder's order. No number is added, dropped or changed;
 - one data note when a table names hosts the console has a page for and no external address is set (gui_base, which
@@ -14,6 +15,9 @@ A part that is missing for another reason (an unset setting, an analysis not run
 module's: its builder leaves it out and says why in the data notes (hints.py).
 Called by generate (and by the tests that build a report directly)."""
 from __future__ import annotations
+
+import re
+from functools import cache
 
 from illumio_ops.domain.conclusion import LEAD_KPIS
 from illumio_ops.domain.report import (
@@ -27,7 +31,8 @@ from illumio_ops.domain.report import (
     TableBlock,
     TextBlock,
 )
-from illumio_ops.domain.values import ReportType
+from illumio_ops.domain.values import Language, ReportType
+from illumio_ops.i18n import dictionary
 from illumio_ops.services.reports.common import host_url, tr
 
 NOTHING = "nothing"  # the closing section's id
@@ -40,6 +45,28 @@ UNEVALUATED = "findings"
 # same sentence in place of "no traffic to evaluate the rules on" (render_html.to_do); any other empty table there
 # is read as "no traffic", as before.
 NOT_RUN_REASONS = ("rpt_wk_rules_no_flows",)
+
+
+NOTES_SHOWN = 2
+# The data notes that say a number is of less (or more) than the period: shown first and never folded.
+INCOMPLETE_NOTES = (
+    "rpt_quality_gap", "rpt_quality_gaps_more", "rpt_quality_ondemand_none", "rpt_quality_ondemand_earliest",
+    "rpt_quality_ondemand_capped", "rpt_quality_ondemand_truncated", "rpt_quality_ondemand_long_records",
+    "rpt_quality_archive_missing", "rpt_quality_archive_truncated", "rpt_quality_archive_unreadable",
+    "rpt_quality_analysis_failed", "rpt_quality_old_days", "rpt_quality_records_unaccounted",
+    "rpt_quality_short_history", "rpt_aud_quality_gaps", "rpt_pu_quality_truncated", "rpt_ven_quality_no_inventory",
+    "rpt_wk_no_flows", "rpt_wk_pce_error", "rpt_wk_alerts_partial", "rpt_rhc_quality_unparsed")
+
+
+@cache
+def _incomplete_patterns(lang: Language) -> tuple[re.Pattern[str], ...]:
+    words = dictionary(lang)
+    return tuple(re.compile(".*".join(re.escape(x) for x in re.split(r"\{[^}]*\}", words[k])), re.DOTALL)
+                 for k in INCOMPLETE_NOTES)
+
+
+def _incomplete(note: str, lang: Language) -> bool:
+    return any(p.fullmatch(note) for p in _incomplete_patterns(lang))
 
 
 def _empty(block: Block) -> bool:
@@ -57,7 +84,8 @@ def _empty(block: Block) -> bool:
 def holds_nothing(section: Section) -> bool:
     """Every block is a table without rows or a chart without a value (a section with words is not judged, and
     the rules section always stands: see UNEVALUATED)."""
-    return section.id != UNEVALUATED and bool(section.blocks) and all(_empty(b) for b in section.blocks)
+    return section.id != UNEVALUATED and bool(section.blocks) and all(_empty(b) for b in section.blocks) and not all(
+        isinstance(b, TableBlock) and b.xlsx_only for b in section.blocks)
 
 
 def _line(section: Section) -> str:
@@ -110,5 +138,7 @@ def finish(doc: ReportDocument) -> ReportDocument:
                             blocks=(TextBlock(paragraphs=tuple(_line(s) for s in folded)),)))
     else:
         kept = list(doc.sections)
-    return doc.model_copy(update={"data_quality": tuple(notes), "sections": tuple(kept),
+    first = [n for n in notes if _incomplete(n, doc.lang)]
+    notes = [*first, *(n for n in notes if n not in first)]
+    return doc.model_copy(update={"data_quality": tuple(notes), "notes_shown": max(NOTES_SHOWN, len(first)), "sections": tuple(kept),
                                   "kpis": _lead_first(doc.report_type, doc.kpis)})

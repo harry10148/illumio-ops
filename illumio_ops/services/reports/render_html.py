@@ -18,6 +18,7 @@ from functools import cache
 from importlib import resources
 
 from illumio_ops.domain.actions import TopAction, action_number, top_actions
+from illumio_ops.domain.conclusion import REPORT_TITLE_KEYS
 from illumio_ops.domain.report import (
     BAR_POINT_CAP,
     CELL_SOFT_MAX,
@@ -135,7 +136,11 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
   font-weight: 600; font-size: 13px; display: grid; place-items: center; }
 .action-body { min-width: 0; overflow-wrap: anywhere; }
 .action-short { font-weight: 600; }
-.action-solves, .action-focus { display: block; color: var(--text-3); font-size: var(--fs-body); margin: 2px 0 0; }
+.action-focus { font-weight: 600; }
+.finding-lines { list-style: none; margin: 0 0 8px; padding: 0; }
+.finding-lines li { padding: 6px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere;
+  break-inside: avoid; }
+.notes-more summary { cursor: pointer; color: var(--text-3); }
 .top-actions p { margin: 4px 0 0; }
 .finding { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 0 0 10px;
   break-inside: avoid; }
@@ -153,10 +158,7 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
    a table that only fits that way (it marks it) draws its share bars half as long. */
 .report-table--tight .share-bar { width: 36px; }
 .notes-list li { margin: 0 0 4px; }
-/* 6.19.0: the meaning of the words a reader new to Illumio meets — the first page's box, the closing part's list */
-.terms-box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 0 0 var(--space-6);
-  font-size: var(--fs-ui); overflow-wrap: anywhere; break-inside: avoid; }
-.terms-box strong { display: block; margin-bottom: 4px; }
+/* 6.19.0: the meaning of the words a reader new to Illumio meets */
 .terms { margin: 0; display: grid; grid-template-columns: minmax(7em, max-content) minmax(0, 1fr);
   gap: 4px 14px; overflow-wrap: anywhere; }
 .terms dt { font-weight: 600; }
@@ -170,6 +172,24 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
      with what it heads; a card, a number and a thing to do are never split. */
   .cover { min-height: 0; padding-top: 0; margin-bottom: var(--space-6); break-after: auto; }
   .toc { break-after: auto; margin-bottom: var(--space-6); }
+  /* The weekly overview is two pages: no contents, tighter gaps. */
+  body[data-short] .toc { display: none; }
+  body[data-short] .cover { margin-bottom: var(--space-3); padding-bottom: 0; }
+  body[data-short] :is(.first-page, .findings, .other-kpis) { margin-bottom: var(--space-4); }
+  body[data-short] .top-actions { margin-top: var(--space-4); }
+  body[data-short] .top-action { padding: 6px 12px; }
+  body[data-short] .finding-lines li { padding: 3px 0; }
+  body[data-short] .chapter { margin: 0 0 var(--space-3); padding-top: 0; padding-bottom: 0; }
+  body[data-short] .chapter-head { margin-bottom: var(--space-2); padding-bottom: var(--space-1); }
+  body[data-short] .chapter .section-intro { margin-bottom: var(--space-2); }
+  body[data-short] .chapter h3 { margin: var(--space-4) 0 var(--space-2); }
+  body[data-short] .table-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-6); }
+  body[data-short] .report-table :is(td, th) { padding-top: 3px; padding-bottom: 3px; }
+  /* the closing part is its few lines, without a heading each */
+  body[data-short] .part-title, body[data-short] #terms > .chapter-head, body[data-short] #notes > .chapter-head,
+  body[data-short] .section-intro + .subtable-label { display: none; }
+  body[data-short] :is(#terms, #notes) { border-left: 0; padding-left: 0; margin: 0; font-size: var(--fs-mini); }
+  body[data-short] p.note { margin: var(--space-1) 0; }
   .chapter { break-before: auto; }
   .finding { break-inside: avoid; }
   /* What stands between a table's title and its rows (the builder's "only the top N", a sentence said once for a
@@ -523,7 +543,9 @@ def _table(t: TableBlock, sheet: str, tz: tzinfo | None, lang: Language, *, base
     cap = ""
     if len(t.rows) > len(shown):
         said = f"{t.html_note} " if t.html_note and own is not None else ""
-        words = (tr(lang, "rpt_rows_capped", shown=f"{len(shown):,}", total=f"{len(t.rows):,}", sheet=sheet) if beside
+        # the builder's sentence says which rows these are and of how many: only where the rest is follows it
+        words = (tr(lang, "rpt_rows_whole_in_sheet", sheet=sheet) if beside and said and t.html_rows_always
+                 else tr(lang, "rpt_rows_capped", shown=f"{len(shown):,}", total=f"{len(t.rows):,}", sheet=sheet) if beside
                  else tr(lang, "rpt_rows_capped_no_xlsx", shown=f"{len(shown):,}", total=f"{meant:,}") if len(shown) < meant
                  else "")
         # sorting orders the rows the page holds, not the ones left out: said on screen (paper cannot be sorted)
@@ -605,7 +627,7 @@ def _section_body(s: Section, names: dict[int, str], tz: tzinfo | None, lang: La
     parts = [f'<p class="section-intro">{_esc(s.intro)}</p>'] if s.intro else []
     if s.workbench_link:
         parts.append(f'<p class="section-link"><a href="{_esc(s.workbench_link)}">{_esc(tr(lang, "rpt_open_in_workbench"))}</a></p>')
-    blocks = list(s.blocks)
+    blocks = [b for b in s.blocks if not (isinstance(b, TableBlock) and b.xlsx_only)]
     i = 0
     while i < len(blocks):
         block = blocks[i]
@@ -617,7 +639,11 @@ def _section_body(s: Section, names: dict[int, str], tz: tzinfo | None, lang: La
             i += 2
             continue
         i += 1
-        if isinstance(block, TableBlock):
+        if isinstance(block, ShareBlock) and isinstance(nxt, ShareBlock):  # two bars share a row, as narrow tables do
+            parts.append(f'<div class="table-pair"><div>{_share(block, f"chart-{s.id}-{i}")}</div>'
+                         f'<div>{_share(nxt, f"chart-{s.id}-{i + 1}")}</div></div>')
+            i += 1
+        elif isinstance(block, TableBlock):
             parts.append(one(block))
         elif isinstance(block, BarBlock):
             parts.append(_bars(block, lang))
@@ -696,33 +722,12 @@ def compared(doc: ReportDocument) -> str:
     return tr(lang, "rpt_compared_head") + gap.join(tr(lang, key, names=sep.join(names)) + end for key, names in parts)
 
 
-def worst_finding(doc: ReportDocument) -> str:
-    """One sentence naming the most serious critical or high finding and where most of it is, or "". The 6.19.1
-    reader test (three runs) read the traffic report's first page as totals with nothing to start from, though it
-    counted five such findings: the count said how many, not which. Only the four types the glossary is for."""
-    if doc.report_type not in glossary.GLOSSARY_TYPES:
-        return ""
-    # the lead finding of the first thing to do: the first of the most severe findings named another host than the
-    # first thing to do when several were high (6.19.2 preview reader test, .135: "nagios" above an action on infra)
-    top, _ = top_actions(doc.findings)
-    if not top or top[0].severity not in (Severity.CRITICAL, Severity.HIGH):
-        return ""
-    worst = doc.findings[top[0].findings[0]]
-    what = worst.action_focus or worst.title
-    if not what.endswith(("。", ".", "！", "!", "？", "?")):  # a title is no sentence: close it as one
-        what += "。" if doc.lang is Language.ZH_TW else "."
-    return tr(doc.lang, "rpt_worst_finding", severity=tr(doc.lang, "severity_" + worst.severity.value), what=what)
-
-
 def _verdict(doc: ReportDocument) -> str:
-    """Under the cover's sentence, before anything else: what got worse or better since the previous period, and
-    the most serious finding. The 6.19.1 reader test read "maturity 47, unchanged" as "risk unchanged" in all three
+    """Under the cover's sentence, before anything else: what got worse or better since the previous period (the most
+    serious finding is the first thing to do, a few lines down). The 6.19.1 reader test read "maturity 47, unchanged" as "risk unchanged" in all three
     runs: the sentence saying four numbers got worse came after the glossary and the numbers."""
-    lines = [(role, s) for role, s in (("compared", compared(doc)), ("worst-finding", worst_finding(doc))) if s]
-    if not lines:
-        return ""
-    return ('<div class="verdict" data-role="verdict">'
-            + "".join(f'<p data-role="{role}">{_esc(s)}</p>' for role, s in lines) + "</div>")
+    said = compared(doc)
+    return f'<div class="verdict" data-role="verdict"><p data-role="compared">{_esc(said)}</p></div>' if said else ""
 
 
 def _lead(doc: ReportDocument) -> str:
@@ -861,23 +866,12 @@ def todo_sentences(doc: ReportDocument, todo: ToDo) -> list[tuple[str, Section |
     return out
 
 
-def solves_titles(a: TopAction, lang: Language) -> list[str]:
-    """The findings one thing to do addresses, by title; the last item counts the ones not named."""
-    return [*a.titles, *([tr(lang, "rpt_actions_titles_more", n=a.titles_more)] if a.titles_more else [])]
-
-
 def _action(n: int, a: TopAction, lang: Language) -> str:
-    sep = tr(lang, "rpt_list_sep")
-    titles = [f'<a href="#finding-{i + 1}">{_esc(title)}</a>' for i, title in zip(a.findings, a.titles, strict=False)]
-    titles += [_esc(x) for x in solves_titles(a, lang)[len(a.titles):]]
-    # the sentence is escaped whole, then the titles (each escaped, each a link to its card) take their place
-    solves = _esc(tr(lang, "rpt_actions_solves", n=len(a.findings), titles=_SLOT)).replace(_SLOT, _esc(sep).join(titles))
-    focus = "".join(f'<span class="action-focus" data-role="action-focus">{_esc(x)}</span>' for x in a.focus)
+    gap = "" if lang is Language.ZH_TW else " "
+    focus = f'{gap}<span class="action-focus" data-role="action-focus">{_esc(a.focus)}</span>' if a.focus else ""
     return (f'<li class="top-action" data-role="top-action" id="action-{n}"><span class="action-num">{n}</span>'
             f'<div class="action-body">{_badge(a.severity, lang)}'
-            f'<span class="action-short" data-role="action-short">{_esc(a.short)}</span>'
-            f'<span class="action-solves" data-role="action-solves">{solves}</span>'
-            f"{focus}</div></li>")
+            f'<span class="action-short" data-role="action-short">{_esc(a.short)}</span>{focus}</div></li>')
 
 
 def _top_actions(todo: ToDo, doc: ReportDocument, lang: Language) -> str:
@@ -925,17 +919,56 @@ def _card(i: int, f: Finding, number: int | None, lang: Language) -> str:
             + (f"<dl>{parts}</dl>" if parts else "") + f"{_chips(f.techniques)}</article>")
 
 
+_SENTENCE_END = re.compile(r"[。；]|[.;](?=\s)")
+
+
+def _first_sentence(text: str) -> str:
+    """The first sentence of what a finding found, closed as one: the one line a report that does not explain it gives."""
+    m = _SENTENCE_END.search(text)
+    if m is None:
+        return text
+    return text[:m.start()] + ("。" if m.group() in "。；" else ".")
+
+
+def _elsewhere(doc: ReportDocument, found: list[int], numbers: dict[int, int]) -> str:
+    """The findings another report explains (Finding.home): the critical and high ones a line each, the others counted
+    by severity, and where the rest of every one is. `found` is in order, the most severe first."""
+    lang = doc.lang
+    serious = [i for i in found if doc.findings[i].severity in (Severity.CRITICAL, Severity.HIGH)]
+    lines = []
+    for i in serious:
+        f = doc.findings[i]
+        see = (f' <a href="#action-{numbers[i]}" data-role="see-action">{_esc(tr(lang, "rpt_line_see_action", n=numbers[i]))}</a>'
+               if i in numbers else "")
+        lines.append(f'<li data-role="finding-line" id="finding-{i + 1}" data-severity="{f.severity.value}">'
+                     f'{_badge(f.severity, lang)} <strong>{_esc(f.title)}</strong> {_esc(_first_sentence(f.what))}{see}</li>')
+    sep = tr(lang, "rpt_list_sep")
+    counted = [(sv, sum(1 for i in found if doc.findings[i].severity is sv)) for sv in reversed(SEVERITY_RANK)]
+    rest = sep.join(tr(lang, "rpt_lines_count", severity=tr(lang, "severity_" + sv.value), n=n)
+                    for sv, n in counted if n and sv not in (Severity.CRITICAL, Severity.HIGH))
+    homes = dict.fromkeys(h for i in found if (h := doc.findings[i].home) is not None)
+    reports = sep.join(tr(lang, "rpt_report_ref", report=tr(lang, REPORT_TITLE_KEYS[h])) for h in homes)
+    said = [tr(lang, "rpt_lines_more" if serious else "rpt_lines_only", rest=rest)] if rest else []
+    said.append(tr(lang, "rpt_lines_where_xlsx" if _XLSX_BESIDE.get() else "rpt_lines_where", reports=reports))
+    return ((f'<ul class="finding-lines">{"".join(lines)}</ul>' if lines else "")
+            + f'<p class="findings-note" data-role="findings-elsewhere">{_esc("".join(said) if lang is Language.ZH_TW else " ".join(said))}</p>')
+
+
 def _cards(doc: ReportDocument) -> str:
-    """Every finding as a card, the most severe first (findings of one severity keep the builder's order)."""
+    """Every finding this report explains as a card, the most severe first (findings of one severity keep the
+    builder's order); the ones another report explains as lines (_elsewhere)."""
     if not doc.findings:
         return ""
     numbers = action_number(doc.findings)
     order = sorted(range(len(doc.findings)), key=lambda i: -SEVERITY_RANK.index(doc.findings[i].severity))
+    own = [i for i in order if doc.findings[i].home in (None, doc.report_type)]
+    others = [i for i in order if i not in own]
     return (f'<section class="findings" data-role="findings">'
             f'<h2>{_esc(tr(doc.lang, "rpt_findings_heading", n=len(order)))}</h2>'
             + (f'<p class="findings-note" data-role="findings-note">{_esc(doc.findings_note)}</p>'
                if doc.findings_note else "")
-            + "".join(_card(i, doc.findings[i], numbers.get(i), doc.lang) for i in order) + "</section>")
+            + "".join(_card(i, doc.findings[i], numbers.get(i), doc.lang) for i in own)
+            + (_elsewhere(doc, others, numbers) if others else "") + "</section>")
 
 
 def _first_page(doc: ReportDocument) -> str:
@@ -949,36 +982,49 @@ def _first_page(doc: ReportDocument) -> str:
     todo = to_do(doc)
     actions = "" if todo is None else _top_actions(todo, doc, lang)
     lead = _lead(doc)
-    # The words the first page's sentences hang on, explained above the numbers — those it uses, and those their
-    # meanings use (glossary.FIRST_PAGE). The cover — its title, its sentence, the PCE it names — is of the first
-    # page.
-    box = ""
-    if doc.report_type in glossary.GLOSSARY_TYPES:
-        said = "\n".join((glossary.page_text(caveats + lead + actions), doc.title, doc.conclusion,
-                           tr(lang, "rpt_cover_pce")))
-        # a lead number whose cell carries its meaning is not explained again in the box, in other words (the
-        # pivot hosts of the lateral report were, 6.19.0 on .106)
-        in_cells = {k.label for k in doc.kpis[:LEAD_KPIS] if (doc.report_type, k.key) in _MEANING_KEYS}
-        ids = glossary.explained(glossary.found(said, lang), lang, within=glossary.FIRST_PAGE)
-        box = _terms([i for i in ids if glossary.name(i, lang) not in in_cells], lang,
-                     title=tr(lang, "rpt_gl_box_title"))
-    # the judgement first, then what to read the numbers with, the numbers, what to do; the words last (the 6.19.1
-    # reader test: the glossary between the sentence and the numbers kept the two apart)
-    inner = _verdict(doc) + caveats + lead + actions + box
+    # the judgement first, then what to read the numbers with, the numbers, what to do; the words are explained once,
+    # in the closing part (6.22.0: the box here said again what that list says)
+    inner = _verdict(doc) + caveats + lead + actions
     return f'<section class="first-page" id="summary" data-shell="exec">{inner}</section>' if inner else ""
 
 
-def _terms(ids: list[str], lang: Language, *, title: str | None = None) -> str:
-    """The words and their meanings, in the glossary's order: the first page's box (with its title), or the body of
-    the closing part's section. Nothing for no word."""
+def _terms(ids: list[str], lang: Language) -> str:
+    """The words and their meanings, in the glossary's order. Nothing for no word."""
     if not ids:
         return ""
     rows = "".join(f"<div><dt>{_esc(glossary.name(i, lang))}</dt><dd>{_esc(glossary.meaning(i, lang))}</dd></div>"
                    for i in ids)
-    terms = f'<dl class="terms" data-role="terms">{rows}</dl>'
-    if title is None:
-        return terms
-    return f'<div class="terms-box" data-role="terms-box"><strong>{_esc(title)}</strong>{terms}</div>'
+    return f'<dl class="terms" data-role="terms">{rows}</dl>'
+
+
+def _notes(doc: ReportDocument) -> str:
+    """The data notes: the first notes_shown, and the others folded under a line that counts them (on paper the line
+    says where they are)."""
+    beside = _no_previous(doc) if doc.kpis[:LEAD_KPIS] else ""  # less what the first page says beside the numbers
+    notes = [q for q in doc.data_quality if q != beside]
+    shown, folded = notes[:doc.notes_shown], notes[doc.notes_shown:]
+
+    def items(some: list[str]) -> str:
+        return '<ul class="notes-list">' + "".join(f"<li>{_esc(q)}</li>" for q in some) + "</ul>"
+    if len(folded) == 1:  # a line counting one note is as long as the note's own
+        shown, folded = notes, []
+    if not folded:
+        return items(shown)
+    where = tr(doc.lang, "rpt_notes_print_xlsx" if _XLSX_BESIDE.get() else "rpt_notes_print", n=len(folded))
+    return (items(shown) + f'<details class="notes-more screen-only" data-role="notes-more"><summary>'
+            f'{_esc(tr(doc.lang, "rpt_notes_more", n=len(folded)))}</summary>{items(folded)}</details>'
+            f'<p class="note print-only" data-role="notes-print">{_esc(where)}</p>')
+
+
+def _left_out(doc: ReportDocument, names: dict[int, str]) -> str:
+    """The tables that are in the XLSX only, named once at the end of the chapters."""
+    left = [t for _, t in doc.tables() if t.xlsx_only and t.rows]
+    if not left:
+        return ""
+    lang = doc.lang
+    said = tr(lang, "rpt_tables_in_xlsx" if _XLSX_BESIDE.get() else "rpt_tables_without_xlsx", n=len(left),
+              tables=tr(lang, "rpt_list_sep").join(names[id(t)] if _XLSX_BESIDE.get() else t.title for t in left))
+    return f'<p class="note" data-role="tables-left-out">{_esc(said)}</p>'
 
 
 def _other_kpis(doc: ReportDocument) -> str:
@@ -992,9 +1038,11 @@ def _other_kpis(doc: ReportDocument) -> str:
 def _ordered(doc: ReportDocument) -> tuple[list[Section], list[Section]]:
     """(the ordinary sections, the closing part "how to read this report"). The rules that were not evaluated close
     the ordinary ones; the part is the builder's `how`, the data notes, then the sections that hold nothing."""
-    by_id = {s.id: s for s in doc.sections}
+    printed = [s for s in doc.sections if not s.blocks or not all(isinstance(b, TableBlock) and b.xlsx_only
+                                                                  for b in s.blocks)]
+    by_id = {s.id: s for s in printed}
     fixed = (HOW, UNEVALUATED, NOTHING)
-    ordinary = [s for s in doc.sections if s.id not in fixed] + [by_id[i] for i in (UNEVALUATED,) if i in by_id]
+    ordinary = [s for s in printed if s.id not in fixed] + [by_id[i] for i in (UNEVALUATED,) if i in by_id]
     part = [by_id[HOW]] if HOW in by_id else []
     if doc.data_quality:
         part.append(Section(id=NOTES, title=tr(doc.lang, "rpt_data_quality_title")))
@@ -1035,12 +1083,11 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
              f'<dl class="cover-meta">{meta_html}</dl></header>')
     ordinary, part = _ordered(doc)
     part_title = tr(lang, "rpt_part_how")
+    short = doc.report_type is ReportType.WEEKLY_OVERVIEW
     bodies: dict[int, str] = {}
     for i, sec in enumerate([*ordinary, *part]):
-        if sec.id == NOTES:  # less what the first page already says beside the numbers
-            beside = _no_previous(doc) if doc.kpis[:LEAD_KPIS] else ""
-            bodies[id(sec)] = ('<ul class="notes-list">' + "".join(f"<li>{_esc(q)}</li>" for q in doc.data_quality
-                                                                   if q != beside) + "</ul>")
+        if sec.id == NOTES:
+            bodies[id(sec)] = _notes(doc)
         else:  # the tables of the closing part explain the report: paper prints them whole
             bodies[id(sec)] = _section_body(sec, names, tz, lang, base=doc.gui_base, print_cap=i < len(ordinary))
     first_page, cards, others = (_first_page(doc), "" if doc.report_type is ReportType.CUSTOM else _cards(doc),
@@ -1050,10 +1097,15 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
         # closing part, after how to read the report (glossary.py).
         seen = glossary.page_text("\n".join([cover, first_page, cards, others, *bodies.values()])
                                   + "\n" + "\n".join(s.title for s in [*ordinary, *part]))
-        listed = _terms(glossary.explained(glossary.found(seen, lang), lang), lang)
-        if listed:
+        ids = glossary.explained(glossary.found(seen, lang), lang)
+        if ids:
             terms = Section(id=TERMS, title=tr(lang, "rpt_gl_title"))
-            bodies[id(terms)] = f'<p class="section-intro">{_esc(tr(lang, "rpt_gl_intro"))}</p>{listed}'
+            listed = _terms(ids, lang)
+            # a report of two pages does not print a page of words: folded there, as the notes past the first are
+            bodies[id(terms)] = (f'<p class="section-intro">{_esc(tr(lang, "rpt_gl_intro"))}</p>{listed}' if not short else
+                                 f'<details class="notes-more screen-only"><summary>{_esc(tr(lang, "rpt_gl_fold", n=len(ids)))}'
+                                 f'</summary>{listed}</details><p class="note print-only" data-role="terms-print">'
+                                 f'{_esc(tr(lang, "rpt_gl_print", n=len(ids)))}</p>')
             at = next((n + 1 for n, s in enumerate(part) if s.id == HOW), 0)
             part = [*part[:at], terms, *part[at:]]
     toc_items, chapters = [], []
@@ -1070,6 +1122,8 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
             f'<section class="chapter" id="{_esc(sec.id)}" data-shell="detail" data-tone="neutral">'
             f'<div class="chapter-head"><span class="chapter-index">S{i + 1:02d}</span>'
             f'<h2 class="chapter-title">{_esc(sec.title)}</h2></div>{inner}</section>')
+    if left_out := _left_out(doc, names):
+        chapters.insert(len(ordinary), left_out)
     toc = (f'<nav class="toc" data-shell="toc"><button class="print-btn" onclick="window.print()">'
            f'{_esc(tr(lang, "rpt_print"))}</button>'
            # a report without sections (nothing computed) has no table of contents to head
@@ -1080,7 +1134,7 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
             f'<html lang="{lang_attr}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{_esc(doc.title)}</title><style>\n{asset('report_shell.css')}\n{EXTRA_CSS}</style></head>"
-            f'<body data-report-title="{_esc(doc.title)}"><div class="sheet"><div class="doc">'
+            f'<body data-report-title="{_esc(doc.title)}"{" data-short=\"true\"" if short else ""}><div class="sheet"><div class="doc">'
             f'{cover}{first_page}{cards}{others}{toc}'
             f'<div class="chapters">{"".join(chapters)}</div></div></div>'
             f"<script>\n{asset('report_table.js')}</script></body></html>")

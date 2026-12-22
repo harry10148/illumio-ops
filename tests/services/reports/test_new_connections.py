@@ -136,7 +136,7 @@ def test_findings_critical_first_then_unmanaged(ctx):
     assert f[0].title == "1 new 3389/TCP management connection" and f[0].what == "Connections: app-01 → fin-db-01."
     assert f[0].why == "A management port into a critical asset that the baseline never saw."
     assert "10.9.9.9" in f[1].what and f[1].why == "A host without a VEN started using a management port."
-    assert f[0].action_focus == "1 new 3389/TCP management connection: the earliest is app-01 → fin-db-01."
+    assert f[0].action_focus == "The earliest is app-01 → fin-db-01."
 
 
 def test_new_connections_of_three_services_are_one_thing_to_do(ctx):
@@ -147,10 +147,10 @@ def test_new_connections_of_three_services_are_one_thing_to_do(ctx):
     found = build_new_connections(_inp(ctx)).findings
     assert len(found) == 4 and all(f.action_code == "new_connections" and f.action_short for f in found)
     (action,), more = top_actions(found)
-    assert more == 0 and action.findings == (0, 1, 2, 3) and action.titles_more == 0
-    assert {t.split(" new ")[1].split(" ")[0] for t in action.titles} == {"3389/TCP", "22/TCP", "5985/TCP", "445/TCP"}
+    assert more == 0 and action.findings == (0, 1, 2, 3)
+    assert {found[i].title.split(" new ")[1].split(" ")[0] for i in action.findings} == {"3389/TCP", "22/TCP", "5985/TCP", "445/TCP"}
     assert action.short.startswith("Confirm with the owner that the new connections are expected;")
-    assert len(action.focus) == 2 and all("the earliest is" in s for s in action.focus)
+    assert action.focus.startswith("The earliest is ")
 
 
 def _covered(ctx, start, end):

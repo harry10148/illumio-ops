@@ -8,14 +8,16 @@ rest is; a cell longer than CELL_SOFT_MAX characters is cut in the HTML only, wi
 A report has at most 2 caveats ("know this before reading the numbers"). Which two is picked in one place
 (services/reports/generate.py caveats_in_order: a collection gap, then flows without a decision, then days the archive
 lacks); the one left out is still said — in the data notes, or in its chapter. A document handed a third is refused
-when it is built, never cut. One thing to do (domain/actions.py) lists the titles of its first 4 findings and says how many
-more there are; the first page lists the first 3 things to do and says how many more there are.
+when it is built, never cut. One thing to do (domain/actions.py) is one sentence and where to start; the first page lists the first 3 things to do and says how many more there are.
 The email is the first page: 3 numbers (the others are in the report), the first 3 things to do and how many more,
 and the report's first 4 share bars (saying how many more there are); it lists no finding and no data note, and only its subject is ever cut (render_email.SUBJECT_MAX, with an ellipsis).
 The XLSX summary writes every caveat, number and finding whole.
 On paper a table lists its first PRINT_ROW_CAP rows (the first in the report's own order, whatever column the page
 was sorted by on screen) and a sentence under it says how many there are and where: the XLSX sheet, or the report on
-screen. Sorting on screen orders the rows the HTML holds; a table that holds fewer than it has says so beside it. The tables of "how to read this report"
+screen. A finding another report explains (Finding.home) is one line — its title and the first sentence of what was
+found — when it is critical or high, and counted when it is not; a table marked xlsx_only is named, not printed; the
+data notes past notes_shown fold under a line that counts them. The XLSX holds all of these whole.
+Sorting on screen orders the rows the HTML holds; a table that holds fewer than it has says so beside it. The tables of "how to read this report"
 are printed whole. A chart sits beside the table that holds its numbers and draws no more than it can show: a bar
 chart its last BAR_POINT_CAP points, a ranking its first RANK_ROW_CAP rows (saying so), a share every part. The XLSX
 draws no chart; the numbers are in its tables. Every finding is a card (no cap: the rules are 19 at most, a builder adds a handful).
@@ -86,6 +88,9 @@ class Finding(_Model):
     action_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
     action_short: str = ""
     action_focus: str = ""
+    # The report that explains it in full (why it matters, what to do step by step): every other report gives it one
+    # line and names that report (6.22.0: the same five paragraphs were printed in four reports). None: this one.
+    home: ReportType | None = None
 
     @model_validator(mode="after")
     def _action(self) -> Finding:
@@ -125,6 +130,9 @@ class TableBlock(_Model):
     # the XLSX carries no links. Matched to columns by key, never by position (columns are dropped before printing).
     host_keys: dict[str, tuple[str | None, ...]] = {}
     host_section: HostSection | None = None  # the part of the host page the links open at
+    # A table that is in the XLSX only: the page prints neither its title nor a row, and says once, at its end, which
+    # tables are left out (render_html). For the detail behind a number or a chart the page already shows.
+    xlsx_only: bool = False
 
     @model_validator(mode="after")
     def _shape(self) -> TableBlock:
@@ -229,6 +237,9 @@ class ReportDocument(_Model):
     # One sentence under the findings heading saying how they were chosen, where the report counts more than it lists
     # as findings (6.19.1: the lateral report's 5 findings beside its 388 new detections read as a contradiction).
     findings_note: str = ""
+    # How many of data_quality the page shows; the others fold under one line (finish.py: the ones saying a number is
+    # incomplete come first and are all shown).
+    notes_shown: int = Field(default=2, ge=0)
     gui_link: str | None = None
     conclusion: str = ""  # the one opening sentence (domain/conclusion.py), filled by the generator
     # "Know this before reading the numbers", right under the opening sentence: two sentences at most.

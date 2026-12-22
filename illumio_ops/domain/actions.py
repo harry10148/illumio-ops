@@ -6,9 +6,9 @@ Order: the highest severity among a thing's findings, then the thing with more f
 ACTION_ORDER (a code not registered there and a finding without a code come last, in the order they first appear
 in the findings). Nothing here reads a language or translates: every text is one a finding already carries.
 
-Length rules: the first page lists TOP_ACTIONS things and is told how many more there are; a thing lists the titles
-of its first ACTION_TITLES_MAX findings and counts the rest (titles_more); it carries at most ACTION_FOCUS_MAX
-"where most of it is" sentences, each different (a sentence two findings share is kept once)."""
+Length rules: the first page lists TOP_ACTIONS things and is told how many more there are; a thing is one sentence
+(who does what) and one saying where to start: the most severe finding's that has one (6.22.0: with the titles of its
+findings and two such sentences, three things to do took half a page)."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -31,8 +31,6 @@ ACTION_ORDER: tuple[str, ...] = (
     "ven_offline", "ven_tamper", "ven_sync", "ven_compat",
     "rw_priority", "rw_unsorted", "rw_safe", "rw_idle")
 TOP_ACTIONS = 3
-ACTION_TITLES_MAX = 4
-ACTION_FOCUS_MAX = 2
 
 
 @dataclass(frozen=True)
@@ -40,9 +38,7 @@ class TopAction:
     severity: Severity  # the highest among its findings
     short: str  # the action_short of its most severe finding; for a finding without a code, that finding's title
     findings: tuple[int, ...]  # indexes into the findings given, the most severe first
-    titles: tuple[str, ...]  # the titles of the first ACTION_TITLES_MAX of them
-    titles_more: int  # findings whose title is not listed
-    focus: tuple[str, ...]  # the first ACTION_FOCUS_MAX different non-empty action_focus sentences
+    focus: str  # where to start: the first non-empty action_focus of them, or ""
 
 
 def _rank(severity: Severity) -> int:
@@ -58,13 +54,11 @@ def group_actions(findings: Sequence[Finding]) -> tuple[TopAction, ...]:
     for (code, _), indexes in members.items():
         ordered = sorted(indexes, key=lambda i: (-_rank(findings[i].severity), i))
         lead = findings[ordered[0]]
-        # the same sentence from two findings is said once (dict keys keep the order they were first seen in)
-        focus = list(dict.fromkeys(findings[i].action_focus for i in ordered if findings[i].action_focus))
         place = ACTION_ORDER.index(code) if code in ACTION_ORDER else len(ACTION_ORDER)
         keyed.append(((-_rank(lead.severity), -len(ordered), place, indexes[0]), TopAction(
             severity=lead.severity, short=lead.action_short if code is not None else lead.title,
-            findings=tuple(ordered), titles=tuple(findings[i].title for i in ordered[:ACTION_TITLES_MAX]),
-            titles_more=max(0, len(ordered) - ACTION_TITLES_MAX), focus=tuple(focus[:ACTION_FOCUS_MAX]))))
+            findings=tuple(ordered),
+            focus=next((findings[i].action_focus for i in ordered if findings[i].action_focus), ""))))
     return tuple(action for _, action in sorted(keyed, key=lambda pair: pair[0]))
 
 

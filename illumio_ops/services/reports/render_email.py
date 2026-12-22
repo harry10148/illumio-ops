@@ -5,8 +5,7 @@ here. What it says about things to do is render_html.to_do's judgement, the one 
 The text and the HTML are written from the same parts, so they say the same.
 
 Length rules: MAIL_KPIS numbers (the others are in the report); the first TOP_ACTIONS things to do and how many
-more there are; one thing names the titles of its first ACTION_TITLES_MAX findings and counts the rest; the report's
-first MAIL_SHARES share bars, every part of each, and how many more bars there are (a ranking is in the report only:
+more there are, each one sentence and where to start; the report's first MAIL_SHARES share bars, every part of each, and how many more bars there are (a ranking is in the report only:
 its numbers are a table's). Only the
 subject is ever cut (SUBJECT_MAX), with an ellipsis.
 
@@ -18,8 +17,9 @@ it is worse, and the part with no answer is white with a dashed edge."""
 from __future__ import annotations
 
 import html
-from datetime import tzinfo
+from datetime import timedelta, tzinfo
 
+from illumio_ops.domain.conclusion import brief
 from illumio_ops.domain.report import (
     ChartTone,
     Kpi,
@@ -38,12 +38,10 @@ from illumio_ops.services.reports.render_html import (
     fmt_number,
     kpi_trend,
     share_pct,
-    solves_titles,
     status_words,
     to_do,
     todo_sentences,
     tr,
-    worst_finding,
 )
 
 
@@ -115,25 +113,33 @@ def _shares(doc: ReportDocument) -> tuple[list[str], str]:
     return lines, "".join(parts)
 
 
+def _subject(doc: ReportDocument, tz: tzinfo | None) -> str:
+    """'Weekly overview 12/14–12/20: 6 high findings, 3 VENs out of contact': what it is, of when, and its numbers in
+    a few words (6.22.0: with the whole opening sentence it was 183 characters, and a phone showed the prefix). It
+    never says "nothing to act on" where rules were not evaluated or a result is missing (render_html.status_words)."""
+    lang, verdict = doc.lang, to_do(doc)
+    first = doc.period_start.astimezone(tz)
+    last = (doc.period_end - timedelta(microseconds=1)).astimezone(tz)
+    days = f"{first:%m/%d}" if first.date() == last.date() else f"{first:%m/%d}–{last:%m/%d}"
+    words = brief(doc, lambda key, params: tr(lang, key, **params))
+    lacking = verdict is not None and bool(verdict.held or verdict.pending)
+    if verdict is not None and not words:
+        words = (tr(lang, "rpt_mail_status_items", n=len(doc.findings)) if doc.findings and not lacking
+                 else status_words(doc, verdict))
+    elif verdict is not None and lacking:
+        words = tr(lang, "rpt_mail_status_lacking", brief=words, status=status_words(doc, verdict))
+    subject = (tr(lang, "rpt_mail_subject", title=doc.title, period=days, status=words) if words
+               else tr(lang, "rpt_mail_subject_plain", title=doc.title, period=days))
+    return subject if len(subject) <= SUBJECT_MAX else subject[:SUBJECT_MAX - 1] + "…"
+
+
 def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = None,
                  attached: bool = False) -> Rendered:
     """`note`: a line before the link saying an attachment was left out for its size. `attached`: the email carries
     the report as a file, so an email without a link says where its findings are (when it has any)."""
     lang = doc.lang
     period = period_text(doc.period_start, doc.period_end, tz)
-    n = len(doc.findings)
-    verdict = to_do(doc)  # the subject never says "nothing to act on" for rules that were not evaluated, or a custom report
-    if n:
-        subject = tr(lang, "rpt_mail_subject", title=doc.title, period=period, status=tr(lang, "rpt_mail_status_items", n=n))
-    elif verdict is None:
-        subject = tr(lang, "rpt_mail_subject_plain", title=doc.title, period=period)
-    else:
-        subject = tr(lang, "rpt_mail_subject", title=doc.title, period=period,
-                     status=status_words(doc, verdict))
-    if doc.conclusion:  # the one sentence the report opens with; the subject is the one place it may be cut
-        subject = f"{subject} — {doc.conclusion}"
-        if len(subject) > SUBJECT_MAX:
-            subject = subject[:SUBJECT_MAX - 1] + "…"
+    subject = _subject(doc, tz)
     t = TOKENS
     lines = [f"{doc.title}  {period}", f"PCE: {doc.pce_label}", ""]
     parts = [(f'<h2 style="margin:0 0 4px">{_e(doc.title)}</h2>'
@@ -165,9 +171,8 @@ def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = N
                 f'<div style="color:{t["text-2"]};font-size:12px">{_e(k.label)}</div>'
                 f'<div style="color:{t["text-1"]};font-size:20px;font-weight:600">{_e(_value(k, lang))}</div>'
                 + "".join(f'<div style="color:{t["text-3"]};font-size:12px">{_e(x)}</div>' for x in under) + "</td>")
-        # the first page's sentences of what got worse and what better, and of the most serious finding (6.19.1,
-        # 6.19.2), under the numbers
-        judged = [s for s in (compared(doc), worst_finding(doc)) if s]
+        # the first page's sentence of what got worse and what better (6.19.1), under the numbers
+        judged = [s for s in (compared(doc),) if s]
         lines += [*judged, ""]
         parts.append(f'<h3>{_e(title)}</h3><table style="border-collapse:collapse;width:100%;table-layout:fixed">'
                      f'<tr>{"".join(cells)}</tr></table>'
@@ -183,14 +188,12 @@ def render_email(doc: ReportDocument, *, tz: tzinfo | None, note: str | None = N
             items = []
             for i, a in enumerate(todo.top, start=1):
                 severity = tr(lang, "severity_" + a.severity.value)
-                solves = tr(lang, "rpt_actions_solves", n=len(a.findings),
-                            titles=tr(lang, "rpt_list_sep").join(solves_titles(a, lang)))
-                lines += [f"{i}. [{severity}] {a.short}", f"   {solves}"]
+                said_of = f"{a.short} {a.focus}".strip() if lang is not Language.ZH_TW else a.short + a.focus
+                lines.append(f"{i}. [{severity}] {said_of}")
                 items.append(
                     f'<div style="border-left:3px solid {t[SEVERITY_BORDER.get(a.severity, "tone-neutral-border")]};'
                     f'background:{t["surface-2"]};padding:6px 10px;margin:6px 0">'
-                    f'<div style="color:{t["text-1"]};font-weight:600">{i}. [{_e(severity)}] {_e(a.short)}</div>'
-                    f'<div style="color:{t["text-2"]}">{_e(solves)}</div></div>')
+                    f'<div style="color:{t["text-1"]};font-weight:600">{i}. [{_e(severity)}] {_e(said_of)}</div></div>')
             parts.append(f"<h3>{_e(title)}</h3>" + "".join(items))
             if todo.more:
                 said.append(tr(lang, "rpt_mail_actions_more", n=todo.more))
