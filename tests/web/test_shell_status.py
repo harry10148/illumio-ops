@@ -154,5 +154,7 @@ def test_status_says_what_is_not_set_up_yet(ctx):
     assert shell.status(ctx, now=NOW).channels_on
     _set(ctx, lambda d: d["pce"].update({"url": "https://pce.lab:8443", "org_id": "1"}))
     assert not shell.status(ctx, now=NOW).pce_configured  # the address alone collects nothing
-    _set(ctx, lambda d: d["pce"].update({"api_key": "api_1", "api_secret": "s"}))
+    _set(ctx, lambda d: d["pce"].update({"api_key": "api_1"}))
+    assert not shell.status(ctx, now=NOW).pce_configured  # nor without the secret: the client refuses it
+    _set(ctx, lambda d: d["pce"].update({"api_secret": "s"}))
     assert shell.status(ctx, now=NOW).pce_configured

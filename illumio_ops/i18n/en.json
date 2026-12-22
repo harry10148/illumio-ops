@@ -4357,6 +4357,6 @@
   "alerts_no_channel": "No notification channel is turned on: alerts are not sent to email, LINE, Telegram, Teams or a webhook.",
   "alerts_no_channel_link": "Set up notification channels",
   "alert_open_rule": "Rule: {rule}",
-  "alert_recorded_only": "This rule only records its alerts, so nothing was sent; open the rule above to change that.",
+  "alert_recorded_only": "By its rule's settings this alert was only recorded, not sent; open the rule above to change that.",
   "rules_gone": "This rule has been deleted; the rules there are now are below."
 }

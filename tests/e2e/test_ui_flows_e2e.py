@@ -105,17 +105,65 @@ def test_a_report_card_opens_its_own_schedule(context, live_app):
     expect(editor).to_have_count(0)
 
 
-def test_an_alert_leads_to_its_rule(context, live_app):
+def test_an_older_alert_can_still_be_found_before_the_pce_is_set(context, live_app):
+    from datetime import UTC, datetime, timedelta
+
+    from tests.e2e.test_alerts_e2e import seed
+
+    seed(live_app.ctx, at=datetime.now(UTC) - timedelta(days=9))
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    expect(page.locator("[data-role=setup]")).to_be_visible()
+    page.select_option("select[name=days]", "30")
+    expect(page.locator("[data-role=alert-list] tbody tr[data-row]")).to_have_count(1)
+
+
+def test_an_alert_of_a_deleted_rule_says_so(context, live_app):
     from tests.e2e.test_alerts_e2e import seed
 
     seed(live_app.ctx)
     page = context.new_page()
     sign_in(page, live_app.url)
-    link = page.locator("[data-role=alert-detail-pane] [data-role=open-rule]")
-    expect(link).to_be_visible()
-    rule_id = parse_qs(urlparse(link.get_attribute("href")).query)["rule"][0]
-    link.click()
-    form, gone = page.locator("[data-role=rule-form]"), page.locator("[data-role=rule-gone]")
-    expect(form.or_(gone).first).to_be_visible()
-    known = {r.id for r in live_app.ctx.settings.current().alerts.rules}
-    assert (form.count() == 1) == (rule_id in known) and (gone.count() == 1) == (rule_id not in known)
+    page.locator("[data-role=alert-detail-pane] [data-role=open-rule]").click()
+    expect(page.locator("[data-role=rule-gone]")).to_be_visible()
+    expect(page.locator("[data-role=rules-event]")).to_be_visible()
+    expect(page.locator("[data-role=rule-form-loading]")).to_have_count(0)
+
+
+def test_a_detection_alert_opens_the_form_its_rule_has(context, live_app):
+    """The event and traffic form showed a detection rule as a traffic rule, without the severity it notifies from."""
+    from datetime import UTC, datetime
+
+    from illumio_ops.domain.alerting import Confidence, Trigger
+    from illumio_ops.domain.alertpack import pack_rule_id
+    from illumio_ops.domain.values import AlertRuleType, DeliveryStatus, Severity
+    from illumio_ops.store import alerts as store
+
+    ctx, now = live_app.ctx, datetime.now(UTC)
+    rule = next(r for r in ctx.settings.current().alerts.rules if r.type == "lateral" and r.pack_key == "rule_anomaly_volume")
+    assert rule.id == pack_rule_id(rule.pack_key)
+    pce = ctx.settings.current().pce
+    with ctx.db() as conn:
+        store.insert_alert(conn, pce_url=pce.url, org_id=pce.org_id, rule_name="", pack_key=rule.pack_key, at=now, channels=[],
+                           hold=DeliveryStatus.NOT_NOTIFIED, trigger=Trigger(
+                               rule_id=rule.id, rule_type=AlertRuleType.LATERAL, subject_key="volume|/orgs/1/workloads/w1",
+                               severity=Severity.MEDIUM, first_seen=now, last_seen=now, late=False,
+                               message_key="focus_title_volume_surge", facts={}, evidence=None, confidence=Confidence(),
+                               params={"detector": "volume_surge", "account": "/orgs/1/workloads/w1", "host": "w1",
+                                       "connections": 5000, "previous_max": 10}))
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.locator("[data-role=alert-detail-pane] [data-role=open-rule]").click()
+    editor = page.locator("[data-role=rule-editor]")
+    expect(editor.locator("select[name=notify_min_severity]")).to_be_visible()
+    page.goto(f"{live_app.url}/alert-rules?rule={rule.id}")  # an old address of the wrong form
+    expect(editor).to_be_visible()
+    asked = _dialogs(page, accept=False)
+    editor.locator("select[name=min_severity]").select_option("critical")
+    page.click(".sidenav .nav-item[data-nav='/reports']")
+    assert len(asked) == 1 and urlparse(page.url).path == f"/alerts/rules/{rule.id}"
+    page.close(run_before_unload=False)
+    page = context.new_page()
+    page.goto(live_app.url + "/alert-rules")
+    page.locator(f"[data-role=rules-special] a[href='/alerts/rules/{rule.id}']").click()
+    expect(page.locator("[data-role=rule-editor]")).to_be_visible()

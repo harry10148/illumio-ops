@@ -99,7 +99,7 @@ export function AlertBody({ d, full }: { d: AlertDetail; full: boolean }) {
         {d.withdrawn && <Tag tone="muted">{t("alerts_withdrawn_tag")}</Tag>}
       </div>
       <h2 className="side-title" data-role="alert-summary">{d.summary}</h2>
-      <p className="hint"><Link to={`/alert-rules?rule=${d.rule_id}`} data-role="open-rule">{t("alert_open_rule", { rule: d.rule_name })}</Link> · <span className="num">{formatTime(d.fired_at, lang)}</span></p>
+      <p className="hint"><Link to={`/alerts/rules/${d.rule_id}`} data-role="open-rule">{t("alert_open_rule", { rule: d.rule_name })}</Link> · <span className="num">{formatTime(d.fired_at, lang)}</span></p>
       {d.deliveries.some((x) => x.status === "not_notified") && <p className="hint" data-role="recorded-only">{t("alert_recorded_only")}</p>}
       {d.caveats.map((c) => <p key={c} className="notice">{c}</p>)}
       {d.withdrawn && <p className="notice" data-role="withdrawn">{t("alert_withdrawn_reply")}</p>}

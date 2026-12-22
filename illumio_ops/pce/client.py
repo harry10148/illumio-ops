@@ -227,6 +227,6 @@ class PceClient:
 
 
 def client_from_settings(cfg: PceSettings, *, rate_limiter: RateLimiter | None = None) -> PceClient:
-    if not (cfg.url and cfg.org_id and cfg.api_key and cfg.api_secret):
+    if not cfg.configured:
         raise PceNotConfigured()
     return PceClient(cfg, rate_limiter=rate_limiter)

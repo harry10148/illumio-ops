@@ -481,8 +481,10 @@ PORT_KEY = "port * 256 + proto"  # what ix_flows_port holds (flow db 0027)
 
 def port_keys(spec: FilterSpec) -> list[int]:
     """The PORT_KEY values of every record the filter can match, when its port conditions name them all: single ports
-    of a named protocol and nothing else beside them. Empty otherwise."""
-    if spec.services or any(p.port is None or p.to_port is not None or p.proto is None for p in spec.ports):
+    of a named protocol and nothing else beside them. Empty otherwise: also for port -1, which stands for a record
+    without a port (ICMP), whose key is NULL and in no index entry these values name."""
+    if spec.services or any(p.port is None or p.port < 0 or p.to_port is not None or p.proto is None
+                            for p in spec.ports):
         return []
     return sorted({p.port * 256 + p.proto for p in spec.ports if p.port is not None and p.proto is not None})
 

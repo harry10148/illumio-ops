@@ -359,6 +359,7 @@ def test_disk_low_summary_names_the_space():
 
 def test_data_loss_summary_says_when_in_the_readers_time():
     """It printed the stored codes and UTC times: 從 2026-12-18T02:29:56+00:00 … 的資料缺漏（failed）."""
+    from dataclasses import replace
     from zoneinfo import ZoneInfo
 
     from illumio_ops.domain.values import Language
@@ -370,6 +371,9 @@ def test_data_loss_summary_says_when_in_the_readers_time():
     assert summary(v, Language.ZH_TW, (ZoneInfo("Asia/Taipei"), "Asia/Taipei")) == \
         "事件 從 2026-12-18 10:29 到 2026-12-18 10:39 Asia/Taipei 的資料缺漏（收集失敗）"
     assert "2026-12-18 02:29" in summary(v, Language.EN) and "02:39 UTC" in summary(v, Language.EN)  # no zone given
+    back = replace(v, params={**v.params, "start": "2026-11-01T05:55:00+00:00", "end": "2026-11-01T06:05:00+00:00"})
+    said = summary(back, Language.EN, (ZoneInfo("America/New_York"), "America/New_York"))
+    assert "01:55 -0400" in said and "01:05 -0500" in said  # the clock went back in between
 
 
 # ── the hosts an alert is about (purpose-led UI spec §8) ──

@@ -150,6 +150,10 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
       flow: all.filter((i) => tableOf(i.rule) === "flow").length,
       special: all.filter((i) => tableOf(i.rule) === "special").length, ...byState, recent };
   }, [view]);
+  const asked = view?.items.find((item) => item.rule.id === formId)?.rule;
+  const gone = Boolean(view && formId && formId !== "new" && !asked);
+  // a detection or system rule has its own form: this one would show it as a traffic rule, without what it goes by
+  if (asked && tableOf(asked) === "special") return <Navigate to={`/alerts/rules/${asked.id}`} replace />;
 
   return (
     <section className="page stack rules-page">
@@ -165,9 +169,8 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
           <Link className={formId ? "btn-quiet" : "btn-primary"} to="/alert-rules?rule=new">{t("rules_new")}</Link>
         </div>
       </div>
-      {formId && formId !== "new" && view && !view.items.some((item) => item.rule.id === formId) &&
-        <p className="notice" data-role="rule-gone">{t("rules_gone")}</p>}
-      {formId && <RuleForm key={formId} id={formId} view={view} pack={pack} onView={setView}
+      {gone && <p className="notice" data-role="rule-gone">{t("rules_gone")}</p>}
+      {formId && !gone && <RuleForm key={formId} id={formId} view={view} pack={pack} onView={setView}
         onCreated={() => setQuery("")}
         stateSaving={savingId === formId}
         sharedState={pending?.id === formId ? pending.state : undefined}
@@ -266,7 +269,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
                         <span>{stateLabel(value)}</span>
                       </label>)}
                     </div></td>
-                    <td className="rules-edit-cell"><Link to={`/alert-rules?rule=${rule.id}`}>{t("rules_edit")}</Link></td>
+                    <td className="rules-edit-cell"><Link to={id === "special" ? `/alerts/rules/${rule.id}` : `/alert-rules?rule=${rule.id}`}>{t("rules_edit")}</Link></td>
                   </tr>;
                 })}
                 {rows[id].length === 0 && <tr><td colSpan={6} className="rules-empty">{t("rules_no_match")}</td></tr>}

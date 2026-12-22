@@ -26,7 +26,7 @@ class ShellStatus(BaseModel):
     collection: Collection
     new_alerts: int  # fired since the alerts page was last opened (purpose-led UI spec §6.1)
     write_key: bool
-    pce_configured: bool     # the address, organization and API key are set: until then nothing can be collected
+    pce_configured: bool     # the address, organization, API key and secret are set: until then nothing can be collected
     channels_on: bool        # at least one notification channel is turned on
     version: str  # the product version (5.x showed it in /api/status)
 
@@ -66,6 +66,6 @@ def status(ctx: AppContext, *, now: datetime | None = None) -> ShellStatus:
     return ShellStatus(mode="basic" if mode is CollectionMode.LIGHTWEIGHT else "advanced", collection_mode=mode,
                        collection=_collection(ctx, mode), new_alerts=new,
                        write_key=bool(s.pce.write_api_key and s.pce.write_api_secret),
-                       pce_configured=bool(s.pce.url and s.pce.org_id and s.pce.api_key),
+                       pce_configured=s.pce.configured,
                        channels_on=any(c.enabled for _, c in s.alerts.channels),
                        version=illumio_ops.__version__)

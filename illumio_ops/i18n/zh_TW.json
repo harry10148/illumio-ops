@@ -4357,6 +4357,6 @@
   "alerts_no_channel": "沒有開啟任何通知通道，告警不會送到郵件、LINE、Telegram、Teams 或 webhook。",
   "alerts_no_channel_link": "設定通知通道",
   "alert_open_rule": "規則：{rule}",
-  "alert_recorded_only": "這條規則設成只記錄，所以沒有發通知；要改請開啟上方的規則。",
+  "alert_recorded_only": "這則告警依規則的設定只記錄，沒有發通知；要改請開啟上方的規則。",
   "rules_gone": "這條規則已經刪除，下方是目前的規則。"
 }

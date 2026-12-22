@@ -139,7 +139,7 @@ def collection_status(ctx: AppContext, *, now: datetime | None = None) -> Collec
     db_bytes = sum(p.stat().st_size for p in (fdb.path, fdb.path.with_name(fdb.path.name + "-wal")) if p.exists())
     free = shutil.disk_usage(ctx.paths.data_dir).free
     return CollectionStatus(
-        enabled=s.collection.enabled, mode=s.collection.mode.value, pce_configured=bool(s.pce.url and s.pce.org_id and s.pce.api_key),
+        enabled=s.collection.enabled, mode=s.collection.mode.value, pce_configured=s.pce.configured,
         binding_host=urlsplit(bound.pce_url).hostname if bound else None,
         sources=sources,
         open_gaps=recent[:GAP_LIST_LIMIT],

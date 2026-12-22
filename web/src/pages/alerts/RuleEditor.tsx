@@ -8,6 +8,7 @@ import { Disclosure, Purpose } from "../../components/ui";
 import { t } from "../../i18n";
 import { useNavigateHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
+import { useUnsavedChanges } from "../../shell/unsaved";
 import { CHANNEL_KEYS, CHECK_KEYS, CHECKS, DETECTOR_GROUPS, DETECTOR_KEYS, SEVERITY_KEYS, word } from "./common";
 import { blank } from "./rules/model";
 import { ScenarioList } from "./ScenarioList";
@@ -69,6 +70,8 @@ function ExistingRuleRoute({ id }: { id: string }) {
       const rule = env.ok && env.data?.items.find((item) => item.rule.id === id)?.rule;
       if (rule && (rule.type === "event" || rule.type === "traffic" || rule.type === "bandwidth" || rule.type === "volume")) {
         navigate(`/alert-rules?rule=${id}`, { replace: true });
+      } else if (env.ok && !rule) {
+        navigate(`/alert-rules?rule=${id}`, { replace: true });  // deleted: the rules page says so
       } else {
         setForm(true);
       }
@@ -83,6 +86,8 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
   const [revision, setRevision] = useState<number | null>(null);
   const [start] = useState<Rule | null>(() => id !== "new" ? null : scenario ? fromScenario(scenario) : blank("lateral"));
   const [rule, setRule] = useState<Rule | null>(start);
+  const [baseline, setBaseline] = useState<Rule | null>(start);
+  useUnsavedChanges(!same(rule, baseline));
   const [choices, setChoices] = useState<ConditionChoices>(NO_CHOICES);
   const [error, setError] = useState<ApiError | null>(null);
   const [preview, setPreview] = useState<RulePreview | null>(null);
@@ -96,7 +101,7 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
       setRevision(env.data.revision);
       if (id !== "new") {
         const found = env.data.items.find((item) => item.rule.id === id);
-        if (found) setRule(found.rule);
+        if (found) { setRule(found.rule); setBaseline(found.rule); }
         else setError({ code: "not_found", message_key: "err_not_found", params: {}, field: null });
       }
     });

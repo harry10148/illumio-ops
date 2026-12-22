@@ -99,6 +99,11 @@ class PceSettings(StrictModel):
     write_api_key: str = ""
     write_api_secret: str = ""
 
+    @property
+    def configured(self) -> bool:
+        """Everything a connection needs is set (pce.client.client_from_settings refuses otherwise)."""
+        return bool(self.url and self.org_id and self.api_key and self.api_secret)
+
     @field_validator("url")
     @classmethod
     def _url(cls, v: str) -> str:

@@ -177,7 +177,11 @@ def _system_words(v: AlertView, lang: Language, zone: Zone) -> dict[str, str]:
         start, end = (datetime.fromisoformat(str(p[k])) for k in ("start", "end"))
     except (KeyError, ValueError):
         return out
-    return {**out, "start": f"{start.astimezone(zone[0]):%Y-%m-%d %H:%M}", "end": _when(end, *zone)}
+    start, end = start.astimezone(zone[0]), end.astimezone(zone[0])
+    # a clock set back in between can put the end before the start: each then says its own offset
+    offset = " %z" if start.utcoffset() != end.utcoffset() else ""
+    label = zone[1] or f"{end:%Z}"
+    return {**out, "start": f"{start:%Y-%m-%d %H:%M{offset}}", "end": f"{end:%Y-%m-%d %H:%M{offset}} {label}".rstrip()}
 
 
 def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:

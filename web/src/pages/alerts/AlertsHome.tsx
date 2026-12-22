@@ -179,13 +179,21 @@ export function AlertsHome() {
   }, [data, selectedId]);
 
   const c = data?.counts;
+  const period = (
+    <label className="inline-label">
+      {t("alerts_period")}
+      <select name="days" value={days} onChange={(e) => updateView({ days: e.target.value, page: "1" })}>
+        {PERIODS.map((d) => <option key={d} value={d}>{t("alerts_period_days", { n: d })}</option>)}
+      </select>
+    </label>
+  );
   const status = useShellStatus();
   // counts are the period's before the filters: alerts that are there (illumio-ops's own) are never hidden by a filter
   // that matches none, nor by a shorter period picked here
   if (status && !status.pce_configured && c && !params.has("days") && Object.values(c).every((n) => n === 0)) {
     return (
       <section className="page" data-role="alerts-home">
-        <PageHead title={t("nav_alerts")} purpose={t("purpose_alerts")} />
+        <PageHead title={t("nav_alerts")} purpose={t("purpose_alerts")}>{period}</PageHead>
         <Setup channelsOn={status.channels_on} />
       </section>
     );
@@ -195,12 +203,7 @@ export function AlertsHome() {
   return (
     <section className="page" data-role="alerts-home">
       <PageHead title={t("nav_alerts")} purpose={t("purpose_alerts")}>
-        <label className="inline-label">
-          {t("alerts_period")}
-          <select name="days" value={days} onChange={(e) => updateView({ days: e.target.value, page: "1" })}>
-            {PERIODS.map((d) => <option key={d} value={d}>{t("alerts_period_days", { n: d })}</option>)}
-          </select>
-        </label>
+        {period}
       </PageHead>
       {data && <p className="page-conclusion" data-role="page-conclusion">{conclusion(data, days)}</p>}
       {status && status.pce_configured && !status.channels_on && (

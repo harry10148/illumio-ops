@@ -2,7 +2,7 @@
 7-day report read took 30 s through the index and 6.5 s as a scan, and a report makes about nine such reads)."""
 from datetime import UTC, datetime, timedelta
 
-from illumio_ops.domain.filter import FilterSpec, to_sql
+from illumio_ops.domain.filter import FilterSpec, PortProto, to_sql
 from illumio_ops.domain.flows import normalize_flow
 from illumio_ops.domain.values import DataOrigin
 from illumio_ops.services import flowsource
@@ -110,7 +110,6 @@ def _ports(tmp_path):
 
 
 def _spec(*ports, **more):
-    from illumio_ops.domain.filter import PortProto
     return FilterSpec(start=NOW - timedelta(days=9), end=NOW, ports=tuple(PortProto(**p) for p in ports), **more)
 
 
@@ -143,6 +142,20 @@ def test_the_port_index_is_left_when_it_cannot_find_every_row_or_would_not_pay(t
         busy = _spec({"port": 443, "proto": 6})
         assert not flowsource.port_index_pays(conn, busy)
         assert flowsource.port_index_pays(conn, _spec({"port": 8443, "proto": 6}))
+
+
+def test_a_record_without_a_port_is_not_lost_to_the_port_index(tmp_path):
+    """Port -1 stands for it in a filter (COALESCE(port, -1)); its key in the index is NULL."""
+    ctx = configured_ctx(tmp_path)
+    first = datetime(2026, 10, 20, 3, tzinfo=UTC)
+    raw = raw_flow(1, first, first + timedelta(minutes=5))
+    raw["service"] = {"proto": 1}
+    with ctx.flows().connect() as conn:
+        upsert_flows(conn, [normalize_flow(raw)], origin=DataOrigin.INGEST, now=NOW)
+        assert conn.execute("SELECT port FROM flows").fetchone()[0] is None
+        spec = _spec({"port": -1, "proto": 1})
+        assert len(_rows(conn, spec, wide=True)[0]) == 1
+        assert _rows(conn, spec, wide=True, by_port=True)[0] == _rows(conn, spec, wide=True)[0]
 
 
 def test_initiators_read_each_ranking_once(tmp_path):
