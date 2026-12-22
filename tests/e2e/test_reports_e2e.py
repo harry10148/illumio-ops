@@ -546,13 +546,14 @@ def test_bulk_delete_from_the_list(context, live_app):
 def test_a_host_named_in_a_report_leads_to_its_page(context, live_app):
     """Stage 3a: a host in a report table is a link to the console's host page, at the part the table is about. The
     report opens sealed off from the console (no cookie of its own); the link still lands signed in."""
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
 
     from illumio_ops.domain.values import ReportType
     from illumio_ops.services.reports.registry import ReportParams
     from tests.services.reports.test_ven_status import _inventory, host
     ctx = live_app.ctx
-    _inventory(ctx, [host("db"), host("web")], read_at=datetime.now(UTC))
+    # the hosts online are in the XLSX; the page lists the ones out of contact
+    _inventory(ctx, [host("db", online=0, hb=timedelta(days=3)), host("web")], read_at=datetime.now(UTC))
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["reports"].update(gui_external_url=live_app.url))
     generate.enqueue(ctx, ReportParams(report_type=ReportType.VEN_STATUS), trigger="manual", schedule_id=None,
                      now=datetime.now(UTC))

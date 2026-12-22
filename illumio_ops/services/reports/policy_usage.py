@@ -106,7 +106,7 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
 
     def rule_table(title: str, items: list[RuleRef], empty: str, *, counts: bool, note: str | None = None,
                    why_off: bool = False) -> TableBlock:
-        cols = [Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
+        cols = [Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
                 Column(key="scope", label=t("rpt_pu_col_scope"))]
         if counts:
             cols += [Column(key="flows", label=t("rpt_col_flows"), kind="number"),
@@ -144,7 +144,7 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
              *((r, "rpt_pu_off_ruleset" if not r.ruleset_enabled else "rpt_pu_off_rule") for r in disabled))
     rules_table = TableBlock(
         title=t("rpt_pu_tbl_rules"),
-        columns=(Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
+        columns=(Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
                  Column(key="scope", label=t("rpt_pu_col_scope")), Column(key="state", label=t("rpt_pu_col_state")),
                  Column(key="connections", label=t("rpt_col_connections"), kind="number"),
                  *((Column(key="rhc", label=t("rpt_pu_col_rhc"), kind="number"),) if hits_chapter.counted else ())),

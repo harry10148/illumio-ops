@@ -219,6 +219,10 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
                > .chapter-head + .section-link + .table-landscape,
                > .chapter-head + .section-intro + .section-link + .table-landscape)
     > :is(.chapter-head, .section-intro, .section-link) { page: wide; }
+  /* such a chapter starts a page anyway: the box asking for room would be a portrait page of its own, blank */
+  .chapter.chapter:has(> .chapter-head + .table-landscape, > .chapter-head + .section-intro + .table-landscape,
+               > .chapter-head + .section-link + .table-landscape,
+               > .chapter-head + .section-intro + .section-link + .table-landscape)::before { display: none; }
   .lead-value { font-size: 20pt; }
   /* A4's printable width is 695px: four share columns at their screen width (135px each, the number and a 72px
      bar that do not wrap) pushed the readiness scores table 100px past the paper's edge. */

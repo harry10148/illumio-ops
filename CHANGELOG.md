@@ -41,7 +41,7 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 - A connection's decision is the stricter of the two its hosts reported. One the source let out and the destination
   would block was counted as allowed (lab: 3.4 of a week's 3.6 million "allowed" connections). The upgrade puts the
-  traffic kept right (lab, 89 seconds); the allowed share goes down and Potentially Blocked goes up.
+  traffic kept right (lab, 2.8 million records: two and a half minutes); the allowed share goes down and Potentially Blocked goes up.
 - The bytes of a connection still open are no longer added up: the PCE reports them as a running total every five
   minutes. Its volume counts once, when it closes. The hourly volumes the volume detector learned from before the
   upgrade stay as they were until they age out, so it is less sensitive for up to 15 days.

@@ -163,7 +163,7 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
         return (ref.ruleset_name, f"{rule_id(ref)} {ref.description or ''}".strip(), t(_TYPE_KEYS[ref.rule_type]),
                 rule_scope(ref, any_text))
 
-    base_cols = (Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
+    base_cols = (Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
                  Column(key="type", label=t("rpt_rhc_col_type")), Column(key="scope", label=t("rpt_pu_col_scope")))
 
     def limit(n: int) -> str | None:
@@ -184,7 +184,7 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
         total_rows=len(zero), empty_text=t("rpt_rhc_none_zero"), limit_note=limit(len(zero)), xlsx_only=True)
     unprovisioned_table = TableBlock(
         title=t("rpt_rhc_tbl_unprovisioned"),
-        columns=(Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule"))),
+        columns=(Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule"))),
         rows=tuple((r.ruleset_name or "—", f"#{r.rule_href.rsplit('/', 1)[-1]} {r.description}".strip())
                    for r in unprovisioned[:ROWS]),
         total_rows=len(unprovisioned), empty_text="", limit_note=limit(len(unprovisioned)), xlsx_only=True)

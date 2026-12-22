@@ -113,12 +113,12 @@ def build_policy_diff(inp: BuildInput) -> ReportDocument:
                                   label(_FIELD, c.field), value(c, c.draft), value(c, c.active), who(c)),
                        "rpt_pdf_none_risk")
     rs_table = table(t("rpt_pdf_tbl_rule_sets"), rule_sets,
-                     (Column(key="ruleset", label="Ruleset"), c_change, c_field, c_draft, c_active, c_risk, c_who),
+                     (Column(key="ruleset", label=t("rpt_gl_ruleset")), c_change, c_field, c_draft, c_active, c_risk, c_who),
                      lambda c: (c.name or c.ref, label(_CHANGE, c.change), label(_FIELD, c.field), value(c, c.draft),
                                 value(c, c.active), label(_RISK, c.risk) if c.risk else "—", who(c)),
                      "rpt_pdf_none_rule_sets")
     rule_table = table(t("rpt_pdf_tbl_rules"), rules,
-                       (Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
+                       (Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
                         Column(key="type", label=t("rpt_rhc_col_type")), c_change, c_field, c_draft, c_active, c_risk,
                         c_who),
                        lambda c: (c.ruleset, f"{c.name} ({c.ref})", label(_RULE_TYPE, c.rule_type),

@@ -89,12 +89,69 @@ def test_the_upgrade_puts_both_right(path):
     with FlowDb(path).connect() as c:
         _seed(c)
         _as_before(c)
-        for column in ("own_decision", "own_boundary"):
-            c.execute(f"ALTER TABLE flows DROP COLUMN {column}")
-        c.execute("PRAGMA user_version = 24")
-        c.commit()
+        _to_24(c)
     with FlowDb(path).connect() as c:
         assert _read(c) == WANT
+
+
+def _to_24(c):
+    for column in ("own_decision", "own_boundary"):
+        c.execute(f"ALTER TABLE flows DROP COLUMN {column}")
+    c.execute("PRAGMA user_version = 24")
+    c.commit()
+
+
+def test_the_upgrade_puts_the_newest_observations_decision_right_in_the_baseline(path):
+    """The new connections report reads the baseline: it said Allowed beside the traffic report's Potentially Blocked."""
+    with FlowDb(path).connect() as c:
+        _seed(c)
+        _as_before(c)
+        c.execute("UPDATE connection_baseline SET last_decision = 'allowed'")
+        c.execute("UPDATE connection_baseline SET last_decision = 'blocked', last_seen = '2026-12-22T00:00:00+00:00' "
+                  "WHERE port = 443")
+        first = c.execute("SELECT first_seen FROM connection_baseline ORDER BY port").fetchall()
+        _to_24(c)
+    with FlowDb(path).connect() as c:
+        assert [tuple(r) for r in c.execute("SELECT port, last_decision FROM connection_baseline ORDER BY port")] == [
+            (22, "allowed"), (443, "blocked"), (8080, "potentially_blocked")]
+        assert c.execute("SELECT first_seen FROM connection_baseline ORDER BY port").fetchall() == first
+
+
+def test_the_upgrade_leaves_a_newer_observations_decision(path):
+    with FlowDb(path).connect() as c:
+        _seed(c)
+        _as_before(c)
+        c.execute("UPDATE connection_baseline SET last_decision = 'allowed', last_seen = '2026-12-22T00:00:00+00:00'")
+        _to_24(c)
+    with FlowDb(path).connect() as c:
+        assert {r[0] for r in c.execute("SELECT last_decision FROM connection_baseline")} == {"allowed"}
+
+
+def test_a_connection_open_across_the_upgrade_counts_its_bytes_when_it_ends(path):
+    snap = _rec(OUT, "allowed", port=22, state="snapshot")
+    with FlowDb(path).connect() as c:
+        upsert_flows(c, [snap], origin=DataOrigin.INGEST, now=NOW, increments="cycle")
+        c.execute("UPDATE flows SET bytes_in = 9000, own_bytes_in = 9000, counted_bytes = 9000")
+        c.execute("UPDATE flow_increments SET bytes = 9000")
+        _to_24(c)
+    with FlowDb(path).connect() as c:
+        upsert_flows(c, [replace(snap, state="closed", bytes_in=300, bytes_out=20, num_connections=6)],
+                     origin=DataOrigin.INGEST, now=NOW, increments="cycle")
+        assert [r[0] for r in c.execute("SELECT bytes FROM flow_increments ORDER BY rowid")] == [None, 320]
+
+
+@pytest.mark.parametrize(("closed", "still_open"), [(OUT, IN), (IN, OUT)])
+def test_one_end_closed_and_the_other_a_snapshot_keeps_the_closed_ends_bytes(path, closed, still_open):
+    with FlowDb(path).connect() as c:
+        upsert_flows(c, [_rec(closed, "allowed", state="closed"), _rec(still_open, "allowed", state="snapshot")],
+                     origin=DataOrigin.INGEST, now=NOW)
+        c.execute("UPDATE flows SET own_bytes_in = CASE state WHEN 'closed' THEN 300 ELSE 9000 END, "
+                  "bytes_in = 9000, counted_bytes = 9000")
+        c.execute("UPDATE flows SET bytes_in = 300 WHERE is_primary = 0 AND state = 'closed'")
+        _to_24(c)
+    with FlowDb(path).connect() as c:
+        assert c.execute("SELECT bytes_in FROM flows WHERE is_primary = 1").fetchone()[0] == 300
+        assert {r[0] for r in c.execute("SELECT counted_bytes FROM flows")} == {300}
 
 
 def test_an_archived_day_read_back_is_put_right(path):
