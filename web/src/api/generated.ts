@@ -231,6 +231,7 @@ name: string
  * via the `definition` "ConditionChoices".
  */
 export interface ConditionChoices {
+environment_key: string
 ip_lists: IpListChoice[]
 label_groups: LabelGroupChoice[]
 labels: LabelChoice[]

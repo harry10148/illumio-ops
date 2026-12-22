@@ -62,7 +62,7 @@ def _check_shape(view: SegmentView, group_by: tuple[GroupBy, ...], allowed: froz
 
 class FlowSegment(_Model):
     filter: FilterSpec
-    group_by: tuple[GroupBy, ...] = Field(default=(), max_length=2)
+    group_by: tuple[GroupBy, ...] = Field(default=(), max_length=3)  # the workbench offers two (FlowRequest)
     metric: SegmentMetric = SegmentMetric.FLOWS
     view: SegmentView
     limit: int = Field(ge=1, le=1000)

@@ -94,6 +94,10 @@
         },
         "description": "What a flow condition editor offers (alert rules, the reports filter): the inventory's labels and the PCE\nobjects the last inventory read.",
         "properties": {
+          "environment_key": {
+            "title": "Environment Key",
+            "type": "string"
+          },
           "ip_lists": {
             "items": {
               "$ref": "#/$defs/IpListChoice"
@@ -127,7 +131,8 @@
           "labels",
           "ip_lists",
           "label_groups",
-          "services"
+          "services",
+          "environment_key"
         ],
         "title": "ConditionChoices",
         "type": "object"

@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 
 import { call } from "../../api/client";
-import type { ConditionChoices, EndpointFilter, FlowCondition, FlowRequest } from "../../api/generated";
+import type { ConditionChoices, EndpointFilter, FlowCondition, FlowRequest, LabelCond } from "../../api/generated";
 import { ConditionEditor, NO_CHOICES } from "../../components/ConditionEditor";
 import { t } from "../../i18n";
 import { chips } from "../workbench/conditions";
@@ -35,6 +35,7 @@ function useChoices(): [ConditionChoices, boolean] {
 }
 
 const APP = "app";
+const EVERY = "\u0000every";  // no label value: the choice of every environment
 
 /** Whether the filter names an application (an app label on either side): what one application's report needs. */
 export function namesApp(cond: FlowCondition | null | undefined): boolean {
@@ -65,17 +66,27 @@ export function ReportFilter({ value, onChange, requireApp, onValid }: {
   onValid?: (ok: boolean) => void;
 }) {
   const [choices, loaded] = useChoices();
-  const [invalid, setInvalidField] = useState<string | null>(null);
-  const setInvalid = (field: string | null) => { setInvalidField(field); onValid?.(field === null); };
+  const [invalid, setInvalid] = useState<string | null>(null);
   const cond = value ?? {};
   const set = (next: FlowCondition) => onChange(empty(next) ? null : next);
   const apps = choices.labels.find((c) => c.key === APP);
-  const app = (cond.dst?.labels ?? []).find((l) => l.key === APP)?.values[0] ?? "";
-  const pickApp = (v: string) => {
+  const envs = choices.labels.find((c) => c.key === choices.environment_key);
+  const picked = (key: string) => (cond.dst?.labels ?? []).find((l) => l.key === key)?.values[0] ?? "";
+  const app = picked(APP);
+  const env = picked(choices.environment_key);
+  // An application is an app in an environment. Every environment at once is a choice to make, not what leaving the
+  // field alone gives; a schedule saved with an app alone made it.
+  const [everyEnv, setEveryEnv] = useState(app !== "" && !env);
+  const missingEnv = requireApp && loaded && app !== "" && envs !== undefined && !env && !everyEnv;
+  const ok = invalid === null && !missingEnv;
+  useEffect(() => { onValid?.(ok); }, [ok]);
+  const pick = (key: string, v: string) => {
     const dst: EndpointFilter = { ...(cond.dst ?? {}) };
-    const others = (dst.labels ?? []).filter((l) => l.key !== APP);
-    dst.labels = v ? [{ key: APP, values: [v] }, ...others] : others;
-    set({ ...cond, dst: dst.labels.length || dst.label_groups?.length || dst.ips?.length || dst.hrefs?.length
+    const others = (dst.labels ?? []).filter((l) => l.key !== key);
+    const label: LabelCond = { key, values: [v] };
+    const labels = v ? (key === APP ? [label, ...others] : [...others, label]) : others;
+    dst.labels = labels;
+    set({ ...cond, dst: labels.length || dst.label_groups?.length || dst.ips?.length || dst.hrefs?.length
       || dst.ip_lists?.length || dst.public ? dst : null });
   };
   return (
@@ -85,12 +96,24 @@ export function ReportFilter({ value, onChange, requireApp, onValid }: {
       {requireApp && (
         <label>
           {t("gui_reports_filter_app")}
-          <select name="filter_app" value={app} onChange={(e) => pickApp(e.target.value)}>
+          <select name="filter_app" value={app} onChange={(e) => pick(APP, e.target.value)}>
             <option value="">{t("gui_reports_filter_pick")}</option>
             {(apps?.values ?? []).map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
           {!apps && <span className="hint">{t("gui_reports_filter_no_labels")}</span>}
           {apps?.truncated && <span className="hint">{t("gui_reports_filter_truncated")}</span>}
+        </label>
+      )}
+      {requireApp && envs && (
+        <label>
+          {t("gui_reports_filter_env", { key: envs.key })}
+          <select name="filter_env" value={env || (everyEnv ? EVERY : "")}
+            onChange={(e) => { setEveryEnv(e.target.value === EVERY); pick(envs.key, e.target.value === EVERY ? "" : e.target.value); }}>
+            <option value="">{t("gui_reports_filter_pick")}</option>
+            {envs.values.map((v) => <option key={v} value={v}>{v}</option>)}
+            <option value={EVERY}>{t("gui_reports_filter_env_all")}</option>
+          </select>
+          {envs.truncated && <span className="hint">{t("gui_reports_filter_truncated")}</span>}
         </label>
       )}
       {/* folded until it holds something: the form opens on period, language and formats, and the filter is
@@ -100,7 +123,7 @@ export function ReportFilter({ value, onChange, requireApp, onValid }: {
         {/* mounted once the choices are in (its label pickers start from them), and remounted when the app is picked
             above, so its address and port fields show what the filter holds */}
         {loaded
-          ? <ConditionEditor key={app} value={cond} choices={choices} onChange={set} onInvalid={setInvalid} />
+          ? <ConditionEditor key={`${app}|${env}`} value={cond} choices={choices} onChange={set} onInvalid={setInvalid} />
           : <p className="hint">{t("loading")}</p>}
       </details>
       {invalid && <p className="form-error" data-field={invalid} role="alert">{t("rule_ports_invalid")}</p>}

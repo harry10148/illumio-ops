@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 
 import { type ApiError, call } from "../../../api/client";
 import type { ConditionChoices, EvaluateRequested, PackRule, RuleListItem, RulesView } from "../../../api/generated";
+import { NO_CHOICES } from "../../../components/ConditionEditor";
 import { formatTime } from "../../../components/ProbeResults";
 import { Disclosure, Tag } from "../../../components/ui";
 import { t, useLang } from "../../../i18n";
@@ -72,7 +73,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
   const lang = useLang();
   const [view, setView] = useState<RulesView | null>(null);
   const [pack, setPack] = useState<PackRule[]>([]);
-  const [choices, setChoices] = useState<ConditionChoices>({ ip_lists: [], label_groups: [], labels: [], services: [] });
+  const [choices, setChoices] = useState<ConditionChoices>(NO_CHOICES);
   const [error, setError] = useState<ApiError | null>(null);
   const [confirm, setConfirm] = useState<PackMode | null>(null);
   const [resetting, setResetting] = useState<string | null>(null);

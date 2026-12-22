@@ -59,6 +59,7 @@ class ConditionChoices(BaseModel):
     ip_lists: list[IpListChoice]
     label_groups: list[LabelGroupChoice]
     services: list[ServiceChoice]
+    environment_key: str  # the label key that names an environment (System > Lateral movement)
 
 
 def label_choices(known: set[tuple[str, str]]) -> list[LabelChoice]:
@@ -75,7 +76,8 @@ def condition_choices(ctx: AppContext) -> ConditionChoices:
             labels=label_choices(labels.known_labels(conn)),
             ip_lists=[IpListChoice(href=h, name=n) for h, n in ip_lists.names(conn)],
             label_groups=[LabelGroupChoice(href=h, name=n, key=k) for h, n, k in policy_objects.label_group_names(conn)],
-            services=[ServiceChoice(href=h, name=n) for h, n in policy_objects.service_names(conn)])
+            services=[ServiceChoice(href=h, name=n) for h, n in policy_objects.service_names(conn)],
+            environment_key=ctx.settings.current().lateral.environment_label_key)
 
 
 class DetectorStatusView(BaseModel):

@@ -190,7 +190,7 @@ def test_services_table_discloses_its_limit(ctx):
 def test_port_filter_kept_by_app_summary(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="Finance", port=443), flow(src_app="Web", dst_app="Finance", port=80)])
     cond = FlowCondition(dst=EndpointFilter(labels=(FIN,)), ports=(PortProto(port=443, proto=6),))
-    assert [r[1] for r in _table(_build(ctx, ReportType.APP_SUMMARY, cond), "inbound").rows] == ["443/TCP"]
+    assert [r[2] for r in _table(_build(ctx, ReportType.APP_SUMMARY, cond), "inbound").rows] == ["443/TCP"]
 
 
 # Re-review round 2 ---------------------------------------------------------------------------------------------

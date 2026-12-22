@@ -14,6 +14,7 @@ from illumio_ops.domain.filter import (
     FlowCondition,
 )
 from illumio_ops.domain.report import (
+    CAVEATS_MAX,
     Column,
     Kpi,
     ReportDocument,
@@ -153,8 +154,10 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
         return flowsections.ranking(
             inp, title=t(title_key), spec=sides[side], decisions=UNCOVERED if uncovered else (),
             metric=SegmentMetric.CONNECTIONS, limit=limit,
-            group_by=(GroupBy(dimension=dim, label_key=APP), GroupBy(dimension=SegmentDimension.SERVICE)),
-            columns=(Column(key="peer", label=t("rpt_col_peer_app")), Column(key="service", label=t("rpt_col_service")),
+            group_by=(GroupBy(dimension=dim, label_key=APP), GroupBy(dimension=dim, label_key=env_key),
+                      GroupBy(dimension=SegmentDimension.SERVICE)),
+            columns=(Column(key="peer", label=t("rpt_col_peer_app")), Column(key="env", label=env_key),
+                     Column(key="service", label=t("rpt_col_service")),
                      Column(key="n", label=t("rpt_col_connections"), kind="number")))
 
     def dependencies(title_key: str, uncovered_key: str, side: str, dim: SegmentDimension) -> tuple[TableBlock, TableBlock]:
@@ -162,12 +165,12 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
         the same connections until 6.21.0."""
         every = peer_ranking(title_key, side, dim)
         open_ = peer_ranking(uncovered_key, side, dim, uncovered=True, limit=UNCOVERED_TOP)
-        not_allowed = {(r[0], r[1]): r[2] for r in open_.rows}
+        not_allowed = {r[:3]: r[3] for r in open_.rows}
         # past the pairs read, one that is not in them is not known to be allowed
         missing = None if open_.limit_note else 0
         return every.model_copy(update={
             "columns": (*every.columns, Column(key="open", label=t("rpt_app_col_not_allowed"), kind="number")),
-            "rows": tuple((*r, not_allowed.get((r[0], r[1]), missing)) for r in every.rows)}), open_.model_copy(
+            "rows": tuple((*r, not_allowed.get(r[:3], missing)) for r in every.rows)}), open_.model_copy(
                 update={"xlsx_only": True})
 
     def peer_link(side: str, dim: SegmentDimension, *, limit: int = TOP) -> str | None:
@@ -207,6 +210,10 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
     outcomes = findings.run_rules(inp.ctx, touching,
                                   inp.ctx.settings.current().reports.rule_thresholds, lang,
                                   now=inp.now, scoped=True) if flows else []
+    # An application is an app in an environment: one named by its app alone adds up every environment it runs in.
+    envs = sorted({h.labels.get(env_key) or t("rpt_no_label") for h in hosts})
+    merged = (t("rpt_app_caveat_envs", key=env_key, envs=t("rpt_list_sep").join(envs)),) \
+        if env_key not in conds and len(envs) > 1 else ()
     filter_line = flowsections.filter_text(inp.params.filter, lang)
     cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz, flows=True)
     quality = (*cov.lines,
@@ -216,7 +223,8 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
         report_type=inp.params.report_type, lang=lang, title=title, period_start=inp.start, period_end=inp.end,
         generated_at=inp.now, pce_label=inp.pce_label, kpis=kpis,
         findings=findings.as_findings(outcomes, lang),
-        caveats=caveats_in_order(gaps=cov.caveats, undecided=flowsections.undecided_caveat(lang, saw)),
+        caveats=(*merged, *caveats_in_order(gaps=cov.caveats, undecided=flowsections.undecided_caveat(lang, saw))
+                 )[:CAVEATS_MAX],
         data_quality=(*quality, *(() if hosts else (hint(lang, "rpt_hint_pending_app_hosts", labels=", ".join(f"{k}={v}" for k, v in conds.items())),)),
                       *flowsections.no_links_note(inp)),
         sections=(

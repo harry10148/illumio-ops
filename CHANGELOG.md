@@ -27,7 +27,9 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   - Lateral movement: detections are one row per kind and host; pivots and the hosts that reach the most are one list.
   - New connections: the ones to look at first (into a critical asset, on a management port, from an address without a
     VEN) instead of the earliest 200.
-  - App summary: each dependency says how many of its connections are not allowed.
+  - App summary: each dependency says its environment and how many of its connections are not allowed. The form asks
+    for the environment beside the app (only what carries both labels counts); adding up every environment is a choice,
+    and the report says so. A schedule that names an app alone keeps adding them up.
   - Readiness: one list of the apps, the closest to Full first, with the connections that need a rule.
   - Rule usage: one row per rule, with the traffic that used it and the PCE's own hit count.
   - Audit: event types are named in words; sign-in sessions starting and ending are counted in one line.

@@ -68,7 +68,11 @@ def test_flow_sections_link_to_the_segment_they_ran(ctx, monkeypatch, rt):
         req = workbench.FlowRequest.model_validate(_request(link))
         seg = req.segment()
         # the request the link opens is one this report ran: same filter, grouping and metric
-        assert any((seg.filter, seg.group_by, seg.metric) == (r.filter, r.group_by, r.metric) for r in ran), link
+        if rt is ReportType.APP_SUMMARY and len(seg.group_by) == 2:  # the workbench groups by two levels: no environment
+            ran_as = [(r.filter, (r.group_by[0], r.group_by[-1]), r.metric) for r in ran]
+        else:
+            ran_as = [(r.filter, r.group_by, r.metric) for r in ran]
+        assert (seg.filter, seg.group_by, seg.metric) in ran_as, link
 
 
 @pytest.mark.parametrize("rt", [*FLOW_REPORTS, ReportType.AUDIT])

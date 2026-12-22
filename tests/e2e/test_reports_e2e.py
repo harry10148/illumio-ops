@@ -254,6 +254,12 @@ def test_app_summary_needs_an_app(context, live_app):
     go = form.get_by_role("button", name="Generate", exact=True)
     expect(go).to_be_disabled()  # no app chosen yet
     form.locator("select[name=filter_app]").select_option("Finance")
+    env = form.locator("select[name=filter_env]")
+    expect(go).to_be_disabled()  # nor its environment: app and environment name an application
+    env.select_option(label="All environments (added up)")
+    expect(go).to_be_enabled()
+    env.select_option("Prod")
+    expect(form.locator("select[name=filter_app]")).to_have_value("Finance")
     go.click()
     row = page.locator("[data-role=report-list] tbody tr").first
     expect(row).to_have_attribute("data-status", "queued")
@@ -261,7 +267,7 @@ def test_app_summary_needs_an_app(context, live_app):
     expect(row).to_have_attribute("data-status", "done", timeout=10_000)
     with page.expect_download() as dl:
         row.get_by_role("link", name="HTML").click()
-    assert "App summary: Finance" in Path(dl.value.path()).read_text(encoding="utf-8")
+    assert "App summary: Finance (Prod)" in Path(dl.value.path()).read_text(encoding="utf-8")
 
 
 def test_the_report_filter_starts_from_the_loaded_labels_and_holds_back_a_bad_condition(context, live_app):

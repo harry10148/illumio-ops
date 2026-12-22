@@ -57,8 +57,8 @@ def test_inbound_outbound_split(ctx):
                  flow(src_app="Finance", dst_app="DB", port=5432, conns=2),
                  flow(src_app="Finance", dst_app="Finance", port=8080, conns=1)])
     doc = _build(ctx, _app("Finance"))
-    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 4, 0),)
-    assert _table(doc, "outbound").rows == (("DB", "5432/TCP", 2, 0),)
+    assert _table(doc, "inbound").rows == (("Web", "Dev", "443/TCP", 4, 0),)
+    assert _table(doc, "outbound").rows == (("DB", "Dev", "5432/TCP", 2, 0),)
     assert _table(doc, "intra").rows == (("8080/TCP", 1),)
 
 
@@ -77,7 +77,7 @@ def test_intra_app_counted_once(ctx):
 def test_app_match_is_exact_everywhere(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="Finance", port=443, conns=3),
                  flow(src_app="Web", dst_app="finance", port=443, conns=5)])
-    assert _table(_build(ctx, _app("Finance")), "inbound").rows == (("Web", "443/TCP", 3, 0),)
+    assert _table(_build(ctx, _app("Finance")), "inbound").rows == (("Web", "Dev", "443/TCP", 3, 0),)
     traffic = _build(ctx, None, report_type=ReportType.TRAFFIC)
     provided = next(b for b in next(s for s in traffic.sections if s.id == "services").blocks
                     if isinstance(b, TableBlock) and {row[0] for row in b.rows} == {"Finance", "finance"})
@@ -88,7 +88,37 @@ def test_env_narrows_the_app(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="Finance", dst_env="Prod", port=443, conns=3),
                  flow(src_app="Web", dst_app="Finance", dst_env="Dev", port=443, conns=5)])
     doc = _build(ctx, _app("Finance", "Prod"))
-    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 3, 0),) and "Finance" in doc.title and "Prod" in doc.title
+    assert _table(doc, "inbound").rows == (("Web", "Dev", "443/TCP", 3, 0),) and "Finance" in doc.title and "Prod" in doc.title
+
+
+def test_the_same_app_in_another_environment_is_a_peer_of_its_own(ctx):
+    """App and environment together name the application: Finance in Dev is outside Finance in Prod, and the peers say
+    which environment they are in."""
+    _write(ctx, [flow(src_app="Finance", src_env="Dev", dst_app="Finance", dst_env="Prod", port=443, conns=3),
+                 flow(src_app="Web", src_env="Prod", dst_app="Finance", dst_env="Prod", port=443, conns=2),
+                 flow(src_app="Web", src_env="Dev", dst_app="Finance", dst_env="Prod", port=443, conns=1),
+                 flow(src_app="Finance", src_env="Prod", dst_app="Finance", dst_env="Prod", port=8080, conns=9)])
+    doc = _build(ctx, _app("Finance", "Prod"))
+    assert _table(doc, "inbound").rows == (("Finance", "Dev", "443/TCP", 3, 0), ("Web", "Prod", "443/TCP", 2, 0),
+                                           ("Web", "Dev", "443/TCP", 1, 0))
+    assert _table(doc, "intra").rows == (("8080/TCP", 9),)
+
+
+def _two_environments(ctx):
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href=f"/orgs/1/workloads/{n}", hostname=n, name=None, managed=1, enforcement_mode="full",
+            visibility_level=None, os_id=None, ven_version=None, ven_href=None,
+            label_set=labels.label_set_id(conn, (("app", "Finance"), ("env", env))), online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x") for n, env in (("p", "Prod"), ("d", "Dev"))])
+        conn.commit()
+
+
+def test_an_app_alone_says_it_adds_up_its_environments(ctx):
+    _two_environments(ctx)
+    assert "every environment (Dev, Prod)" in _build(ctx, _app("Finance")).caveats[0]
+    one = _build(ctx, _app("Finance", "Prod"))
+    assert not any("environment" in c for c in one.caveats) and [r[0] for r in _table(one, "intra", 1).rows] == ["p"]
 
 
 def test_hosts_of_the_app(ctx):
@@ -264,8 +294,8 @@ def test_not_allowed_by_peer_and_service(ctx):
                  flow(src_app="Finance", dst_app="DB", port=5432, decision="potentially_blocked", conns=3)])
     doc = _build(ctx, _app("Finance"))
     assert doc.sections[0].id == "impact"
-    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 6, 2),)
-    assert _table(doc, "outbound").rows == (("DB", "5432/TCP", 3, 3),)
+    assert _table(doc, "inbound").rows == (("Web", "Dev", "443/TCP", 6, 2),)
+    assert _table(doc, "outbound").rows == (("DB", "Dev", "5432/TCP", 3, 3),)
     for sid in ("inbound", "outbound"):
         assert _table(doc, sid).columns[-1].label == "Not allowed among them"
         assert _table(doc, sid, 1).xlsx_only

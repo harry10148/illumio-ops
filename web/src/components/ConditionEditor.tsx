@@ -8,7 +8,7 @@ import type { ConditionChoices, EndpointFilter, FlowCondition, PolicyDecision, P
 import { t } from "../i18n";
 import { decisionWord } from "../terms";
 
-export const NO_CHOICES: ConditionChoices = { labels: [], ip_lists: [], label_groups: [], services: [] };
+export const NO_CHOICES: ConditionChoices = { labels: [], ip_lists: [], label_groups: [], services: [], environment_key: "env" };
 
 const DECISIONS: PolicyDecision[] = ["allowed", "potentially_blocked", "blocked", "unknown"];
 type Transmission = NonNullable<FlowCondition["transmissions"]>[number];

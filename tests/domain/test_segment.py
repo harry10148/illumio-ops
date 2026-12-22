@@ -18,6 +18,7 @@ from illumio_ops.domain.segment import (
 from illumio_ops.domain.values import SegmentDimension as D
 from illumio_ops.domain.values import SegmentMetric as M
 from illumio_ops.domain.values import SegmentView as V
+from illumio_ops.services.workbench import FlowRequest
 
 END = datetime(2026, 10, 25, 12, 0, tzinfo=UTC)
 START = END - timedelta(days=7)
@@ -31,10 +32,14 @@ def test_ranking_requires_group_by():
         FlowSegment(filter=SPEC, view=V.DETAIL, group_by=(GroupBy(dimension=D.SRC_HOST),), limit=10)
 
 
-def test_more_than_two_levels_rejected():
+def test_a_segment_groups_by_three_levels_at_most_and_the_workbench_by_two():
+    """Three: an app, its environment and a service (the app summary); the workbench offers two."""
+    three = (GroupBy(dimension=D.SRC_HOST), GroupBy(dimension=D.DST_HOST), GroupBy(dimension=D.SERVICE))
+    assert len(FlowSegment(filter=SPEC, view=V.RANKING, limit=10, group_by=three).group_by) == 3
     with pytest.raises(ValidationError):
-        FlowSegment(filter=SPEC, view=V.RANKING, limit=10, group_by=(
-            GroupBy(dimension=D.SRC_HOST), GroupBy(dimension=D.DST_HOST), GroupBy(dimension=D.SERVICE)))
+        FlowSegment(filter=SPEC, view=V.RANKING, limit=10, group_by=(*three, GroupBy(dimension=D.INITIATOR_USER)))
+    with pytest.raises(ValidationError):
+        FlowRequest(mode="flows", start=SPEC.start, end=SPEC.end, view=V.RANKING, metric=M.FLOWS, group_by=three)
 
 
 def test_label_dimension_requires_key():
