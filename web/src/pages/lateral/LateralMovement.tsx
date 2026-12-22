@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
-import type { AssetExposure, Cut, DenyProposal, EndpointFilter, ExposureResult, Initiator, LateralInitiators, LateralPage } from "../../api/generated";
+import type { AssetExposure, Cut, DenyProposal, EndpointFilter, ExposureResult, FocusView, Initiator, LateralInitiators, LateralPage } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
 import { Disclosure, KpiStrip, NeedsAdvanced, PageHead, type Tone } from "../../components/ui";
@@ -38,14 +38,18 @@ export default function LateralMovement() {
   const lang = useLang();
   const [page, setPage] = useState<LateralPage | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [focus, setFocus] = useState<FocusView | null>(null);
+  const [focusError, setFocusError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [days, setDays] = useState(7);
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
 
   useEffect(() => {
     let live = true;
-    void call("lateral.view").then((env) => {
+    void Promise.all([call("lateral.view"), call("home.focus")]).then(([env, listed]) => {
       if (!live) return;
+      if (listed.ok && listed.data) setFocus(listed.data);
+      else setFocusError(listed.error);
       if (env.ok && env.data) setPage(env.data);
       else setError(env.error);
     });
@@ -103,7 +107,7 @@ export default function LateralMovement() {
       <Toc stamp={page.computed_at ?? ""} />
       <Surface page={page} />
       {/* what was just detected comes before the surface it moves on; with no detection here, the surface is the page */}
-      {page.detections_available && <Happening page={page} />}
+      {page.detections_available && <><Happening page={page} /><Attention view={focus} error={focusError} /></>}
       <div className="card stack" data-section="status">
         {page.state === "not_computed" && (
           <p className="notice">{t("lat_not_computed")} <Link to="/system/jobs">{t("lat_open_jobs")}</Link></p>
@@ -149,6 +153,7 @@ export default function LateralMovement() {
           </p>
         ))}
       </div>
+      {!page.detections_available && <Attention view={focus} error={focusError} />}
       {suggestion && <Simulation suggestion={suggestion} criticalSet={page.critical_set} onClose={() => setSuggestion(null)} />}
       {ex && <Compare ex={ex} critical={page.critical_set} />}
       {ex && (
@@ -205,7 +210,6 @@ export default function LateralMovement() {
       )}
       {!page.detections_available && <Happening page={page} />}
       <Initiators />
-      <Attention />
     </section>
   );
 }
@@ -604,7 +608,11 @@ function Detectors({ page }: { page: LateralPage }) {
   );
 }
 
+const GROUPS_FIRST = 10;  // as many as the list under it shows first, so that one is not pushed out of sight
+
 function Happening({ page }: { page: LateralPage }) {
+  const [all, setAll] = useState(false);
+  const groups = grouped(page.detections);
   return (
     <div className="card stack" id="lat-detections" data-section="detections">
       <h2>{t("lat_happening")}</h2>
@@ -616,8 +624,13 @@ function Happening({ page }: { page: LateralPage }) {
           {page.detect_state === "not_run" && page.detections.length === 0 ? <p className="notice" data-role="detect-not-run">{t("lat_detect_not_run")}</p>
             : page.detections.length === 0 ? <p className="muted">{t(page.detect_state === "failed" ? "lat_detections_none_before" : "lat_detections_none")}</p> : (
             <ul className="focus-list" data-role="detections">
-              {grouped(page.detections).map((group) => <DetectionGroup key={`${group[0]!.detector}|${group[0]!.subject}`} group={group} />)}
+              {(all ? groups : groups.slice(0, GROUPS_FIRST)).map((group) => <DetectionGroup key={`${group[0]!.detector}|${group[0]!.subject}`} group={group} />)}
             </ul>
+          )}
+          {!all && groups.length > GROUPS_FIRST && (
+            <button type="button" className="btn-quiet" data-role="detections-more" onClick={() => setAll(true)}>
+              {t("detect_groups_more", { shown: String(GROUPS_FIRST), total: String(groups.length) })}
+            </button>
           )}
           {page.detections_total > page.detections.length && (
             <p className="hint">{t("lat_detections_more", { shown: String(page.detections.length), total: String(page.detections_total) })}</p>
@@ -666,7 +679,7 @@ function LateralRedirect() {
 // ── the page's table of contents, and the sections that start folded (purpose-led UI spec §6.5) ──
 
 const TOC: [string, string][] = [
-  ["lat-detections", "lat_happening"], ["lat-assets", "lat_assets"], ["lat-pivots", "lat_pivots"], ["lat-cross_env", "lat_cross_env"],
+  ["lat-detections", "lat_happening"], ["attention", "detect_attention_title"], ["lat-assets", "lat_assets"], ["lat-pivots", "lat_pivots"], ["lat-cross_env", "lat_cross_env"],
   ["lat-reach", "lat_reach"], ["lat-groups", "lat_groups"],
   ["lat-footholds", "lat_footholds"], ["lat-initiators", "lat_init_title"],
 ];

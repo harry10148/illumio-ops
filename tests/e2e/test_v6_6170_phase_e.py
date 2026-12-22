@@ -121,7 +121,8 @@ def test_forward_is_undone_after_a_jump_on_the_page(live_app, context):
 def test_fleet_search_waits_for_typing_to_pause(live_app, context):
     page = context.new_page()
     sign_in(page, live_app.url)
-    page.goto(live_app.url + "/fleet")
+    with page.expect_response("**/api/fleet/hosts*"):  # the page's own first read is not one of the search's
+        page.goto(live_app.url + "/fleet")
     page.locator('[data-role="fleet-list"]').wait_for()
     requests = []
     page.on("request", lambda request: requests.append(request) if request.url.startswith(live_app.url + "/api/fleet/hosts") else None)

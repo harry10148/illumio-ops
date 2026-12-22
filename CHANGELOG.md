@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Added
+
+- The alerts page says how many critical and high risks the detection page lists under "Needs attention". Those are
+  standing risks that raise no alert, so the page read "critical 0" while they stood.
+- Alerts by host: one row per host with its number of alerts, the highest severity and the rules that fired, the most
+  severe first. A row opens that host's alerts.
+
+### Changed
+
+- Detection page: "Needs attention" comes right after what is happening, with a link at the top of the page; it was the
+  last card. What is happening shows ten entries first, the rest on request.
+- Alerts list: the hosts are under the alert's sentence instead of in a column that repeated them, and the Notification
+  column names only what was sent, failed or waits. An empty cell means the rule only records, as the page says.
+
 ## [6.23.1] - 2026-12-22
 
 ### Changed

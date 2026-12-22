@@ -41,7 +41,7 @@ def test_an_address_is_monospace_and_a_host_name_is_not(context, live_app):
     alerts_e2e._lateral(live_app.ctx, "new_process", subject="ip:10.0.0.9")  # an older alert: its ends are words only
     page = context.new_page()
     sign_in(page, live_app.url)
-    ends = page.locator("[data-role=alert-list] tbody tr").first.locator("td").nth(3)
+    ends = page.locator("[data-role=alert-list] tbody tr").first.locator("td").nth(2)
     expect(ends).to_contain_text("10.0.0.9")
     address = ends.locator("[data-role=address]")
     expect(address).to_have_text("10.0.0.9")

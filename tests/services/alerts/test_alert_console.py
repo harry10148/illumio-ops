@@ -111,6 +111,41 @@ def test_grouping_converts_each_alert_through_dst_fallback(tmp_path):
     assert got.total == 1 and got.items[0].group_ids == [second, first]
 
 
+def test_by_host_counts_every_alert_once_and_puts_the_most_severe_first(tmp_path):
+    ctx = _ctx(tmp_path)
+    at = datetime(2026, 1, 10, 1, 0, tzinfo=UTC)
+    now = at + timedelta(days=1)
+    db = "/orgs/1/workloads/db"
+    for i in range(3):
+        _with_host(ctx, _alert(ctx, severity=Severity.MEDIUM, at=at + timedelta(minutes=i)), role="source")
+    _with_host(ctx, _alert(ctx, severity=Severity.HIGH, at=at), key=db)
+    both = _alert(ctx, severity=Severity.LOW, at=at)  # its source is one host, what it is about another
+    _with_host(ctx, both, role="source")
+    _with_host(ctx, both, key=db)
+    _alert(ctx, severity=Severity.CRITICAL, at=at)
+    _with_host(ctx, _alert(ctx, severity=Severity.LOW, at=at), key="ip:10.0.0.5", role="destination")  # data staging
+
+    got = views.list_hosts(ctx, AlertQuery(days=3650, new_after=at + timedelta(minutes=1)), now=now)
+    assert [(r.key, r.severity, r.total, r.new) for r in got.items] == [
+        (None, Severity.CRITICAL, 1, 0), (db, Severity.HIGH, 2, 0), (WEB, Severity.MEDIUM, 3, 1),
+        ("ip:10.0.0.5", Severity.LOW, 1, 0)]
+    assert got.items[1].levels == {Severity.HIGH: 1, Severity.LOW: 1}
+    assert got.total == 4 and got.alerts_total == 7 == sum(r.total for r in got.items)
+    for r in got.items:  # picking a row lists exactly the alerts it counts
+        for group in (True, False):
+            q = AlertQuery(days=3650, group=group, main_host=r.key or store.NO_HOST)
+            assert views.list_alerts(ctx, q, now=now).alerts_total == r.total
+    listed = views.list_alerts(ctx, AlertQuery(days=3650, new_after=at + timedelta(minutes=1)), now=now)
+    assert (got.counts, got.new, got.new_matching) == (listed.counts, listed.new, listed.new_matching)
+    # the same moment written in another zone finds the same alerts
+    taipei = datetime.fromisoformat("2026-01-10T09:01:00+08:00")
+    only_new = AlertQuery(days=3650, new_after=taipei, only_new=True)
+    assert [(r.key, r.total) for r in views.list_hosts(ctx, only_new, now=now).items] == [(WEB, 1)]
+    assert views.list_alerts(ctx, only_new, now=now).alerts_total == 1
+    high = views.list_hosts(ctx, AlertQuery(days=3650, severity=Severity.HIGH), now=now)
+    assert [(r.key, r.total) for r in high.items] == [(db, 1)]
+
+
 def test_no_host_alerts_never_merge(tmp_path):
     ctx = _ctx(tmp_path)
     at = datetime(2026, 1, 10, 1, 0, tzinfo=UTC)

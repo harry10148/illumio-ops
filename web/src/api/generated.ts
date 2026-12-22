@@ -631,6 +631,64 @@ export interface Candidates {
 items: Candidate[]
 }
 /**
+ * The period's alerts per severity and how many were marked as known, before the page's filters. withdrawn: how
+ * many more there were that were withdrawn since; no other number holds them.
+ *
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "AlertCounts".
+ */
+export interface AlertCounts {
+critical: number
+grouped: number
+high: number
+low: number
+medium: number
+withdrawn: number
+}
+/**
+ * The alerts filed under one host (its subject, else its source, else its destination), so
+ * every alert is counted once.
+ *
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "AlertHostRow".
+ */
+export interface AlertHostRow {
+key: (string | null)
+last_at: string
+levels: {
+[k: string]: number
+}
+name: string
+new: number
+rules: RuleCount[]
+rules_more: number
+severity: Severity
+total: number
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "RuleCount".
+ */
+export interface RuleCount {
+count: number
+name: string
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "AlertHostList".
+ */
+export interface AlertHostList {
+alerts_total: number
+counts: AlertCounts
+hosts_recorded_since: (string | null)
+items: AlertHostRow[]
+new: number
+new_matching: number
+page: number
+page_size: number
+total: number
+}
+/**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "Coverage".
  */
@@ -849,21 +907,6 @@ subject_key: string
 summary: string
 timeline: TimelineEntry[]
 withdrawn: boolean
-}
-/**
- * The period's alerts per severity and how many were marked as known, before the page's filters. withdrawn: how
- * many more there were that were withdrawn since; no other number holds them.
- *
- * This interface was referenced by `ContractRoot`'s JSON-Schema
- * via the `definition` "AlertCounts".
- */
-export interface AlertCounts {
-critical: number
-grouped: number
-high: number
-low: number
-medium: number
-withdrawn: number
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -1312,6 +1355,19 @@ export interface RateCheck {
 minutes: number
 targets: FleetTarget[]
 write_key: boolean
+}
+/**
+ * How many severe items the detection page's "needs attention" lists: the alerts page points at them, because
+ * a standing risk raises no alert.
+ *
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "AttentionCounts".
+ */
+export interface AttentionCounts {
+computed_at: (string | null)
+critical: number
+high: number
+stale: boolean
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -3696,7 +3752,7 @@ pulled: (PullInfo | null)
 result: SegmentResult
 }
 
-export type OpId = "alert_rules.condition_choices" | "alert_rules.create" | "alert_rules.delete" | "alert_rules.evaluate_now" | "alert_rules.event_catalog" | "alert_rules.list" | "alert_rules.pack" | "alert_rules.pack_rules" | "alert_rules.preview" | "alert_rules.reset_state" | "alert_rules.retention" | "alert_rules.test" | "alert_rules.test_candidates" | "alert_rules.update" | "alerts.evidence" | "alerts.explain" | "alerts.get" | "alerts.list" | "alerts.mark_known" | "alerts.mark_seen" | "alerts.note_add" | "auth.csrf" | "auth.login" | "auth.logout" | "auth.me" | "auth.password" | "auth.username" | "custom_reports.add_section" | "custom_reports.delete" | "custom_reports.list" | "custom_reports.remove_section" | "custom_reports.rename" | "custom_reports.section_request" | "fleet.history" | "fleet.hosts" | "fleet.overview" | "fleet.rate_apply" | "fleet.rate_check" | "home.focus" | "hosts.profile" | "hosts.ransomware_allows" | "hosts.search" | "hosts.tamper_note_add" | "hosts.tamper_note_remove" | "i18n.dictionary" | "lateral.compute" | "lateral.initiators" | "lateral.simulate" | "lateral.view" | "quarantine.apply" | "quarantine.current" | "quarantine.history" | "quarantine.preview" | "quarantine.remove" | "report_schedules.create" | "report_schedules.delete" | "report_schedules.list" | "report_schedules.run_now" | "report_schedules.update" | "reports.bulk_delete" | "reports.catalog" | "reports.delete" | "reports.generate" | "reports.get" | "reports.list" | "rhc.enable" | "rhc.status" | "rule_schedules.check" | "rule_schedules.create" | "rule_schedules.delete" | "rule_schedules.list" | "rule_schedules.pause" | "rule_schedules.resume" | "rule_schedules.rulesets" | "rule_schedules.runs" | "rule_schedules.targets" | "rule_schedules.update" | "shell.status" | "siem.destination.test" | "siem.dlq.get" | "siem.dlq.list" | "siem.dlq.purge" | "siem.dlq.resend" | "siem.settings.get" | "siem.settings.update" | "siem.status" | "system.channels.get" | "system.channels.test" | "system.channels.test_all" | "system.channels.update" | "system.collection.backfill" | "system.collection.clear" | "system.collection.data" | "system.collection.get" | "system.collection.retention_run" | "system.collection.status" | "system.collection.update" | "system.display.get" | "system.display.update" | "system.jobs.list" | "system.lateral.get" | "system.lateral.known" | "system.lateral.known_delete" | "system.lateral.update" | "system.logs.query" | "system.pce.get" | "system.pce.latest" | "system.pce.probe" | "system.pce.update" | "system.reports.get" | "system.reports.update" | "system.security.get" | "system.security.update" | "system.tls.csr" | "system.tls.import" | "system.tls.renew" | "system.tls.status" | "system.tls.update" | "workbench.dimension" | "workbench.from_alert" | "workbench.meta" | "workbench.predicted" | "workbench.run";
+export type OpId = "alert_rules.condition_choices" | "alert_rules.create" | "alert_rules.delete" | "alert_rules.evaluate_now" | "alert_rules.event_catalog" | "alert_rules.list" | "alert_rules.pack" | "alert_rules.pack_rules" | "alert_rules.preview" | "alert_rules.reset_state" | "alert_rules.retention" | "alert_rules.test" | "alert_rules.test_candidates" | "alert_rules.update" | "alerts.by_host" | "alerts.evidence" | "alerts.explain" | "alerts.get" | "alerts.list" | "alerts.mark_known" | "alerts.mark_seen" | "alerts.note_add" | "auth.csrf" | "auth.login" | "auth.logout" | "auth.me" | "auth.password" | "auth.username" | "custom_reports.add_section" | "custom_reports.delete" | "custom_reports.list" | "custom_reports.remove_section" | "custom_reports.rename" | "custom_reports.section_request" | "fleet.history" | "fleet.hosts" | "fleet.overview" | "fleet.rate_apply" | "fleet.rate_check" | "home.attention" | "home.focus" | "hosts.profile" | "hosts.ransomware_allows" | "hosts.search" | "hosts.tamper_note_add" | "hosts.tamper_note_remove" | "i18n.dictionary" | "lateral.compute" | "lateral.initiators" | "lateral.simulate" | "lateral.view" | "quarantine.apply" | "quarantine.current" | "quarantine.history" | "quarantine.preview" | "quarantine.remove" | "report_schedules.create" | "report_schedules.delete" | "report_schedules.list" | "report_schedules.run_now" | "report_schedules.update" | "reports.bulk_delete" | "reports.catalog" | "reports.delete" | "reports.generate" | "reports.get" | "reports.list" | "rhc.enable" | "rhc.status" | "rule_schedules.check" | "rule_schedules.create" | "rule_schedules.delete" | "rule_schedules.list" | "rule_schedules.pause" | "rule_schedules.resume" | "rule_schedules.rulesets" | "rule_schedules.runs" | "rule_schedules.targets" | "rule_schedules.update" | "shell.status" | "siem.destination.test" | "siem.dlq.get" | "siem.dlq.list" | "siem.dlq.purge" | "siem.dlq.resend" | "siem.settings.get" | "siem.settings.update" | "siem.status" | "system.channels.get" | "system.channels.test" | "system.channels.test_all" | "system.channels.update" | "system.collection.backfill" | "system.collection.clear" | "system.collection.data" | "system.collection.get" | "system.collection.retention_run" | "system.collection.status" | "system.collection.update" | "system.display.get" | "system.display.update" | "system.jobs.list" | "system.lateral.get" | "system.lateral.known" | "system.lateral.known_delete" | "system.lateral.update" | "system.logs.query" | "system.pce.get" | "system.pce.latest" | "system.pce.probe" | "system.pce.update" | "system.reports.get" | "system.reports.update" | "system.security.get" | "system.security.update" | "system.tls.csr" | "system.tls.import" | "system.tls.renew" | "system.tls.status" | "system.tls.update" | "workbench.dimension" | "workbench.from_alert" | "workbench.meta" | "workbench.predicted" | "workbench.run";
 
 export interface Requests {
   "alert_rules.condition_choices": undefined;
@@ -3713,6 +3769,7 @@ export interface Requests {
   "alert_rules.test": RuleTestRequest;
   "alert_rules.test_candidates": undefined;
   "alert_rules.update": RuleWrite;
+  "alerts.by_host": undefined;
   "alerts.evidence": undefined;
   "alerts.explain": ExplainRequest;
   "alerts.get": undefined;
@@ -3737,6 +3794,7 @@ export interface Requests {
   "fleet.overview": undefined;
   "fleet.rate_apply": FleetKeys;
   "fleet.rate_check": FleetKeys;
+  "home.attention": undefined;
   "home.focus": undefined;
   "hosts.profile": undefined;
   "hosts.ransomware_allows": HostKey;
@@ -3839,6 +3897,7 @@ export interface Responses {
   "alert_rules.test": RuleTestResult;
   "alert_rules.test_candidates": Candidates;
   "alert_rules.update": RulesView;
+  "alerts.by_host": AlertHostList;
   "alerts.evidence": AlertEvidence;
   "alerts.explain": PolicyExplanation;
   "alerts.get": AlertDetail;
@@ -3863,6 +3922,7 @@ export interface Responses {
   "fleet.overview": FleetOverview;
   "fleet.rate_apply": FleetOutcome;
   "fleet.rate_check": RateCheck;
+  "home.attention": AttentionCounts;
   "home.focus": FocusView;
   "hosts.profile": HostProfile;
   "hosts.ransomware_allows": HostRansomware;
@@ -3965,6 +4025,7 @@ export const OPERATIONS = {
   "alert_rules.test": { method: "POST", path: "/api/alert-rules/test" },
   "alert_rules.test_candidates": { method: "GET", path: "/api/alert-rules/test-candidates" },
   "alert_rules.update": { method: "PUT", path: "/api/alert-rules/<rule_id>" },
+  "alerts.by_host": { method: "GET", path: "/api/alerts/by-host" },
   "alerts.evidence": { method: "GET", path: "/api/alerts/<int:alert_id>/evidence" },
   "alerts.explain": { method: "POST", path: "/api/alerts/<int:alert_id>/explain" },
   "alerts.get": { method: "GET", path: "/api/alerts/<int:alert_id>" },
@@ -3989,6 +4050,7 @@ export const OPERATIONS = {
   "fleet.overview": { method: "GET", path: "/api/fleet/overview" },
   "fleet.rate_apply": { method: "POST", path: "/api/fleet/traffic-rate/apply" },
   "fleet.rate_check": { method: "POST", path: "/api/fleet/traffic-rate/check" },
+  "home.attention": { method: "GET", path: "/api/home/attention" },
   "home.focus": { method: "GET", path: "/api/home/focus" },
   "hosts.profile": { method: "GET", path: "/api/hosts/profile" },
   "hosts.ransomware_allows": { method: "POST", path: "/api/hosts/ransomware-allows" },

@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from illumio_ops.jobs.scheduler import job_intervals
 from illumio_ops.services import home
 from illumio_ops.services.collect.guard import BindingMismatch
-from illumio_ops.services.home import FocusView
+from illumio_ops.services.home import AttentionCounts, FocusView
 from illumio_ops.store.job_health import list_health
 from illumio_ops.web.auth import get_ctx
 from illumio_ops.web.contract import ApiFailure, api_route, operation
@@ -32,6 +32,7 @@ class JobList(BaseModel):
 
 OP_JOBS = operation("system.jobs.list", "GET", "/api/system/jobs", None, JobList)
 OP_FOCUS = operation("home.focus", "GET", "/api/home/focus", None, FocusView)
+OP_ATTENTION = operation("home.attention", "GET", "/api/home/attention", None, AttentionCounts)
 
 bp = Blueprint("system_jobs", __name__)
 
@@ -62,5 +63,13 @@ def list_jobs() -> JobList:
 def home_focus() -> FocusView:
     try:
         return home.focus_view(get_ctx())
+    except BindingMismatch:
+        raise ApiFailure(409, "pce_switched", "wb_pce_switched") from None
+
+
+@api_route(bp, OP_ATTENTION)
+def home_attention() -> AttentionCounts:
+    try:
+        return home.attention_counts(get_ctx())
     except BindingMismatch:
         raise ApiFailure(409, "pce_switched", "wb_pce_switched") from None

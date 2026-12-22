@@ -36,6 +36,15 @@ def ctx(tmp_path):
     return configured_ctx(tmp_path, mode="full")
 
 
+def test_attention_counts_leave_out_detections_and_say_when_stale(ctx):
+    assert home.attention_counts(ctx, now=NOW).computed_at is None
+    _store(ctx, [{**_item("tamper", "host"), "severity": "critical"}, {**_item("exposure_asset", "lateral"), "severity": "high"},
+                 {**_item("detection", "workbench"), "severity": "critical"}, _item("coverage", "workbench")])
+    got = home.attention_counts(ctx, now=NOW)
+    assert (got.critical, got.high, got.stale) == (1, 1, False)
+    assert home.attention_counts(ctx, now=NOW + timedelta(hours=3)).stale
+
+
 def test_focus_not_computed(ctx):
     v = home.focus_view(ctx, now=NOW)
     assert v.computed_at is None and v.items == [] and not v.stale

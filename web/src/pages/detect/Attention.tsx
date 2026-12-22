@@ -1,9 +1,9 @@
 // The detection page's "needs attention" (UI redesign spec §4.2): the hourly focus list's items that are not
 // detections — exposure, hubs, coverage, readiness, collection — ranked as computed.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { type ApiError, call } from "../../api/client";
+import type { ApiError } from "../../api/client";
 import type { FocusEntry, FocusView } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { t, useLang } from "../../i18n";
@@ -46,25 +46,16 @@ function FocusItem({ item }: { item: FocusEntry }) {
           : t("home_focus_weeks", { n: String(item.weeks_persisting) })}</span>
         <strong>{t(item.title_key, p)}</strong>
       </div>
-      <p className="hint">{t(item.why_key, p)}</p>
-      {href && <Link to={href} data-role="focus-link">{t("home_focus_open")}</Link>}
+      <p className="hint">{t(item.why_key, p)} {href && <Link to={href} data-role="focus-link">{t("home_focus_open")}</Link>}</p>
     </li>
   );
 }
 
-/** The ranked focus list without detections (those are listed in the detection page's own section). */
-export function Attention() {
+/** The ranked focus list without detections (those are listed in the detection page's own section). The page reads it
+ * with its own data: this card is near the top, and filling it later would push away the section just jumped to. */
+export function Attention({ view, error }: { view: FocusView | null; error: ApiError | null }) {
   const lang = useLang();
-  const [view, setView] = useState<FocusView | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
   const [all, setAll] = useState(false);
-
-  useEffect(() => {
-    void call("home.focus").then((env) => {
-      if (env.ok && env.data) setView(env.data);
-      else setError(env.error);
-    });
-  }, []);
 
   const problems = Object.entries(view?.sources_status ?? {}).filter(([, s]) => s !== "ok");
   const items = (view?.items ?? []).filter((it) => it.kind !== "detection");
@@ -72,7 +63,6 @@ export function Attention() {
     <div className="card stack" data-role="focus" id="attention">
       <h2>{t("detect_attention_title")}</h2>
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
-      {!view && !error && <p className="muted">{t("loading")}</p>}
       {view && view.computed_at === null && <p className="notice" data-role="focus-not-computed">{t("home_focus_not_computed")}</p>}
       {view?.computed_at && (
         <p className={view.stale ? "notice" : "hint"}>

@@ -62,6 +62,15 @@ class FocusView(BaseModel):
     detections_considered: int = 0  # ... of which the list was built from (the builder keeps the top 500)
 
 
+class AttentionCounts(BaseModel):
+    """How many severe items the detection page's "needs attention" lists: the alerts page points at them, because
+    a standing risk raises no alert."""
+    computed_at: datetime | None  # none: not computed yet
+    stale: bool
+    critical: int
+    high: int
+
+
 def _workbench(req: workbench.FlowRequest | workbench.EventRequest) -> FocusLink:
     return FocusLink(route="/investigate", query={"q": req.model_dump_json(exclude_none=True)})
 
@@ -101,6 +110,21 @@ def _named(ctx: AppContext, items: list[dict[str, Any]]) -> list[dict[str, Any]]
     names = display_names(ctx, hrefs)
     return [{**it, "params": {k: names.get(v, v) if isinstance(v, str) else v for k, v in (it.get("params") or {}).items()}}
             for it in items]
+
+
+def attention_counts(ctx: AppContext, *, now: datetime | None = None) -> AttentionCounts:
+    """Detections are left out, as on that list: those raise alerts themselves."""
+    at = (now or datetime.now(UTC)).astimezone(UTC)
+    with ctx.flows().connect() as conn:
+        require_same_pce(conn, ctx.settings.current().pce)
+        row = analysis.read_focus(conn)
+    if row is None:
+        return AttentionCounts(computed_at=None, stale=False, critical=0, high=0)
+    result = json.loads(row["result_json"])
+    computed = datetime.fromisoformat(result["computed_at"])
+    levels = [it["severity"] for it in result.get("items") or () if it["kind"] != "detection"]
+    return AttentionCounts(computed_at=computed, stale=computed < at - STALE_AFTER,
+                           critical=levels.count("critical"), high=levels.count("high"))
 
 
 def focus_view(ctx: AppContext, *, now: datetime | None = None) -> FocusView:

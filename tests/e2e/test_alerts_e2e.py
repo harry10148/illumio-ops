@@ -57,6 +57,74 @@ def test_alerts_nav_and_list(context, live_app):
     expect(table.locator("[data-delivery=pending]")).to_have_text("LINE: waiting")
     expect(table.locator("[data-delivery=not_notified]")).to_have_text("recorded only (rule setting)")
     expect(page.locator("[data-role=alert-total]")).to_have_text("Alerts: 2")
+    expect(page.locator("[data-role=blank-delivery]")).to_be_visible()  # what the empty cell means
+
+
+def test_by_host_lists_each_host_once_and_opens_its_alerts(context, live_app):
+    _about(live_app.ctx, [("ip:10.0.0.9", "source"), ("ip:10.0.0.7", "destination")])
+    _about(live_app.ctx, [("ip:10.0.0.9", "source"), ("ip:10.0.0.8", "destination")])
+    _about(live_app.ctx, [("ip:10.0.0.7", "source"), ("ip:10.0.0.9", "destination")])
+    seed(live_app.ctx)  # about no host
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.locator("[data-role=alert-view]").get_by_text("By host").click()
+    rows = page.locator("[data-role=alert-host-list] tbody tr")
+    expect(rows).to_have_count(3)
+    expect(page.locator("[data-role=alert-total]")).to_contain_text("3 rows, 4 alerts")
+    expect(page.locator("[data-role=alert-detail-pane]")).to_have_count(0)
+    page.locator("[data-role=alert-host-list] tr[data-row='ip:10.0.0.9']").click()
+    expect(page.locator("[data-role=alert-host-filter]")).to_contain_text("10.0.0.9")
+    expect(page.locator("[data-role=alert-total]")).to_have_text("Alerts: 2")  # not the one it is the destination of
+    page.go_back()
+    expect(rows).to_have_count(3)
+    page.locator("[data-role=alert-host-list] tr[data-row='none']").click()
+    expect(page.locator("[data-role=alert-total]")).to_have_text("Alerts: 1")
+    page.locator("[data-role=alert-host-filter]").get_by_role("button", name="Back to the hosts").click()
+    expect(rows).to_have_count(3)
+
+
+def test_a_picked_host_never_shows_another_hosts_alert(context, live_app):
+    """While the host's own list is on its way, or refused, no other is shown under its name."""
+    _about(live_app.ctx, [("ip:10.0.0.9", "source")])
+    _about(live_app.ctx, [("ip:10.0.0.7", "source")])  # the newest: the first of the unfiltered list
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.locator("[data-role=alert-view]").get_by_text("By host").click()
+    row = page.locator("[data-role=alert-host-list] tr[data-row='ip:10.0.0.9']")
+    expect(row).to_be_visible()
+    page.route("**/api/alerts?*main_host=*", lambda route: route.fulfill(status=500, body="no"))
+    row.click()
+    expect(page.locator("[data-role=alerts-home] .form-error")).to_be_visible()
+    expect(page.locator("[data-role=alert-detail-pane]")).to_have_count(0)
+    expect(page.locator("[data-role=alert-list]")).to_have_count(0)
+    assert "alert=" not in page.url
+
+
+def test_going_back_to_the_hosts_keeps_the_page_and_an_old_record_is_said(context, live_app):
+    for i in range(51):
+        _about(live_app.ctx, [(f"ip:10.0.1.{i}", "source")])
+    with live_app.ctx.db() as conn:
+        conn.execute("UPDATE alert_devices_since SET at = ?", (datetime.now(UTC).isoformat(),))
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.goto(f"{live_app.url}/?view=host&page=2")
+    rows = page.locator("[data-role=alert-host-list] tbody tr")
+    expect(rows).to_have_count(1)
+    expect(page.locator("[data-role=alerts-since]")).to_be_visible()
+    rows.first.click()
+    expect(page.locator("[data-role=alert-list] tbody tr")).to_have_count(1)
+    page.locator("[data-role=alert-host-filter]").get_by_role("button", name="Back to the hosts").click()
+    expect(rows).to_have_count(1)
+
+
+def test_a_refused_host_list_is_said_and_not_left_loading(context, live_app):
+    _about(live_app.ctx, [("ip:10.0.0.9", "source")])
+    page = context.new_page()
+    page.route("**/api/alerts/by-host*", lambda route: route.fulfill(status=500, body="no"))
+    sign_in(page, live_app.url)
+    page.locator("[data-role=alert-view]").get_by_text("By host").click()
+    expect(page.locator("[data-role=alerts-home] .form-error")).to_be_visible()
+    expect(page.locator("[data-role=alerts-home]")).not_to_contain_text("Loading")
 
 
 def test_alert_detail_shows_delivery_status(context, live_app):

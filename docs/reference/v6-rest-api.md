@@ -10,7 +10,7 @@ verified_against:
 
 > 本頁由 `scripts/gen_api_reference.py` 從 API 契約產生，請勿手改。新增或修改操作後重新執行該腳本。
 
-這些是網頁介面自己使用的 API，共 123 個操作。每個操作的請求與回應欄位（JSON Schema）在
+這些是網頁介面自己使用的 API，共 125 個操作。每個操作的請求與回應欄位（JSON Schema）在
 `web/src/api/contracts.json`，以下只列操作、方法、路徑與模型名稱。
 
 ## 共通規則
@@ -53,6 +53,7 @@ verified_against:
 
 | 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |
 |---|---|---|---|---|
+| `alerts.by_host` | GET | `/api/alerts/by-host` | — | `AlertHostList` |
 | `alerts.evidence` | GET | `/api/alerts/<int:alert_id>/evidence` | — | `AlertEvidence` |
 | `alerts.explain` | POST | `/api/alerts/<int:alert_id>/explain` | `ExplainRequest` | `PolicyExplanation` |
 | `alerts.get` | GET | `/api/alerts/<int:alert_id>` | — | `AlertDetail` |
@@ -97,6 +98,7 @@ verified_against:
 
 | 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |
 |---|---|---|---|---|
+| `home.attention` | GET | `/api/home/attention` | — | `AttentionCounts` |
 | `home.focus` | GET | `/api/home/focus` | — | `FocusView` |
 
 ## hosts

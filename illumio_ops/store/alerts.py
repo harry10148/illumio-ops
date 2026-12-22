@@ -104,12 +104,26 @@ def backfill_devices(conn: sqlite3.Connection) -> int:
     return given
 
 
+def _host_of(*roles: str) -> str:
+    """The host in the first of these roles the alert has (the lowest key, when there is more than one)."""
+    return "COALESCE(" + ", ".join(
+        f"(SELECT MIN(d.key) FROM alert_devices d WHERE d.alert_id = alerts.id AND d.role = '{r}')" for r in roles) + ")"
+
+
+_MAIN_HOST = _host_of("subject", "source")  # what the list groups an hour's alerts by
+# What the by-host list files an alert under: one that names only a destination (data staging) is about that host.
+_FILED_HOST = _host_of("subject", "source", "destination")
+NO_HOST = "none"  # a host key is a path or ip:<address>, never this
+
+
 def _where(*, pce_url: str, org_id: str, since: datetime, rule_types: Sequence[str] | None = None,
            severity: str | None = None, rule_id: str | None = None, detectors_in: Sequence[str] | None = None,
            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
            device: str | None = None, fired_after: datetime | None = None,
-           until: datetime | None = None, withdrawn: bool = False) -> tuple[str, list[Any]]:
-    """withdrawn: the alerts withdrawn since they fired, and only those; else every read leaves them out."""
+           until: datetime | None = None, withdrawn: bool = False,
+           main_host: str | None = None) -> tuple[str, list[Any]]:
+    """withdrawn: the alerts withdrawn since they fired, and only those; else every read leaves them out.
+    device: every alert about this host; main_host: only those filed under it (NO_HOST: under none)."""
     clauses, params = ["pce_url = ?", "org_id = ?", "fired_at >= ?"], [pce_url, org_id, _t(since)]
     clauses.append(f"withdrawn_at IS {'NOT ' if withdrawn else ''}NULL")
     if until is not None:  # a period's end, not included
@@ -134,6 +148,11 @@ def _where(*, pce_url: str, org_id: str, since: datetime, rule_types: Sequence[s
     if device:
         clauses.append("id IN (SELECT alert_id FROM alert_devices WHERE key = ?)")
         params.append(device)
+    if main_host == NO_HOST:
+        clauses.append(f"{_FILED_HOST} IS NULL")
+    elif main_host:
+        clauses.append(f"{_FILED_HOST} = ?")
+        params.append(main_host)
     if fired_after is not None:
         clauses.append("fired_at > ?")
         params.append(_t(fired_after))
@@ -165,13 +184,14 @@ def list_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: d
                 severity: str | None = None, rule_id: str | None = None, rule_types: Sequence[str] | None = None,
                 detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                 ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
-                withdrawn: bool = False, limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
+                withdrawn: bool = False, main_host: str | None = None, limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
     """rule_types / detectors_in / detectors_not_in: a category's filter (domain/alertcategory.py); detectors are the
     lateral alert's `detector` parameter. device: only the alerts about this host (its key)."""
     types = rule_types if rule_types else ((rule_type,) if rule_type else None)
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
-                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn)
+                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn,
+                           main_host=main_host)
     rows = conn.execute(f"SELECT * FROM alerts WHERE {where} ORDER BY fired_at DESC, id DESC LIMIT ? OFFSET ?",
                         [*params, limit, offset]).fetchall()
     total = conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where}", params).fetchone()[0]
@@ -183,16 +203,16 @@ def alert_group_candidates(conn: sqlite3.Connection, *, pce_url: str, org_id: st
                            rule_types: Sequence[str] | None = None, detectors_in: Sequence[str] | None = None,
                            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
                            device: str | None = None, fired_after: datetime | None = None,
-                           withdrawn: bool = False) -> list[sqlite3.Row]:
+                           withdrawn: bool = False, main_host: str | None = None) -> list[sqlite3.Row]:
     """Light rows used to group the already-filtered alerts on the alerts home page."""
     types = rule_types if rule_types else ((rule_type,) if rule_type else None)
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
-                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn)
+                           ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn,
+                           main_host=main_host)
     return conn.execute(
-        "SELECT alerts.id, alerts.rule_id, alerts.fired_at, alerts.severity, "
-        "COALESCE((SELECT MIN(d.key) FROM alert_devices d WHERE d.alert_id = alerts.id AND d.role = 'subject'), "
-        "(SELECT MIN(d.key) FROM alert_devices d WHERE d.alert_id = alerts.id AND d.role = 'source')) AS main_host "
+        "SELECT alerts.id, alerts.rule_id, alerts.fired_at, alerts.severity, alerts.rule_name, alerts.pack_key, "
+        f"alerts.message_key, {_MAIN_HOST} AS main_host, {_FILED_HOST} AS filed_host "
         f"FROM alerts WHERE {where} ORDER BY alerts.fired_at DESC, alerts.id DESC", params).fetchall()
 
 
@@ -283,12 +303,12 @@ def count_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: 
                  rule_types: Sequence[str] | None = None, severity: str | None = None, rule_id: str | None = None,
                  detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                  ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
-                 until: datetime | None = None, withdrawn: bool = False) -> int:
+                 until: datetime | None = None, withdrawn: bool = False, main_host: str | None = None) -> int:
     """How many alerts the same filters as list_alerts match; until: only those fired before it."""
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=rule_types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
                            ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, until=until,
-                           withdrawn=withdrawn)
+                           withdrawn=withdrawn, main_host=main_host)
     return int(conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where}", params).fetchone()[0])
 
 

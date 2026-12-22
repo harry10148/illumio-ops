@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
-import type { AlertDetail, AlertItem, AlertList as AlertListData } from "../../api/generated";
+import type { AlertDetail, AlertHostList, AlertHostRow, AlertItem, AlertList as AlertListData, AttentionCounts } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { DataTable, DetailPane, KpiStrip, PageHead, Segmented, SeverityTag, Tag, shortTime, type Tone } from "../../components/ui";
 import { t, useLang } from "../../i18n";
@@ -14,6 +14,7 @@ import { notifyShellStatus, useBasicMode, useShellStatus } from "../../shell/sta
 import { AlertBody, AlertHosts, categoryWord } from "./AlertBody";
 import { deliveryText } from "./common";
 
+const NO_HOST = "none";  // the server's word for "about no host"
 const PERIODS = ["1", "7", "30"];
 type Category = "" | "lateral" | "anomaly" | "traffic" | "event" | "system";
 // Basic mode collects no traffic: lateral, anomaly and traffic alerts cannot happen there (spec §4.6).
@@ -24,7 +25,7 @@ const DELIVERY_TONE: Record<string, Tone> = {
 };
 
 /** What the period's alerts come to, from the counts the list came with: only the levels that have any. */
-function conclusion(data: AlertListData, days: string): string {
+function conclusion(data: Pick<AlertListData, "counts" | "new">, days: string): string {
   const c = data.counts;
   const levels = ([["severity_critical", c.critical], ["severity_high", c.high], ["severity_medium", c.medium],
                    ["severity_low", c.low]] as [string, number][]).filter(([, n]) => n > 0);
@@ -63,10 +64,65 @@ function Deliveries({ item }: { item: AlertItem }) {
   if (sent > 0) return <span data-delivery="sent"><Tag tone="ok">{t("alerts_delivery_sent", { n: String(sent) })}</Tag></span>;
   const [first] = item.deliveries;
   // recorded only is a setting, not an outcome: said in words, not as a tag
-  if (first?.status === "not_notified") return <span className="hint" data-delivery="not_notified">{deliveryText(first)}</span>;
+  // (a line above the list says what an empty cell means)
+  if (first?.status === "not_notified") return <span className="sr-only" data-delivery="not_notified">{deliveryText(first)}</span>;
   return first
     ? <span data-delivery={first.status}><Tag tone={DELIVERY_TONE[first.status] ?? "muted"}>{deliveryText(first)}</Tag></span>
-    : null;
+    : <span className="hint">—</span>;
+}
+
+/** The standing risks the detection page lists raise no alert: "critical 0" here read as "nothing is critical". */
+function Attention() {
+  const [counts, setCounts] = useState<AttentionCounts | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void call("home.attention").then((env) => {
+      if (!live) return;
+      if (env.ok && env.data) setCounts(env.data);
+      else setFailed(true);
+    });
+    return () => { live = false; };
+  }, []);
+  const link = <Link to="/detect#attention">{t("alerts_attention_link")}</Link>;
+  if (failed) return <p className="hint" data-role="attention-counts">{t("alerts_attention_failed")} {link}</p>;
+  if (!counts || counts.critical + counts.high === 0) return null;
+  const levels = ([["severity_critical", counts.critical], ["severity_high", counts.high]] as [string, number][])
+    .filter(([, n]) => n > 0).map(([key, n]) => t("alerts_level_count", { level: t(key), n: String(n) })).join(t("list_separator"));
+  return (
+    <p className="notice" data-role="attention-counts">
+      {t("alerts_attention", { levels })} {counts.stale && t("alerts_attention_stale")} {link}
+    </p>
+  );
+}
+
+const LEVELS = [["critical", "severity_critical"], ["high", "severity_high"], ["medium", "severity_medium"], ["low", "severity_low"]] as const;
+
+/** The same alerts, one row per host: a host that fired twenty times is one row, and the most severe come first. */
+function ByHost({ data, onPick, empty }: { data: AlertHostList; onPick: (key: string) => void; empty: string }) {
+  const lang = useLang();
+  return (
+    <div data-role="alert-host-list">
+      <DataTable<AlertHostRow>
+        rows={data.items} rowKey={(h) => h.key ?? NO_HOST} onRowClick={(h) => onPick(h.key ?? NO_HOST)} empty={empty}
+        columns={[
+          { key: "host", label: t("alerts_col_host"), render: (h) => (
+            <span className="wrap-any">
+              {h.new > 0 && <span className="new-dot" role="img" aria-label={t("alerts_new_mark")} />}
+              {h.key === null ? t("alerts_host_none") : h.name}
+            </span>) },
+          { key: "sev", label: t("alerts_col_severity_max"), render: (h) => <SeverityTag severity={h.severity} /> },
+          { key: "count", label: t("alerts_col_count"), render: (h) => (
+            // of one severity only, the column before says which
+            <>{h.total}{Object.keys(h.levels).length > 1 && <span className="hint"> {LEVELS.filter(([k]) => (h.levels[k] ?? 0) > 0)
+              .map(([k, key]) => t("alerts_level_count", { level: t(key), n: String(h.levels[k]) })).join(t("list_separator"))}</span>}</>) },
+          { key: "rules", label: t("alerts_col_rules"), render: (h) => (
+            <>{h.rules.map((x) => t("alerts_rule_count", { name: x.name, n: String(x.count) })).join(t("list_separator"))}
+              {h.rules_more > 0 && <span className="hint"> {t("alerts_rules_more", { n: String(h.rules_more) })}</span>}</>) },
+          { key: "last", label: t("alerts_col_last"), kind: "time", render: (h) => <span title={formatTime(h.last_at, lang)}>{shortTime(h.last_at)}</span> },
+        ]} />
+    </div>
+  );
 }
 
 function Side({ id }: { id: number }) {
@@ -102,6 +158,8 @@ export function AlertsHome() {
   const onlyNew = params.get("only_new") === "true";
   const severity = params.get("severity") ?? "";
   const withdrawn = params.get("withdrawn") === "true";
+  const mainHost = params.get("host");         // only the alerts filed under one host: picked from the by-host view
+  const byHost = params.get("view") === "host" && !mainHost && !device;
   const page = Math.max(1, Number(params.get("page") ?? 1) || 1);
   const selectedId = params.get("alert");
   const scrollDetailOnSelection = useRef(false);
@@ -146,8 +204,14 @@ export function AlertsHome() {
       notifyShellStatus();
     });
   }, []);
-  const [data, setData] = useState<AlertListData | null>(null);
+  // What an answer was asked for stays with it: a list shown, or its first alert selected, after another host was
+  // picked would put one host's alert under another's name.
+  const scope = byHost ? "hosts" : `${mainHost ?? ""}|${device ?? ""}`;
+  const asking = [scope, days, cat, onlyNew, severity, withdrawn, page].join("|");
+  const [answer, setAnswer] = useState<{ list: AlertListData | null; hosts: AlertHostList | null; scope: string; asked: string } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const head = answer?.list ?? answer?.hosts ?? null;  // the period's counts, in either
+  const ready = answer?.scope === scope && (!error || answer.asked === asking);
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
 
   useEffect(() => {
@@ -159,26 +223,30 @@ export function AlertsHome() {
     if (withdrawn) query.withdrawn = "true";
     if (device) query.device = device;
     else query.group = "true";
+    if (mainHost) query.main_host = mainHost;
     let live = true;
-    void call("alerts.list", undefined, undefined, query).then((env) => {
+    const got = (list: AlertListData | null, hosts: AlertHostList | null, failed: ApiError | null) => {
       if (!live) return;
-      if (env.ok && env.data) {
-        setData(env.data);
-        setError(null);
-      } else setError(env.error);
-    });
+      if (list || hosts) setAnswer({ list, hosts, scope, asked: asking });
+      setError(list || hosts ? null : failed);
+    };
+    if (byHost) void call("alerts.by_host", undefined, undefined, query).then((env) => got(null, env.ok ? env.data : null, env.error));
+    else void call("alerts.list", undefined, undefined, query).then((env) => got(env.ok ? env.data : null, null, env.error));
     return () => { live = false; };
-  }, [days, cat, onlyNew, severity, withdrawn, page, seenBefore, device]);
+  }, [days, cat, onlyNew, severity, withdrawn, page, seenBefore, device, mainHost, byHost]);
 
   useEffect(() => {
-    if (!data) return;
+    if (!answer?.list || answer.asked !== asking) return;
+    const data = answer.list;
     const chosen = selectedId === null ? null : Number(selectedId);
     if (chosen !== null && data.items.some((item) => item.group_ids.includes(chosen))) return;
     const first = data.items[0]?.id;
     if (String(first ?? "") !== selectedId) updateView({ alert: first === undefined ? null : String(first) }, true);
-  }, [data, selectedId]);
+  }, [answer, selectedId, asking]);
 
-  const c = data?.counts;
+  const data = answer?.list ?? null;
+  const hosts = answer?.hosts ?? null;
+  const c = head?.counts;
   const period = (
     <label className="inline-label">
       {t("alerts_period")}
@@ -198,14 +266,17 @@ export function AlertsHome() {
       </section>
     );
   }
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+  const pages = head ? Math.max(1, Math.ceil(head.total / head.page_size)) : 1;
+  const empty = withdrawn ? t("alerts_none_withdrawn") : onlyNew ? t("alerts_none_new") : t("alerts_none");
+  const unsaid = data?.items.some((a) => a.deliveries[0]?.status === "not_notified");
   const categories = basic ? BASIC_CATEGORIES : ALL_CATEGORIES;
   return (
     <section className="page" data-role="alerts-home">
       <PageHead title={t("nav_alerts")} purpose={t("purpose_alerts")}>
         {period}
       </PageHead>
-      {data && <p className="page-conclusion" data-role="page-conclusion">{conclusion(data, days)}</p>}
+      {head && <p className="page-conclusion" data-role="page-conclusion">{conclusion(head, days)}</p>}
+      <Attention />
       {status && status.pce_configured && !status.channels_on && (
         <p className="notice" data-role="no-channel">{t("alerts_no_channel")} <Link to="/alert-rules?tab=channels">{t("alerts_no_channel_link")}</Link></p>
       )}
@@ -231,6 +302,13 @@ export function AlertsHome() {
           <button type="button" className="btn-text" onClick={() => updateView({ device: null, page: "1" })}>{t("alerts_device_clear")}</button>
         </p>
       )}
+      {mainHost && (
+        <p className="row" data-role="alert-host-filter">
+          <span>{mainHost === NO_HOST ? t("alerts_host_none") : t("alerts_device_filter", { name: data?.device_name ?? mainHost.replace(/^ip:/, "") })}</span>
+          <button type="button" className="btn-text" onClick={() => updateView({ host: null, view: "host", alert: null, page: params.get("host_page"), host_page: null })}>{t("alerts_host_back")}</button>
+          <button type="button" className="btn-text" onClick={() => updateView({ host: null, view: null, alert: null, page: "1", host_page: null })}>{t("alerts_device_clear")}</button>
+        </p>
+      )}
       <div className="filter-bar" data-role="alert-filters">
         <div className="chips-row" role="group" aria-label={t("alerts_type")}>
           {categories.map((k) => (
@@ -240,32 +318,43 @@ export function AlertsHome() {
             </button>
           ))}
         </div>
+        {!device && !mainHost && <Segmented label={t("alerts_view")} role="alert-view" value={byHost ? "host" : "time"}
+                   options={[{ value: "time", label: t("alerts_view_time") }, { value: "host", label: t("alerts_view_host") }]}
+                   onChange={(v) => updateView({ view: v === "host" ? "host" : null, alert: null, page: "1" })} />}
         <Segmented label={t("alerts_seen_filter")} role="alert-seen" value={onlyNew ? "new" : "all"}
                    options={[{ value: "all", label: t("alerts_all") },
-                             { value: "new", label: t("alerts_only_new"), count: data?.new_matching || undefined }]}
+                             { value: "new", label: t("alerts_only_new"), count: head?.new_matching || undefined }]}
                    onChange={(v) => updateView({ only_new: v === "new" ? "true" : null, page: "1" })} />
       </div>
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
-      {data && (
-        <div className="split">
+      {head && !ready && !error && <p className="muted">{t("loading")}</p>}
+      {head && ready && (
+        <div className={byHost ? undefined : "split"}>
           <div className="stack">
             {withdrawn && <p className="notice" data-role="withdrawn-note">{t("alerts_withdrawn_showing")}</p>}
+            <div className="row list-notes">
             <p className="hint" data-role="alert-total">
-              {t("alerts_total", { n: String(data.alerts_total) })}
+              {hosts ? t("alerts_total_hosts", { hosts: String(hosts.total), n: String(hosts.alerts_total) }) : t("alerts_total", { n: String(head.alerts_total) })}
               {withdrawn
                 ? <> · <button type="button" className="btn-text" data-role="withdrawn-back"
                     onClick={() => updateView({ withdrawn: null, page: "1" })}>{t("alerts_withdrawn_back")}</button></>
-                : data.counts.withdrawn > 0 && <> · <button type="button" className="btn-text" data-role="withdrawn-show"
+                : head.counts.withdrawn > 0 && <> · <button type="button" className="btn-text" data-role="withdrawn-show"
                     onClick={() => updateView({ withdrawn: "true", severity: null, only_new: null, category: null, page: "1" })}>
-                    {t("alerts_withdrawn_more", { n: String(data.counts.withdrawn) })}</button></>}
+                    {t("alerts_withdrawn_more", { n: String(head.counts.withdrawn) })}</button></>}
             </p>
-            <div data-role="alert-list">
+            {unsaid && <p className="hint" data-role="blank-delivery">{t("alerts_blank_delivery")}</p>}
+            </div>
+            {head.hosts_recorded_since && (byHost || mainHost) && (
+              <p className="hint" data-role="alerts-since">{t("host_alerts_since", { date: formatTime(head.hosts_recorded_since, lang) })}</p>
+            )}
+            {hosts && <ByHost data={hosts} empty={empty} onPick={(key) => updateView({ host: key, page: "1", host_page: String(page) })} />}
+            {data && <div data-role="alert-list">
               <DataTable<AlertItem>
                 rows={data.items}
                 rowKey={(a) => String(a.id)}
                 selected={data.items.find((a) => a.group_ids.includes(Number(selectedId)))?.id.toString() ?? null}
                 onRowClick={(a) => selectAlert(String(a.id))}
-                empty={withdrawn ? t("alerts_none_withdrawn") : onlyNew ? t("alerts_none_new") : t("alerts_none")}
+                empty={empty}
                 columns={[
                   { key: "time", label: t("alerts_col_time"), kind: "time", render: (a) => (
                     <span title={formatTime(a.fired_at, lang)} data-new={a.is_new || undefined}>
@@ -283,7 +372,8 @@ export function AlertsHome() {
                           if (next.has(a.id)) next.delete(a.id); else next.add(a.id);
                           return next;
                         }); }}>×{a.group_size}</button></>}</div>
-                      <div className="hint">{categoryWord(a.category)} · {a.rule_name}</div>
+                      <div className="hint">{categoryWord(a.category)} · {a.rule_name}
+                        {(a.devices.length > 0 || a.src || a.dst || a.rule_type === "system") && <> · <AlertHosts a={a} /></>}</div>
                       {expanded.has(a.id) && a.group_size > 1 && <div className="alert-group-members" data-role="alert-group-members">
                         {a.group_ids_truncated && <p className="hint">{t("alerts_group_limit", { n: String(a.group_size) })}</p>}
                         {a.group_members.map((member) => <button key={member.id} type="button" className="btn-text"
@@ -296,11 +386,10 @@ export function AlertsHome() {
                       </div>}
                     </div>
                   ) },
-                  { key: "hosts", label: t("alerts_col_devices"), render: (a) => <AlertHosts a={a} /> },
                   { key: "delivery", label: t("alerts_col_delivery"), nowrap: true, render: (a) => <Deliveries item={a} /> },
                 ]}
               />
-            </div>
+            </div>}
             {pages > 1 && (
               <div className="row">
                 <button type="button" className="btn-quiet" disabled={page <= 1} onClick={() => updateView({ page: String(page - 1) })}>{t("page_prev")}</button>
@@ -309,7 +398,7 @@ export function AlertsHome() {
               </div>
             )}
           </div>
-          {selectedId !== null && Number.isInteger(Number(selectedId)) && (
+          {!byHost && selectedId !== null && Number.isInteger(Number(selectedId)) && (
               <DetailPane label={t("alert_detail_title")} dataRole="alert-detail-pane">
               <Side key={Number(selectedId)} id={Number(selectedId)} />
             </DetailPane>

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
 
 from illumio_ops.domain.alert_devices import Device, Role, is_host_key
 from illumio_ops.domain.alertcategory import AlertCategory, category, category_filter
@@ -27,6 +28,7 @@ from illumio_ops.services.alerts.messages import (
     display_zone,
     next_steps,
     rule_title,
+    rule_words,
     summary,
 )
 from illumio_ops.services.analysis.explain import (
@@ -128,7 +130,39 @@ class AlertList(BaseModel):
     # the count before it cannot be complete. None otherwise.
     hosts_recorded_since: datetime | None = None
     new_matching: int = 0           # of `new`, those the request's filters match (the count beside "only new")
-    device_name: str | None = None  # asked for one host's alerts: how that host is shown
+    device_name: str | None = None  # asked for one host's alerts (device or main_host): how that host is shown
+
+
+class RuleCount(BaseModel):
+    name: str
+    count: int
+
+
+class AlertHostRow(BaseModel):
+    """The alerts filed under one host (its subject, else its source, else its destination), so
+    every alert is counted once."""
+    key: str | None  # none: the alerts about no host
+    name: str
+    severity: Severity  # the highest
+    levels: dict[Severity, int]
+    total: int
+    new: int
+    last_at: datetime
+    rules: list[RuleCount]  # what fired, most often first
+    rules_more: int         # how many more rules than are listed
+
+
+class AlertHostList(BaseModel):
+    items: list[AlertHostRow]
+    total: int         # hosts
+    alerts_total: int
+    page: int
+    page_size: int
+    # as in AlertList
+    counts: AlertCounts
+    new: int
+    new_matching: int
+    hosts_recorded_since: datetime | None
 
 
 class SeenBefore(BaseModel):
@@ -198,8 +232,10 @@ class AlertQuery(BaseModel):
     device: str | None = Field(default=None, max_length=256)  # only the alerts about this host (its key)
     # What is new is measured against the time the page was opened BEFORE this visit (alerts.mark_seen answers it):
     # the page keeps that time while it is open, so its own opening does not age the alerts it is showing.
-    new_after: datetime | None = None
+    new_after: Annotated[AwareDatetime, AfterValidator(lambda at: at.astimezone(UTC))] | None = None  # compared as stored
     only_new: bool = False
+    # only the alerts filed under this host in the by-host list (store.NO_HOST: those about none)
+    main_host: str | None = Field(default=None, max_length=256)
     withdrawn: bool = False  # the withdrawn alerts instead of those that stand
     group: bool = False
     page: int = Field(default=1, ge=1, le=100000)
@@ -307,6 +343,13 @@ def mark_seen(ctx: AppContext, *, now: datetime | None = None) -> SeenBefore:
         return SeenBefore(previous=store.mark_seen(conn, at))
 
 
+def _counts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime) -> AlertCounts:
+    """The period's counts, whatever the filters."""
+    counted = store.period_counts(conn, pce_url=pce_url, org_id=org_id, since=since)
+    counted["withdrawn"] = store.count_alerts(conn, pce_url=pce_url, org_id=org_id, since=since, withdrawn=True)
+    return AlertCounts(**{k: counted.get(k, 0) for k in ("critical", "high", "medium", "low", "grouped", "withdrawn")})
+
+
 def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) -> AlertList:
     """List alerts, optionally grouped for the alerts home page.
 
@@ -330,7 +373,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                 conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
                 rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
                 severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
-                fired_after=q.new_after if q.only_new else None, withdrawn=q.withdrawn)
+                fired_after=q.new_after if q.only_new else None, withdrawn=q.withdrawn, main_host=q.main_host)
             candidates.sort(key=lambda candidate: (datetime.fromisoformat(candidate["fired_at"]), candidate["id"]),
                             reverse=True)
             zone, _ = display_zone(ctx.settings.current().display)
@@ -368,30 +411,27 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                                             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
                                             severity=q.severity.value if q.severity else None, rule_id=q.rule,
                                             device=q.device, fired_after=q.new_after if q.only_new else None,
-                                            withdrawn=q.withdrawn,
+                                            withdrawn=q.withdrawn, main_host=q.main_host,
                                             limit=PAGE, offset=(q.page - 1) * PAGE)
             alerts_total = total
             member_rows = rows
             page_group_members = []
         new = (store.count_new(conn, pce_url=url, org_id=org, after=q.new_after, since=since)
                if q.new_after is not None else 0)
-        recorded = store.devices_recorded_since(conn, pce_url=url, org_id=org) if q.device else None
+        recorded = store.devices_recorded_since(conn, pce_url=url, org_id=org) if q.device or q.main_host else None
         matching = (store.count_alerts(
             conn, pce_url=url, org_id=org, since=since, rule_types=types or ((q.type.value,) if q.type else None),
             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
             severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
-            fired_after=q.new_after, withdrawn=q.withdrawn) if q.new_after is not None else 0)
+            fired_after=q.new_after, withdrawn=q.withdrawn, main_host=q.main_host) if q.new_after is not None else 0)
         found = store.deliveries(conn, [r["id"] for r in rows])
         about = store.devices(conn, [r["id"] for r in member_rows])
-        counted = store.period_counts(conn, pce_url=url, org_id=org, since=since)
-        counted["withdrawn"] = store.count_alerts(conn, pce_url=url, org_id=org, since=since, withdrawn=True)
+        counts = _counts(conn, pce_url=url, org_id=org, since=since)
     by_alert: dict[int, list[sqlite3.Row]] = {}
     for d in found:
         by_alert.setdefault(d["alert_id"], []).append(d)
-    counts = AlertCounts(**{k: counted.get(k, 0) for k in ("critical", "high", "medium", "low", "grouped",
-                                                              "withdrawn")})
     names = display_names(ctx, _hrefs(member_rows) | {d.key for ds in about.values() for d in ds}
-                          | ({q.device} if q.device and is_host_key(q.device) else set()))
+                          | {k for k in (q.device, q.main_host) if k and is_host_key(k)})
     items = [_item(ctx, r, by_alert.get(r["id"], []), names, about.get(r["id"], ()), q.new_after) for r in rows]
     if q.group:
         members_by_id = {int(r["id"]): _item(ctx, r, [], names, about.get(r["id"], ()), q.new_after)
@@ -408,9 +448,64 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                               for m in members)
     return AlertList(items=items, new=new,
                      hosts_recorded_since=recorded if recorded is not None and recorded > since else None,
-                     new_matching=matching, device_name=names.get(q.device) if q.device else None,
+                     new_matching=matching, device_name=names.get(q.device or q.main_host or ""),
                      total=total, alerts_total=alerts_total, page=q.page,
                      page_size=PAGE, counts=counts)
+
+
+HOST_RULES = 3
+_RANK = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
+
+
+def list_hosts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) -> AlertHostList:
+    """The same alerts as list_alerts, one row per host: the highest severity first, then how many of that severity,
+    then the latest."""
+    at = (now or datetime.now(UTC)).astimezone(UTC)
+    url, org = _pce(ctx)
+    since = at - timedelta(days=q.days)
+    types, inside, outside = category_filter(q.category) if q.category else (None, None, None)
+    with ctx.db() as conn:
+        matching = store.alert_group_candidates(
+            conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
+            rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
+            severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
+            withdrawn=q.withdrawn, main_host=q.main_host)
+        new = (store.count_new(conn, pce_url=url, org_id=org, after=q.new_after, since=since)
+               if q.new_after is not None else 0)
+        counts = _counts(conn, pce_url=url, org_id=org, since=since)
+        recorded = store.devices_recorded_since(conn, pce_url=url, org_id=org)
+
+    def is_new(row: sqlite3.Row) -> bool:
+        return q.new_after is not None and datetime.fromisoformat(row["fired_at"]) > q.new_after
+
+    fresh = [r for r in matching if is_new(r)]
+    found = fresh if q.only_new and q.new_after is not None else matching
+    by_host: dict[str | None, list[sqlite3.Row]] = {}
+    for r in found:
+        by_host.setdefault(r["filed_host"], []).append(r)
+    lang = ctx.settings.current().display.language
+    rows = []
+    for key, members in by_host.items():
+        levels = Counter(Severity(m["severity"]) for m in members)
+        rules = Counter(m["rule_id"] for m in members)
+        titles = {m["rule_id"]: rule_words(m["rule_name"], m["pack_key"], m["message_key"], lang)
+                  for m in reversed(members)}  # the newest one's words: a rule may have been renamed
+        rows.append(AlertHostRow(
+            key=key, name="" if key is None else key.removeprefix("ip:"),
+            severity=max(levels, key=_RANK.__getitem__), levels=dict(levels), total=len(members),
+            new=sum(1 for m in members if is_new(m)),
+            last_at=max(datetime.fromisoformat(m["fired_at"]) for m in members),
+            rules=[RuleCount(name=titles[rid], count=n) for rid, n in rules.most_common(HOST_RULES)],
+            rules_more=max(0, len(rules) - HOST_RULES)))
+    rows.sort(key=lambda r: (_RANK[r.severity], r.levels[r.severity], r.last_at), reverse=True)
+    shown = rows[(q.page - 1) * PAGE:q.page * PAGE]
+    # only the page's: the name of a workload the inventory no longer has is looked up in the flows, one by one
+    names = display_names(ctx, {r.key for r in shown if r.key is not None and is_host_key(r.key)})
+    for host in shown:
+        host.name = names.get(host.key or "") or host.name
+    return AlertHostList(items=shown, total=len(rows), alerts_total=len(found),
+                         page=q.page, page_size=PAGE, counts=counts, new=new, new_matching=len(fresh),
+                         hosts_recorded_since=recorded if recorded is not None and recorded > since else None)
 
 
 def _link(ctx: AppContext, row: sqlite3.Row) -> str:

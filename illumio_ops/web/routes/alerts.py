@@ -11,6 +11,7 @@ from illumio_ops.services.alerts.known import KnownList, KnownMark
 from illumio_ops.services.alerts.views import (
     AlertDetail,
     AlertEvidence,
+    AlertHostList,
     AlertList,
     AlertQuery,
     ExplainRequest,
@@ -26,6 +27,7 @@ class NoteAdd(BaseModel):
 
 
 OP_LIST = operation("alerts.list", "GET", "/api/alerts", None, AlertList)
+OP_HOSTS = operation("alerts.by_host", "GET", "/api/alerts/by-host", None, AlertHostList)
 OP_GET = operation("alerts.get", "GET", "/api/alerts/<int:alert_id>", None, AlertDetail)
 OP_EVIDENCE = operation("alerts.evidence", "GET", "/api/alerts/<int:alert_id>/evidence", None, AlertEvidence)
 OP_SEEN = operation("alerts.mark_seen", "POST", "/api/alerts/seen", None, SeenBefore)
@@ -41,15 +43,23 @@ def _missing() -> ApiFailure:
     return ApiFailure(404, "not_found", "err_not_found")
 
 
-@api_route(bp, OP_LIST)
-def list_alerts() -> AlertList:
+def _query() -> AlertQuery:
     try:
-        q = AlertQuery.model_validate(request.args.to_dict())
+        return AlertQuery.model_validate(request.args.to_dict())
     except ValidationError as exc:
         errs = exc.errors(include_input=False)
         raise ApiFailure(400, "invalid_input", "err_invalid_input",
                          field=".".join(str(p) for p in errs[0]["loc"]) if errs else None) from None
-    return views.list_alerts(get_ctx(), q)
+
+
+@api_route(bp, OP_LIST)
+def list_alerts() -> AlertList:
+    return views.list_alerts(get_ctx(), _query())
+
+
+@api_route(bp, OP_HOSTS)
+def list_alert_hosts() -> AlertHostList:
+    return views.list_hosts(get_ctx(), _query())
 
 
 @api_route(bp, OP_SEEN)

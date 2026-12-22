@@ -5,6 +5,7 @@ from playwright.sync_api import expect
 
 from illumio_ops.store.flowdb import analysis
 from tests.e2e.conftest import sign_in
+from tests.e2e.test_alerts_e2e import seed
 
 
 def test_focus_not_computed_then_items(context, live_app):
@@ -106,3 +107,24 @@ def test_late_browser_dictionary_does_not_stick_on_loading(context, live_app):
         r.continue_()
     page.wait_for_timeout(1000)
     expect(page.locator("h1")).to_have_text("偵測")
+
+
+def test_severe_risks_are_pointed_at_from_the_alerts_page(context, live_app):
+    """.106, 2026-12-22: the alerts page said "critical 0" while six critical risks stood at the foot of this one."""
+    now = datetime.now(UTC)
+    seed(live_app.ctx)  # with no alert and no PCE set, the page is the setup steps
+    _write(live_app, at=now, items=[{
+        "kind": "foothold", "fingerprint": "f|1", "severity": "critical", "critical_asset": False, "confidence": "high",
+        "title_key": "focus_title_tamper", "why_key": "focus_why_tamper",
+        "params": {"host": "web01", "count": 4, "pattern": "burst"},
+        "action": {"target": "host", "segment": None, "host_key": "/orgs/1/workloads/w1"}, "score": 3.0,
+        "first_seen": now.isoformat(), "new_this_week": True, "weeks_persisting": 0}])
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    said = page.locator("[data-role=attention-counts]")
+    expect(said).to_contain_text("1 Critical")
+    said.locator("a").click()
+    expect(page.locator("[data-role=focus] .focus-item")).to_have_count(1)
+    expect(page.locator("[data-role=page-toc] a[href$='#attention']")).to_have_count(1)
+    order = page.locator("[data-role=lateral] > .card").evaluate_all("els => els.map(e => e.id)")
+    assert order.index("attention") == order.index("lat-detections") + 1

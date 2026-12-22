@@ -174,6 +174,8 @@ def test_category_and_unprocessed_from_the_query_string(client, ctx):
     assert data["counts"] == {"critical": 0, "high": 2, "medium": 0, "low": 0, "grouped": 0,
                               "withdrawn": 0}
     assert get(client, "/api/alerts?category=nope").status_code == 400
+    for path in ("/api/alerts", "/api/alerts/by-host"):  # a time without its zone is refused, not compared
+        assert get(client, f"{path}?new_after=2026-12-21T00:00:00").status_code == 400
 
 
 def test_detail_says_what_to_do_next(client, ctx):

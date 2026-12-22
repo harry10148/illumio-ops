@@ -14223,6 +14223,213 @@
         "type": "object"
       }
     },
+    "alerts.by_host": {
+      "method": "GET",
+      "path": "/api/alerts/by-host",
+      "request_schema": null,
+      "response_schema": {
+        "$defs": {
+          "AlertCounts": {
+            "description": "The period's alerts per severity and how many were marked as known, before the page's filters. withdrawn: how\nmany more there were that were withdrawn since; no other number holds them.",
+            "properties": {
+              "critical": {
+                "title": "Critical",
+                "type": "integer"
+              },
+              "grouped": {
+                "title": "Grouped",
+                "type": "integer"
+              },
+              "high": {
+                "title": "High",
+                "type": "integer"
+              },
+              "low": {
+                "title": "Low",
+                "type": "integer"
+              },
+              "medium": {
+                "title": "Medium",
+                "type": "integer"
+              },
+              "withdrawn": {
+                "title": "Withdrawn",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "grouped",
+              "withdrawn"
+            ],
+            "title": "AlertCounts",
+            "type": "object"
+          },
+          "AlertHostRow": {
+            "description": "The alerts filed under one host (its subject, else its source, else its destination), so\nevery alert is counted once.",
+            "properties": {
+              "key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Key"
+              },
+              "last_at": {
+                "format": "date-time",
+                "title": "Last At",
+                "type": "string"
+              },
+              "levels": {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "propertyNames": {
+                  "$ref": "#/$defs/Severity"
+                },
+                "title": "Levels",
+                "type": "object"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "new": {
+                "title": "New",
+                "type": "integer"
+              },
+              "rules": {
+                "items": {
+                  "$ref": "#/$defs/RuleCount"
+                },
+                "title": "Rules",
+                "type": "array"
+              },
+              "rules_more": {
+                "title": "Rules More",
+                "type": "integer"
+              },
+              "severity": {
+                "$ref": "#/$defs/Severity"
+              },
+              "total": {
+                "title": "Total",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "severity",
+              "levels",
+              "total",
+              "new",
+              "last_at",
+              "rules",
+              "rules_more"
+            ],
+            "title": "AlertHostRow",
+            "type": "object"
+          },
+          "RuleCount": {
+            "properties": {
+              "count": {
+                "title": "Count",
+                "type": "integer"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "count"
+            ],
+            "title": "RuleCount",
+            "type": "object"
+          },
+          "Severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "alerts_total": {
+            "title": "Alerts Total",
+            "type": "integer"
+          },
+          "counts": {
+            "$ref": "#/$defs/AlertCounts"
+          },
+          "hosts_recorded_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosts Recorded Since"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/$defs/AlertHostRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "new_matching": {
+            "title": "New Matching",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "alerts_total",
+          "page",
+          "page_size",
+          "counts",
+          "new",
+          "new_matching",
+          "hosts_recorded_since"
+        ],
+        "title": "AlertHostList",
+        "type": "object"
+      }
+    },
     "alerts.evidence": {
       "method": "GET",
       "path": "/api/alerts/<int:alert_id>/evidence",
@@ -21632,6 +21839,48 @@
           "targets"
         ],
         "title": "RateCheck",
+        "type": "object"
+      }
+    },
+    "home.attention": {
+      "method": "GET",
+      "path": "/api/home/attention",
+      "request_schema": null,
+      "response_schema": {
+        "description": "How many severe items the detection page's \"needs attention\" lists: the alerts page points at them, because\na standing risk raises no alert.",
+        "properties": {
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "critical": {
+            "title": "Critical",
+            "type": "integer"
+          },
+          "high": {
+            "title": "High",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "computed_at",
+          "stale",
+          "critical",
+          "high"
+        ],
+        "title": "AttentionCounts",
         "type": "object"
       }
     },

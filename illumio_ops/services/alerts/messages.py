@@ -82,8 +82,12 @@ def console_url(pce: PceSettings) -> str:
     return SAAS_CONSOLE if pce.deployment_type is DeploymentType.SAAS else pce.url
 
 
+def rule_words(rule_name: str | None, pack_key: str | None, message_key: str, lang: Language) -> str:
+    return rule_name or (translate(lang, pack_key) if pack_key else message_key)
+
+
 def rule_title(v: AlertView, lang: Language) -> str:
-    return v.rule_name or (translate(lang, v.pack_key) if v.pack_key else v.message_key)
+    return rule_words(v.rule_name, v.pack_key, v.message_key, lang)
 
 
 Zone = tuple[tzinfo | None, str | None]  # display_zone's answer
