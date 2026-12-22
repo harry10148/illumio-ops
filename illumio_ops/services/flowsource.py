@@ -406,12 +406,13 @@ def _window_rows(conn: Any, spec: FilterSpec, order: Order, limit: int, now: dat
     if past >= now:
         return list(conn.execute(f"{select} {tail}", [*params, limit]))
     at = db_time(past)
-    rows = [*conn.execute(f"{select} AND f.last_detected > ? AND substr(f.last_detected, 1, 10) > "
-                          f"substr(f.first_detected, 1, 10) {tail}", [*params, at, limit]),
-            *conn.execute(f"{select} AND f.last_detected <= ? {tail}", [*params, at, limit])]
-    if order == "connections_desc":
-        rows.sort(key=lambda r: (r["num_connections"], r["last_detected"]), reverse=True)
-    return rows[:limit]  # by last sighting: the first read's are all later than the second's
+    # one statement: a record the collector refreshes between two reads would be in neither
+    rows = conn.execute(
+        f"SELECT * FROM ({select} AND f.last_detected > ? AND substr(f.last_detected, 1, 10) > "
+        f"substr(f.first_detected, 1, 10) {tail}) UNION ALL SELECT * FROM ({select} AND f.last_detected <= ? {tail})",
+        [*params, at, limit, *params, at, limit]).fetchall()
+    by = ("num_connections", "last_detected") if order == "connections_desc" else ("last_detected",)
+    return sorted(rows, key=lambda r: tuple(r[k] for k in by), reverse=True)[:limit]
 
 
 def query_flows(ctx: AppContext, spec: FilterSpec, *, limit: int, order: Order,

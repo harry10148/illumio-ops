@@ -76,7 +76,7 @@ function One({ rep, onChanged, generate }: {
   );
 }
 
-export function CustomReports({ generate }: { generate: (customId: number, done: () => void) => ReactNode }) {
+export function CustomReports({ generate }: { generate: (customId: number, done: () => void, readsFlows: boolean) => ReactNode }) {
   const [reports, setReports] = useState<CustomReport[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const load = useCallback(() => {
@@ -94,7 +94,7 @@ export function CustomReports({ generate }: { generate: (customId: number, done:
       {reports.length === 0 && (
         <p className="muted" data-role="custom-none">{t("cust_none")} <Link to="/investigate">{t("nav_workbench")}</Link></p>
       )}
-      {reports.map((r) => <One key={r.id} rep={r} onChanged={load} generate={(id) => generate(id, load)} />)}
+      {reports.map((r) => <One key={r.id} rep={r} onChanged={load} generate={(id) => generate(id, load, r.sections.some((s) => s.segment.mode === "flows"))} />)}
     </div>
   );
 }

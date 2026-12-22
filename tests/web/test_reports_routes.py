@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from illumio_ops.domain.values import ReportStatus, ReportType
-from illumio_ops.services.reports import generate
+from illumio_ops.services.reports import generate, views
 from illumio_ops.services.reports.registry import ReportParams, specs
 from illumio_ops.store import reports as store
 
@@ -216,7 +216,7 @@ def _lightweight(ctx):
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["collection"].update(mode="lightweight"))
 
 
-def test_a_report_says_it_asks_the_pce_only_where_no_traffic_is_kept(client, ctx):
+def test_a_report_says_it_asks_the_pce_only_where_no_traffic_is_kept(client, ctx, monkeypatch):
     """.106, full mode: every traffic report's card said "Queries the PCE when made; slower"; it reads the store."""
     login(client)
 
@@ -229,6 +229,15 @@ def test_a_report_says_it_asks_the_pce_only_where_no_traffic_is_kept(client, ctx
     days = ctx.settings.current().collection.retention.flow_days
     first = date.fromisoformat(keeps["traffic"][1])
     assert timedelta(days=days - 2) <= datetime.now(UTC).date() - first <= timedelta(days=days)
+    # an archive reaching further back serves the reports whose traffic the generator fetches, less the baseline before
+    # the period; the weekly overview and lateral posture fetch their own, and pull
+    far = datetime.now(UTC) - timedelta(days=days + 60)
+    monkeypatch.setattr(views, "reach", lambda *_: {"flows": far})
+    archived = said()
+    assert date.fromisoformat(archived["traffic"][1]) - far.date() <= timedelta(days=1)
+    lead = timedelta(days=ctx.settings.current().collection.retention.baseline_days)
+    assert archived["new_connections"][1] == min(keeps["traffic"][1], (far + lead + timedelta(days=1)).date().isoformat())
+    assert archived["weekly_overview"][1] == archived["lateral_posture"][1] == keeps["traffic"][1]
     _lightweight(ctx)
     assert said()["traffic"] == ("on_demand", None) and said()["audit"] == ("basic", None)
 

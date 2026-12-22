@@ -139,7 +139,15 @@ def catalog(ctx: AppContext) -> Catalog:
     # as the generator decides it (keeps_traffic)
     pulls = settings.collection.mode is CollectionMode.LIGHTWEIGHT
     kept = now - timedelta(days=settings.collection.retention.flow_days)
-    local = None if pulls else first_day(min(kept, reached["flows"]) if "flows" in reached else kept, tz)
+
+    def local_from(s: ReportSpec) -> date | None:
+        """As the generator reads it: the archive serves a report whose traffic the generator fetches (needs_traffic),
+        when it also holds the baseline before the period; one that fetches its own (own_traffic) pulls instead."""
+        if pulls or not (s.needs_traffic or s.own_traffic):
+            return None
+        archived = reached["flows"] + (s.ondemand_lead(settings) if s.ondemand_lead else timedelta(0)) \
+            if s.needs_traffic and "flows" in reached else kept
+        return first_day(min(kept, archived), tz)
     return Catalog(entries=[CatalogEntry(report_type=t, group=s.group, available=avail.get(t) is None,
                                          reason_key=avail.get(t), accepts_filter=s.accepts_filter,
                                          requires_app=s.requires_app,
@@ -148,7 +156,7 @@ def catalog(ctx: AppContext) -> Catalog:
                                          formats=list(s.formats), ui_group=UI_GROUPS.get(s.group, "traffic"),  # type: ignore[arg-type]
                                          tier="common" if t in COMMON else "topic",
                                          mode="on_demand" if pulls and (s.needs_traffic or s.own_traffic) else "basic",
-                                         local_from=local if s.needs_traffic or s.own_traffic else None,
+                                         local_from=local_from(s),
                                          schedules=scheduled.get(t.value, 0), copies=copies.get(t.value, 0),
                                          last_days=took.get(t.value, (None, None))[0],
                                          last_seconds=took.get(t.value, (None, None))[1])

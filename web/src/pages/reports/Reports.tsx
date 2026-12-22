@@ -32,8 +32,10 @@ function dayBefore(date: string, days: number): string {
 const LONG_SECONDS = 120;  // the last report of a type took at least this long: the generate panel says how long
 type Tab = "templates" | "schedules" | "produced";
 
-function GenerateForm({ entry, catalog, onDone, customId }: {
+function GenerateForm({ entry, catalog, onDone, customId, readsFlows = true }: {
   entry: CatalogEntry; catalog: Catalog; onDone: () => void; customId?: number;
+  /** A custom report of event sections alone reads no traffic, whatever its period. */
+  readsFlows?: boolean;
 }) {
   const choices = lookbackChoices(entry.max_lookback);
   // A named period: whole days from the first the data reaches (the archive's, when it goes further back) to yesterday.
@@ -119,7 +121,7 @@ function GenerateForm({ entry, catalog, onDone, customId }: {
           {t("gui_reports_last_took", { days: String(entry.last_days), minutes: String(Math.round(entry.last_seconds / 60)) })}
         </p>
       )}
-      {entry.local_from != null && start !== "" && start < entry.local_from && (
+      {readsFlows && entry.local_from != null && start !== "" && start < entry.local_from && (
         <p className="hint" data-role="pulls-period">{t("gui_reports_period_pulled", { first: entry.local_from })}</p>
       )}
       <div className="row">
@@ -271,8 +273,9 @@ function TierGrid({ entries, catalog, open, setOpen, onGenerated }: {
               </div>
             )}
             {e.report_type === "custom" && (
-              <CustomReports generate={(customId, done) => (
-                <GenerateForm entry={e} catalog={catalog} customId={customId} onDone={() => { done(); onGenerated(); }} />
+              <CustomReports generate={(customId, done, readsFlows) => (
+                <GenerateForm entry={e} catalog={catalog} customId={customId} readsFlows={readsFlows}
+                              onDone={() => { done(); onGenerated(); }} />
               )} />
             )}
           </div>
@@ -555,7 +558,12 @@ export function Reports() {
       {tab === "templates" && (
         <>
           {/* what was asked for is followed on its own tab, not in a second copy of the list under the templates */}
-          {catalog && <CatalogView catalog={catalog} onGenerated={() => { setPage(1); setParams({ tab: "produced" }); void load(); }} />}
+          {catalog && <CatalogView catalog={catalog} onGenerated={() => {
+            setPage(1);
+            // the answer can come after another tab was opened: that one stays
+            if (!new URLSearchParams(window.location.search).has("tab")) setParams({ tab: "produced" });
+            void load();
+          }} />}
         </>
       )}
       {tab === "produced" && list}
