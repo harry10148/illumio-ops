@@ -18,6 +18,13 @@ def _reports(page, base):
     page.wait_for_selector("[data-role=report-catalog]")
 
 
+def _produced(page, base):
+    """The reports made: a tab of their own (the templates page no longer lists them a second time)."""
+    sign_in(page, base)
+    page.goto(base + "/reports?tab=produced")
+    page.wait_for_selector("[data-role=report-list]")
+
+
 def test_generate_wait_download(context, live_app):
     page = context.new_page()
     _reports(page, live_app.url)
@@ -438,6 +445,8 @@ def test_templates_are_the_common_ones_then_the_rest(browser, live_app, width, c
 
 
 def test_traffic_card_explains_on_demand_without_mode_label(context, live_app):
+    live_app.ctx.settings.update(live_app.ctx.settings.current().revision,
+                                 lambda d: d["collection"].update(mode="lightweight"))
     page = context.new_page()
     _reports(page, live_app.url)
     cards = page.locator("[data-role=report-catalog] .rpt-card")
@@ -455,7 +464,7 @@ def test_recent_shows_conclusion(context, live_app):
                      schedule_id=None, now=datetime.now(UTC))
     generate.run_queued(live_app.ctx)
     page = context.new_page()
-    _reports(page, live_app.url)
+    _produced(page, live_app.url)
     cell = page.locator("[data-role=report-list] [data-role=report-conclusion]").first
     expect(cell).to_contain_text("New connections this period:")
 
@@ -516,7 +525,7 @@ def test_open_report_in_browser_sandboxed(context, live_app):
     console (no session cookie, no API)."""
     _made(live_app)
     page = context.new_page()
-    _reports(page, live_app.url)
+    _produced(page, live_app.url)
     row = page.locator("[data-role=report-list] tbody tr").first
     with context.expect_page() as opened:
         row.locator("[data-role=report-open]").click()
@@ -539,7 +548,7 @@ def test_open_report_in_browser_sandboxed(context, live_app):
 def test_bulk_delete_from_the_list(context, live_app):
     ids = _made(live_app, 3)
     page = context.new_page()
-    _reports(page, live_app.url)
+    _produced(page, live_app.url)
     for rid in ids[:2]:
         page.locator(f"input[name=pick-{rid}]").check()
     page.locator("[data-role=bulk-delete]").click()
@@ -565,7 +574,7 @@ def test_a_host_named_in_a_report_leads_to_its_page(context, live_app):
                      now=datetime.now(UTC))
     generate.run_queued(ctx)
     page = context.new_page()
-    _reports(page, live_app.url)
+    _produced(page, live_app.url)
     row = page.locator("[data-role=report-list] tbody tr").first
     with context.expect_page() as opened:
         row.locator("[data-role=report-open]").click()
@@ -625,7 +634,7 @@ def test_a_produced_report_is_titled_by_its_kind_and_when_it_was_made(context, l
                      schedule_id=None, now=datetime.now(UTC))
     generate.run_queued(live_app.ctx)
     page = context.new_page()
-    _reports(page, live_app.url)
+    _produced(page, live_app.url)
     row = page.locator("[data-role=report-list] tbody tr").first
     from illumio_ops.domain.values import Language
     from illumio_ops.i18n import translate
@@ -713,7 +722,7 @@ def test_an_email_a_restart_interrupted_says_so_and_the_page_stops_waiting(conte
         store.set_email(conn, rid, status="sending", detail=None)
     generate.recover(ctx)
     page = context.new_page()
-    _reports(page, live_app.url)
+    _produced(page, live_app.url)
     expect(page.locator("[data-role=report-list]")).to_contain_text("Not known: the service stopped while sending")
 
 
@@ -734,7 +743,7 @@ def test_a_report_of_a_retired_type_says_where_it_went(context, live_app):
             store.finish(conn, rid, status=ReportStatus.DONE, at=now, files=[], kpis=[], conclusion="Old report.")
             ids[kind] = rid
     page = context.new_page()
-    _reports(page, live_app.url)
+    _produced(page, live_app.url)
     title = page.locator(f"[data-report-id='{ids['ransomware']}'] [data-role=report-title]")
     expect(title).to_have_text("Ransomware protection · Now part of “Security risk”")
     title = page.locator(f"[data-report-id='{ids['policy_resolver']}'] [data-role=report-title]")

@@ -212,7 +212,23 @@ def test_old_reports_without_conclusion_ok(client, ctx):
     assert get(client, f"/api/reports/{rid}").get_json()["data"]["conclusion"] == ""
 
 
+def _lightweight(ctx):
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["collection"].update(mode="lightweight"))
+
+
+def test_a_report_says_it_asks_the_pce_only_where_no_traffic_is_kept(client, ctx):
+    """.106, full mode: every traffic report's card said "Queries the PCE when made; slower"; it reads the store."""
+    login(client)
+
+    def modes():
+        return {e["report_type"]: e["mode"] for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
+    assert set(modes().values()) == {"basic"}
+    _lightweight(ctx)
+    assert modes()["traffic"] == "on_demand" and modes()["audit"] == "basic"
+
+
 def test_type_groups_and_modes(client, ctx):
+    _lightweight(ctx)
     login(client)
     entries = {e["report_type"]: e for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
     assert entries["traffic"]["ui_group"] == "traffic" and entries["traffic"]["mode"] == "on_demand"
@@ -330,6 +346,7 @@ def test_bulk_delete_report_created_at_match_and_mismatch(client, ctx):
 def test_the_common_templates_are_these_five(client, ctx):
     """UI redesign spec §9.1, §9.2: the templates page leads with the common ones, the weekly overview first (it
     joined them in stage 3b); the rest are by topic."""
+    _lightweight(ctx)
     login(client)
     entries = get(client, "/api/reports/catalog").get_json()["data"]["entries"]
     assert all(e.get("tier") in ("common", "topic") for e in entries)

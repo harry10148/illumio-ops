@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { type ApiError, call } from "../../api/client";
 import type { CheckResult, DeleteResult, RuleSchedulesView, RunView, ScheduleView, TargetHit, Weekly, Expiry } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
-import { DataTable, DetailPane, KpiStrip, ModeMark, PageHead, Panel, Tag, shortTime } from "../../components/ui";
+import { DataTable, DetailPane, KpiStrip, PageHead, Panel, Tag, shortTime } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { useUnsavedChanges } from "../../shell/unsaved";
@@ -392,7 +392,6 @@ export function RuleSchedules() {
     <section className="page" data-role="rule-schedules">
       <PageHead title={t("nav_rule_schedules")} purpose={t("purpose_rule_schedules")}>
         <Link to="/rule-schedules/rulesets" data-role="rs-browse-rulesets">{t("rs_browse_rulesets")}</Link>
-        <ModeMark needs="basic" />
       </PageHead>
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
       {o && !o.write_key && <p className="notice" data-role="rs-no-write-key">{t("rs_no_write_key")}</p>}

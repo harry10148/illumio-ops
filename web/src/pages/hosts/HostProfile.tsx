@@ -11,7 +11,7 @@ import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
 import { HostName, NeedsAdvanced, Panel, Purpose, SeverityTag, shortTime } from "../../components/ui";
 import { t, useLang } from "../../i18n";
-import { modeWord, portWord, serviceWord } from "../../terms";
+import { syncWord, modeWord, portWord, serviceWord } from "../../terms";
 import { registerNav } from "../../shell/nav";
 import { SEVERITY_KEYS, word } from "../alerts/common";
 import type { Req } from "../workbench/conditions";
@@ -340,7 +340,7 @@ function Ransomware({ hostKey, initial }: { hostKey: string; initial: HostRansom
         {t("rpt_rw_col_pce_percent")}：{pct(b.pce_percent)}　{t("rpt_rw_col_computed")}：{pct(b.computed_percent)}
       </p>
       {b.contradiction && <p className="notice">{t("hosts_rw_contradiction")}</p>}
-      {b.approximate && <p className="hint">{t("rpt_rw_quality_approx")}</p>}
+      {b.approximate && <p className="hint">{t("hosts_rw_approx")}</p>}
       {b.services.length === 0 ? <p className="muted">{t("hosts_rw_none")}</p> : (
         <div className="table-wrap">
           <table className="table" data-role="rw-services">
@@ -578,7 +578,7 @@ export function HostProfile() {
             <dt>{t("hosts_os")}</dt><dd>{id.os_id ?? "—"}</dd>
             <dt>{t("hosts_ven")}</dt><dd>{[id.ven_version, id.agent_status].filter(Boolean).join(" · ") || "—"}</dd>
             <dt>{t("hosts_heartbeat")}</dt><dd>{id.last_heartbeat_at ? formatTime(id.last_heartbeat_at, lang) : "—"}</dd>
-            <dt>{t("hosts_policy_sync")}</dt><dd>{id.policy_sync_state ?? "—"}</dd>
+            <dt>{t("hosts_policy_sync")}</dt><dd data-role="host-sync">{id.policy_sync_state ? syncWord(id.policy_sync_state) : "—"}</dd>
             <dt>{t("hosts_labels")}</dt>
             <dd>{Object.entries(profile.labels).map(([k, v]) => <span key={k} className="badge">{k}={v}</span>)}</dd>
           </dl>

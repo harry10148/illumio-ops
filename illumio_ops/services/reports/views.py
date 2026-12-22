@@ -7,8 +7,15 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from illumio_ops.domain.values import Language, ReportFormat, ReportStatus, ReportType
+from illumio_ops.domain.values import (
+    IngestSource,
+    Language,
+    ReportFormat,
+    ReportStatus,
+    ReportType,
+)
 from illumio_ops.services import custom_reports
+from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports.generate import (
     availability,
@@ -127,6 +134,8 @@ def catalog(ctx: AppContext) -> Catalog:
             return max(own, events) if own is not None and events is not None else events
         return own
 
+    # an install that keeps traffic reads its own: only one that keeps none asks the PCE when the report is made
+    pulls = not collects(settings, IngestSource.TRAFFIC)
     return Catalog(entries=[CatalogEntry(report_type=t, group=s.group, available=avail.get(t) is None,
                                          reason_key=avail.get(t), accepts_filter=s.accepts_filter,
                                          requires_app=s.requires_app,
@@ -134,7 +143,7 @@ def catalog(ctx: AppContext) -> Catalog:
                                          earliest_day=first(s), latest_day=latest,
                                          formats=list(s.formats), ui_group=UI_GROUPS.get(s.group, "traffic"),  # type: ignore[arg-type]
                                          tier="common" if t in COMMON else "topic",
-                                         mode="on_demand" if s.needs_traffic or s.own_traffic else "basic",
+                                         mode="on_demand" if pulls and (s.needs_traffic or s.own_traffic) else "basic",
                                          schedules=scheduled.get(t.value, 0), copies=copies.get(t.value, 0),
                                          last_days=took.get(t.value, (None, None))[0],
                                          last_seconds=took.get(t.value, (None, None))[1])

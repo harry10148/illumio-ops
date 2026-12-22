@@ -821,8 +821,12 @@ def rollup_top(conn: sqlite3.Connection, src_key: str, *, since_day: str, column
     if column not in ROLLUP_RANKED:
         raise ValueError(column)
     return [(r[0], int(r[1])) for r in conn.execute(
-        f"SELECT {column}, SUM(connections) AS n FROM flow_rollup_daily WHERE src_key = ? AND day >= ? "
-        f"AND {column} != '' GROUP BY {column} ORDER BY n DESC, {column} LIMIT ?", (src_key, since_day, limit))]
+        # day by day: the table is keyed by (day, src_key, …), and a range of days reads every host's rows of them
+        "WITH RECURSIVE days(day) AS (SELECT MIN(day) FROM flow_rollup_daily WHERE day >= ? UNION ALL "
+        "SELECT (SELECT MIN(r.day) FROM flow_rollup_daily r WHERE r.day > days.day) FROM days WHERE days.day IS NOT NULL) "
+        f"SELECT {column}, SUM(connections) AS n FROM flow_rollup_daily WHERE src_key = ? "
+        "AND day IN (SELECT day FROM days) "
+        f"AND {column} != '' GROUP BY {column} ORDER BY n DESC, {column} LIMIT ?", (since_day, src_key, limit))]
 
 
 def rollup_first_day(conn: sqlite3.Connection) -> str | None:

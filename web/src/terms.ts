@@ -35,6 +35,16 @@ const MODE_TERMS: Record<string, string> = {
   full: "term_mode_full",
 };
 
+const SYNC_TERMS: Record<string, string> = {
+  applied: "rpt_sync_applied", synced: "rpt_sync_applied", syncing: "rpt_sync_syncing", staged: "rpt_sync_staged",
+};
+
+/** A VEN's policy sync state; a state this table does not know is shown as the PCE sent it. */
+export function syncWord(state: string): string {
+  const key = SYNC_TERMS[state];
+  return key ? t(key) : state;
+}
+
 /** An enforcement mode name; a mode this table does not know is shown as it is. */
 export function modeWord(mode: string): string {
   const key = MODE_TERMS[mode];

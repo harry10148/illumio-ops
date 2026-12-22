@@ -32,7 +32,8 @@ const JOB_LABEL_KEYS: Record<string, string> = {
 function every(seconds: number | null): string {
   if (!seconds) return "";
   if (seconds % 3600 === 0) return t("jobs_every_hours", { n: String(seconds / 3600) });
-  return t("jobs_every_minutes", { n: String(Math.round(seconds / 60)) });
+  if (seconds % 60 !== 0) return t("jobs_every_seconds", { n: String(seconds) });
+  return t("jobs_every_minutes", { n: String(seconds / 60) });
 }
 
 function result(job: JobView): { tone: string; text: string } {

@@ -8,6 +8,7 @@ never written to the store.
 """
 from __future__ import annotations
 
+import json
 import math
 import sys
 import time
@@ -394,8 +395,10 @@ def _live_rows(conn: Any, spec: FilterSpec, fetched: list[FlowRecord]) -> tuple[
 
 
 def query_flows(ctx: AppContext, spec: FilterSpec, *, limit: int, order: Order,
-                fill_gaps: bool = False, now: datetime | None = None) -> FlowQuery:
-    """Raises StaleGeneration if the PCE was switched while the query ran (its parts would belong to two)."""
+                fill_gaps: bool = False, now: datetime | None = None, last_by: datetime | None = None) -> FlowQuery:
+    """last_by: only the connections last seen by then. A connection belongs to every window it spans, so a window long
+    past is read up to now otherwise; with it, a few minutes of last month are a few minutes' read. For the store only.
+    Raises StaleGeneration if the PCE was switched while the query ran (its parts would belong to two)."""
     at = (now or datetime.now(UTC)).astimezone(UTC)
     fdb = ctx.flows()
     gen = fdb.generation  # noted before the settings it goes with (FlowDb.generation)
@@ -408,6 +411,8 @@ def query_flows(ctx: AppContext, spec: FilterSpec, *, limit: int, order: Order,
         cov = store_coverage(conn, IngestSource.TRAFFIC, (spec.start, spec.end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
         where, params = to_sql(spec)
+        if last_by is not None:
+            where, params = f"{where} AND f.last_detected <= ?", [*params, db_time(last_by)]
         db_rows = conn.execute(f"SELECT {_COLUMNS} FROM flows f WHERE {where} ORDER BY {_ORDER_SQL[order]} LIMIT ?",
                                [*params, limit + 1]).fetchall()
         labels = _labels(conn, {r[k] for r in db_rows for k in ("src_label_set", "dst_label_set") if r[k]})
@@ -1426,17 +1431,40 @@ def uninventoried_traces(ctx: AppContext, hrefs: Iterable[str], ranges: Sequence
             for key, (_, _, hostname, address, managed) in newest.items()}
 
 
+RECENT_WALK = timedelta(days=7)
+
+
 def latest_host_managed(ctx: AppContext, hrefs: set[str]) -> dict[str, bool]:
-    """The latest stored flow flag for each workload href. IP keys are addresses, not workloads."""
-    out: dict[str, bool] = {}
+    """Whether each workload href has a VEN, by what is known last: the inventory's flag, else the latest stored flow's.
+    IP keys are addresses, not workloads. No index is on the keys (each would be one more write per stored record), so
+    the recent days are walked from the newest and the walk ends once every host was met; what the week does not name
+    costs one read of the table, for all of them together (one each took 31 of the host page's 34 seconds on .106)."""
+    from illumio_ops.store.flowdb import workloads as workloads_store
     if not hrefs:
-        return out
+        return {}
+    keys = "src_key, src_managed, dst_key, dst_managed"
     with ctx.flows().connect() as conn:
-        for href in sorted(hrefs):
-            row = conn.execute(
-                "SELECT managed FROM (SELECT src_managed AS managed, last_detected, id FROM flows WHERE src_key = ? "
-                "UNION ALL SELECT dst_managed, last_detected, id FROM flows WHERE dst_key = ?) "
-                "ORDER BY last_detected DESC, id DESC LIMIT 1", (href, href)).fetchone()
-            if row is not None:
-                out[href] = bool(row[0])
+        out = {w.href: bool(w.managed) for w in workloads_store.all_workloads(conn) if w.href in hrefs}
+        left = hrefs - out.keys()
+        newest = conn.execute("SELECT MAX(last_detected) FROM flows").fetchone()[0] if left else None
+        if newest is None:
+            return out
+        since = db_time(datetime.fromisoformat(newest) - RECENT_WALK)
+
+        def meet(rows: Iterable[Any]) -> None:
+            for src, src_managed, dst, dst_managed in rows:
+                for key, managed in ((src, src_managed), (dst, dst_managed)):
+                    if key in left:
+                        out[key] = bool(managed)
+                        left.discard(key)
+                if not left:
+                    return
+        names = json.dumps(sorted(left))
+        named = "(src_key IN (SELECT value FROM json_each(?)) OR dst_key IN (SELECT value FROM json_each(?)))"
+        meet(conn.execute(f"SELECT {keys} FROM flows INDEXED BY ix_flows_last WHERE last_detected >= ? AND {named} "
+                          "ORDER BY last_detected DESC, id DESC", (since, names, names)))
+        if left:
+            names = json.dumps(sorted(left))
+            meet(conn.execute(f"SELECT {keys} FROM flows WHERE +last_detected < ? AND {named} "
+                              "ORDER BY last_detected DESC, id DESC", (since, names, names)))
     return out

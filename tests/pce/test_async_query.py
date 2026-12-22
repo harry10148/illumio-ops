@@ -85,7 +85,7 @@ def test_query_not_found_while_polling_is_pending_until_deadline(client):
     _submit_ok()
     responses.add(responses.GET, Q, status=404)
     with pytest.raises(PceQueryError) as e:
-        run_traffic_query(client, _payload(), deadline=time.monotonic() + 0.05)
+        run_traffic_query(client, _payload(), deadline=time.monotonic() + 0.5)  # room for the submit on a busy machine
     assert e.value.stage == "timeout"
 
 

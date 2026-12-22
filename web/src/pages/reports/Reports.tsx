@@ -542,9 +542,8 @@ export function Reports() {
       )}
       {tab === "templates" && (
         <>
-          {catalog && <CatalogView catalog={catalog} onGenerated={() => { setPage(1); void load(); }} />}
-          <h2>{t("rpt_recent")}</h2>
-          {list}
+          {/* what was asked for is followed on its own tab, not in a second copy of the list under the templates */}
+          {catalog && <CatalogView catalog={catalog} onGenerated={() => { setPage(1); setParams({ tab: "produced" }); void load(); }} />}
         </>
       )}
       {tab === "produced" && list}

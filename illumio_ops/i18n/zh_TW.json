@@ -3043,7 +3043,6 @@
   "rpt_conclusion_incomplete": "{title}：{missing} 無法計算（{reasons}）。",
   "rpt_tab_templates": "範本",
   "rpt_tab_produced": "已產出",
-  "rpt_recent": "最近產出",
   "rpt_group_assessment": "資安評估",
   "rpt_group_traffic": "流量分析",
   "rpt_group_policy": "政策",
@@ -3768,7 +3767,7 @@
   "purpose_investigate": "依條件查看流量與事件，找出一條連線的來龍去脈。",
   "purpose_host": "這台主機的狀態、平常的樣子與最近的異常。",
   "purpose_fleet": "所有受管主機的 VEN 狀態、強制模式與政策同步，可篩選並批次操作。非受管主機沒有 VEN，不在主清單裡；有告警的非受管位址另列在清單下方。",
-  "purpose_rule_schedules": "依時間自動啟用或停用 PCE 上已 Provision 的規則或整個 Ruleset，到點自動 Provision。",
+  "purpose_rule_schedules": "依時間自動啟用或停用 PCE 上已 Provision 的規則或整個 Ruleset。預設只改 Draft；排程勾選「時間到也 Provision」時才會自動 Provision。",
   "purpose_rulesets": "PCE 上已生效（已 Provision）的 Ruleset 與規則，僅供檢視。排程請到「規則排程」建立。",
   "purpose_reports": "產生報表、設定定期寄送，以及取得已產出的報表。",
   "purpose_siem": "把事件、告警與新連線送到你的 SIEM，以及每個目的地送到哪裡了。",
@@ -4343,5 +4342,7 @@
   "rpt_lat_dir_sources_steady": "另外 {n} 個來源的連線次數都不到上期的兩倍。",
   "rpt_app_caveat_envs": "這份報表沒有指定 {key}，下面的數字把這個 app 在各環境（{envs}）的流量與主機合在一起；要分開看，產生時選一個環境。",
   "gui_reports_filter_env": "環境（Label「{key}」）",
-  "gui_reports_filter_env_all": "所有環境（合在一起算）"
+  "gui_reports_filter_env_all": "所有環境（合在一起算）",
+  "hosts_rw_approx": "「依服務加總」的分數是近似值：PCE 只給每個服務的防護狀態，不給精確覆蓋率。",
+  "jobs_every_seconds": "每 {n} 秒"
 }

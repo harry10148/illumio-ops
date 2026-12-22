@@ -3043,7 +3043,6 @@
   "rpt_conclusion_incomplete": "{title}: {missing} could not be computed ({reasons}).",
   "rpt_tab_templates": "Templates",
   "rpt_tab_produced": "Produced",
-  "rpt_recent": "Recently made",
   "rpt_group_assessment": "Security assessment",
   "rpt_group_traffic": "Traffic analysis",
   "rpt_group_policy": "Policy",
@@ -3768,7 +3767,7 @@
   "purpose_investigate": "Look through traffic and events by condition to trace a connection.",
   "purpose_host": "This host: its state, what is usual for it, and what recently was not.",
   "purpose_fleet": "Every managed host's VEN state, enforcement mode and policy sync, with filters and bulk actions. Unmanaged hosts have no VEN and are not in the main list; unmanaged addresses with alerts are listed below it.",
-  "purpose_rule_schedules": "Enable or disable provisioned PCE rules or whole rulesets on a schedule; each change is provisioned when it is due.",
+  "purpose_rule_schedules": "Turns provisioned rules or whole rulesets on the PCE on and off by time. By default only the draft changes; a schedule provisions by itself when “Provision when the time comes” is ticked.",
   "purpose_rulesets": "The PCE's active (provisioned) rulesets and rules, read-only. Schedules are made under Rule schedules.",
   "purpose_reports": "Generate reports, schedule their delivery, and get the ones already made.",
   "purpose_siem": "Send events, alerts and new connections to your SIEM, and see how far each destination has got.",
@@ -4343,5 +4342,7 @@
   "rpt_lat_dir_sources_steady": "{n} more {n|source has|sources have} less than twice the previous period's connections.",
   "rpt_app_caveat_envs": "This report names no {key}: the numbers below add up this app's traffic and hosts in every environment ({envs}). To see one, choose it when making the report.",
   "gui_reports_filter_env": "Environment (Label “{key}”)",
-  "gui_reports_filter_env_all": "All environments (added up)"
+  "gui_reports_filter_env_all": "All environments (added up)",
+  "hosts_rw_approx": "The score added up from the services is approximate: the PCE gives each service's protection state, not its exact coverage.",
+  "jobs_every_seconds": "Every {n} {n|second|seconds}"
 }
