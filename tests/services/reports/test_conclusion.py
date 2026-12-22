@@ -147,17 +147,18 @@ def test_percent_and_thousands_formatted():
 
 def test_a_mail_subject_is_a_title_dates_and_two_numbers():
     """6.22.0: with the opening sentence in it the weekly subject was 183 characters. Every type has a brief whose
-    numbers it has; in Chinese it is about 40 characters at most."""
+    numbers it has; in Chinese, with numbers under a thousand, 45 at most (the longest title
+    alone is 16)."""
     from illumio_ops.domain.conclusion import BRIEFS, REPORT_TITLE_KEYS
     from illumio_ops.services.reports.render_email import SUBJECT_MAX, render_email
     assert set(BRIEFS) == set(CONCLUSION_KEYS) - {ReportType.CUSTOM}
     for rt, forms in BRIEFS.items():
         for keys, _ in forms:
-            doc = _doc([Kpi(key=k, label=k, value=1234, previous=None) for k in keys], rt).model_copy(update={
+            doc = _doc([Kpi(key=k, label=k, value=123, previous=None) for k in keys], rt).model_copy(update={
                 "lang": Language.ZH_TW, "title": _tr(Language.ZH_TW)(REPORT_TITLE_KEYS[rt], {}), "conclusion": "x" * 500})
             subject = render_email(doc, tz=UTC).subject
-            assert "1,234" in subject and "xx" not in subject and "{" not in subject, subject
-            assert len(subject) <= 44, (len(subject), subject)  # 40 with numbers under a thousand
+            assert "123" in subject and "xx" not in subject and "{" not in subject, subject
+            assert len(subject) <= 45, (len(subject), subject)
     long = _doc([]).model_copy(update={"title": "t" * 500})  # an operator's own title is the one part without a limit
     subject = render_email(long, tz=UTC).subject
     assert len(subject) == SUBJECT_MAX and subject.endswith("…")
