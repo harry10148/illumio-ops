@@ -685,7 +685,7 @@
   "alert_type_system": "System",
   "alert_type_lateral": "Lateral movement",
   "evidence_empty": "Nothing matches now: the data may have aged out.",
-  "evidence_reply": "The traffic behind this alert was the reply half of the connection below, so the alert was withdrawn.",
+  "evidence_reply": "The traffic behind this alert was the reply half of a connection the other way, so the alert was withdrawn. Below are the connections the other way between the same hosts at that time.",
   "evidence_nearby": "The record this alert was raised on has since been replaced by a more complete one. Below are the connections between the same hosts within 30 minutes of it.",
   "evidence_expired": "The traffic of that time is older than the retention period and can no longer be shown.",
   "evidence_missing": "The record this alert was raised on is gone, and the same hosts have no connection within 30 minutes of it.",

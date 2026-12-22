@@ -33,7 +33,7 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 - An alert's evidence is found again. It was looked for in the second the alert was raised on, and was empty when a
   VEN's record replaced the network device's, or when the record was a reply half (31 of 68 alerts on the lab). It now
-  shows the same hosts' connections within 30 minutes, or for a withdrawn alert the connection it was the reply of;
+  shows the same hosts' connections within 30 minutes, or for a withdrawn alert the connections the other way at that time;
   when there is none it says whether the traffic is past its retention.
 
 ## [6.20.15] - 2026-12-21

@@ -120,8 +120,9 @@ def next_stamp(conn: sqlite3.Connection, at: datetime) -> datetime:
     """The time to mark this run's changes with: `at`, or just after the newest mark when another job's run, begun
     later, was written first — the rules read what is past their last mark, and would never see an earlier one."""
     newest = conn.execute("SELECT MAX(updated_at) FROM detections").fetchone()[0]
-    last = datetime.fromisoformat(newest) if newest else at
-    return last + timedelta(milliseconds=1) if last > at else at
+    if newest is None or db_time(at) > newest:  # compared as stored: to the millisecond
+        return at
+    return datetime.fromisoformat(newest) + timedelta(milliseconds=1)
 
 
 def unsettled(conn: sqlite3.Connection, *, limit: int) -> list[sqlite3.Row]:
@@ -144,10 +145,15 @@ def withdraw(conn: sqlite3.Connection, detection_id: int, *, at: datetime) -> No
     conn.execute("UPDATE detections SET withdrawn_at = ?, settled = 1 WHERE id = ?", (db_time(at), detection_id))
 
 
-def withdrawn_since(conn: sqlite3.Connection, since: datetime) -> list[tuple[int, str]]:
-    """(id, fingerprint) of the detections withdrawn since `since`."""
+def withdrawn_untold(conn: sqlite3.Connection) -> list[tuple[int, str]]:
+    """(id, fingerprint) of the withdrawn detections whose alerts have not been marked yet."""
     return [(int(r[0]), str(r[1])) for r in conn.execute(
-        "SELECT id, fingerprint FROM detections WHERE withdrawn_at >= ? ORDER BY id", (db_time(since),))]
+        "SELECT id, fingerprint FROM detections WHERE withdrawn_at IS NOT NULL AND alerts_told = 0 ORDER BY id")]
+
+
+def alerts_told(conn: sqlite3.Connection, ids: Collection[int]) -> None:
+    with transaction(conn):
+        conn.executemany("UPDATE detections SET alerts_told = 1 WHERE id = ?", [(i,) for i in ids])
 
 
 def detections_since(conn: sqlite3.Connection, since: datetime, *, detectors: Collection[str] = (),

@@ -116,8 +116,8 @@ def test_a_store_kept_before_is_paired_again_by_the_backlog(conn):
 def _without_settling(c):
     """The detections table as it was before 0024."""
     c.execute("DROP INDEX ix_detections_unsettled")
-    c.execute("DROP INDEX ix_detections_withdrawn")
-    for column in ("available_at", "settled", "withdrawn_at"):
+    c.execute("DROP INDEX ix_detections_untold")
+    for column in ("available_at", "settled", "withdrawn_at", "alerts_told"):
         c.execute(f"ALTER TABLE detections DROP COLUMN {column}")
 
 

@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 from illumio_ops.domain.alert_devices import Device, Role, is_host_key
 from illumio_ops.domain.alertcategory import AlertCategory, category, category_filter
 from illumio_ops.domain.beyond_vendor import beyond_vendor
-from illumio_ops.domain.filter import FilterSpec
+from illumio_ops.domain.echo import MIRROR_WINDOW
+from illumio_ops.domain.filter import FilterSpec, PortProto
 from illumio_ops.domain.segment import EventSegment, FlowSegment
 from illumio_ops.domain.values import AlertRuleType, DetectorKind, Language, Severity
 from illumio_ops.i18n import translate
@@ -168,8 +169,8 @@ class AlertDetail(AlertItem):
     device_facts: dict[str, DeviceFacts]  # per workload among `devices`, what the inventory holds about it now
 
 
-# Why the rows are not the ones the alert was raised on: "reply" — those were a reply half, the rows are the connection
-# it belongs to; "nearby" — the time they were seen at has been corrected since, the rows are the same hosts' within
+# Why the rows are not the ones the alert was raised on: "reply" — those were a reply half, the rows are the same
+# hosts' connections the other way at that time; "nearby" — the time they were seen at has been corrected since, the rows are the same hosts' within
 # NEARBY of it; "expired" — older than what is kept; "missing" — none of these.
 EvidenceNote = Literal["reply", "nearby", "expired", "missing"]
 
@@ -559,12 +560,15 @@ def _flow_evidence(ctx: AppContext, row: sqlite3.Row, seg: FlowSegment, now: dat
     first = read(f)
     if first.rows:
         return seg, first, None
-    near = f.model_copy(update={"start": f.start - NEARBY, "end": f.end + NEARBY})
-    if row["withdrawn_at"] is not None:  # the other half: the same two hosts the other way, on any port
-        spec = near.model_copy(update={"src": f.dst, "dst": f.src, "ports": ()})
+    if row["withdrawn_at"] is not None:  # what it was the reply of: the same two hosts the other way, same protocol,
+        protocols = {p.proto for p in f.ports}  # as near in time as the store pairs them (domain/echo.py)
+        spec = f.model_copy(update={"src": f.dst, "dst": f.src, "start": f.start - MIRROR_WINDOW,
+                                    "end": f.end + MIRROR_WINDOW,
+                                    "ports": tuple(PortProto(port=None, proto=p) for p in sorted(protocols, key=str))})
         note: EvidenceNote = "reply"
     else:
-        spec, note = near, "nearby"
+        spec = f.model_copy(update={"start": f.start - NEARBY, "end": f.end + NEARBY})
+        note = "nearby"
     found = read(spec)
     if found.rows:
         return seg.model_copy(update={"filter": spec}), found, note

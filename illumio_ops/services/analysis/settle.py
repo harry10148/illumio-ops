@@ -29,7 +29,6 @@ ONE_CONNECTION = frozenset({DetectorKind.NEW_ADMIN_CONNECTION, DetectorKind.NEW_
 # turned out an echo was 10 minutes after the first (28 of 28); two 5-minute cycles, and one to spare.
 SETTLE = timedelta(minutes=15)
 BATCH = 1_000  # of the detections kept from before 6.21.0, judged once more, per run
-TELL_ALERTS = timedelta(days=1)  # the alerts are another database: told again for a day, should one run stop between
 
 State = Literal["ven", "ingested", "echo", "none"]
 
@@ -37,19 +36,19 @@ State = Literal["ven", "ingested", "echo", "none"]
 def connection_state(conn: sqlite3.Connection, row: sqlite3.Row) -> State:
     """What the stored records of a one-connection detection are now: a VEN's among them, flow ingest's only, echoes
     only, or none (no longer kept, or a detection stored without its ends' addresses)."""
-    summary = json.loads(row["summary_json"])
     parts = str(row["fingerprint"]).split("|")
-    ports = ({int(parts[3])} if len(parts) > 3 and parts[3].isdigit()
-             else {int(p) for p in summary.get("ports") or ([summary["port"]] if summary.get("port") else [])})
-    named = parts[4] if len(parts) > 4 else str(summary.get("proto") or "")
-    proto = int(named) if named.isdigit() else None
+    ports: set[tuple[int, int | None]]
+    if len(parts) > 3 and parts[3].isdigit():
+        ports = {(int(parts[3]), int(parts[4]) if len(parts) > 4 else None)}
+    else:  # several ports in one finding, TCP and UDP perhaps: its evidence names each
+        ports = {(p["port"], p["proto"]) for p in json.loads(row["segment_json"])["filter"].get("ports") or ()}
     ends = json.loads(row["ends_json"]) if row["ends_json"] else []
     sources = {ip for role, _, ip in ends if role == "s" and ip}
     targets = {ip for role, _, ip in ends if role == "t" and ip}
     seen: set[State] = set()
     for src in sorted(sources):
         for dst in sorted(targets):
-            for echo, ingested in reporters_between(conn, src, dst, ports, proto, row["first_seen"], row["last_seen"]):
+            for echo, ingested in reporters_between(conn, src, dst, ports, row["first_seen"], row["last_seen"]):
                 seen.add("echo" if echo else "ingested" if ingested else "ven")
     return "ven" if "ven" in seen else "ingested" if "ingested" in seen else "echo" if seen else "none"
 
@@ -73,14 +72,19 @@ def judge(conn: sqlite3.Connection, at: datetime) -> int:
     return withdrawn
 
 
-def tell_alerts(ctx: AppContext, *, now: datetime) -> None:
-    """Withdraw the alerts raised for detections withdrawn since TELL_ALERTS ago."""
-    with ctx.flows().connect() as conn:
-        gone = analysis.withdrawn_since(conn, now - TELL_ALERTS)
-    if gone:
-        pce = ctx.settings.current().pce
-        with ctx.db() as conn:
-            alert_store.withdraw_alerts(conn, gone, now, pce_url=pce.url, org_id=pce.org_id)
+def tell_alerts(ctx: AppContext, *, generation: int, now: datetime) -> None:
+    """Withdraw the alerts raised for withdrawn detections. They are another database: a detection stays untold until
+    its alerts are marked, so a run stopped in between is made up for by the next."""
+    fdb = ctx.flows()
+    with fdb.connect() as conn:
+        gone = analysis.withdrawn_untold(conn)
+    if not gone:
+        return
+    pce = ctx.settings.current().pce
+    with ctx.db() as conn:
+        alert_store.withdraw_alerts(conn, gone, now, pce_url=pce.url, org_id=pce.org_id)
+    with fdb.writing(generation) as conn:
+        analysis.alerts_told(conn, [i for i, _ in gone])
 
 
 def settle(ctx: AppContext, *, generation: int, now: datetime | None = None) -> int:
@@ -88,5 +92,5 @@ def settle(ctx: AppContext, *, generation: int, now: datetime | None = None) -> 
     at = (now or datetime.now(UTC)).astimezone(UTC)
     with ctx.flows().writing(generation) as conn, transaction(conn):
         withdrawn = judge(conn, analysis.next_stamp(conn, at))
-    tell_alerts(ctx, now=at)
+    tell_alerts(ctx, generation=generation, now=at)
     return withdrawn

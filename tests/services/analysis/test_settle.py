@@ -163,7 +163,8 @@ def test_a_withdrawn_alert_shows_the_connection_it_was_the_reply_of(ctx):
     ev = alert_evidence(ctx, alert_id, now=NOW + SETTLE)
     assert ev.note == "reply" and [(r["src_ip"], r["dst_ip"], r["port"]) for r in ev.rows] == [(NODE, GATEWAY, 443)]
     kind, segment = evidence_segment(ctx, alert_id)
-    assert kind == "flow" and segment["filter"]["src"]["ips"] == [NODE] and not segment["filter"]["ports"]
+    assert kind == "flow" and segment["filter"]["src"]["ips"] == [NODE]
+    assert [(p["port"], p["proto"]) for p in segment["filter"]["ports"]] == [(None, 6)]
 
 
 def test_the_alerts_are_told_again_when_a_run_stopped_in_between(ctx, monkeypatch):
@@ -176,8 +177,11 @@ def test_the_alerts_are_told_again_when_a_run_stopped_in_between(ctx, monkeypatc
         with pytest.raises(RuntimeError):
             _settle(ctx, NOW + SETTLE)
     assert list_alerts(ctx, AlertQuery(), now=NOW + SETTLE).counts.withdrawn == 0
-    _settle(ctx, NOW + minutes(20))
-    assert list_alerts(ctx, AlertQuery(), now=NOW + minutes(20)).counts.withdrawn == 1
+    back = NOW + timedelta(days=5)  # however long it was down
+    _settle(ctx, back)
+    assert list_alerts(ctx, AlertQuery(), now=back).counts.withdrawn == 1
+    with ctx.flows().connect() as conn:
+        assert analysis.withdrawn_untold(conn) == []
 
 
 def test_evidence_is_found_after_a_vens_record_took_the_connection_over(ctx):
@@ -271,3 +275,32 @@ def test_a_withdrawal_holds_no_notification_back(ctx):
     _settle(ctx, NOW + SETTLE)
     with ctx.db() as conn:
         assert [d["status"] for d in alert_store.deliveries(conn, [alert_id])] == ["pending"]
+
+
+def test_a_finding_of_two_protocols_stands_while_one_is_real(ctx):
+    """Review: a reversal seen on TCP and UDP kept the first one's protocol, and was judged by it alone."""
+    fp = f"reverse|ip:{GATEWAY}|ip:{NODE}"
+    _store(ctx, _rec(GATEWAY, NODE, 32681, at=NOW),
+           _rec(GATEWAY, NODE, 514, at=NOW, proto=17, client="server", decision="potentially_blocked"))
+    _detect(ctx, detector="direction_reversal", fp=fp)
+    with ctx.flows().connect() as conn:
+        seg = json.loads(conn.execute("SELECT segment_json FROM detections").fetchone()[0])
+        seg["filter"]["ports"] = [{"port": 32681, "proto": 6}, {"port": 514, "proto": 17}]
+        conn.execute("UPDATE detections SET segment_json = ?", (json.dumps(seg),))
+        conn.commit()
+    _mirror_arrives(ctx)
+    assert _settle(ctx, NOW + SETTLE) == 0 and len(_live(ctx)) == 1
+
+
+def test_two_runs_within_a_millisecond_are_told_apart(ctx):
+    _detect(ctx, detector="fanout", fp="fanout|a", waits=False)
+    with ctx.flows().connect() as conn:
+        assert analysis.next_stamp(conn, NOW + timedelta(microseconds=400)) == NOW + timedelta(milliseconds=1)
+        assert analysis.next_stamp(conn, NOW + minutes(1)) == NOW + minutes(1)
+
+
+def test_a_withdrawn_alerts_evidence_keeps_to_its_protocol(ctx):
+    alert_id = _alerted_before_the_upgrade(ctx)
+    _store(ctx, _rec(NODE, GATEWAY, 53, at=NOW, proto=17), now=NOW + minutes(5))
+    _settle(ctx, NOW + SETTLE)
+    assert [r["port"] for r in alert_evidence(ctx, alert_id, now=NOW + SETTLE).rows] == [443]

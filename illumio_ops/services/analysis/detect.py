@@ -173,7 +173,7 @@ def run_detection(ctx: AppContext, *, now: datetime | None = None, window: tuple
             judge(conn, stamp)
             analysis.set_run(conn, KIND, watermark=None if window is not None else hi, ok_at=at,
                              status={s["detector"]: s for s in status_rows})
-        tell_alerts(ctx, now=at)
+        tell_alerts(ctx, generation=lc.generation, now=at)
         return DetectionRun(window=(lo, hi), new=new, updated=updated, statuses=status_rows, gaps=list(gaps),
                             late=late)
     except StaleGeneration:
