@@ -100,6 +100,7 @@ class HostUsual(BaseModel):
 
 class HostDifference(BaseModel):
     detection_id: int
+    fingerprint: str  # with the id, what an alert raised on it carries (ids start again in a cleared flow store)
     detector: str
     first_seen: datetime
     severity: str
@@ -172,7 +173,8 @@ def _different(ctx: AppContext, key: str, name: str, at: datetime) -> list[HostD
         summary = json.loads(r["summary_json"] or "{}")
         params = {k: str(v).removeprefix("ip:") for k, v in summary.items() if v is not None and not isinstance(v, dict | list)}
         params |= {"host": name, "account": key, "minutes": str(summary.get("window_minutes", ""))}
-        out.append(HostDifference(detection_id=int(r["id"]), detector=str(r["detector"]),
+        out.append(HostDifference(detection_id=int(r["id"]), fingerprint=str(r["fingerprint"]),
+                                  detector=str(r["detector"]),
                                   first_seen=datetime.fromisoformat(r["first_seen"]), severity=str(r["severity"]),
                                   text=translate(lang, DETECTION_TITLE_KEYS[DetectorKind(r["detector"])], params)))
     return sorted(out, key=lambda d: d.first_seen, reverse=True)

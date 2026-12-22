@@ -51,7 +51,6 @@ from illumio_ops.store.flowdb import workloads
 PAGE = 50
 EVIDENCE_LIMIT = 200
 TIMELINE_BEFORE = timedelta(hours=24)  # how far before the alert's first sight the timeline reaches
-TIMELINE_LIMIT = -1  # none: how often a thing happened, and when first, is counted over all of them (_said_once)
 
 
 class DeliveryView(BaseModel):
@@ -448,34 +447,27 @@ def _timeline(ctx: AppContext, row: sqlite3.Row, rule: str, detection: sqlite3.R
     try:
         with ctx.flows().connect() as conn:
             require_same_pce(conn, ctx.settings.current().pce)
-            dets = detection_store.detections_of_subject(conn, host, start=start, end=end, limit=TIMELINE_LIMIT)
-            evs = event_store.events_for_workload(conn, host, start=start, end=end, limit=TIMELINE_LIMIT)
+            dets = detection_store.detection_counts_of_subject(conn, host, start=start, end=end)
+            evs = event_store.event_counts_for_workload(conn, host, start=start, end=end)
     except BindingMismatch:
         return out
+    # one line for the same thing said again: a host that repeats itself (sixteen of one detection, five interface
+    # updates on .106) filled the timeline and pushed the rest out of sight
     for d in dets:
         name_key = DETECTOR_NAME_KEYS.get(DetectorKind(d["detector"]))
-        out.append(TimelineEntry(at=datetime.fromisoformat(d["first_seen"]), kind="detection",
-                                 text=translate(lang, "timeline_detection",
-                                                {"detector": translate(lang, name_key) if name_key else d["detector"],
-                                                 "severity": translate(lang, SEVERITY_WORDS[d["severity"]])})))
+        out.append(_repeated(d, "detection", translate(
+            lang, "timeline_detection", {"detector": translate(lang, name_key) if name_key else d["detector"],
+                                         "severity": translate(lang, SEVERITY_WORDS[d["severity"]])})))
     for e in evs:
         cls = f" ({e['tamper_classification']})" if e["tamper_classification"] else ""
         meaning = EVENT_DESC_KEYS.get(e["event_type"])
-        out.append(TimelineEntry(at=datetime.fromisoformat(e["timestamp"]), kind="event",
-                                 text=f"{e['event_type']}{cls}", detail=translate(lang, meaning) if meaning else None))
-    return _said_once(sorted(out, key=lambda e: (e.at, e.kind != "detection")))
+        out.append(_repeated(e, "event", f"{e['event_type']}{cls}", translate(lang, meaning) if meaning else None))
+    return sorted(out, key=lambda e: (e.at, e.kind != "detection"))
 
 
-def _said_once(entries: Sequence[TimelineEntry]) -> list[TimelineEntry]:
-    """The same words are one line at their first time: a host that repeats itself (sixteen of one detection, five
-    interface updates on .106) filled the timeline and pushed the rest out of sight."""
-    out: dict[tuple[str, str], TimelineEntry] = {}
-    for e in entries:
-        first = out.setdefault((e.kind, e.text), e)
-        if first is not e:
-            first.count += 1
-            first.until = e.at
-    return list(out.values())
+def _repeated(r: sqlite3.Row, kind: Literal["detection", "event"], text: str, detail: str | None = None) -> TimelineEntry:
+    return TimelineEntry(at=datetime.fromisoformat(r["first"]), kind=kind, text=text, count=r["n"], detail=detail,
+                         until=datetime.fromisoformat(r["last"]) if r["n"] > 1 else None)
 
 
 SEVERITY_WORDS = {"low": "severity_low", "medium": "severity_medium", "high": "severity_high",

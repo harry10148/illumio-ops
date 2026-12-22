@@ -660,7 +660,7 @@ export function HostProfile() {
         <Panel title={t("hosts_alerts_title")} role="host-alerts"><HostAlerts hostKey={profile.key} alerts={alerts} /></Panel>
       </div>
       <div id="different" className="host-section">
-        <Panel title={t("hosts_different_title")} role="different-panel"><Different profile={profile} said={alerts?.items.slice(0, ALERTS_SHOWN).map((a) => a.detection_id) ?? []} /></Panel>
+        <Panel title={t("hosts_different_title")} role="different-panel"><Different profile={profile} said={alerts?.items.slice(0, ALERTS_SHOWN).map((a) => `${a.detection_id}|${a.subject_key}`) ?? []} /></Panel>
       </div>
       <div id="tamper" className="host-section">
         {profile.tamper && <Tamper hostKey={profile.key} href={profile.key} tamper={profile.tamper} onChange={setProfile} />}
@@ -768,11 +768,11 @@ function Usual({ profile }: { profile: Profile }) {
 }
 
 /** said: the alerts listed right above. A detection that raised one of them is not listed a second time. */
-function Different({ profile, said }: { profile: Profile; said: (number | null)[] }) {
+function Different({ profile, said }: { profile: Profile; said: string[] }) {
   const lang = useLang();
   if (profile.usual_state === "basic_mode") return <NeedsAdvanced what={t("hosts_different_basic")} />;
   const all = profile.different ?? [];
-  const different = all.filter((d) => !said.includes(d.detection_id));
+  const different = all.filter((d) => !said.includes(`${d.detection_id}|${d.fingerprint}`));
   if (different.length === 0) return <p className="muted" data-role="different-none">{t(all.length > 0 ? "hosts_different_said" : "hosts_different_none")}</p>;
   return (
     <ul className="plain-list" data-role="different">

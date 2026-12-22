@@ -1444,6 +1444,7 @@ weight: (number | null)
 export interface HostDifference {
 detection_id: number
 detector: string
+fingerprint: string
 first_seen: string
 severity: string
 text: string

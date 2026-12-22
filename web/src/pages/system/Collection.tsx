@@ -266,7 +266,8 @@ export function Collection() {
   return (
     <section className="page stack">
       <div className="page-title"><h1>{t("nav_system_collection")}</h1><Purpose>{t("purpose_system_collection")}</Purpose></div>
-      <Modes>
+      <Modes stamp={JSON.stringify([status?.open_gaps, status?.mode, status?.binding_host,
+        status?.sources.find((s) => s.source === "backfill")?.last_ok_at])}>
       {form && (
         <form className="card form-grid" onSubmit={save} data-role="collection-settings">
           <h2 className="span-all">{t("collection_settings_title")}</h2>

@@ -22173,6 +22173,10 @@
                 "title": "Detector",
                 "type": "string"
               },
+              "fingerprint": {
+                "title": "Fingerprint",
+                "type": "string"
+              },
               "first_seen": {
                 "format": "date-time",
                 "title": "First Seen",
@@ -22189,6 +22193,7 @@
             },
             "required": [
               "detection_id",
+              "fingerprint",
               "detector",
               "first_seen",
               "severity",
@@ -24274,6 +24279,10 @@
                 "title": "Detector",
                 "type": "string"
               },
+              "fingerprint": {
+                "title": "Fingerprint",
+                "type": "string"
+              },
               "first_seen": {
                 "format": "date-time",
                 "title": "First Seen",
@@ -24290,6 +24299,7 @@
             },
             "required": [
               "detection_id",
+              "fingerprint",
               "detector",
               "first_seen",
               "severity",
@@ -25771,6 +25781,10 @@
                 "title": "Detector",
                 "type": "string"
               },
+              "fingerprint": {
+                "title": "Fingerprint",
+                "type": "string"
+              },
               "first_seen": {
                 "format": "date-time",
                 "title": "First Seen",
@@ -25787,6 +25801,7 @@
             },
             "required": [
               "detection_id",
+              "fingerprint",
               "detector",
               "first_seen",
               "severity",

@@ -43,16 +43,16 @@ function ModeCard({ mode, current }: { mode: "basic" | "advanced"; current: bool
 }
 
 /** children: the settings that choose the mode, right under what each mode does (they were four cards further down). */
-export function Modes({ children }: { children?: ReactNode }) {
+export function Modes({ children, stamp }: { children?: ReactNode; /** read again when this changes: what the collection did */ stamp: string }) {
   const lang = useLang();
   const [d, setD] = useState<DataStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   useEffect(() => {
     void call("system.collection.data").then((env) => {
-      if (env.ok && env.data) setD(env.data);
+      if (env.ok && env.data) { setD(env.data); setError(null); }
       else setError(env.error);
     });
-  }, []);
+  }, [stamp]);
   if (error) return <><p className="form-error" role="alert">{t(error.message_key, error.params)}</p>{children}</>;
   if (!d) return <><p className="muted">{t("loading")}</p>{children}</>;
   const basicWhy = t("modes_basic_no_traffic");

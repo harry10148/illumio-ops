@@ -15,6 +15,17 @@ def test_lightweight_has_no_flows(tmp_path):
     assert s.mode == "basic" and s.flows_latest is None and s.baseline_days is None and s.live_hours_days is None
 
 
+def test_retries_of_one_missing_stretch_are_one_gap(tmp_path):
+    c = configured_ctx(tmp_path, mode="full")
+    start = NOW - timedelta(days=3)  # older than what the collection card lists (24 hours)
+    with c.flows().connect() as conn:
+        for h in (1, 2, 3):
+            ingest_state.record_gap(conn, "traffic", start, start + timedelta(hours=h), "failed", detail="HTTP 503",
+                                    at=start + timedelta(hours=h))
+        conn.commit()
+    assert [(g.start, g.end) for g in data_status.status(c, now=NOW).gaps] == [(start, start + timedelta(hours=3))]
+
+
 def test_watermarks_and_gaps_listed(tmp_path):
     c = configured_ctx(tmp_path, mode="full")
     with c.flows().connect() as conn:

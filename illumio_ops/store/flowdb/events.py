@@ -70,15 +70,16 @@ def delete_events_before(conn: sqlite3.Connection, cutoff: datetime, *, archived
                                 (db_time(cutoff), d)).rowcount for d in days)
 
 
-def events_for_workload(conn: sqlite3.Connection, href: str, *, start: datetime, end: datetime,
-                        limit: int) -> list[sqlite3.Row]:
-    """A workload's events between start and end, newest first (the alert detail's timeline): the events that name it,
-    and those its VEN sent (collected events name no workload; the VEN is matched as the event pages match it)."""
-    return conn.execute("SELECT e.event_type, e.severity, e.timestamp, e.tamper_classification FROM events e "
-                        "LEFT JOIN workloads w ON w.ven_href = e.created_by_href "
+def event_counts_for_workload(conn: sqlite3.Connection, href: str, *, start: datetime,
+                              end: datetime) -> list[sqlite3.Row]:
+    """A workload's events between start and end, once per type (the alert detail's timeline): how often (n), and when
+    first and last. The events that name it, and those its VEN sent (collected events name no workload; the VEN is
+    matched as the event pages match it)."""
+    return conn.execute("SELECT e.event_type, e.tamper_classification, COUNT(*) AS n, MIN(e.timestamp) AS first, "
+                        "MAX(e.timestamp) AS last FROM events e LEFT JOIN workloads w ON w.ven_href = e.created_by_href "
                         "WHERE COALESCE(e.workload_href, w.href) = ? AND e.timestamp >= ? AND e.timestamp <= ? "
-                        "ORDER BY e.timestamp DESC, e.id DESC LIMIT ?",
-                        (href, db_time(start), db_time(end), limit)).fetchall()
+                        "GROUP BY e.event_type, e.tamper_classification",
+                        (href, db_time(start), db_time(end))).fetchall()
 
 
 # ── a throwaway store filled for a period (services/archive_read.py) ─────────────────────────────────────────────

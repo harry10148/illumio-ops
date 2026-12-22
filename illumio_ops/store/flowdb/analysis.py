@@ -180,6 +180,15 @@ def detections_of_subject(conn: sqlite3.Connection, subject: str, *, start: date
                         (subject, db_time(start), db_time(end), limit)).fetchall()
 
 
+def detection_counts_of_subject(conn: sqlite3.Connection, subject: str, *, start: datetime,
+                                end: datetime) -> list[sqlite3.Row]:
+    """What a subject was detected for between start and end, once per detector and severity: how often (n), and when
+    first and last (ix_detections_subject)."""
+    return conn.execute("SELECT detector, severity, COUNT(*) AS n, MIN(first_seen) AS first, MAX(first_seen) AS last "
+                        f"FROM detections WHERE subject_key = ? AND first_seen >= ? AND first_seen <= ? AND {LIVE} "
+                        "GROUP BY detector, severity", (subject, db_time(start), db_time(end))).fetchall()
+
+
 def detections_about(conn: sqlite3.Connection, subjects: Collection[str], *, since: datetime,
                      detectors: Collection[str]) -> list[sqlite3.Row]:
     """Every detection of these detectors about these subjects seen since `since` (ix_detections_subject); no cap,

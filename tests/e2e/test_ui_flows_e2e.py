@@ -231,6 +231,9 @@ def test_the_display_page_says_it_saved(context, live_app):
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("main h1")).to_have_text("顯示")
     expect(page.locator("main .form-ok")).to_be_visible()
+    page.reload()
+    expect(page.locator("main h1")).to_have_text("顯示")
+    expect(page.locator("main .form-ok")).to_have_count(0)  # said once, of that save
 
 
 def test_one_host_s_findings_of_a_kind_are_one_entry(context, live_app):

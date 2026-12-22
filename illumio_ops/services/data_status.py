@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from illumio_ops.domain.values import CollectionMode, IngestSource
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.collect.guard import require_same_pce
+from illumio_ops.services.collect.status import merged_gaps
 from illumio_ops.services.context import AppContext
 from illumio_ops.store.flowdb import ingest_state
 
@@ -68,6 +69,6 @@ def status(ctx: AppContext, *, now: datetime | None = None) -> DataStatus:
         mode="basic" if basic else "advanced", events_latest=events.watermark if events else None,
         flows_latest=None if basic or traffic is None else traffic.watermark, baseline_days=baseline,
         baseline_target_days=s.collection.retention.baseline_days, live_hours_days=days,
-        gaps=[OpenGap(source=g.source, start=g.window_start, end=g.window_end, kind=g.kind) for g in gaps],
+        gaps=[OpenGap(source=g.source, start=g.window_start, end=g.window_end, kind=g.kind) for g in merged_gaps(gaps)],
         disk=[DiskPart(name="flows", bytes=_db_size(p.flows_db)), DiskPart(name="archive", bytes=_size(p.archive_dir)),
               DiskPart(name="app", bytes=_db_size(p.app_db)), DiskPart(name="reports", bytes=_size(p.reports_dir))])

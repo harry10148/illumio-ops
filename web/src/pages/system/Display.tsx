@@ -1,9 +1,11 @@
 import { type FormEvent, useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { DisplayView } from "../../api/generated";
 import { Purpose } from "../../components/ui";
 import { t } from "../../i18n";
+import { useNavigateHere } from "../../shell/here";
 import { notifyMeChanged } from "../../shell/Shell";
 import { registerNav } from "../../shell/nav";
 import { useUnsavedChanges } from "../../shell/unsaved";
@@ -13,18 +15,23 @@ const ZONES = ["local", "UTC", "Asia/Taipei", "Asia/Tokyo", "Asia/Seoul", "Asia/
   "Asia/Singapore", "Asia/Kolkata", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago",
   "America/Los_Angeles", "Australia/Sydney"];
 
-// A new language mounts every page again (App): the save it came from is still said on this one.
-let savedInAnotherLanguage = false;
-
 export function Display() {
   const [view, setView] = useState<DisplayView | null>(null);
   const [language, setLanguage] = useState<DisplayView["language"]>("en");
   const [timezone, setTimezone] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(() => { const said = savedInAnotherLanguage; savedInAnotherLanguage = false; return said; });
+  // A new language mounts every page again (App): the save it came from is carried by this page's own history entry,
+  // so only this page, reached by that save, still says it; read once, then dropped (a reload does not say it again).
+  const navigate = useNavigateHere();
+  const { state } = useLocation();
+  const [saved, setSaved] = useState(Boolean((state as { saved?: boolean } | null)?.saved));
   useUnsavedChanges(Boolean(view && (language !== view.language || timezone !== view.timezone)));
 
+  useEffect(() => {
+    if ((window.history.state as { usr?: { saved?: boolean } } | null)?.usr?.saved) navigate("/system/display", { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     void call("system.display.get").then((env) => {
       if (env.ok && env.data) {
@@ -45,7 +52,7 @@ export function Display() {
       setView(env.data);
       setError(null);
       setSaved(true);
-      savedInAnotherLanguage = env.data.language !== view.language;
+      if (env.data.language !== view.language) navigate("/system/display", { replace: true, state: { saved: true } });
       notifyMeChanged(); // the app reloads the dictionary for the new language
     } else { setError(env.error); setSaved(false); }
   }

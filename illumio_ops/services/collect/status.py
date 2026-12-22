@@ -91,7 +91,7 @@ def _intervals(ctx: AppContext) -> dict[str, int | None]:
             IngestSource.BACKFILL: None}
 
 
-def _merged(gaps: list[Any]) -> list[GapView]:
+def merged_gaps(gaps: list[Any]) -> list[GapView]:
     """One line per stretch of missing data: windows of the same source and kind that overlap or
     touch are joined (retries of a failed cold start all start at the same moment). The detail of
     the most recently recorded gap is kept. Newest first."""
@@ -135,7 +135,7 @@ def collection_status(ctx: AppContext, *, now: datetime | None = None) -> Collec
             last_error_reason=error_reason(st.last_error) if st and st.consecutive_failures else None,
             consecutive_failures=st.consecutive_failures if st else 0, last_rows=st.last_rows if st else None,
             lag_seconds=lag, stale=stale, progress=st.progress if st else None))
-    recent = _merged([g for g in gaps if g.recorded_at >= at - GAP_WINDOW])
+    recent = merged_gaps([g for g in gaps if g.recorded_at >= at - GAP_WINDOW])
     db_bytes = sum(p.stat().st_size for p in (fdb.path, fdb.path.with_name(fdb.path.name + "-wal")) if p.exists())
     free = shutil.disk_usage(ctx.paths.data_dir).free
     return CollectionStatus(
