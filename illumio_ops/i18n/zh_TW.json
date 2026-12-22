@@ -4401,5 +4401,6 @@
   "notfound_text": "網址 {path} 沒有對應的頁面：可能打錯，或頁面已經移走。請從左側選單選擇，或回到",
   "fleet_more_addresses": "另有 {n} 個位址",
   "wb_gaps_list": "沒有收集到的時段",
-  "channels_error_above": "沒有儲存：「{channel}」的設定有問題，見上方。"
+  "channels_error_above": "沒有儲存：「{channel}」的設定有問題，見上方。",
+  "modes_gaps_all": "還沒補回的時段（{n} 段，含較早的）"
 }

@@ -191,10 +191,12 @@ const GROUP_KEYS: Record<Exclude<Group, "">, string> = {
 
 const ADDRESSES_SHOWN = 2;
 
-/** What a person would look a host up by comes first: IPv4, then other addresses, then the link-local ones every
- * interface has (a container host listed twenty). The rest are one click away. */
+const BRIDGE = /^172\.(1[6-9]|2\d|3[01])\.0\.1$/;  // what docker gives the host's end of its own networks
+
+/** What a person would look a host up by comes first: IPv4, then container bridges and other addresses, then the
+ * link-local ones every interface has (a container host listed twenty). The rest are one click away. */
 function Addresses({ all }: { all: string[] }) {
-  const rank = (a: string) => (a.toLowerCase().startsWith("fe80:") || a.startsWith("169.254.") ? 2 : a.includes(":") ? 1 : 0);
+  const rank = (a: string) => (a.toLowerCase().startsWith("fe80:") || a.startsWith("169.254.") ? 2 : a.includes(":") || BRIDGE.test(a) ? 1 : 0);
   const sorted = [...all].sort((a, b) => rank(a) - rank(b));
   const rest = sorted.slice(ADDRESSES_SHOWN);
   return (

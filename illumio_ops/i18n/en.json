@@ -4401,5 +4401,6 @@
   "notfound_text": "Nothing is at {path}: it may be mistyped, or the page has moved. Choose from the menu, or go back to",
   "fleet_more_addresses": "{n} more {n|address|addresses}",
   "wb_gaps_list": "The times not collected",
-  "channels_error_above": "Not saved: something is wrong with {channel}, see above."
+  "channels_error_above": "Not saved: something is wrong with {channel}, see above.",
+  "modes_gaps_all": "Times still missing ({n}, older ones included)"
 }

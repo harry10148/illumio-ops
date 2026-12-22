@@ -15136,6 +15136,17 @@
             "title": "Deliveries",
             "type": "array"
           },
+          "detection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detection Id"
+          },
           "device_facts": {
             "additionalProperties": {
               "$ref": "#/$defs/DeviceFacts"
@@ -15354,6 +15365,7 @@
           "devices_more",
           "is_new",
           "host_section",
+          "detection_id",
           "group_size",
           "group_ids",
           "group_ids_truncated",
@@ -15504,6 +15516,17 @@
                 },
                 "title": "Deliveries",
                 "type": "array"
+              },
+              "detection_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Detection Id"
               },
               "devices": {
                 "items": {
@@ -15657,6 +15680,7 @@
               "devices_more",
               "is_new",
               "host_section",
+              "detection_id",
               "group_size",
               "group_ids",
               "group_ids_truncated",
@@ -16310,6 +16334,17 @@
             "title": "Deliveries",
             "type": "array"
           },
+          "detection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detection Id"
+          },
           "device_facts": {
             "additionalProperties": {
               "$ref": "#/$defs/DeviceFacts"
@@ -16528,6 +16563,7 @@
           "devices_more",
           "is_new",
           "host_section",
+          "detection_id",
           "group_size",
           "group_ids",
           "group_ids_truncated",

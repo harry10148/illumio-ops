@@ -810,6 +810,7 @@ confidence: {
 }
 console_link: (string | null)
 deliveries: DeliveryView[]
+detection_id: (number | null)
 device_facts: {
 [k: string]: DeviceFacts
 }
@@ -872,6 +873,7 @@ export interface AlertItem {
 category: ("lateral" | "anomaly" | "traffic" | "event" | "system")
 caveats: string[]
 deliveries: DeliveryView[]
+detection_id: (number | null)
 devices: AlertDevice[]
 devices_more: number
 dst: (string | null)

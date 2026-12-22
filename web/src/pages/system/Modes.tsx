@@ -5,8 +5,18 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type ApiError, call } from "../../api/client";
 import type { DataStatus } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
-import { Panel, Reason, Tag } from "../../components/ui";
+import { Disclosure, Panel, Reason, Tag } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+
+export const SOURCE_KEYS: Record<string, string> = {
+  traffic: "source_traffic",
+  events: "source_events",
+  inventory: "source_inventory",
+  ransomware: "source_ransomware",
+  backfill: "source_backfill",
+};
+
+export const GAP_KIND_KEYS: Record<string, string> = { truncated: "gap_kind_truncated", failed: "gap_kind_failed" };
 
 const DISK_KEYS: Record<string, string> = {
   flows: "modes_disk_flows", archive: "modes_disk_archive", app: "modes_disk_app", reports: "modes_disk_reports",
@@ -68,6 +78,12 @@ export function Modes({ children }: { children?: ReactNode }) {
           <dd>{d.live_hours_days === null ? <Reason text={basicWhy} />
             : t("modes_live_hours_days", { n: String(d.live_hours_days) })}</dd>
         </dl>
+        {d.gaps.length > 0 && <Disclosure role="all-gaps" summary={t("modes_gaps_all", { n: String(d.gaps.length) })}>
+          <ul className="plain-list">
+            {d.gaps.map((g, i) => <li key={i}>{t("gap_line", { source: t(SOURCE_KEYS[g.source] ?? g.source), kind: t(GAP_KIND_KEYS[g.kind] ?? g.kind),
+              start: formatTime(g.start, lang), end: formatTime(g.end, lang) })}</li>)}
+          </ul>
+        </Disclosure>}
       </Panel>
       <Panel title={t("modes_disk_title")} role="disk">
         <dl className="kv-list">

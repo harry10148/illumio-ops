@@ -51,7 +51,7 @@ from illumio_ops.store.flowdb import workloads
 PAGE = 50
 EVIDENCE_LIMIT = 200
 TIMELINE_BEFORE = timedelta(hours=24)  # how far before the alert's first sight the timeline reaches
-TIMELINE_LIMIT = 500  # detections, and events, each: read whole, then said once per kind (_said_once)
+TIMELINE_LIMIT = -1  # none: how often a thing happened, and when first, is counted over all of them (_said_once)
 
 
 class DeliveryView(BaseModel):
@@ -99,6 +99,7 @@ class AlertItem(BaseModel):
     # Where on the host page this alert's hosts should land (purpose-led UI spec §6.3): "status" for a VEN gone
     # quiet or suspended, "tamper" for tampering, "connections" for a detection or a traffic rule; None: the top.
     host_section: Literal["status", "tamper", "connections"] | None
+    detection_id: int | None    # the detection it was raised on (a detection rule's alert)
     group_size: int
     group_ids: list[int]
     group_ids_truncated: bool
@@ -292,7 +293,8 @@ def _item(ctx: AppContext, row: sqlite3.Row, deliveries: list[sqlite3.Row],
                      pack_key=row["pack_key"], devices=_devices(found, names or {}),
                      devices_more=int(row["devices_more"]),
                      is_new=new_after is not None and v.fired_at > new_after,
-                     host_section=_host_section(rule_type, row["pack_key"], params), group_size=1,
+                     host_section=_host_section(rule_type, row["pack_key"], params),
+                     detection_id=v.facts.get("detection_id"), group_size=1,
                      group_ids=[v.id], group_members=[AlertGroupMember(id=v.id, fired_at=v.fired_at,
                                                                          summary=said)],
                      group_ids_truncated=False)

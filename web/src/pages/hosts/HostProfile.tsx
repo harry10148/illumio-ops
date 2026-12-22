@@ -270,7 +270,7 @@ function Tamper({ hostKey, href, tamper, onChange }: {
                   <tr key={g.key}>
                     <td className="nowrap">{formatTime(g.at, lang)}</td>
                     <td>{g.process ?? t("hosts_tamper_no_process")}</td>
-                    <td>{[g.actions.map((a) => word(ACTION_KEYS, a)).join("、"), t("hosts_tamper_group_count", { n: String(g.count) })].filter(Boolean).join(" · ")}</td>
+                    <td>{[g.actions.map((a) => word(ACTION_KEYS, a)).join(t("list_separator")), t("hosts_tamper_group_count", { n: String(g.count) })].filter(Boolean).join(" · ")}</td>
                   </tr>
                 ))}
               </tbody>
@@ -286,7 +286,7 @@ function Tamper({ hostKey, href, tamper, onChange }: {
                   <tr key={i}>
                     <td className="nowrap">{formatTime(r.at, lang)}</td>
                     <td>{r.has_process_info ? `${r.process}${r.pid !== null ? ` (PID ${r.pid})` : ""}` : t("hosts_tamper_no_process")}</td>
-                    <td>{r.actions.length ? r.actions.map((a) => word(ACTION_KEYS, a)).join("、")
+                    <td>{r.actions.length ? r.actions.map((a) => word(ACTION_KEYS, a)).join(t("list_separator"))
                       : r.num_events !== null ? t("hosts_tamper_num_events", { n: String(r.num_events) }) : "—"}</td>
                   </tr>
                 ))}
@@ -469,8 +469,11 @@ function QuarantineSection({ hostKey, name, current, noEffect }: {
   }
 
   // Offered when there may be something to take off: the inventory is up to an hour old, so a host quarantined since is
-  // known from what was done last here, and an unread history leaves the button in place.
-  const removable = Boolean(current) || Boolean(historyError) || history?.[0]?.action === "apply";
+  // known from what was done last here. Only a removal that is known to have worked, or a history that says nothing was
+  // done, takes the button away: after a failed one, or with the history unread, it is what the reader needs.
+  const last = history?.[0];
+  const removable = Boolean(current) || Boolean(historyError) ||
+    Boolean(last && !(last.action === "remove" && (last.result === "ok" || last.result === "not_quarantined")));
 
   return (
     <div className="card stack" data-section="quarantine">
@@ -657,7 +660,7 @@ export function HostProfile() {
         <Panel title={t("hosts_alerts_title")} role="host-alerts"><HostAlerts hostKey={profile.key} alerts={alerts} /></Panel>
       </div>
       <div id="different" className="host-section">
-        <Panel title={t("hosts_different_title")} role="different-panel"><Different profile={profile} said={alerts?.items.slice(0, ALERTS_SHOWN).map((a) => a.summary) ?? []} /></Panel>
+        <Panel title={t("hosts_different_title")} role="different-panel"><Different profile={profile} said={alerts?.items.slice(0, ALERTS_SHOWN).map((a) => a.detection_id) ?? []} /></Panel>
       </div>
       <div id="tamper" className="host-section">
         {profile.tamper && <Tamper hostKey={profile.key} href={profile.key} tamper={profile.tamper} onChange={setProfile} />}
@@ -765,11 +768,11 @@ function Usual({ profile }: { profile: Profile }) {
 }
 
 /** said: the alerts listed right above. A detection that raised one of them is not listed a second time. */
-function Different({ profile, said }: { profile: Profile; said: string[] }) {
+function Different({ profile, said }: { profile: Profile; said: (number | null)[] }) {
   const lang = useLang();
   if (profile.usual_state === "basic_mode") return <NeedsAdvanced what={t("hosts_different_basic")} />;
   const all = profile.different ?? [];
-  const different = all.filter((d) => !said.includes(d.text));
+  const different = all.filter((d) => !said.includes(d.detection_id));
   if (different.length === 0) return <p className="muted" data-role="different-none">{t(all.length > 0 ? "hosts_different_said" : "hosts_different_none")}</p>;
   return (
     <ul className="plain-list" data-role="different">

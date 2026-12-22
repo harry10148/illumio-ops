@@ -536,7 +536,7 @@ type Detection = LateralPage["detections"][number];
 function grouped(all: Detection[]): Detection[][] {
   const groups = new Map<string, Detection[]>();
   for (const d of all) {
-    const key = `${d.detector}|${d.subject_name}`;
+    const key = `${d.detector}|${d.subject}`;
     groups.set(key, [...(groups.get(key) ?? []), d]);
   }
   return [...groups.values()];
@@ -557,7 +557,7 @@ function DetectionGroup({ group }: { group: Detection[] }) {
     <li className="focus-item" data-count={group.length}>
       <div className="row">
         <span className="badge" data-tone={SEVERITY_TONES[first.severity]}>{word(SEVERITY_KEYS, first.severity)}</span>
-        {group.some((d) => d.critical_asset) && <span className="badge">{t("lat_critical_badge")}</span>}
+        {first.critical_asset && <span className="badge">{t("lat_critical_badge")}</span>}
         <strong><DetectionLine d={first} /></strong>
       </div>
       <p className="hint">{seen(first)} {open(first)}</p>
@@ -566,7 +566,8 @@ function DetectionGroup({ group }: { group: Detection[] }) {
           <ul className="plain-list">
             {group.slice(1).map((d) => (
               <li key={`${d.subject}|${d.first_seen}`}>
-                <span className="badge" data-tone={SEVERITY_TONES[d.severity]}>{word(SEVERITY_KEYS, d.severity)}</span> <DetectionLine d={d} />
+                <span className="badge" data-tone={SEVERITY_TONES[d.severity]}>{word(SEVERITY_KEYS, d.severity)}</span>{" "}
+                {d.critical_asset && <><span className="badge">{t("lat_critical_badge")}</span>{" "}</>}<DetectionLine d={d} />
                 <div className="hint">{seen(d)} {open(d)}</div>
               </li>
             ))}
@@ -581,7 +582,7 @@ function DetectionGroup({ group }: { group: Detection[] }) {
  * working as they should, which one line says. */
 function Detectors({ page }: { page: LateralPage }) {
   if (page.detectors.length === 0) return null;
-  const quiet = (d: LateralPage["detectors"][number]) => d.state === "ok" && !page.unalerted.includes(d.detector);
+  const quiet = (d: LateralPage["detectors"][number]) => d.state === "ok" && !d.reason_key && !page.unalerted.includes(d.detector);
   const running = page.detectors.filter((d) => d.state === "ok").length;
   const row = (d: LateralPage["detectors"][number]) => (
     <li key={d.detector} data-detector={d.detector} data-state={d.state}>
@@ -615,7 +616,7 @@ function Happening({ page }: { page: LateralPage }) {
           {page.detect_state === "not_run" && page.detections.length === 0 ? <p className="notice" data-role="detect-not-run">{t("lat_detect_not_run")}</p>
             : page.detections.length === 0 ? <p className="muted">{t(page.detect_state === "failed" ? "lat_detections_none_before" : "lat_detections_none")}</p> : (
             <ul className="focus-list" data-role="detections">
-              {grouped(page.detections).map((group) => <DetectionGroup key={`${group[0]!.detector}|${group[0]!.subject_name}`} group={group} />)}
+              {grouped(page.detections).map((group) => <DetectionGroup key={`${group[0]!.detector}|${group[0]!.subject}`} group={group} />)}
             </ul>
           )}
           {page.detections_total > page.detections.length && (

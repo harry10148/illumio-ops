@@ -13,13 +13,16 @@ const ZONES = ["local", "UTC", "Asia/Taipei", "Asia/Tokyo", "Asia/Seoul", "Asia/
   "Asia/Singapore", "Asia/Kolkata", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago",
   "America/Los_Angeles", "Australia/Sydney"];
 
+// A new language mounts every page again (App): the save it came from is still said on this one.
+let savedInAnotherLanguage = false;
+
 export function Display() {
   const [view, setView] = useState<DisplayView | null>(null);
   const [language, setLanguage] = useState<DisplayView["language"]>("en");
   const [timezone, setTimezone] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(() => { const said = savedInAnotherLanguage; savedInAnotherLanguage = false; return said; });
   useUnsavedChanges(Boolean(view && (language !== view.language || timezone !== view.timezone)));
 
   useEffect(() => {
@@ -42,6 +45,7 @@ export function Display() {
       setView(env.data);
       setError(null);
       setSaved(true);
+      savedInAnotherLanguage = env.data.language !== view.language;
       notifyMeChanged(); // the app reloads the dictionary for the new language
     } else { setError(env.error); setSaved(false); }
   }

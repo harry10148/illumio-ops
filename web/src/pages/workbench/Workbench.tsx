@@ -150,7 +150,7 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine, m
       <button type="button" className="wb-dim-head" aria-expanded={open} onClick={onToggle}>{title}</button>
       {open && (
         <div className="wb-dim-body">
-          {error && (mainError?.message_key === error.message_key ? <p className="muted" data-role="wb-dim-unread">{t("wb_dim_unread")}</p>
+          {error && (mainError && t(mainError.message_key, mainError.params) === t(error.message_key, error.params) ? <p className="muted" data-role="wb-dim-unread">{t("wb_dim_unread")}</p>
             : <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>)}
           {!top && !error && <p className="muted">{t("loading")}</p>}
           {top && top.rows.length === 0 && <p className="muted">{t("wb_dim_none")}</p>}

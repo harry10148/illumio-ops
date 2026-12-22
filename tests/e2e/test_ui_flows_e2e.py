@@ -226,6 +226,11 @@ def test_the_display_page_says_it_saved(context, live_app):
     page.fill("input[name=timezone]", "Asia/Taipei")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("main .form-ok")).to_be_visible()
+    page.select_option("select[name=language]", "zh_TW")  # every page is mounted again in the new language
+    expect(page.locator("main .form-ok")).to_have_count(0)
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator("main h1")).to_have_text("顯示")
+    expect(page.locator("main .form-ok")).to_be_visible()
 
 
 def test_one_host_s_findings_of_a_kind_are_one_entry(context, live_app):
@@ -239,7 +244,8 @@ def test_one_host_s_findings_of_a_kind_are_one_entry(context, live_app):
              "first_seen": "2026-12-21T01:00:00Z", "last_seen": "2026-12-21T02:00:00Z", "title_key": "lat_happening",
              "params": {}, "link_q": None}
         body["data"].update(detections_available=True, detect_state="ok", detections_total=4, detections=[
-            {**d, "subject": f"k{i}"} for i in range(3)] + [{**d, "subject": "o", "subject_name": "other"}])
+            {**d, "first_seen": f"2026-12-21T0{i}:00:00Z", "critical_asset": i == 2} for i in range(3)]
+            + [{**d, "subject": "o"}])  # another host of the same name
         route.fulfill(response=r, json=body)
     page.route("**/api/lateral", answer)
     page.goto(live_app.url + "/detect")
@@ -250,6 +256,9 @@ def test_one_host_s_findings_of_a_kind_are_one_entry(context, live_app):
     expect(more.locator("li")).to_have_count(2)
     more.locator("summary").click()
     expect(more.locator("li").first).to_be_visible()
+    # on the finding it is about, not on the group's first
+    expect(items.first.get_by_text("Critical asset", exact=True)).to_have_count(1)
+    expect(more.locator("li").nth(1)).to_contain_text("Critical asset")
 
 
 def test_leaving_a_page_ends_its_reads(context, live_app):

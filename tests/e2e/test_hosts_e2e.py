@@ -3,6 +3,7 @@ known cause, and an unmanaged address showing only its traffic."""
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
+import pytest
 from playwright.sync_api import expect
 
 from illumio_ops.domain.events import normalize_event
@@ -205,15 +206,18 @@ def test_visibility_host_marked_no_effect(context, live_app):
     expect(page.locator("[data-role=q-remove]")).to_have_count(0)  # not quarantined: nothing to take off
 
 
-def test_a_host_quarantined_here_since_the_inventory_was_read_can_be_released(context, live_app):
+@pytest.mark.parametrize(("action", "result", "offered"), [
+    ("apply", "ok", 1), ("remove", "failed", 1), ("remove", "unknown", 1), ("remove", "ok", 0)])
+def test_a_host_that_may_still_be_quarantined_can_be_released(context, live_app, action, result, offered):
     _seed(live_app)
     page = context.new_page()
     sign_in(page, live_app.url)
     page.route("**/api/quarantine/history*", lambda r: r.fulfill(json={"ok": True, "error": None, "data": {"actions": [
-        {"id": 1, "at": "2026-12-22T01:00:00Z", "by": "illumio", "action": "apply", "level": "full", "result": "ok",
+        {"id": 1, "at": "2026-12-22T01:00:00Z", "by": "illumio", "action": action, "level": "full", "result": result,
          "detail": None, "key": DB, "name": "db"}]}, "meta": {"partial": False, "truncated": False, "notes": []}}))
     page.goto(f"{live_app.url}/hosts?key={DB}")
-    expect(page.locator("[data-role=q-remove]")).to_have_class("btn-danger")
+    expect(page.locator("[data-role=q-history] li")).to_have_count(1)
+    expect(page.locator("[data-role=q-remove].btn-danger")).to_have_count(offered)
 
 
 def test_usual_basic_mode_explained(context, live_app):

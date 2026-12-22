@@ -8,21 +8,13 @@ import { Purpose } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { useUnsavedChanges } from "../../shell/unsaved";
-import { Modes } from "./Modes";
+import { GAP_KIND_KEYS, Modes, SOURCE_KEYS } from "./Modes";
 
 type BackfillSources = "both" | "events" | "traffic";
 const CLEAR_WORD = "CLEAR";  // the server's word (system_collection.CLEAR_WORD), the same in every language
 const BACKFILL_SOURCE_KEYS: Record<BackfillSources, string> = {
   both: "backfill_sources_both", events: "backfill_sources_events", traffic: "backfill_sources_traffic",
 };
-const SOURCE_KEYS: Record<string, string> = {
-  traffic: "source_traffic",
-  events: "source_events",
-  inventory: "source_inventory",
-  ransomware: "source_ransomware",
-  backfill: "source_backfill",
-};
-const GAP_KIND_KEYS: Record<string, string> = { truncated: "gap_kind_truncated", failed: "gap_kind_failed" };
 const REASON_KEYS: Record<string, string> = {
   another_pce: "reason_another_pce",
   rate_limit: "reason_rate_limit",
