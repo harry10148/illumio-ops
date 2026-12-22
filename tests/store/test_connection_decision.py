@@ -9,7 +9,7 @@ from illumio_ops.domain.flows import FlowRecord, normalize_flow, strictest
 from illumio_ops.domain.values import DataOrigin, FlowDirection
 from illumio_ops.services.flowsource import pair_row
 from illumio_ops.store.flowdb.db import FlowDb
-from illumio_ops.store.flowdb.flows import mark_loaded_days, upsert_flows
+from illumio_ops.store.flowdb.flows import mark_loaded_days, merge_loaded, upsert_flows
 from tests.services.collect.conftest import raw_flow
 
 NOW = datetime(2026, 12, 21, 12, tzinfo=UTC)
@@ -159,7 +159,41 @@ def test_an_archived_day_read_back_is_put_right(path):
         _seed(c)
         _as_before(c)
         mark_loaded_days(c, [NOW.date().isoformat()])
+        merge_loaded(c, [NOW.date().isoformat()])
         assert _read(c) == WANT
+
+
+def test_two_ends_on_two_archived_days_stay_one_connection(path):
+    """The inbound record ends before midnight, the outbound one after it: the days are loaded one by one."""
+    night = datetime(2026, 12, 20, 23, 58, tzinfo=UTC)
+    with FlowDb(path).connect() as c:
+        upsert_flows(c, [_rec(IN, "potentially_blocked", at=night),
+                         replace(_rec(OUT, "allowed", at=night), last_detected=night + timedelta(minutes=4))],
+                     origin=DataOrigin.INGEST, now=NOW)
+        _as_before(c)
+        c.execute("CREATE TEMP TABLE kept AS SELECT * FROM flows WHERE direction = 'outbound'")
+        c.execute("DELETE FROM flows WHERE direction = 'outbound'")
+        mark_loaded_days(c, ["2026-12-20"])
+        merge_loaded(c, ["2026-12-20"])
+        # alone, it is not made a connection of its own: that is the primary's, of another day
+        assert c.execute("SELECT is_primary FROM flows").fetchall()[0][0] == 0
+        c.execute("INSERT INTO flows SELECT * FROM kept")
+        mark_loaded_days(c, ["2026-12-21"])
+        merge_loaded(c, ["2026-12-20", "2026-12-21"])
+        assert [tuple(r) for r in c.execute("SELECT direction, policy_decision FROM flows WHERE is_primary = 1")] == [
+            ("outbound", "potentially_blocked")]
+
+
+def test_the_upgrade_has_the_changed_days_rolled_up_again(path):
+    with FlowDb(path).connect() as c:
+        _seed(c)
+        upsert_flows(c, [_rec(OUT, "allowed", at=NOW - timedelta(days=3))], origin=DataOrigin.INGEST, now=NOW)
+        _as_before(c)
+        c.execute("UPDATE rollup_state SET dirty = 0, built_at = '2026-12-21T00:00:00+00:00'")
+        _to_24(c)
+    with FlowDb(path).connect() as c:
+        assert [tuple(r) for r in c.execute("SELECT day, dirty FROM rollup_state ORDER BY day")] == [
+            ("2026-12-18", 0), ("2026-12-21", 1)]
 
 
 def test_an_open_connections_snapshot_has_no_byte_count():

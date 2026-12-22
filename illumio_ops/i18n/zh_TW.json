@@ -1996,7 +1996,7 @@
   "rpt_pu_kpi_read_only": "以讀到的流量為準：有時段被截短。",
   "rpt_pu_finding_unused_read": "{n} 條規則在讀到的流量中沒有命中",
   "rpt_pu_quality_undetermined": "有 {n} 條連線 PCE 沒有給出 Draft 判定：不算在任何規則，也不算在「沒有規則允許」中。",
-  "rpt_pu_quality_built_in": "另有 {n} 次連線沒有規則符合，但兩端的 VEN 都已放行：可能是 VEN 內建放行（例如連出的 DNS），也可能是 Draft 拿掉了原本允許它的規則。不算在「沒有規則允許」中。",
+  "rpt_pu_quality_built_in": "另有 {n} 次連線沒有規則符合，但有 VEN 的每一端都回報已放行：可能是 VEN 內建放行（例如連出的 DNS），也可能是 Draft 拿掉了原本允許它的規則。不算在「沒有規則允許」中。",
   "rpt_pu_quality_no_ven": "另有 {n} 次連線兩端都沒有 VEN，只有網路設備回報：規則管不到它們，不算在「沒有規則允許」中。",
   "pce_write_key_title": "寫入用 key（選填）",
   "pce_write_key_hint": "用於隔離、規則排程、VEN 總覽的流量回報頻率，以及 Rule Hit Count。透過 illumio-ops 啟用 Rule Hit Count 與產生報表僅限 PCE Owner；若在 PCE 主控台啟用，則不需寫入用 key。",

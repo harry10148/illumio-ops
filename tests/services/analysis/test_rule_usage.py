@@ -198,12 +198,18 @@ def test_what_no_rule_can_act_on_or_the_ven_lets_through_is_not_missing_a_rule(c
         no_ven[end]["workload"]["managed"] = False
     no_ven |= {"client_type": "flowlink", "policy_decision": "unknown"}
     built_in = row(6, 27, decision="potentially_blocked", conns=30, port=53) | {"policy_decision": "allowed"}
-    pce.rows += [no_ven, built_in]
+    built_in_in = row(6, 27, decision="potentially_blocked", conns=30, port=53, direction="inbound") | {
+        "policy_decision": "allowed"}
+    one_end = row(7, 27, decision="potentially_blocked", conns=4, port=1521) | {"policy_decision": "allowed"}
+    out_only = row(8, 27, decision="potentially_blocked", conns=8, port=53) | {"policy_decision": "allowed"}
+    out_only["dst"]["workload"]["managed"] = False
+    pce.rows += [no_ven, built_in, built_in_in, one_end, out_only]
     for r in pce.rows[:4]:
         r["policy_decision"] = "potentially_blocked"
     u = rule_usage.rule_usage(ctx, start=START, end=END, now=NOW)
-    assert (u.no_rule_connections, u.built_in_connections, u.no_ven_connections) == (5, 30, 100)
-    assert [(g.src_app, g.port) for g in u.no_rule] == [("Batch", 1433)]
+    assert (u.no_rule_connections, u.built_in_connections, u.no_ven_connections) == (9, 38, 100)
+    # 1521: the destination has a VEN that reported nothing, so nothing says it lets the connection in
+    assert {(g.src_app, g.port) for g in u.no_rule} == {("Batch", 1433), ("Web", 1521)}
 
 
 def test_a_network_devices_record_of_a_reply_is_no_connection(ctx, pce):

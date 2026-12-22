@@ -878,14 +878,25 @@ def mark_loaded_days(conn: sqlite3.Connection, days: Sequence[str]) -> None:
         start = datetime.fromisoformat(f"{d}T00:00:00+00:00")
         conn.execute(f"UPDATE flows SET ingest = {INGEST_SQL} WHERE client_type IS NULL AND last_detected >= ? "
                      "AND last_detected < ?", (db_time(start), db_time(start + timedelta(days=1))))
-        # archived before 6.22.0: an open connection's added-up bytes, and one end's decision (flow db 0025)
+        # archived before 6.22.0: an open connection's added-up bytes (flow db 0025)
         conn.execute("UPDATE flows SET bytes_in = NULL, bytes_out = NULL, own_bytes_in = NULL, own_bytes_out = NULL "
                      "WHERE state = 'snapshot' AND last_detected >= ? AND last_detected < ?",
                      (db_time(start), db_time(start + timedelta(days=1))))
-        for (key,) in conn.execute(
-                "SELECT DISTINCT conn_key FROM flows WHERE is_primary = 0 AND ingest = 0 AND own_decision IS NULL "
-                "AND last_detected >= ? AND last_detected < ?",
-                (db_time(start), db_time(start + timedelta(days=1)))).fetchall():
-            _merge_connection(conn, key)
     echo_store.enqueue(conn, days)
     mark_rollup_days(conn, days)
+
+
+def merge_loaded(conn: sqlite3.Connection, days: Sequence[str]) -> None:
+    """The connections of these loaded days combined as upsert_flows would have (archived before 6.22.0: one end's
+    decision, a snapshot's bytes). Once every day is loaded: the two ends' records can lie on two days, and one combined
+    without the other would make each of them a primary row. A record whose primary is not here is left alone, as its
+    connection belongs to the primary's day."""
+    if not days:
+        return
+    first = datetime.fromisoformat(f"{min(days)}T00:00:00+00:00")
+    after = datetime.fromisoformat(f"{max(days)}T00:00:00+00:00") + timedelta(days=2)  # the other end, a day later
+    for (key,) in conn.execute(
+            "SELECT DISTINCT f.conn_key FROM flows f WHERE f.is_primary = 0 AND f.ingest = 0 AND f.own_decision IS NULL "
+            "AND f.last_detected >= ? AND f.last_detected < ? AND EXISTS (SELECT 1 FROM flows p "
+            "WHERE p.conn_key = f.conn_key AND +p.is_primary = 1)", (db_time(first), db_time(after))).fetchall():
+        _merge_connection(conn, key)

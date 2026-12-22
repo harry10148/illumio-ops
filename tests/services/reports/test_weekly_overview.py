@@ -122,8 +122,8 @@ def test_the_high_detections_that_go_on_whenever_they_began(tmp_path):
     _detection(ctx, "fanout", a, old, START - timedelta(days=1))  # over before the period
     _detection(ctx, "volume_surge", a, inside, inside, severity="medium")  # not high
     table = _table(_build(ctx), "rpt_wk_tbl_detections")
-    assert [(r[0], r[2], r[3]) for r in table.rows] == [("Critical", "b", db_time(inside)), ("High", "a", db_time(old))]
-    assert table.host_keys == {"host": (b, a)}
+    assert [(r[0], r[2], r[3]) for r in table.rows] == [("High", "a", db_time(old)), ("Critical", "b", db_time(inside))]
+    assert table.host_keys == {"host": (a, b)}  # the one that has gone on the longest first, whatever its severity
     with ctx.db() as conn:
         detection_annotations.add(conn, pce_url=PCE["url"], org_id=PCE["org_id"], detector="fanout", subject_key=b,
                                   fingerprint=None, reason="r", created_by="u", at=NOW)

@@ -389,10 +389,16 @@ class RuleHits:
     no_rule_connections: int
 
 
+def let_through(primary: Flow, partner: Flow | None) -> bool:
+    """Every end with a VEN reported the connection allowed; one that said nothing is no evidence."""
+    said = {f.direction for f in (primary, partner) if f is not None and f.decision == "allowed"}
+    return (not primary.src_managed or "outbound" in said) and (not primary.dst_managed or "inbound" in said)
+
+
 def rule_hits(pairs: Iterable[tuple[Flow, Flow | None]]) -> RuleHits:
     """An allow rule takes effect when its end's draft decision allows the connection; a Deny Rule (or an override
     deny) when it blocks it, or would once enforced. A connection with neither, whose decisions are all a default
-    block, counts its connections as 'no rule' — unless neither end has a VEN (no rule can act) or the VENs reported it
+    block, counts its connections as 'no rule' — unless neither end has a VEN (no rule can act) or every VEN reported it
     allowed (they let it through by themselves)."""
     hit: set[str] = set()
     no_rule = 0
@@ -403,7 +409,7 @@ def rule_hits(pairs: Iterable[tuple[Flow, Flow | None]]) -> RuleHits:
                                             else v.override if v.decision in BY_OVERRIDE else ())}
         hit |= named
         if not named and ends and {v.decision for v in ends} <= NO_RULE \
-                and (primary.src_managed or primary.dst_managed) and decision_of(primary, partner) != "allowed":
+                and (primary.src_managed or primary.dst_managed) and not let_through(primary, partner):
             no_rule += primary.connections
     return RuleHits(frozenset(hit), no_rule)
 

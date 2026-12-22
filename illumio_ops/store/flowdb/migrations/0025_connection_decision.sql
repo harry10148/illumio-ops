@@ -12,6 +12,7 @@ CREATE TEMP TABLE stricter AS
     WHERE q.is_primary = 0 AND q.ingest = 0 AND q.echo = 0
       AND (CASE q.policy_decision WHEN 'blocked' THEN 3 WHEN 'potentially_blocked' THEN 2 WHEN 'allowed' THEN 1 ELSE 0 END)
         > (CASE p.policy_decision WHEN 'blocked' THEN 3 WHEN 'potentially_blocked' THEN 2 WHEN 'allowed' THEN 1 ELSE 0 END);
+CREATE INDEX temp.ix_stricter ON stricter (id);
 UPDATE flows SET own_decision = policy_decision, own_boundary = boundary_decision,
     policy_decision = (SELECT decision FROM stricter s WHERE s.id = flows.id),
     boundary_decision = (SELECT boundary FROM stricter s WHERE s.id = flows.id)
@@ -26,7 +27,6 @@ UPDATE connection_baseline SET last_decision = newest.policy_decision
     WHERE newest.rn = 1 AND newest.src_key = connection_baseline.src_key AND newest.dst_key = connection_baseline.dst_key
       AND newest.port = connection_baseline.port AND newest.proto = connection_baseline.proto
       AND newest.last_detected >= connection_baseline.last_seen;
-DROP TABLE stricter;
 -- A VEN reports a connection that stays open every few minutes, each time with the bytes since it opened; the PCE adds
 -- those up. The sum is no amount of traffic (lab .106: 14.7 TB in a week for a connection that moved some 2 GB), so a
 -- snapshot carries none (domain/flows.py: normalize_flow). When the connection ends, its last record has its bytes.
@@ -51,4 +51,10 @@ UPDATE flows SET
 UPDATE flows SET counted_bytes = (SELECT COALESCE(SUM(COALESCE(p.bytes_in, 0) + COALESCE(p.bytes_out, 0)), 0)
                                   FROM flows p WHERE p.conn_key = flows.conn_key AND p.is_primary = 1)
     WHERE counted_bytes > 0 AND conn_key IN (SELECT conn_key FROM opened);
+-- The daily rollups were built from the rows as they were: built again (refresh_rollups leaves the days whose rows are
+-- partly gone as they are).
+UPDATE rollup_state SET dirty = 1 WHERE day IN (
+    SELECT substr(f.last_detected, 1, 10) FROM stricter s JOIN flows f ON f.id = s.id
+    UNION SELECT substr(f.last_detected, 1, 10) FROM opened o JOIN flows f ON f.conn_key = o.conn_key);
 DROP TABLE opened;
+DROP TABLE stricter;

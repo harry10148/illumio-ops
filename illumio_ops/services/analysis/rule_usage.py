@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict
 
 from illumio_ops.domain.flows import FlowRecord, group_pairs, record_key
 from illumio_ops.domain.policy import RuleRef, index_rules
-from illumio_ops.domain.values import CapabilityState
+from illumio_ops.domain.values import CapabilityState, FlowDirection
 from illumio_ops.pce.async_query import (
     PceQueryError,
     run_traffic_query,
@@ -99,6 +99,14 @@ _BY_OVERRIDE = frozenset({"blocked_by_override_deny", "potentially_blocked_by_ov
 _NO_RULE = frozenset({"potentially_blocked", "blocked"})  # default deny: nothing allows it, nothing denies it
 
 
+def _let_through(primary: FlowRecord, partner: FlowRecord | None) -> bool:
+    """Every end with a VEN reported the connection allowed. An end that reported nothing, or no decision, is no
+    evidence that its VEN lets it through."""
+    said = {r.direction for r in (primary, partner) if r is not None and r.policy_decision == "allowed"}
+    return ((not primary.src_managed or FlowDirection.OUTBOUND in said)
+            and (not primary.dst_managed or FlowDirection.INBOUND in said))
+
+
 def _count(raws: list[dict[str, Any]], c: _Counts, own_from: datetime | None,
            echo_keys: Callable[[dict[str, FlowRecord]], set[str]]) -> None:
     """own_from: a connection belongs to the window holding its first sighting (review #1: a day-long PCE record
@@ -128,7 +136,7 @@ def _count(raws: list[dict[str, Any]], c: _Counts, own_from: datetime | None,
             continue
         if decisions <= _NO_RULE and not (flow.src_managed or flow.dst_managed):
             c.no_ven += n
-        elif decisions <= _NO_RULE and flow.policy_decision == "allowed":
+        elif decisions <= _NO_RULE and _let_through(primary, partner):
             c.built_in += n
         elif decisions <= _NO_RULE:
             c.no_rule[(sa, da, flow.port, flow.proto)] += n

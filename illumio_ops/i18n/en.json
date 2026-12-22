@@ -1996,7 +1996,7 @@
   "rpt_pu_kpi_read_only": "In the traffic read: some windows were cut short.",
   "rpt_pu_finding_unused_read": "{n} {n|rule was|rules were} not used in the traffic read",
   "rpt_pu_quality_undetermined": "{n} {n|connection|connections} got no Draft decision from the PCE: they count neither for a rule nor as “no rule allows”.",
-  "rpt_pu_quality_built_in": "Another {n} {n|connection matches|connections match} no rule, yet the VENs at both ends let {n|it|them} through: the VEN may allow {n|it|them} by itself (outbound DNS, for example), or the draft dropped the rule that did. Not counted as “no rule allows”.",
+  "rpt_pu_quality_built_in": "Connections no rule matches, although every end with a VEN reported letting them through: {n}. The VEN may allow them by itself (outbound DNS, say), or the Draft dropped the rule that did. They are not counted under “no rule allows”.",
   "rpt_pu_quality_no_ven": "Another {n} {n|connection has|connections have} no VEN at either end, only a network device reported {n|it|them}: no rule can act there. Not counted as “no rule allows”.",
   "pce_write_key_title": "Write key (optional)",
   "pce_write_key_hint": "Used for quarantine, rule scheduling, increasing the traffic update rate from the VEN overview, and Rule Hit Count. The PCE permits only the Owner role to enable Rule Hit Count here and produce its report; enabling it in the PCE console needs no write key.",

@@ -285,6 +285,8 @@ def _detections(base: AppContext, inp: BuildInput) -> tuple[Section, ...]:
     groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
     for r in open_rows:
         groups.setdefault((str(r["detector"]), str(r["subject_key"])), []).append(r)
+    # the read is the most severe first; the page's five are the ones that have gone on the longest
+    groups = dict(sorted(groups.items(), key=lambda kv: min(str(r["first_seen"]) for r in kv[1])))
     names = display_names(base, {k for _, k in groups}, lang=lang, period=(inp.start, inp.end))
     listed = tuple((severity_name(lang, str(g[0]["severity"])), detector_name(lang, kind), names.get(key, key),
                     min(str(r["first_seen"]) for r in g), max(str(r["last_seen"]) for r in g))

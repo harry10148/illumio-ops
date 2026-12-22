@@ -41,12 +41,16 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 - A connection's decision is the stricter of the two its hosts reported. One the source let out and the destination
   would block was counted as allowed (lab: 3.4 of a week's 3.6 million "allowed" connections). The upgrade puts the
-  traffic kept right (lab, 2.8 million records: two and a half minutes); the allowed share goes down and Potentially Blocked goes up.
+  traffic kept right (lab, 2.8 million
+  records: three minutes, during which the console does not answer); the allowed share goes down and Potentially
+  Blocked goes up.
+- A live query for a decision together with a program or a user no longer misses the connections whose other end was the
+  stricter one.
 - The bytes of a connection still open are no longer added up: the PCE reports them as a running total every five
   minutes. Its volume counts once, when it closes. The hourly volumes the volume detector learned from before the
   upgrade stay as they were until they age out, so it is less sensitive for up to 15 days.
-- Rule usage: replies, connections without a VEN at either end and what the VEN lets through by itself are not
-  counted as "no rule allows"; a disabled ruleset's rules are listed as disabled, not as unused.
+- Rule usage: replies, connections without a VEN at either end and what every VEN involved let through by itself are
+  not counted as "no rule allows"; a disabled ruleset's rules are listed as disabled, not as unused.
 - Readiness: an app without a host with a VEN is not scored, "ready" means grade A only, and the connections the
   draft would block count those blocked at the source.
 - Pending policy changes: a draft that puts a Deny Rule into force is high risk.
