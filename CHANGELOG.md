@@ -18,6 +18,21 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
   that say a number is incomplete.
 - A thing to do is one sentence and where to start. The email subject is the report, its dates and two numbers; the
   "[illumio-ops]" prefix is gone — change a mail rule that filters on it.
+- The other reports are about half as long (lab, zh_TW, pages before and after): security risk 17 → 8, traffic 16 → 6,
+  lateral movement 12 → 7, new connections 11 → 4, app summary 8 → 3, rule usage 6 → 4, readiness 6 → 3, audit 4 → 3,
+  VEN status 6 → 3. A list that repeated another, or a number a bar already shows, is in the XLSX only; the page names
+  those tables at its end. What reads differently:
+  - Security risk: one list of the ransomware services to act on, with what to do and on which hosts; one list of the
+    connections that need a rule. The flows without a decision are in the traffic report.
+  - Lateral movement: detections are one row per kind and host; pivots and the hosts that reach the most are one list.
+  - New connections: the ones to look at first (into a critical asset, on a management port, from an address without a
+    VEN) instead of the earliest 200.
+  - App summary: each dependency says how many of its connections are not allowed.
+  - Readiness: one list of the apps, the closest to Full first, with the connections that need a rule.
+  - Rule usage: one row per rule, with the traffic that used it and the PCE's own hit count.
+  - Audit: event types are named in words; sign-in sessions starting and ending are counted in one line.
+  - VEN status: laptops and desktops are told apart from servers. Only a server out of contact for more than 48 hours
+    makes "VENs out of contact" high.
 - Potentially Blocked, Blocked and policy coverage are counted in connections in every report; security risk and the
   app summary counted flow records. Numbers of a report made before this version are not compared with.
 - Firewall tampering and a cloned agent are "high" in the audit report, as in their alerts.

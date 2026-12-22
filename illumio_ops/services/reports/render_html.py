@@ -158,6 +158,7 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
    a table that only fits that way (it marks it) draws its share bars half as long. */
 .report-table--tight .share-bar { width: 36px; }
 .notes-list li { margin: 0 0 4px; }
+.report-table .short { white-space: nowrap; }
 /* 6.19.0: the meaning of the words a reader new to Illumio meets */
 .terms { margin: 0; display: grid; grid-template-columns: minmax(7em, max-content) minmax(0, 1fr);
   gap: 4px 14px; overflow-wrap: anywhere; }
@@ -172,25 +173,37 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
      with what it heads; a card, a number and a thing to do are never split. */
   .cover { min-height: 0; padding-top: 0; margin-bottom: var(--space-6); break-after: auto; }
   .toc { break-after: auto; margin-bottom: var(--space-6); }
-  /* The weekly overview is two pages: no contents, tighter gaps. */
-  body[data-short] .toc { display: none; }
-  body[data-short] .cover { margin-bottom: var(--space-3); padding-bottom: 0; }
-  body[data-short] :is(.first-page, .findings, .other-kpis) { margin-bottom: var(--space-4); }
-  body[data-short] .top-actions { margin-top: var(--space-4); }
-  body[data-short] .top-action { padding: 6px 12px; }
-  body[data-short] .finding-lines li { padding: 3px 0; }
-  body[data-short] .chapter { margin: 0 0 var(--space-3); padding-top: 0; padding-bottom: 0; }
-  body[data-short] .chapter-head { margin-bottom: var(--space-2); padding-bottom: var(--space-1); }
-  body[data-short] .chapter .section-intro { margin-bottom: var(--space-2); }
-  body[data-short] .chapter h3 { margin: var(--space-4) 0 var(--space-2); }
-  body[data-short] .table-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-6); }
-  body[data-short] .report-table :is(td, th) { padding-top: 3px; padding-bottom: 3px; }
-  /* the closing part is its few lines, without a heading each */
+  /* A built report is a few pages on paper: no contents list, tighter gaps (a custom report keeps the shell's). */
+  body[data-compact] .toc { display: none; }
+  body[data-compact] .cover { margin-bottom: var(--space-3); padding-bottom: 0; }
+  body[data-compact] :is(.first-page, .findings, .other-kpis) { margin-bottom: var(--space-4); }
+  body[data-compact] .top-actions { margin-top: var(--space-4); }
+  body[data-compact] .top-action { padding: 6px 12px; }
+  body[data-compact] .finding-lines li { padding: 3px 0; }
+  body[data-compact] .chapter { margin: 0 0 var(--space-3); padding-top: 0; padding-bottom: 0; }
+  body[data-compact] .chapter-head { margin-bottom: var(--space-2); padding-bottom: var(--space-1); }
+  body[data-compact] .chapter .section-intro { margin-bottom: var(--space-2); }
+  body[data-compact] .chapter h3 { margin: var(--space-4) 0 var(--space-2); }
+  body[data-compact] .table-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-6); }
+  body[data-compact] .report-table :is(td, th) { padding-top: 3px; padding-bottom: 3px; }
+  body[data-compact] p.note { margin: var(--space-1) 0; }
+  body[data-compact] .finding { padding: 8px 12px; margin-bottom: 6px; }
+  body[data-compact] .finding h3 { margin-bottom: 4px; }
+  body[data-compact] .finding dl { gap: 2px 12px; }
+  /* the weekly overview is two pages: its closing part is its few lines, without a heading each */
   body[data-short] .part-title, body[data-short] #terms > .chapter-head, body[data-short] #notes > .chapter-head,
   body[data-short] .section-intro + .subtable-label { display: none; }
   body[data-short] :is(#terms, #notes) { border-left: 0; padding-left: 0; margin: 0; font-size: var(--fs-mini); }
-  body[data-short] p.note { margin: var(--space-1) 0; }
   .chapter { break-before: auto; }
+  /* A heading with less room than itself and a few lines goes to the next page: "break-after: avoid" does nothing for
+     what comes first in its box, and left headings alone at the foot of a page. The empty box asks for the room and
+     takes none. */
+  .part-title { break-inside: avoid; }
+  /* the tables that explain the report have few rows of many lines: whole, each took a page of its own */
+  body[data-compact] #how .report-table-panel { break-inside: auto; }
+  body:not([data-short]) .chapter::before, .part-title::after { content: ""; display: block; break-inside: avoid; height: 130px;
+    margin-bottom: -130px; }
+  .part-title::after { height: 190px; margin-bottom: -190px; }
   .finding { break-inside: avoid; }
   /* What stands between a table's title and its rows (the builder's "only the top N", a sentence said once for a
      column) stays with the rows, as the title stays with it: a table that moved whole to the next page left its
@@ -389,6 +402,18 @@ def _breakable(text: str) -> str:
     return "".join(out) + _esc(text[at:])
 
 
+SHORT_CELL = 5  # characters: a word this short is never broken (a squeezed column printed "嚴重" one character a line)
+
+
+def _whole(text: object) -> str:
+    return " short" if isinstance(text, str) and len(text) <= SHORT_CELL else ""
+
+
+def _td_class(numeric: bool, value: Cell) -> str:
+    names = ("num" if numeric else "") + _whole(value)
+    return f' class="{names.strip()}"' if names else ""
+
+
 def _cell(col: Column, value: Cell, tz: tzinfo | None, lang: Language) -> str:
     text = cell_text(col, value, tz)
     if len(text) > CELL_SOFT_MAX:
@@ -507,7 +532,7 @@ def _table(t: TableBlock, sheet: str, tz: tzinfo | None, lang: Language, *, base
     hint = _esc(tr(lang, "rpt_sort_hint"))
 
     def th(i: int, c: Column) -> str:
-        label = f'<span class="th-label">{_esc(c.label)}</span>'
+        label = f'<span class="th-label{_whole(c.label)}">{_esc(c.label)}</span>'
         if not sortable:
             return f'<th scope="col"{" class=\"num\"" if i in numeric else ""}>{label}</th>'
         return (f'<th scope="col"{" class=\"num\"" if i in numeric else ""} aria-sort="none"'
@@ -536,7 +561,7 @@ def _table(t: TableBlock, sheet: str, tz: tzinfo | None, lang: Language, *, base
     body = "".join(
         f'<tr data-row="{n}">' + "".join(
             (_share_cell(c, row[i], tz, sort_attr(i, n, row[i])) if i in shares else
-             f'<td{" class=\"num\"" if i in numeric else ""}{sort_attr(i, n, row[i])}>'
+             f'<td{_td_class(i in numeric, row[i])}{sort_attr(i, n, row[i])}>'
              f'{linked(c, n, _cell(c, row[i], tz, lang))}</td>')
             for i, c in enumerate(t.columns)) + "</tr>"
         for n, row in enumerate(shown))
@@ -1134,7 +1159,7 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
             f'<html lang="{lang_attr}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{_esc(doc.title)}</title><style>\n{asset('report_shell.css')}\n{EXTRA_CSS}</style></head>"
-            f'<body data-report-title="{_esc(doc.title)}"{" data-short=\"true\"" if short else ""}><div class="sheet"><div class="doc">'
+            f'<body data-report-title="{_esc(doc.title)}"{" data-compact=\"true\"" if doc.report_type is not ReportType.CUSTOM else ""}{" data-short=\"true\"" if short else ""}><div class="sheet"><div class="doc">'
             f'{cover}{first_page}{cards}{others}{toc}'
             f'<div class="chapters">{"".join(chapters)}</div></div></div>'
             f"<script>\n{asset('report_table.js')}</script></body></html>")

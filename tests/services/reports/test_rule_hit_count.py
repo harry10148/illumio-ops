@@ -112,9 +112,9 @@ def _sentence(doc):
 
 # ── with the counts ──────────────────────────────────────────────────────────
 
-def test_the_chapter_follows_the_unused_rules(ctx):
+def test_the_chapter_follows_connections_without_a_rule(ctx):
     doc = _build(ctx)
-    assert [s.id for s in doc.sections] == ["how", "pending", "used", "unused", "rhc", "disabled", "deny", "no_rule"]
+    assert [s.id for s in doc.sections] == ["how", "rules", "no_rule", "rhc", "pending"]
     assert _chapter(doc).title == "Hits on the rules in force"
     assert _chapter(_build(ctx, Language.ZH_TW)).title == "已生效規則的實際命中"
 
@@ -184,13 +184,6 @@ def test_the_terms_of_the_counts_are_in_how_the_report_is_worked_out(ctx):
     assert "Rule Hit Count" in how.intro
 
 
-def test_the_intro_of_the_last_table_names_the_table_it_means(ctx):
-    """The old report said "the second table": here it is one of four, named by its title."""
-    for lang, title in ((Language.EN, "Listed, no count"), (Language.ZH_TW, "有列出、沒有計數")):
-        said = [p for b in _chapter(_build(ctx, lang)).blocks if isinstance(b, TextBlock) for p in b.paragraphs]
-        assert any(title in p for p in said) and not any("second table" in p or "第二個表" in p for p in said)
-
-
 def test_unparsed_rows_disclosed(ctx, monkeypatch):
     monkeypatch.setattr(rule_hit_count, "pull_rhc", lambda ctx, start, end: _pull(unparsed=3))
     assert any("3" in q and "could not be read" in q for q in _build(ctx).data_quality)
@@ -222,6 +215,8 @@ def test_zero_row_not_in_active_policy_is_not_zero(ctx, monkeypatch):
     assert _ids(_table(doc, "zero")) == ["#11"]
     unprovisioned = _table(doc, "unprovisioned")
     assert unprovisioned.title == "Listed, no count" and unprovisioned.rows == (("tedt", "#309"),)
+    assert unprovisioned.xlsx_only
+    assert _table(_build(ctx, Language.ZH_TW), "unprovisioned").title == "有列出、沒有計數"
     # the no-record number counts what its table lists; a Draft-only row is in the table after it (lab .106
     # 2026-11-03: the sentence read "2 rules: 0 hit, 2 with 0 hits, 2 with no record")
     assert _numbers(doc, HITS) == (1, 1, 1)
@@ -338,7 +333,7 @@ def test_without_the_counts_the_report_is_made_and_the_chapter_says_why(ctx, mon
     assert not any(f.title == translate(lang, "rpt_rhc_finding_zero", {"n": "1"}) for f in doc.findings)
     how = next(s for s in doc.sections if s.id == "how")
     assert translate(lang, "rpt_rhc_how_terms", {}) not in [p for b in how.blocks for p in b.paragraphs]
-    assert [s.id for s in doc.sections] == ["how", "pending", "used", "unused", "rhc", "disabled", "deny", "no_rule"]
+    assert [s.id for s in doc.sections] == ["how", "rules", "no_rule", "rhc", "pending"]
 
 
 @pytest.mark.parametrize("state", [s for s in RhcState if s is not RhcState.ENABLED])
@@ -367,23 +362,23 @@ def test_a_failed_read_of_the_active_rules_is_said_like_an_unreachable_pce(ctx, 
     assert _numbers(doc, HITS) == (None, None, None) and _numbers(doc, OWN_KEYS) == OWN
 
 
-def test_the_bar_counts_the_rules_as_the_numbers_do_and_the_ranking_draws_the_first_rows_hit(ctx, monkeypatch):
+def test_the_bar_counts_the_rules_as_the_numbers_do_without_a_ranking(ctx, monkeypatch):
     from illumio_ops.domain.report import RANK_ROW_CAP, RankBlock, ShareBlock
     doc = _build(ctx)
     (bar,) = [b for b in _chapter(doc).blocks if isinstance(b, ShareBlock)]
     assert [(p.value, p.tone) for p in bar.parts] == [(n, tone) for n, tone in
                                                      zip(_numbers(doc, HITS), ("ok", "warn-soft", "none"), strict=True)]
-    (rank,) = [b for b in _chapter(doc).blocks if isinstance(b, RankBlock)]
-    assert rank.rows == (("Web · #10", 42),) and rank.limit_note is None
-    # more rules hit than a ranking draws: the first RANK_ROW_CAP, as the table orders them, and it says so
+    assert not [b for b in _chapter(doc).blocks if isinstance(b, RankBlock)]
+    assert all(t.xlsx_only for t in _tables(doc))
+    assert _table(doc, "hit").rows[0][:2] == ("Web", "#10") and _table(doc, "hit").rows[0][3] == 42
+    # The workbook keeps even the hits beyond the old chart cap.
     many = [RhcRow(rule_href=f"{A}/sec_rules/{900 + i}", ruleset_name="Old", description="", hit_count=100 - i,
                    last_hit_at=None) for i in range(RANK_ROW_CAP + 2)]
     monkeypatch.setattr(rule_hit_count, "pull_rhc", lambda ctx, start, end: _pull(rows=[*_pull().rows, *many]))
     doc = _build(ctx)
-    (rank,) = [b for b in _chapter(doc).blocks if isinstance(b, RankBlock)]
     table = _table(doc, "hit")
-    assert rank.rows == tuple((f"{r[0]} · {r[1]}", r[3]) for r in table.rows[:RANK_ROW_CAP])
-    assert rank.total_rows == table.total_rows == RANK_ROW_CAP + 3 and rank.limit_note
+    assert [r[3] for r in table.rows] == [100 - i for i in range(RANK_ROW_CAP + 2)] + [42]
+    assert table.total_rows == RANK_ROW_CAP + 3
 
 
 def test_without_a_rule_hit_there_is_no_ranking_to_repeat_the_table(ctx, monkeypatch):
@@ -391,3 +386,16 @@ def test_without_a_rule_hit_there_is_no_ranking_to_repeat_the_table(ctx, monkeyp
     monkeypatch.setattr(rule_hit_count, "pull_rhc", lambda ctx, start, end: _pull(rows=[_pull().rows[1]]))
     doc = _build(ctx)
     assert not [b for b in _chapter(doc).blocks if isinstance(b, RankBlock)] and _table(doc, "hit").rows == ()
+
+
+def test_rules_distinguish_recomputed_connections_from_the_pce_count(ctx, monkeypatch):
+    def rules():
+        return next(s for s in _build(ctx).sections if s.id == "rules").blocks[0]
+
+    table = rules()
+    assert [c.key for c in table.columns] == ["ruleset", "rule", "scope", "state", "connections", "rhc"]
+    assert [(r[1], *r[3:]) for r in table.rows] == [
+        ("#11", "No traffic used it", 0, 0), ("#10", "In use", 7, 42),
+        ("#20", "Blocked traffic", 2, "Not provisioned"), ("#12", "The rule itself", None, "—")]
+    monkeypatch.setattr(rule_hit_count, "pull_rhc", lambda ctx, start, end: _pull(rows=_pull().rows[:1]))
+    assert rules().rows[0][3:] == ("No traffic used it", 0, "No record")

@@ -327,8 +327,14 @@ def test_a_share_one_decimal_cannot_show_is_not_said_as_0_or_100():
     assert flowsections.share_text(Language.EN, 10_000, 10_000) == "100.0%"
     saw = flowsections.Seen(flows=10_000, connections=40_000, undecided=Undecided(
         flows=1, connections=1, managed_flows=1, managed_connections=1))
-    (said,) = flowsections.undecided_caveat(Language.EN, saw)
-    assert "less than 0.1% of the flows this report covers (less than 0.1% by connections)" in said and "0.0%" not in said
+    assert flowsections.undecided_caveat(Language.EN, saw) == ()
+    just_under = flowsections.Seen(flows=101, connections=101, undecided=saw.undecided)
+    assert flowsections.undecided_caveat(Language.EN, just_under) == ()
+    for flows, connections, expected in ((100, 40000, "1.0% of the flows this report covers (less than 0.1% by connections)"),
+                                         (10000, 100, "less than 0.1% of the flows this report covers (1.0% by connections)")):
+        boundary = flowsections.Seen(flows=flows, connections=connections, undecided=saw.undecided)
+        (said,) = flowsections.undecided_caveat(Language.EN, boundary)
+        assert expected in said and "0.0%" not in said
 
 
 def test_seen_adds_up_disjoint_reads(sample):
@@ -343,8 +349,10 @@ def test_sentences_that_point_at_the_chapter_name_it_as_it_is_titled(sample, lan
     from illumio_ops.i18n import dictionary
     _, (section,) = _monitor(sample, lang)
     words = dictionary(lang)
-    for key in ("rpt_decided_note", "rpt_kpi_decided_only", "rpt_caveat_undecided"):
+    for key in ("rpt_decided_note", "rpt_caveat_undecided"):
         assert section.title in words[key], key
+    for key in ("rpt_decided_note_elsewhere", "rpt_kpi_decided_only_elsewhere", "rpt_caveat_undecided_elsewhere"):
+        assert "{report}" in words[key] and section.title not in words[key]
     assert section.title not in words["rpt_caveat_undecided_plain"]
 
 

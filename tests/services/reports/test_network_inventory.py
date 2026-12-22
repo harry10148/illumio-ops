@@ -106,7 +106,7 @@ def test_app_pairs_same_and_cross_env(ctx):
 def test_services_per_app(ctx):
     _write(ctx, [flow(port=5432, src_app="Web", dst_app="DB", conns=5), flow(port=22, src_app="Ops", dst_app="DB", conns=3),
                  flow(port=443, src_app="Web", dst_app="DB", conns=2), flow(port=80, src_app="Web", dst_app="DB", conns=1)])
-    row = _tables(_build(ctx), "services")[2].rows[0]
+    row = _tables(_build(ctx), "services")[1].rows[0]
     assert row[0] == "DB" and row[1] == 11 and row[2] == "5432/TCP, 22/TCP, 443/TCP" and row[3] == 2
 
 

@@ -53,8 +53,8 @@ DECISION_TERMS = {
 # 2026-11-14): its name is the PCE's word alone, everywhere, with no plain words beside it.
 DECISION_NAMES = {
     "rpt_sec_kpi_allowed_pct": "Allowed", "rpt_wk_kpi_pb_connections": "Potentially Blocked",
-    "rpt_sec_kpi_blocked": "Blocked", "rpt_sec_sec_pb": "Potentially Blocked",
-    "rpt_sec_tbl_pb": "Potentially Blocked", "wb_pred_pb_by_boundary": "Potentially Blocked",
+    "rpt_sec_kpi_blocked": "Blocked",
+    "wb_pred_pb_by_boundary": "Potentially Blocked",
     "wb_pred_pb_by_override_deny": "Potentially Blocked", "wb_pred_blocked_by_boundary": "Blocked",
     "wb_pred_blocked_by_override_deny": "Blocked", "wb_pred_allowed_across_boundary": "Allowed",
     **{key: pce for key, pce in zip(DECISION_TERMS, ("Allowed", "Potentially Blocked", "Blocked"), strict=True)},

@@ -134,8 +134,8 @@ def test_merged_sections_and_kpis_are_in_the_requested_order(ctx):
     _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
     doc = build_lateral_posture(_inp(ctx))
     section_order = (
-        "exposure", "assets", "reach", "pivots", "by_kind", "detection_list", "how_judged", "hosts",
-        "alert_history", "failed_deliveries", "data_limits", "cross_env", "initiators", "directory", "visibility",
+        "exposure", "assets", "reach", "detection_list",
+        "alert_history", "failed_deliveries", "how", "data_limits", "cross_env", "initiators", "directory", "visibility",
     )
     present = [section.id for section in doc.sections]
     assert len(present) == len(set(present))
@@ -220,7 +220,7 @@ def test_failed_traffic_pull_keeps_detections_and_marks_exposure_unavailable(ctx
     sec = _section(doc, "exposure")
     assert len(sec.blocks) == 1 and isinstance(sec.blocks[0], TextBlock)
     assert "query to the PCE failed" in sec.blocks[0].paragraphs[0]
-    assert "“Pivot hosts”" in sec.blocks[0].paragraphs[1]
+    assert "“Hosts that reach the most”" in sec.blocks[0].paragraphs[1]
     assert _section(doc, "detection_list").blocks
     assert not doc.findings
 
@@ -276,7 +276,7 @@ def test_lightweight_mode_says_once_that_detectors_did_not_run(ctx, tmp_path, mo
     no_detector = [s for s in (*doc.caveats, *doc.data_quality)
                    if "no detection of suspicious spreading ran" in s]
     assert len(no_detector) == 1
-    assert not {"by_kind", "detection_list", "how_judged", "hosts"} & {s.id for s in doc.sections}
+    assert not {"detection_list", "how"} & {s.id for s in doc.sections}
     # nor a "no data" number for them (6.20.0, .135: the third lead cell)
     assert not {"new_detections", "high_critical_detections"} & {k.key for k in doc.kpis}
     from illumio_ops.domain.conclusion import conclusion
@@ -320,9 +320,9 @@ def test_a_key_number_is_the_one_its_section_shows(ctx):
     doc = build_lateral_posture(_inp(ctx, lang=Language.ZH_TW))
     k = {x.key: x for x in doc.kpis}
     cross = next(b for b in _section(doc, "cross_env").blocks if isinstance(b, TableBlock))
-    pivots = next(b for b in _section(doc, "pivots").blocks if isinstance(b, TableBlock))
+    pivots = next(b for b in _section(doc, "reach").blocks if isinstance(b, TableBlock))
     assert k["cross_env"].value == cross.total_rows == 3
-    assert k["pivots"].value == sum(1 for r in pivots.rows if r[2] in ("是", "否")) == 1  # pivots now
+    assert k["pivots"].value == sum(1 for r in pivots.rows if r[1] in ("是（Full 後仍是）", "是（Full 後不是）")) == 1  # pivots now
 
 
 def test_the_daily_chart_leaves_out_days_counted_another_way(ctx):
@@ -339,7 +339,7 @@ def test_the_daily_chart_leaves_out_days_counted_another_way(ctx):
     assert bars.points == () and bars.empty_text.startswith("This period's daily numbers were stored before 6.19.4")
 
 
-def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
+def test_reach_includes_hosts_that_only_become_pivots_in_full(ctx):
     _exposure(ctx)
     hosts = [
         {"key": A, "reach_now": 5, "pivot_now": True, "pivot_enforced": True},
@@ -351,13 +351,13 @@ def test_pivots_table_includes_hosts_that_only_become_pivots_in_full(ctx):
         result["hosts"] = hosts
         analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
         conn.commit()
-    section = _section(build_lateral_posture(_inp(ctx)), "pivots")
+    section = _section(build_lateral_posture(_inp(ctx)), "reach")
     table = next(block for block in section.blocks if isinstance(block, TableBlock))
     assert [row[0] for row in table.rows] == ["app-01", "bak-01", "fin-db-01"]
-    assert [row[2] for row in table.rows] == ["Yes", "No", "Yes (only once all are in Full)"]
+    assert [row[1] for row in table.rows] == ["Yes (also in Full)", "Yes (not once in Full)", "Yes (only once all are in Full)"]
     assert table.total_rows == len(table.rows) == 3
-    assert table.columns[2].label == "A pivot once all in Full (estimate)"
-    assert "Pivots now: 2; pivots once all are in Full (estimate): 2" in section.intro  # the rows add up to both numbers
+    assert table.columns[1].label == "Pivot"
+    assert "Pivots now: 2; once all are in Full (estimate): 2" in section.intro  # the rows add up to both numbers
 
 
 def test_pivot_ip_row_shows_unique_inventory_workload_without_changing_its_key(ctx):
@@ -376,7 +376,7 @@ def test_pivot_ip_row_shows_unique_inventory_workload_without_changing_its_key(c
                                 "pivot_now": True, "pivot_enforced": False})
         analysis.write_result(conn, "exposure", params={}, result=result, at=NOW)
         conn.commit()
-    table = next(b for b in _section(build_lateral_posture(_inp(ctx)), "pivots").blocks if isinstance(b, TableBlock))
+    table = next(b for b in _section(build_lateral_posture(_inp(ctx)), "reach").blocks if isinstance(b, TableBlock))
     by_name = {r[0]: r for r in table.rows}
     assert "TP-PC" in by_name
     shown = f"{address} (now TP-PC)"
@@ -412,7 +412,7 @@ def test_no_critical_assets_says_so(tmp_path):
     # The detections table keeps its full column set; it is independent of the lateral exposure critical-asset KPI.
     assert "assets_reachable" not in {x.key for x in doc.kpis}
     assert "assets" not in {s.id for s in doc.sections}
-    detail = next(b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock))
+    detail = [b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock)][1]
     assert "critical" in {c.key for c in detail.columns}
     notes = [q for q in doc.data_quality if "critical asset" in q.lower()]
     assert len(notes) == 1 and "Lateral movement settings" in notes[0]
@@ -447,7 +447,7 @@ def test_no_exposure_result_yet(ctx):
     """6.6.0: before the first exposure computation the sections and numbers that come from it are not there (they
     were five panels reading "not been computed"); one data note says so, and the sentence is still a sentence."""
     doc = build_lateral_posture(_inp(ctx))
-    assert {s.id for s in doc.sections} == {"by_kind", "detection_list", "how_judged", "hosts", "alert_history",
+    assert {s.id for s in doc.sections} == {"detection_list", "how", "alert_history",
                                            "failed_deliveries", "initiators", "directory"}
     assert {k.key for k in doc.kpis} == {"new_detections", "high_critical_detections", "detection_alerts",
                                          "failed_deliveries", "known_alerts"}
@@ -474,8 +474,8 @@ def test_detections_section_counts_and_lists(ctx):
     _detection(ctx, "auth_to_non_dc", datetime(2026, 10, 23, tzinfo=UTC),
                summary={"target": "game", "port": 88, "decision": "allowed"})
     doc = build_lateral_posture(_inp(ctx))
-    by_detector = next(b for b in _section(doc, "by_kind").blocks if isinstance(b, TableBlock))
-    detail = next(b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock))
+    by_detector = [b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock)][2]
+    detail = [b for b in _section(doc, "detection_list").blocks if isinstance(b, TableBlock)][1]
     assert {r[0]: r[1] for r in by_detector.rows if r[1]} == {
         "Fan-out on management ports": 1, "Sign-in port traffic to a host not listed as a directory server": 1}
     assert detail.total_rows == 2 and detail.rows[0][1].startswith("Fan-out on management ports:")  # detector and detail share one column
@@ -529,7 +529,9 @@ def test_detection_mode_note_uses_install_settings_even_for_on_demand_context(ct
     _detection(ctx, "fanout", datetime(2026, 10, 21, tzinfo=UTC), severity="high")
     alert_doc = build_lateral_posture(_inp(ctx))
     alert_sec = _section(alert_doc, "detection_list")
-    assert not any(isinstance(block, TextBlock) for block in alert_sec.blocks)
+    (none,) = [block for block in alert_sec.blocks if isinstance(block, TextBlock)]
+    assert none.paragraphs[0].startswith("No detections for these kinds:")
+    assert "keeps no traffic between collections" not in none.paragraphs[0]
     assert not any("keeps no traffic between collections" in line for line in alert_doc.data_quality)
     # no mode note; how many are high or critical, and that each is a sign to check (6.19.2)
     assert next(k for k in alert_doc.kpis if k.key == "new_detections").note == (
@@ -571,7 +573,7 @@ def test_directory_section_marks_inferred_and_declared(ctx):
     with ctx.flows().connect() as conn:
         upsert_flows(conn, [_dir_flow(i, 389, day=datetime(2026, 10, 22, tzinfo=UTC)) for i in range(1, 5)],
                      origin=DataOrigin.INGEST, now=NOW)
-        upsert_flows(conn, [_dir_flow(9, 389, day=datetime(2026, 10, 14, tzinfo=UTC))],
+        upsert_flows(conn, [_dir_flow(4, 389, day=datetime(2026, 10, 14, tzinfo=UTC))],
                      origin=DataOrigin.INGEST, now=NOW)
         for day in ("2026-10-14", "2026-10-22"):
             rebuild_rollup(conn, day)
@@ -581,6 +583,9 @@ def test_directory_section_marks_inferred_and_declared(ctx):
         ingest_state.add_coverage(conn, IngestSource.TRAFFIC, START - (END - START), END)
     sec = _section(build_lateral_posture(_inp(ctx)), "directory")
     servers, _detections, sources = [b for b in sec.blocks if isinstance(b, TableBlock)]
+    assert _detections.xlsx_only and sources.html_rows == 3 and sources.html_rows_always
+    assert sources.rows[-1][:3] == ("s4", 1, 1)
+    assert sources.html_note == "1 more source has less than twice the previous period's connections."
     rows = {r[0]: r for r in servers.rows}
     assert "fin-db-01" in rows and "Inferred" in rows["fin-db-01"][2]
     assert "10.0.9.10" in rows and "Declared" in rows["10.0.9.10"][2]
@@ -772,7 +777,7 @@ def test_a_pivot_finding_names_the_host_its_table_row_does(ctx, monkeypatch):
     monkeypatch.setattr(hosts_service, "display_names",
                         lambda c, keys, lang, period=None: {k: "nas-01" for k in keys if k == gone})
     doc = build_lateral_posture(_inp(ctx))
-    assert "nas-01" in [r[0] for r in _section(doc, "pivots").blocks[0].rows]
+    assert "nas-01" in [r[0] for r in _section(doc, "reach").blocks[0].rows]
     assert "nas-01 is a pivot: some management-port paths have no other way than through it" in [f.title for f in doc.findings]
 
 
@@ -823,8 +828,7 @@ def test_the_reach_ranking_says_how_many_rows_are_earlier_records(ctx):
     doc = build_lateral_posture(_inp(ctx))
     section = _section(doc, "reach")
     assert "1 of the 3 rows is an earlier record" in section.intro and "on the internet" not in section.intro
-    # the pivots too (6.19.4 reader test, .106: "5 pivots now", one of them ca's earlier record)
-    assert "1 of the 2 rows is an earlier record" in _section(doc, "pivots").intro
+    assert [r[1] for r in section.blocks[0].rows[:2]] == ["Yes (not once in Full)", "Yes (not once in Full)"]
     _exposure(ctx)  # no such row: nothing said
     assert "earlier record" not in _section(build_lateral_posture(_inp(ctx)), "reach").intro
 
@@ -959,3 +963,10 @@ def test_a_focus_list_made_long_after_the_period_makes_none_of_its_findings(ctx)
                   "why_key": "focus_why_pivot", "params": {"host": B}}], "ok")
     _exposure(ctx)
     assert build_lateral_posture(_inp(ctx)).findings
+
+
+def test_reach_lists_a_pivot_before_a_host_that_reaches_more(ctx):
+    _exposure(ctx)
+    table, = _section(build_lateral_posture(_inp(ctx)), "reach").blocks
+    assert table.rows == (("bak-01", "Yes (not once in Full)", 1, 1), ("app-01", "", 2, 0))
+    assert table.host_keys["host"] == (B, A)

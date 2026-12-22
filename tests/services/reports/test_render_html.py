@@ -805,3 +805,13 @@ def test_a_table_of_one_row_or_one_column_has_no_sort_button_and_no_sort_value()
     headers = two.find("th")
     assert [th.attrs["aria-sort"] for th in headers] == ["none", "none"]
     assert [th.find("button")[0].text() for th in headers] == ["Col 0", "Col 1"]  # the button's name is the column's
+
+
+@pytest.mark.parametrize("report_type", list(ReportType))
+def test_compact_reports_and_short_cells(report_type):
+    data = table([("HTTPS", "a longer sentence that should wrap normally across several lines")])
+    doc = make_doc(report_type=report_type, sections=(Section(id="ports", title="Ports", blocks=(data,)),))
+    html = render_html(doc, tz=UTC)
+    assert ('data-compact="true"' in html.split("<body ")[1].split(">")[0]) == (report_type is not ReportType.CUSTOM)
+    assert re.search(r'<td class="short"[^>]*>HTTPS</td>', html)
+    assert re.search(r'<td(?![^>]*short)[^>]*>a longer', html)

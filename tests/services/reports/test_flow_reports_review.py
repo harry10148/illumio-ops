@@ -73,7 +73,7 @@ def test_app_summary_refuses_an_ambiguous_filter(ctx):
 def test_section_decisions_intersect_the_filter(ctx):
     _write(ctx, [flow(port=443), flow(port=22, decision="potentially_blocked")])
     doc = _build(ctx, ReportType.SECURITY_RISK, FlowCondition(decisions=(PolicyDecision.ALLOWED,)))
-    assert _table(doc, "pb").rows == () and _table(doc, "uncovered").rows == ()
+    assert _table(doc, "uncovered", 1).rows == () and _table(doc, "uncovered").rows == ()
 
 
 # 4: a lookback that reaches before the flow retention floor is refused; data quality uses flow retention
@@ -183,7 +183,7 @@ def test_b008_same_answer_in_sql(ctx):
 # 15: the services-per-app table says when it lists only the top apps
 def test_services_table_discloses_its_limit(ctx):
     _write(ctx, [flow(port=443, dst_app=f"A{i:02}") for i in range(21)])
-    t = _table(_build(ctx, ReportType.TRAFFIC), "services", 2)
+    t = _table(_build(ctx, ReportType.TRAFFIC), "services", 1)
     assert len(t.rows) == 20 and t.total_rows == 21 and t.limit_note
 
 

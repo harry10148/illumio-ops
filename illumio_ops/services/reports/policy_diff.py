@@ -155,7 +155,9 @@ def build_policy_diff(inp: BuildInput) -> ReportDocument:
             severity=Severity.HIGH,
             title=t(_FINDING_TITLES[form], kind=label(_KIND, c.kind), name=where(c), n=c.deny_count),
             why=t(_FINDING_WHY[form]),
-            action=t("rpt_pdf_finding_deny_action" if form == "deny" else "rpt_pdf_finding_action"), action_code="risky_change", action_short=t("rpt_act_risky_change")))
+            action=t("rpt_pdf_finding_deny_action" if form == "deny" else "rpt_pdf_finding_action"), 
+            action_code="deny_takes_effect" if form == "deny" else "risky_change",
+            action_short=t("rpt_act_deny_takes_effect" if form == "deny" else "rpt_act_risky_change")))
     if other:
         findings.append(Finding(severity=Severity.LOW, title=t("rpt_pdf_finding_other", n=len(other)),
                                 why=t("rpt_pdf_finding_other_why"), action=t("rpt_pdf_finding_other_action"),

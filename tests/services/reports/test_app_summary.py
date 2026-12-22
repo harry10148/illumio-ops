@@ -57,8 +57,8 @@ def test_inbound_outbound_split(ctx):
                  flow(src_app="Finance", dst_app="DB", port=5432, conns=2),
                  flow(src_app="Finance", dst_app="Finance", port=8080, conns=1)])
     doc = _build(ctx, _app("Finance"))
-    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 4),)
-    assert _table(doc, "outbound").rows == (("DB", "5432/TCP", 2),)
+    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 4, 0),)
+    assert _table(doc, "outbound").rows == (("DB", "5432/TCP", 2, 0),)
     assert _table(doc, "intra").rows == (("8080/TCP", 1),)
 
 
@@ -77,7 +77,7 @@ def test_intra_app_counted_once(ctx):
 def test_app_match_is_exact_everywhere(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="Finance", port=443, conns=3),
                  flow(src_app="Web", dst_app="finance", port=443, conns=5)])
-    assert _table(_build(ctx, _app("Finance")), "inbound").rows == (("Web", "443/TCP", 3),)
+    assert _table(_build(ctx, _app("Finance")), "inbound").rows == (("Web", "443/TCP", 3, 0),)
     traffic = _build(ctx, None, report_type=ReportType.TRAFFIC)
     provided = next(b for b in next(s for s in traffic.sections if s.id == "services").blocks
                     if isinstance(b, TableBlock) and {row[0] for row in b.rows} == {"Finance", "finance"})
@@ -88,7 +88,7 @@ def test_env_narrows_the_app(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="Finance", dst_env="Prod", port=443, conns=3),
                  flow(src_app="Web", dst_app="Finance", dst_env="Dev", port=443, conns=5)])
     doc = _build(ctx, _app("Finance", "Prod"))
-    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 3),) and "Finance" in doc.title and "Prod" in doc.title
+    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 3, 0),) and "Finance" in doc.title and "Prod" in doc.title
 
 
 def test_hosts_of_the_app(ctx):
@@ -102,7 +102,7 @@ def test_hosts_of_the_app(ctx):
         conn.commit()
     _write(ctx, [flow(src_app="Web", dst_app="Finance", port=443)])
     doc = _build(ctx, _app("Finance"))
-    hosts = _table(doc, "hosts")
+    hosts = _table(doc, "intra", 1)
     assert hosts.rows == (("f1", "Prod", "Full"),)
     assert hosts.host_keys == {"host": ("/orgs/1/workloads/f1",)} and hosts.columns[0].kind == "host"
     assert {k.key: k.value for k in doc.kpis}["enforced_hosts_pct"] == 100.0
@@ -234,7 +234,7 @@ def test_the_apps_undecided_flows_have_their_chapter_and_a_sentence_on_the_first
     covered(ctx)
     doc = _build(ctx, _app("Finance"))
     ids = [s.id for s in doc.sections]
-    assert ids[ids.index("monitor_only") - 1] == "uncovered"
+    assert ids[ids.index("monitor_only") - 1] == "intra"
     kinds = _table(doc, "monitor_only")
     # the app's 5 flows and 27 connections: 4 flows (17 connections) carry no decision, every one with a VEN on an end
     assert [(r[0], *r[2:]) for r in kinds.rows] == [("Neither end has a VEN", 0, 0, "0.0%", "0.0%"),
@@ -256,3 +256,16 @@ def test_an_app_whose_flows_all_carry_a_decision_has_no_chapter_and_no_sentence(
     covered(ctx)
     doc = _build(ctx, _app("Finance"))
     assert "monitor_only" not in [s.id for s in doc.sections] and doc.caveats == ()
+
+
+def test_not_allowed_by_peer_and_service(ctx):
+    _write(ctx, [flow(src_app="Web", dst_app="Finance", port=443, conns=4),
+                 flow(src_app="Web", dst_app="Finance", port=443, decision="blocked", conns=2),
+                 flow(src_app="Finance", dst_app="DB", port=5432, decision="potentially_blocked", conns=3)])
+    doc = _build(ctx, _app("Finance"))
+    assert doc.sections[0].id == "impact"
+    assert _table(doc, "inbound").rows == (("Web", "443/TCP", 6, 2),)
+    assert _table(doc, "outbound").rows == (("DB", "5432/TCP", 3, 3),)
+    for sid in ("inbound", "outbound"):
+        assert _table(doc, sid).columns[-1].label == "Not allowed among them"
+        assert _table(doc, sid, 1).xlsx_only

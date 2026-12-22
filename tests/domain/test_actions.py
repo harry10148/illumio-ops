@@ -30,7 +30,7 @@ def test_the_registered_codes():
     assert ACTION_ORDER[:8] == ("enforce", "cross_env_rules", "narrow_rules", "write_rules", "unmanaged", "accounts",
                                 "transfers", "legacy_protocols")
     assert ACTION_ORDER[8:] == (
-        "unused_rules", "pending_policy", "pending_other", "risky_change", "review_events", "change_records",
+        "unused_rules", "pending_policy", "pending_other", "deny_takes_effect", "risky_change", "review_events", "change_records",
         "watch_events", "failed_then_change", "lat_detection", "lat_exposure_asset", "lat_pivot_host", "lat_cross_env",
         "new_connections", "ven_offline", "ven_tamper", "ven_sync", "ven_compat", "rw_priority", "rw_unsorted",
         "rw_safe", "rw_idle")

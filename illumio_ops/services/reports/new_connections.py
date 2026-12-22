@@ -2,6 +2,7 @@
 in the connection baseline falls in the period, with its management-port class and newest reported decision."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -60,6 +61,23 @@ def _where(lc: LateralContext, kind: str) -> tuple[str, list[Any]]:
     return "1", []
 
 
+WORTH_ROWS = 1_000  # connections the "look at these first" list holds, the most serious first; the XLSX has them all
+
+
+def _worth(lc: LateralContext) -> tuple[str, list[Any]]:
+    """(why a new connection is looked at first, as an SQL expression: 0 into a critical asset, 1 a management port to a
+    host inside, 2 from an address without a VEN into a managed host, 3 a management port to anywhere else, NULL: not
+    one of these; its parameters). Until 6.21.0 the report listed the earliest 200 of them all: web browsing."""
+    critical, critical_keys = _where(lc, "critical")
+    admin, admin_params = _where(lc, "admin")
+    managed = sorted(k for k, h in lc.hosts.items() if h.managed)
+    inside = "dst_key IN (SELECT value FROM json_each(?))"  # one parameter: a fleet of thousands passes SQLite's limit
+    listed = json.dumps(managed)
+    why = (f"CASE WHEN {critical} THEN 0 WHEN {admin} AND {inside} THEN 1 WHEN src_key LIKE 'ip:%' AND {inside} THEN 2 "
+           f"WHEN {admin} THEN 3 END")
+    return (why, [*critical_keys, *admin_params, listed, listed, *admin_params])
+
+
 def _count(conn: sqlite3.Connection, lc: LateralContext, kind: str, start: datetime, end: datetime) -> int:
     clause, params = _where(lc, kind)
     return int(conn.execute(f"SELECT COUNT(*) FROM connection_baseline WHERE {_WINDOW} AND {clause}",
@@ -67,6 +85,8 @@ def _count(conn: sqlite3.Connection, lc: LateralContext, kind: str, start: datet
 
 
 KINDS = ("new", "admin", "critical", "unmanaged_source")
+WORTH_KEYS = {0: "rpt_new_why_row_critical", 1: "rpt_new_why_row_admin", 2: "rpt_new_why_row_unmanaged",
+              3: "rpt_new_why_row_admin_out"}  # what _worth gives -> its words
 
 
 @dataclass(frozen=True)
@@ -205,6 +225,12 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
         clause, params = _where(lc, "admin")
         admin_rows = conn.execute(f"SELECT * FROM connection_baseline WHERE {_WINDOW} AND {clause} "
                                   "ORDER BY first_seen, src_key LIMIT ?", [*window, *params, ADMIN_ROW_LIMIT]).fetchall()
+        worth, worth_params = _worth(lc)
+        worth_total = int(conn.execute(f"SELECT COUNT(*) FROM connection_baseline WHERE {_WINDOW} AND ({worth}) IS NOT NULL",
+                                       [*window, *worth_params]).fetchone()[0])
+        worth_rows = conn.execute(f"SELECT *, ({worth}) AS worth FROM connection_baseline WHERE {_WINDOW} AND ({worth}) "
+                                  "IS NOT NULL ORDER BY worth, last_seen DESC, src_key, dst_key, port LIMIT ?",
+                                  [*worth_params, *window, *worth_params, WORTH_ROWS]).fetchall()
         all_rows = conn.execute(f"SELECT * FROM connection_baseline WHERE {_WINDOW} ORDER BY first_seen, src_key "
                                 "LIMIT ?", [*window, ROW_LIMIT]).fetchall()
         # Seen in the previous period and not since this one began (5.x baseline drift's vanished pairs).
@@ -215,7 +241,7 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
         gone_rows = conn.execute(f"SELECT * FROM connection_baseline WHERE {gone_where} ORDER BY last_seen, src_key "
                                  "LIMIT ?", [*gone_window, ROW_LIMIT]).fetchall() if prev_known else []
     period_keys = {str(r["dst_key"]) for r in by_dst}
-    period_keys.update(str(r[key]) for rows in (admin_rows, all_rows) for r in rows
+    period_keys.update(str(r[key]) for rows in (admin_rows, worth_rows, all_rows) for r in rows
                        for key in ("src_key", "dst_key"))
     b.removed_names = traced_host_names(inp.ctx, period_keys, inp.start, inp.end, inp.lang)
     accumulating = counted.accumulating
@@ -242,18 +268,28 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
     admin_table = TableBlock(title=b.t("rpt_new_tbl_admin"), columns=b.columns(),
                              rows=b.connection_rows(admin_rows), total_rows=max(now_counts["admin"], len(admin_rows)),
                              host_keys=b.connection_keys(admin_rows), host_section="connections",
-                             empty_text=b.t("rpt_new_admin_none"),
+                             empty_text=b.t("rpt_new_admin_none"), xlsx_only=True,
                              limit_note=b.limit_note(len(admin_rows), now_counts["admin"]))
     all_table = TableBlock(title=b.t("rpt_new_tbl_all"), columns=b.columns(), rows=b.connection_rows(all_rows),
                            host_keys=b.connection_keys(all_rows), host_section="connections",
-                           total_rows=max(now_counts["new"], len(all_rows)), empty_text=empty,
+                           total_rows=max(now_counts["new"], len(all_rows)), empty_text=empty, xlsx_only=True,
                            limit_note=b.limit_note(len(all_rows), now_counts["new"]))
+    worth_table = TableBlock(title=b.t("rpt_new_tbl_worth"), columns=(
+        Column(key="why", label=b.t("rpt_new_col_why")), *(c for c in b.columns() if c.key not in ("class", "first"))),
+        rows=tuple((b.t(WORTH_KEYS[r["worth"]]), row[0], row[1], row[2], *row[5:])
+                   for r, row in zip(worth_rows, b.connection_rows(worth_rows), strict=True)),
+        host_keys=b.connection_keys(worth_rows), host_section="connections",
+        total_rows=max(worth_total, len(worth_rows)), empty_text=b.t("rpt_new_worth_none"),
+        limit_note=b.t("rpt_limit_top", shown=f"{len(worth_rows):,}", total=f"{worth_total:,}")
+        if worth_total > len(worth_rows) else None)
+    # what stopped is a count on the page and a list in the XLSX: thousands of web addresses not visited again
     gone_blocks: tuple[TableBlock | TextBlock, ...]
     if prev_known:
-        gone_blocks = (TableBlock(title=b.t("rpt_new_tbl_disappeared"), columns=b.columns(),
+        gone_blocks = (TextBlock(paragraphs=(b.t("rpt_new_disappeared_count", n=f"{gone_total:,}"),)),) if gone_total else ()
+        gone_blocks += (TableBlock(title=b.t("rpt_new_tbl_disappeared"), columns=b.columns(),
                                   rows=b.connection_rows(gone_rows), total_rows=max(gone_total, len(gone_rows)),
                                   host_keys=b.connection_keys(gone_rows), host_section="connections",
-                                  empty_text=b.t("rpt_new_disappeared_none"),
+                                  empty_text=b.t("rpt_new_disappeared_none"), xlsx_only=bool(gone_rows),
                                   limit_note=b.limit_note(len(gone_rows), gone_total)),)
     else:
         gone_blocks = (TextBlock(paragraphs=(b.t("rpt_new_disappeared_unknown"),)),)
@@ -277,11 +313,10 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
         report_type=inp.params.report_type, lang=inp.lang, title=b.t("rpt_title_new_connections"),
         period_start=inp.start, period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=(*kpis, *unmanaged.kpis), findings=all_findings, data_quality=data_quality, caveats=cov.caveats,
-        sections=(Section(id="by_service", title=b.t("rpt_new_sec_by_service"), intro=b.t("rpt_new_intro"),
-                          blocks=(service_table,)),
-                  Section(id="by_destination", title=b.t("rpt_new_sec_by_destination"), blocks=(dst_table,)),
-                  Section(id="admin", title=b.t("rpt_new_sec_admin"), blocks=(admin_table,)),
-                  Section(id="all", title=b.t("rpt_new_sec_all"), blocks=(all_table,)),
+        sections=(Section(id="worth", title=b.t("rpt_new_sec_worth"),
+                          intro=" ".join((b.t("rpt_new_intro"), b.t("rpt_new_worth_intro"))),
+                          blocks=(worth_table, admin_table, all_table)),
+                  Section(id="where", title=b.t("rpt_new_sec_where"), blocks=(service_table, dst_table)),
                   Section(id="disappeared", title=b.t("rpt_new_sec_disappeared"),
                           intro=b.t("rpt_new_disappeared_intro", port=DYNAMIC_FROM), blocks=gone_blocks),
                   *unmanaged.sections))

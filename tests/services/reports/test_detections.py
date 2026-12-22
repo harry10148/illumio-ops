@@ -110,6 +110,10 @@ def test_builder_reads_detections_alerts_known_and_delivery_errors(tmp_path):
     assert detail.rows[0][0] == "High" and detail.rows[0][2] == "app-01"
     assert detail.rows[0][-1] == "Yes" and detail.rows[1][-1] == "No"
     history = _table(doc, "Detection rules in the period")
+    assert history.html_rows == 1 and history.html_rows_always
+    assert history.html_note == f"{history.total_rows - 1} other rules did not fire in this period."
+    days = _table(doc, "Detection-category alerts by day")
+    assert days.xlsx_only and [r[1] for r in days.rows] == [0, 0, 1, 1, 0, 0, 0]
     row = next(row for row in history.rows if row[0].startswith("Fanout rule"))
     assert row[1] == 2 and row[-5:] == (1, 0, 1, 1, 0)  # known, sent, failed, not notified, pending
     failed = _table(doc, "Failed deliveries for detection-category alerts")
@@ -131,7 +135,8 @@ def test_builder_with_no_data_lists_all_kinds(tmp_path):
     assert _table(doc, "New detections by kind").total_rows == 21
     assert _table(doc, "New detections by severity").rows == ()
     assert _table(doc, "Failed deliveries for detection-category alerts").rows == ()
-    assert "No detections for these kinds:" in _text(doc)
+    assert "No detections for these kinds:" not in _text(doc)
+    assert _table(doc, "New detections by severity").empty_text == "No detections first seen in this period."
 
 
 def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
@@ -145,7 +150,7 @@ def test_lightweight_mode_marks_detection_numbers_unavailable(tmp_path):
     assert not any("lightweight mode" in q.lower() for q in doc.data_quality)
     sections = {s.id: s for s in doc.sections}
     # never measured, so not listed (an empty chapter is folded into "computed, nothing this period")
-    assert not {"by_kind", "how_judged", "detection_list", "hosts"} & set(sections)
+    assert not {"by_kind", "how", "detection_list", "hosts"} & set(sections)
     assert "No detections first seen in this period." not in _text(doc)
     # never produced in this mode, not a result still to come
     assert doc.findings_off == ("detections",) and not doc.findings_pending
@@ -231,3 +236,30 @@ def test_until_the_baseline_is_full_the_report_says_its_kinds_have_not_judged(tm
         real(c, now=now), baseline_days=4.2, baseline_required=30))
     doc = detections.detection_content(_input(lightweight, Language.ZH_TW), lightweight)
     assert not [q for q in doc.data_quality if "基準期目前" in q]
+
+
+def test_one_row_per_detector_and_host_keeps_every_detection_in_excel(tmp_path):
+    ctx = configured_ctx(tmp_path)
+    _host_inventory(ctx)
+    for i, (kind, host) in enumerate([("fanout", A), ("fanout", A), ("fanout", B), ("auth_to_non_dc", A)]):
+        _detection(ctx, kind, f"{kind}|{i}", host, START + timedelta(hours=i + 1))
+    doc = detections.detection_content(_input(ctx), ctx)
+    grouped = _table(doc, "New detections, one row per kind and host")
+    detail = _table(doc, "New detections by severity")
+    assert not grouped.xlsx_only and detail.xlsx_only
+    assert grouped.total_rows == 3 and detail.total_rows == len(detail.rows) == 4
+    assert {(r[1], key): r[3] for r, key in zip(grouped.rows, grouped.host_keys["host"], strict=True)} == {
+        ("Fan-out on management ports", A): 2, ("Fan-out on management ports", B): 1,
+        ("Sign-in port traffic to a host not listed as a directory server", A): 1}
+    book = load_workbook(BytesIO(render_xlsx(doc, tz=UTC)), read_only=True)
+    rows = list(book[detail.title].values)
+    assert [r[:3] for r in rows[-4:]] == [r[:3] for r in detail.rows]
+
+
+def test_baseline_note_names_a_chapter_the_reader_can_open(tmp_path):
+    ctx = configured_ctx(tmp_path, mode="full")
+    doc = detections.detection_content(_input(ctx), ctx)
+    title = "How these detections are judged"
+    (note,) = [q for q in doc.data_quality if "baseline period has 0 of 30 days" in q]
+    if title in note:
+        assert title in [s.title for s in doc.sections], note

@@ -81,7 +81,7 @@ def test_no_critical_asset_omits_kpi_and_conclusion_number(ctx):
 
 
 def test_admin_class_and_last_decision_in_rows(ctx):
-    [table] = _tables(build_new_connections(_inp(ctx)), "all")
+    table = _tables(build_new_connections(_inp(ctx)), "worth")[2]
     rows = {(r[0], r[1], r[2]): r for r in table.rows}
     rdp = rows[("app-01", "fin-db-01", "3389/TCP")]
     assert rdp[3] == "Remote execution" and rdp[6] == "Allowed (a rule allows it)"
@@ -91,14 +91,13 @@ def test_admin_class_and_last_decision_in_rows(ctx):
 
 def test_service_and_destination_rankings(ctx):
     doc = build_new_connections(_inp(ctx))
-    [by_service] = _tables(doc, "by_service")
-    [by_dst] = _tables(doc, "by_destination")
+    by_service, by_dst = _tables(doc, "where")
     assert ("fin-db-01", 2) in [(r[0], r[1]) for r in by_dst.rows]
     assert {r[0] for r in by_service.rows} == {"3389/TCP", "8080/TCP", "445/TCP", "443/TCP"}
 
 
 def test_admin_section_lists_only_admin(ctx):
-    [admin] = _tables(build_new_connections(_inp(ctx)), "admin")
+    admin = _tables(build_new_connections(_inp(ctx)), "worth")[1]
     assert {r[2] for r in admin.rows} == {"3389/TCP", "445/TCP"}
 
 
@@ -112,7 +111,7 @@ def test_accumulating_baseline_note(ctx):
 
 def test_limit_disclosed(ctx, monkeypatch):
     monkeypatch.setattr(new_connections, "ROW_LIMIT", 3)
-    [table] = _tables(build_new_connections(_inp(ctx)), "all")
+    table = _tables(build_new_connections(_inp(ctx)), "worth")[2]
     assert len(table.rows) == 3 and table.total_rows == 4 and "4" in table.limit_note
 
 
@@ -120,7 +119,7 @@ def test_empty_period_says_why(ctx):
     inp = _inp(ctx)
     inp = BuildInput(**{**inp.__dict__, "start": datetime(2026, 9, 1, tzinfo=UTC),
                         "end": datetime(2026, 9, 8, tzinfo=UTC)})
-    [table] = _tables(build_new_connections(inp), "all")
+    table = _tables(build_new_connections(inp), "worth")[2]
     assert table.rows == () and table.empty_text
 
 
@@ -193,7 +192,7 @@ def test_dynamic_ports_and_portless_left_out_and_counted(ctx):
 def test_removed_workload_named_as_removed(ctx):
     d = datetime(2026, 10, 23, tzinfo=UTC)
     _baseline(ctx, [("/orgs/1/workloads/2c10dcd1-3bf6-4a7c-b441-14f549a8f1eb", A, 22, d, "allowed")])
-    [table] = _tables(build_new_connections(_inp(ctx)), "all")
+    table = _tables(build_new_connections(_inp(ctx)), "worth")[2]
     names = {r[0] for r in table.rows}
     assert "Removed workload …a8f1eb" in names
     assert not any(n.startswith("/orgs/") for n in names)
@@ -220,3 +219,17 @@ def test_disappeared_unknown_without_previous_period(ctx):
     blocks = _gone(build_new_connections(_inp(ctx))).blocks
     assert not any(isinstance(b, TableBlock) for b in blocks)
     assert "not collected" in " ".join(p for b in blocks if isinstance(b, TextBlock) for p in b.paragraphs)
+
+
+def test_worth_orders_by_reason_and_keeps_the_other_connections_in_excel(ctx):
+    d = datetime(2026, 10, 23, tzinfo=UTC)
+    _baseline(ctx, [("ip:10.9.9.8", A, 443, d, "allowed"), (A, "ip:10.1.1.4", 22, d, "allowed")])
+    worth, admin, every = _tables(build_new_connections(_inp(ctx)), "worth")
+    assert not worth.xlsx_only and admin.xlsx_only and every.xlsx_only
+    assert [r[:4] for r in worth.rows] == [
+        ("Into a critical asset", "app-01", "fin-db-01", "3389/TCP"),
+        ("Into a critical asset", "app-01", "fin-db-01", "8080/TCP"),
+        ("Management port into a managed host", "10.9.9.9", "app-01", "445/TCP"),
+        ("From an address without a VEN", "10.9.9.8", "app-01", "443/TCP"),
+        ("Management port to another address", "app-01", "10.1.1.4", "22/TCP")]
+    assert len(every.rows) == every.total_rows == 6

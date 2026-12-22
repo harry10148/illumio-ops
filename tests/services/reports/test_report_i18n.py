@@ -416,13 +416,11 @@ def test_every_host_column_knows_which_host_each_row_names(ctx, report_type):
 
 HOST_TABLES = {  # report type -> (section, column, the part of the host page its links open at)
     ReportType.LATERAL_POSTURE: {("assets", "asset", "connections"), ("reach", "host", "connections"),
-                                 ("pivots", "host", "connections"), ("detection_list", "host", "connections"),
+                                 ("detection_list", "host", "connections"),
                                  ("cross_env", "src", "connections"), ("cross_env", "dst", "connections"),
                                  ("directory", "subject", "connections")},  # its other two: test_lateral_posture
-    ReportType.NEW_CONNECTIONS: {("by_destination", "dst", "connections"), ("admin", "src", "connections"),
-                                 ("admin", "dst", "connections"), ("all", "src", "connections"),
-                                 ("all", "dst", "connections"), ("unm_admin", "address", "connections"),
-                                 ("unm_public", "address", "connections"), ("unm_all", "address", "connections")},
+    ReportType.NEW_CONNECTIONS: {("where", "dst", "connections"), ("worth", "src", "connections"),
+                                 ("worth", "dst", "connections"), ("unmanaged", "address", "connections")},
     ReportType.VEN_STATUS: {("offline", "host", "status"), ("online", "host", "status"), ("sync", "host", "status"),
                             ("tamper", "host", "tamper")},
     ReportType.SECURITY_RISK: {("rw_hosts", "host", "ransomware")},
@@ -436,6 +434,12 @@ def test_the_tables_that_name_hosts_carry_their_keys(ctx, report_type):
     got = {(sid, col, table.host_section) for sid, table in _host_tables(ctx, report_type)
            for col, keys in table.host_keys.items() if any(keys)}
     assert got >= HOST_TABLES[report_type], HOST_TABLES[report_type] - got
+    if report_type is ReportType.NEW_CONNECTIONS:
+        tables = _host_tables(ctx, report_type)
+        for sid, cols in (("worth", ("src", "dst")), ("unmanaged", ("address",))):
+            for col in cols:
+                assert sum(1 for chapter, t in tables if chapter == sid and t.host_section == "connections"
+                           and any(t.host_keys.get(col, ()))) >= 3
 
 
 @pytest.mark.parametrize("report_type", [ReportType.TRAFFIC, ReportType.SECURITY_RISK,
@@ -485,20 +489,20 @@ def test_security_risk_contains_ransomware_and_names_lateral_and_traffic(ctx, la
             ctx=ctx, params=ReportParams(report_type=report_type), start=START, end=END, lang=lang, tz=UTC, now=NOW,
             pce_label="pce"))
     risk, traffic = build(ReportType.SECURITY_RISK), build(ReportType.TRAFFIC)
-    assert {"rw_priority", "rw_hosts", "rw_trend"} <= {s.id for s in risk.sections}
+    assert {"rw_services", "rw_hosts", "rw_trend"} <= {s.id for s in risk.sections}
     assert not {"lateral", "users", "ports"} & {s.id for s in risk.sections}
     kpis = {k.key: k for k in risk.kpis}
     assert "lateral_detections" not in kpis
     assert kpis["ransomware_protected_pct"].note is None and "org_percent" not in kpis
-    rw_priority = next(section for section in risk.sections if section.id == "rw_priority")
-    rw_text = " ".join([rw_priority.intro or "", *(p for block in rw_priority.blocks
+    rw_services = next(section for section in risk.sections if section.id == "rw_services")
+    rw_text = " ".join([rw_services.intro or "", *(p for block in rw_services.blocks
                                                    if isinstance(block, TextBlock) for p in block.paragraphs)])
     assert "12.5%" in rw_text
     coverage = next(s for s in risk.sections if s.id == "coverage")
     assert any(translate(lang, "rpt_title_lateral_posture", {}) in p for b in coverage.blocks
                if isinstance(b, TextBlock) for p in b.paragraphs)
     uncovered = [b for s in risk.sections if s.id == "uncovered" for b in s.blocks if isinstance(b, TableBlock)]
-    assert [t.title for t in uncovered] == [translate(lang, "rpt_sec_tbl_uncovered", {}),
+    assert [t.title for t in uncovered] == [translate(lang, "rpt_sec_tbl_needed", {}), translate(lang, "rpt_sec_tbl_uncovered", {}),
                                             translate(lang, "rpt_sec_tbl_port_gaps", {})]
     assert "users" in [s.id for s in traffic.sections]
     users = next(s for s in traffic.sections if s.id == "users")
@@ -509,7 +513,7 @@ def test_security_risk_contains_ransomware_and_names_lateral_and_traffic(ctx, la
 # so what a report says about them is read from a second install: both kinds, a host in Idle now and hosts not. ──
 
 UNDECIDED_TYPES = (ReportType.SECURITY_RISK, ReportType.TRAFFIC, ReportType.APP_SUMMARY, ReportType.READINESS)
-WITH_CHAPTER = (ReportType.SECURITY_RISK, ReportType.TRAFFIC, ReportType.APP_SUMMARY)
+WITH_CHAPTER = (ReportType.TRAFFIC, ReportType.APP_SUMMARY)
 
 
 @pytest.fixture(scope="module")
@@ -528,8 +532,12 @@ def test_what_is_said_of_undecided_flows_has_no_raw_key_and_no_english_in_zh(und
     for kind in ("html", "xlsx", "email"):
         assert translate(lang, "rpt_caveats_title", {}) in out[kind], kind
     if report_type in WITH_CHAPTER:
-        assert translate(lang, "rpt_mon_tbl_hosts", {}) in out["html"] and translate(lang, "rpt_mon_tbl_hosts", {})[:31] in out["xlsx"]
-        assert translate(lang, "rpt_mon_idle_note", {}) in out["html"]
+        title = translate(lang, "rpt_mon_tbl_hosts", {})
+        assert translate(lang, "rpt_mon_idle_note", {}) in out["xlsx"]
+        assert title[:31] in out["html"] and title[:31] in out["xlsx"]
+        if report_type is ReportType.TRAFFIC:
+            assert translate(lang, "rpt_mon_idle_note", {}) in out["html"]
+            assert title in out["html"]
     english = _english_copy() if lang is Language.ZH_TW else []
     for kind, text in out.items():
         assert _raw_keys(text) == [], f"{report_type} {lang} {kind}"
@@ -551,7 +559,7 @@ def test_the_undecided_chapters_host_columns_know_their_hosts(undecided, report_
 @pytest.mark.parametrize("report_type", UNDECIDED_TYPES)
 def test_the_first_page_says_how_many_flows_have_no_decision(undecided, report_type, lang):
     """Through finish() and the renderer: the sentence stands under the conclusion (after the collection gap this
-    sample has), and in the three flow reports it names a chapter the page has."""
+    sample has), and in the two flow reports it names a chapter the page has."""
     from illumio_ops.services.reports.finish import finish
     from tests.services.reports.dom import dom
     cond = APP_DB if specs()[report_type].requires_app else None

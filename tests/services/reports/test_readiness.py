@@ -66,8 +66,8 @@ def _table(doc, sid, i=0):
 def _joined(doc):
     """The verdict table and the basis table (6.6.0: one table of eleven columns, now two) as one row per app:
     app, score, grade, explanation, the factor shares, the modes, the action."""
-    basis = {r[0]: r[1:] for r in _table(doc, "scores", 1).rows}
-    return [(*r[:4], *basis[r[0]], r[4]) for r in _table(doc, "scores").rows]
+    basis = {r[0]: r[1:] for r in _table(doc, "next", 2).rows}
+    return [(*r[:4], *basis[r[0]], r[4]) for r in _table(doc, "next", 1).rows]
 
 
 def _texts(doc, sid):
@@ -115,7 +115,7 @@ def test_predicted_error_report_still_built(ctx, monkeypatch):
     monkeypatch.setattr(readiness_report, "predicted_summary", boom)
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     doc = _build(ctx)
-    assert "could not" in _texts(doc, "predicted").lower() and _table(doc, "scores").rows
+    assert "could not" in _texts(doc, "predicted").lower() and _table(doc, "next", 1).rows
 
 
 def test_predicted_capped_disclosed(ctx, monkeypatch):
@@ -190,7 +190,7 @@ def test_queue_orders_by_score(ctx):
 def test_filter_narrows_apps(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432), flow(src_app="DB", dst_app="Web", port=443)])
     cond = FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("DB",)),)))
-    assert [r[0] for r in _table(_build(ctx, cond), "scores").rows] == ["DB (Dev)"]
+    assert [r[0] for r in _table(_build(ctx, cond), "next", 1).rows] == ["DB (Dev)"]
 
 
 def test_zh_tw_builds(ctx):
@@ -309,7 +309,7 @@ def test_next_steps_list_the_connections_to_write_rules_for(ctx):
                  flow(src_app="Web", dst_app="DB", port=5432, conns=1)])
     rows = _table(_build(ctx), "next").rows
     db = next(r for r in rows if r[0] == "DB (Dev)")
-    assert "Web → 5432/TCP" in db[2] and db[2].index("Web →") < db[2].index("Batch")  # busiest first
+    assert "Web → 5432/TCP" in db[4] and db[4].index("Web →") < db[4].index("Batch")  # busiest first
 
 
 def test_projected_score_with_one_factor_fixed():
@@ -348,7 +348,7 @@ def test_an_app_without_a_host_with_a_ven_is_not_scored(ctx):
     _inventory(ctx, [("d1", "DB", "selective")])
     _write(ctx, [flow(src_app="Web", dst_app="Shop", port=443, conns=9), flow(src_app="Web", dst_app="DB", port=5432)])
     doc = _build(ctx)
-    rows = {r[0]: r for r in _table(doc, "scores").rows}
+    rows = {r[0]: r for r in _table(doc, "next", 1).rows}
     assert rows["Shop (Dev)"][1] is None and "no host with a VEN" in rows["Shop (Dev)"][3]
     assert [r[0] for r in _table(doc, "next").rows] == ["DB (Dev)"]
     assert {k.key: k.value for k in doc.kpis}["apps"] == 1
@@ -375,14 +375,16 @@ def test_next_step_and_rules_to_write_in_one_column(ctx):
     _inventory(ctx, [("d1", "DB", "selective")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, decision="potentially_blocked", conns=9)])
     table = _table(_build(ctx), "next")
-    assert len(table.columns) == 3 and "Web → 5432/TCP" in table.rows[0][2]
+    assert [c.key for c in table.columns] == ["app", "score", "grade", "where", "next"]
+    assert "Web → 5432/TCP" in table.rows[0][4]
 
 
 def test_the_verdict_and_what_it_rests_on_are_two_tables(ctx):
     """6.6.0 Task 6: eleven columns in one table were unreadable; the factor shares are their own table."""
     _inventory(ctx, [("d1", "DB", "full")])
     doc = _build(ctx)
-    verdict, basis = _table(doc, "scores"), _table(doc, "scores", 1)
+    verdict, basis = _table(doc, "next", 1), _table(doc, "next", 2)
+    assert verdict.xlsx_only and basis.xlsx_only
     assert [c.key for c in verdict.columns] == ["app", "score", "grade", "explain", "advice"]
     assert basis.columns[0].key == "app" and basis.columns[-1].key == "modes" and len(basis.columns) >= 4
     assert [r[0] for r in verdict.rows] == [r[0] for r in basis.rows]
@@ -392,25 +394,20 @@ def test_a_period_read_in_pieces_says_so_and_only_then(ctx, monkeypatch):
     monkeypatch.setattr(readiness_report, "predicted_summary", lambda ctx, spec, **kw: summary(queries=31))
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     doc = _build(ctx)
-    said = [p for b in next(s for s in doc.sections if s.id == "predicted").blocks
-            if hasattr(b, "paragraphs") for p in b.paragraphs]
+    said = doc.data_quality
     assert any("31 queries" in p and "50,000" in p for p in said)
     assert next(k for k in doc.kpis if k.key == "predicted_blocked").note is None  # the number is whole
     monkeypatch.setattr(readiness_report, "predicted_summary", lambda ctx, spec, **kw: summary())
     doc = _build(ctx)
-    assert not [b for b in next(s for s in doc.sections if s.id == "predicted").blocks if hasattr(b, "paragraphs")]
+    assert not any("50,000" in p for p in doc.data_quality)
 
 
-def test_the_grade_bar_counts_every_app_and_the_ranking_only_those_with_a_score(ctx):
+def test_the_grade_bar_counts_every_app_without_a_ranking(ctx):
     from illumio_ops.domain.report import RankBlock, ShareBlock
-    from illumio_ops.services.reports.common import GRADE_PART as _GRADE_PART
     _inventory(ctx, [("w1", "Web", "full"), ("d1", "DB", "idle")])
     _write(ctx, [flow(src_app="Web", dst_app="Web", port=443), flow(src_app="Web", dst_app="DB", port=5432,
                                                                     decision="potentially_blocked")])
     doc = _build(ctx)
-    grades, ranking = [b for b in _section(doc, "scores").blocks if isinstance(b, (ShareBlock, RankBlock))]
-    rows = _table(doc, "scores").rows
+    grades, = [b for b in _section(doc, "next").blocks if isinstance(b, (ShareBlock, RankBlock))]
+    rows = _table(doc, "next", 1).rows
     assert sum(p.value for p in grades.parts) == len(rows)
-    scored = sorted(((r[0], r[1], r[2]) for r in rows if r[1] is not None), key=lambda r: (-r[1], r[0]))
-    assert list(ranking.rows) == [(a, s) for a, s, _ in scored] and ranking.scale_max == 100
-    assert list(ranking.tones) == [_GRADE_PART[g] for _, _, g in scored]

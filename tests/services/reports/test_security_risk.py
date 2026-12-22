@@ -17,8 +17,6 @@ from illumio_ops.store.flowdb import analysis, labels, ransomware, workloads
 from tests.services.collect.conftest import configured_ctx
 from tests.services.reports.test_findings import (
     MOVED_PORT_GAPS,
-    UNDECIDED_EN,
-    UNDECIDED_ZH,
     as_moved,
     covered,
     decided_and_not,
@@ -77,7 +75,7 @@ def test_uncovered_recommendation_kinds(ctx):
                  flow(port=8080, decision="potentially_blocked", src_app="Web", dst_app="DB"),
                  flow(port=8080, decision="potentially_blocked", unmanaged_src=True, dst_app="DB"),
                  flow(port=8080, decision="potentially_blocked", src_app="Web", unmanaged_dst=True, dst_ip="10.7.0.1")])
-    rows = {(r[0], r[1]): r[-1] for r in _tables(_build(ctx), "uncovered")[0].rows}
+    rows = {(r[0], r[1]): r[-1] for r in _tables(_build(ctx), "uncovered")[1].rows}
     assert "same app" in rows[("Web", "Web")].lower()
     assert "between" in rows[("Web", "DB")].lower()
     assert "label" in rows[("(no label)", "DB")].lower()
@@ -171,7 +169,7 @@ def test_ransomware_chapters_and_number_are_part_of_security_risk(tmp_path):
     a = configured_ctx(tmp_path / "a")
     _write(a, [flow(port=443)])
     doc = _build(a)  # 6.6.0: not computed yet — no number, one data note; the note names no chapter
-    assert not {"rw_priority", "rw_hosts", "rw_trend"} & {s.id for s in doc.sections}
+    assert not {"rw_services", "rw_hosts", "rw_trend"} & {s.id for s in doc.sections}
     assert "ransomware_protected_pct" not in {k.key for k in doc.kpis}
     # one note names the number and the chapters it takes with it (6.20.0)
     (note,) = [q for q in doc.data_quality if "ransomware analysis has not been computed" in q]
@@ -180,12 +178,12 @@ def test_ransomware_chapters_and_number_are_part_of_security_risk(tmp_path):
     _write(b, [flow(port=443)])
     _ransomware_result(b)
     doc = _build(b)
-    assert {"rw_priority", "rw_hosts", "rw_trend"} <= {s.id for s in doc.sections}
+    assert {"rw_services", "rw_hosts", "rw_trend"} <= {s.id for s in doc.sections}
     assert "org_percent" not in {k.key for k in doc.kpis}
     kpi = {k.key: k for k in doc.kpis}["ransomware_protected_pct"]
     assert kpi.value == 50.0 and kpi.note is None
     # no PCE organisation figure: no sentence about it (6.20.0: "reported none for either period" was noise)
-    assert "organization ransomware protection coverage" not in (_section(doc, "rw_priority").intro or "")
+    assert "organization ransomware protection coverage" not in (_section(doc, "rw_services").intro or "")
     # each chapter of the part says it is about ransomware (6.20.0: "Priority" and "Trend" read as the report's own)
     assert all(s.title.startswith("Ransomware: ") for s in doc.sections if s.id.startswith("rw_"))
     # the score still counts the part: 1 of the 2 critical and high services is protected, 5 of its 10 points
@@ -225,7 +223,7 @@ def test_pce_organisation_coverage_is_a_sentence_with_only_available_values(ctx,
             conn.execute("INSERT INTO org_risk_snapshot_daily (day, summary_json) VALUES (?, ?)",
                          (day, json.dumps({"ransomware": {"ransomware_protection_coverage_percent": value}})))
         conn.commit()
-    sentence = _section(_build(ctx), "rw_priority").intro or ""
+    sentence = _section(_build(ctx), "rw_services").intro or ""
     assert all(part in sentence for part in expected)
     if not expected:  # nothing from the PCE: nothing said about it
         assert "organization ransomware protection coverage" not in sentence
@@ -283,28 +281,31 @@ def test_the_chapters_in_reading_order(ctx, monkeypatch):
     _everything(ctx)
     doc = finish(_build(ctx))
     # the builder puts "how" first; the page moves it to the closing part, before the data notes
-    assert [s.id for s in doc.sections] == ["how", "coverage", "uncovered", "enforcement", "rw_priority",
-                                            "rw_safe", "rw_suspicious", "rw_idle", "rw_hosts", "rw_allow",
-                                            "rw_trend", "pb", "monitor_only", "findings"]
+    assert [s.id for s in doc.sections] == ["how", "coverage", "uncovered", "enforcement", "rw_services",
+                                            "rw_hosts", "rw_allow",
+                                            "rw_trend", "findings"]
     page = dom(render_html(doc, tz=UTC))
     assert [n.attrs["id"] for n in page.find_attr("class", "chapter")] == [
-        "coverage", "uncovered", "enforcement", "rw_priority", "rw_safe", "rw_suspicious", "rw_idle", "rw_hosts",
-        "rw_allow", "rw_trend", "pb", "monitor_only", "findings", "how", "terms", "notes"]
+        "coverage", "uncovered", "enforcement", "rw_services", "rw_hosts",
+        "rw_allow", "rw_trend", "findings", "how", "terms", "notes"]
     assert not {"ransomware", "lateral", "users", "ports"} & {s.id for s in doc.sections}
 
 
-def test_ports_with_gaps_is_the_second_table_of_the_uncovered_chapter(ctx):
+def test_only_destination_and_service_are_printed_for_uncovered_connections(ctx):
     """The table left its own chapter for this one with its title, columns and rows as they were."""
     _write(ctx, moved_sample())
     doc = _build(ctx)
     tables = _tables(doc, "uncovered")
-    assert len(tables) == 2
-    by_pair, by_port = tables
+    assert len(tables) == 3
+    needed, by_pair, by_port = tables
+    assert needed.rows == tuple(("DB", svc, n, f"In DB's ruleset, allow {svc} from the sources that need it.")
+                                for svc, n in (("8080/TCP", 9), ("3306/TCP", 5), ("53/UDP", 1)))
+    assert not needed.xlsx_only and by_pair.xlsx_only and by_port.xlsx_only
     assert by_pair.title == "Uncovered connections by app pair" and by_pair.rows[0][:3] == ("Web", "DB", 15)
     assert as_moved(by_port) == MOVED_PORT_GAPS
-    assert "second table" in _section(doc, "uncovered").intro
+    assert "second table" not in _section(doc, "uncovered").intro
     zh = _build(ctx, lang=Language.ZH_TW)
-    assert _tables(zh, "uncovered")[1].title == "依 port／協定的未涵蓋連線" and "第二張表" in _section(zh, "uncovered").intro
+    assert _tables(zh, "uncovered")[2].title == "依 port／協定的未涵蓋連線" and "第二張表" not in _section(zh, "uncovered").intro
 
 
 def test_users_and_processes_are_not_this_reports_any_more(tmp_path):
@@ -364,7 +365,7 @@ def test_shares_and_counts_rest_on_the_decided_flows(ctx):
     assert kpi["unmanaged_connections"].value == 4 and kpi["admin_open_connections"].value == 2
     assert kpi["unmanaged_connections"].label == "Connections with a decision from unmanaged sources"
     assert kpi["unmanaged_connections"].note == kpi["admin_open_connections"].note == (
-        "Counts only connections with a decision; the ones without are in “Traffic with no decision reported”.")
+        "Counts only connections with a decision; the ones without are in the “Traffic and app dependencies” report.")
     assert (kpi["pb_connections"].value, kpi["blocked_connections"].value) == (30, 0)  # connections, as beside them
 
 
@@ -376,8 +377,8 @@ def test_coverage_table_is_the_three_decisions_and_says_how_many_flows_have_none
     assert [r[1] for r in table.rows] == [3, 1, 0] and [r[2] for r in table.rows] == ["75.0%", "25.0%", "0.0%"]
     assert sum(float(r[2].rstrip("%")) for r in table.rows) == 100.0
     words = _texts(doc, "coverage")
-    assert ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see “Traffic with no "
-            "decision reported”.") in words
+    assert ("Shares count only the flows with a decision. Flows without one: 2 (connections: 60); see the "
+            "“Traffic and app dependencies” report.") in words
     # both directions over decided flows: 3 of 4 into managed hosts, 2 of 3 out of them (with the undecided: 60%, 50%)
     assert "By connections with a decision whose destination is a managed host, 75.0% are allowed by a rule" in words and "66.7%" in words
 
@@ -423,16 +424,16 @@ def test_how_the_score_is_worked_out_says_which_connections_it_counts(ctx):
 
 # ── stage 3b: the flows without a decision have their chapter, and the first page says how many there are ────
 
-def test_undecided_flows_have_their_chapter_before_the_rules_and_a_sentence_on_the_first_page(ctx):
+def test_undecided_flows_point_to_the_traffic_report_in_both_languages(ctx):
     undecided_sample(ctx)
     covered(ctx)
     doc = _build(ctx)
     ids = [s.id for s in doc.sections]
-    assert ids[ids.index("monitor_only") - 1] == "pb" and ids[ids.index("monitor_only") + 1] == "findings"
-    assert doc.caveats == (UNDECIDED_EN,)
-    kinds = _tables(doc, "monitor_only")[0]
-    assert [(r[2], r[3]) for r in kinds.rows] == [(1, 50), (4, 19)]
-    assert _build(ctx, lang=Language.ZH_TW).caveats == (UNDECIDED_ZH,)
+    assert "monitor_only" not in ids and "pb" not in ids
+    assert doc.caveats == (("Flows without a decision: 55.6% of the period's flows (63.3% by connections). The connections "
+                           "by decision here do not include them; the “Traffic and app dependencies” report lists them."),)
+    assert _build(ctx, lang=Language.ZH_TW).caveats == (
+        "期間內有 55.6% 的流量（依連線數是 63.3%）沒有判定；這裡各判定的連線次數不含它們，明細見〈流量與 app 相依〉報表。",)
 
 
 def test_no_undecided_flow_no_chapter_and_no_sentence(ctx):

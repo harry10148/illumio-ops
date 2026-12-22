@@ -24,7 +24,7 @@ ACTION_ORDER: tuple[str, ...] = (
     "legacy_protocols",
     # the other reports, in the order of their builders: policy usage / Rule Hit Count / policy diff, audit,
     # lateral posture, new connections, VEN status, ransomware
-    "unused_rules", "pending_policy", "pending_other", "risky_change",
+    "unused_rules", "pending_policy", "pending_other", "deny_takes_effect", "risky_change",
     "review_events", "change_records", "watch_events", "failed_then_change",
     "lat_detection", "lat_exposure_asset", "lat_pivot_host", "lat_cross_env",
     "new_connections",

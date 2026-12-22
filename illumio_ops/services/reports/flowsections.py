@@ -76,13 +76,15 @@ def window(inp: BuildInput) -> FilterSpec:
     return FilterSpec(start=inp.start, end=inp.end, **base)
 
 
-def decided_note(lang: Language, undecided: Undecided) -> tuple[TextBlock, ...]:
-    """Under a table of the three decisions: the shares count the decided flows, and how many flows have no
-    decision and where they are listed. Nothing when every flow has a decision."""
+def decided_note(lang: Language, undecided: Undecided, *, elsewhere: str | None = None) -> tuple[TextBlock, ...]:
+    """Beside the three decisions: the shares count the decided flows, and how many flows have no decision and where
+    they are listed (`elsewhere`: the report that lists them, for one without the chapter). Nothing when every flow
+    has a decision."""
     if not undecided.flows:
         return ()
-    return (TextBlock(paragraphs=(tr(lang, "rpt_decided_note", flows=f"{undecided.flows:,}",
-                                     connections=f"{undecided.connections:,}"),)),)
+    return (TextBlock(paragraphs=(tr(lang, "rpt_decided_note" if elsewhere is None else "rpt_decided_note_elsewhere",
+                                     flows=f"{undecided.flows:,}", connections=f"{undecided.connections:,}",
+                                     report=elsewhere),)),)
 
 
 def narrowed(spec: FilterSpec, decisions: Sequence[PolicyDecision]) -> FilterSpec | None:
@@ -420,7 +422,10 @@ def undecided_caveat(lang: Language, saw: Seen, *, chapter: bool = True, elsewhe
     flow, and of every connection (the two differ widely: on lab 93% and 30%). chapter=False: the report has no
     monitor-only chapter to point at (readiness), and names the three factors that leave such connections out.
     elsewhere: the report has no such chapter and counts connections by decision (the weekly overview); the
-    sentence names the report that lists these flows. Nothing when every flow has a decision."""
+    sentence names the report that lists these flows. Nothing when every flow has a decision, or nearly every one."""
+    # under 1% both ways it changes no share a reader would act on: said beside the shares only (decided_note)
+    if 100 * saw.undecided.flows < saw.flows and 100 * saw.undecided.connections < saw.connections:
+        return ()
     if not saw.undecided.flows:
         return ()
     shares = {"pct_flows": share_text(lang, saw.undecided.flows, saw.flows),
@@ -434,13 +439,14 @@ def undecided_caveat(lang: Language, saw: Seen, *, chapter: bool = True, elsewhe
 
 
 def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec], saw: Seen, *,
-                         hosts: Mapping[str, HostInfo]) -> tuple[Section, ...]:
+                         hosts: Mapping[str, HostInfo], brief: bool = False) -> tuple[Section, ...]:
     """The chapter "Traffic with no decision reported": the flows the PCE reported no decision for — how many of
     each kind, each kind's busiest sources and destinations, and the hosts with a VEN that appear in them.
     `spec`: the report's flows (several: the rows any of them matches); `saw`: their totals, read by the builder.
     `hosts`: the current inventory. A host's mode is the inventory's, today's, and the column says so: the mode
     stored with a flow is not the flow's. Only a host in Idle now gets a reason (an Idle VEN reports snapshots);
-    the report gives none for the others. Nothing when every flow has a decision (and no read is made)."""
+    the report gives none for the others. Nothing when every flow has a decision (and no read is made). brief: the
+    page says how much there is, and the hosts are in the XLSX (a report of one app, not of the traffic)."""
     u = saw.undecided
     if not u.flows:
         return ()
@@ -476,7 +482,7 @@ def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec
                      Column(key="connections", label=t("rpt_col_connections"), kind="number")),
             rows=tuple((names[e.key], e.flows, e.connections) for e in ends), total_rows=total,
             empty_text=empty, limit_note=t("rpt_limit_top_n", n=MONITOR_TOP) if total > len(ends) else None,
-            host_keys=host_keys(host=(host_key({}, e.key) for e in ends)), host_section="connections")
+            host_keys=host_keys(host=(host_key({}, e.key) for e in ends)), host_section="connections", xlsx_only=True)
     rankings = tuple(
         ranking(title, label, ends, total)
         for flows, title, label, ends, total in (
@@ -503,9 +509,10 @@ def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec
         return t("rpt_mon_end_both" if h.as_source and h.as_destination
                  else "rpt_mon_end_source" if h.as_source else "rpt_mon_end_destination")
     listed = found.managed_hosts
-    blocks: tuple[TableBlock | TextBlock, ...] = (kinds, *rankings)
+    blocks: tuple[TableBlock | TextBlock, ...] = (kinds,)
     if u.managed_flows:
-        blocks += (TextBlock(paragraphs=(t("rpt_mon_hosts_intro"),)), TableBlock(
+        blocks += (*(() if brief else (TextBlock(paragraphs=(t("rpt_mon_hosts_intro"),)),)), TableBlock(
+            xlsx_only=brief,
             title=t("rpt_mon_tbl_hosts"),
             columns=(Column(key="host", label=t("rpt_col_host"), kind="host"),
                      Column(key="mode", label=t("rpt_mon_col_mode_now")),
@@ -517,4 +524,5 @@ def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec
             total_rows=found.managed_hosts_total, empty_text=empty,
             limit_note=(t("rpt_limit_top_n", n=MONITOR_HOSTS) if found.managed_hosts_total > len(listed) else None),
             host_keys=host_keys(host=(host_key({}, h.key) for h in listed))))
-    return (Section(id=MONITOR_ONLY, title=t("rpt_mon_sec"), intro=t("rpt_mon_intro"), blocks=blocks),)
+    # which addresses the flows are between is in the XLSX: the page says how much of it there is and which hosts to see
+    return (Section(id=MONITOR_ONLY, title=t("rpt_mon_sec"), intro=t("rpt_mon_intro"), blocks=(*blocks, *rankings)),)

@@ -4,6 +4,7 @@ from the events the product collected. Actors are users and service accounts onl
 correlated as one person (5.x counted every system event under one "System" actor)."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta
@@ -23,6 +24,7 @@ from illumio_ops.domain.audit import (
     is_draft_change,
     risk_of,
 )
+from illumio_ops.domain.event_catalog import EVENT_DESC_KEYS
 from illumio_ops.domain.findings_rules import SEVERITY_RANK
 from illumio_ops.domain.report import (
     BarBlock,
@@ -35,7 +37,7 @@ from illumio_ops.domain.report import (
     TextBlock,
 )
 from illumio_ops.domain.segment import EventFilter, EventSegment
-from illumio_ops.domain.values import SegmentView, Severity
+from illumio_ops.domain.values import Language, SegmentView, Severity
 from illumio_ops.services.eventsource import (
     USER_KINDS,
     AuditCounts,
@@ -70,6 +72,26 @@ _ACTION_OF = {Severity.CRITICAL: ("review_events", "rpt_act_review_events"),
               Severity.HIGH: ("review_events", "rpt_act_review_events"),
               Severity.MEDIUM: ("change_records", "rpt_act_change_records"),
               Severity.LOW: ("watch_events", "rpt_act_watch_events")}
+
+
+# The events of someone signing in and out: thousands a week with an integration on the PCE, said in one line so that
+# the types table starts with what was done (.106: 4,860 of 5,266).
+ROUTINE = ("user.create_session", "user.pce_session_terminated", "user.login_session_terminated")
+_DESC_ZH = re.compile(r"^當?(?P<what>.+?)時(?:被)?觸發。?$")
+_DESC_EN = re.compile(r"^(?:This event is triggered|Triggers) when (?P<what>.+?)\.?$")
+
+
+def event_name(lang: Language, event_type: str) -> str:
+    """What an event type is, in words, with the PCE's own name beside it to look it up by: from the catalog the alert
+    rules page shows (domain/event_catalog.py). The PCE's name alone for a type it does not describe."""
+    key = EVENT_DESC_KEYS.get(event_type)
+    if key is None:
+        return event_type
+    said = tr(lang, key)
+    m = (_DESC_ZH if lang is Language.ZH_TW else _DESC_EN).match(said)
+    # a name, not the catalog's whole explanation
+    what = re.split("[，：]", m["what"].strip() if m else said.rstrip("。."))[0]
+    return tr(lang, "rpt_aud_event_name", what=what[:1].upper() + what[1:], type=event_type)
 
 
 def _values(c: AuditCounts) -> dict[str, int]:
@@ -184,24 +206,29 @@ def build_audit(inp: BuildInput) -> ReportDocument:
         columns=(Column(key="type", label=t("rpt_aud_col_type")), Column(key="risk", label=t("rpt_aud_col_risk")),
                  Column(key="n", label=t("rpt_aud_col_events"), kind="number"),
                  Column(key="actors", label=t("rpt_aud_col_top_actors"))),
-        rows=tuple((k, severity_name(lang, s.value), n, ", ".join(actors.get(k, ())) or no_user)
+        rows=tuple((event_name(lang, k), severity_name(lang, s.value), n, ", ".join(actors.get(k, ())) or no_user)
                    for k, s, n in risky if s is not None),
         total_rows=len(risky), empty_text=t("rpt_aud_none_attention") if counts.total else none)
-    findings = tuple(Finding(severity=s, title=t("rpt_aud_finding_title", type=k, n=f"{n:,}"),
+    findings = tuple(Finding(severity=s, title=t("rpt_aud_finding_title", type=event_name(lang, k), n=f"{n:,}"),
                              what=t("rpt_aud_finding_what", actors=", ".join(actors.get(k, ())) or no_user),
                              why=t("rpt_aud_finding_why"), action=t(_ACTION_KEYS[s]), action_code=_ACTION_OF[s][0],
                              action_short=t(_ACTION_OF[s][1]))
                      for k, s, n in risky[:ATTENTION_FINDINGS] if s is not None)
 
     # ── event types and trend ───────────────────────────────────────────────
-    types = sorted(counts.by_type.items(), key=lambda kv: (-kv[1], kv[0]))
+    routine = {k: counts.by_type[k] for k in ROUTINE if counts.by_type.get(k)}
+    types = sorted(((k, n) for k, n in counts.by_type.items() if k not in routine), key=lambda kv: (-kv[1], kv[0]))
+    routine_said = (TextBlock(paragraphs=(t(
+        "rpt_aud_routine", n=f"{sum(routine.values()):,}", total=f"{counts.total:,}",
+        types=t("rpt_list_sep").join(f"{k} {n:,}" for k, n in routine.items())),)),) if routine else ()
     type_table = TableBlock(
         title=t("rpt_aud_tbl_types"),
         columns=(Column(key="type", label=t("rpt_aud_col_type")),
                  Column(key="n", label=t("rpt_aud_col_events"), kind="number"),
                  Column(key="risk", label=t("rpt_aud_col_risk"))),
-        rows=tuple((k, n, severity_name(lang, s.value) if (s := risk_of(k)) else "—") for k, n in types[:TOP]),
-        total_rows=len(types), empty_text=none,
+        rows=tuple((event_name(lang, k), n, severity_name(lang, s.value) if (s := risk_of(k)) else "—")
+                   for k, n in types[:TOP]),
+        total_rows=len(types), empty_text=t("rpt_aud_none_types") if routine else none,
         limit_note=t("rpt_limit_top_n", n=TOP) if len(types) > TOP else None)
     per_day: Counter[str] = Counter()
     for minute, n in counts.by_minute.items():
@@ -250,6 +277,21 @@ def build_audit(inp: BuildInput) -> ReportDocument:
                  Column(key="host", label=t("rpt_col_host")), Column(key="status", label=t("rpt_aud_col_status"))),
         rows=tuple((r.timestamp.isoformat(), r.event_type, r.created_by_name or "—", event_status_name(lang, r.status)) for r in agent_rows),
         total_rows=now_v["agent_security"], empty_text=t("rpt_aud_none_agent") if counts.total else none,
+        xlsx_only=bool(agent_rows),
+        limit_note=t("rpt_aud_newest_n", n=DETAIL_ROWS) if agent_more else None)
+
+    # one row per event type and host: the same host's records of one day are one thing to ask about
+    per_host: dict[tuple[str, str], list[EventRow]] = {}
+    for r in agent_rows:
+        per_host.setdefault((r.event_type, r.created_by_name or "—"), []).append(r)
+    agent_hosts = TableBlock(
+        title=t("rpt_aud_tbl_agent_hosts"),
+        columns=(Column(key="host", label=t("rpt_col_host")), Column(key="type", label=t("rpt_aud_col_type")),
+                 Column(key="n", label=t("rpt_aud_col_events"), kind="number"),
+                 Column(key="last", label=t("rpt_aud_col_last"), kind="time")),
+        rows=tuple((host, event_name(lang, k), len(rows), max(r.timestamp for r in rows).isoformat())
+                   for (k, host), rows in sorted(per_host.items(), key=lambda kv: (-len(kv[1]), kv[0]))),
+        total_rows=len(per_host), empty_text=t("rpt_aud_none_agent") if counts.total else none,
         limit_note=t("rpt_aud_newest_n", n=DETAIL_ROWS) if agent_more else None)
 
     # ── brute force ─────────────────────────────────────────────────────────
@@ -303,7 +345,7 @@ def build_audit(inp: BuildInput) -> ReportDocument:
                                   else (t("rpt_cust_no_links"),))),
         sections=(Section(id="attention", title=t("rpt_aud_sec_attention"), intro=t("rpt_aud_attention_intro"),
                           blocks=(attention,)),
-                  Section(id="types", title=t("rpt_aud_sec_types"), blocks=(type_table, trend)),
+                  Section(id="types", title=t("rpt_aud_sec_types"), blocks=(*routine_said, type_table, trend)),
                   Section(id="users", title=t("rpt_aud_sec_users"), intro=t("rpt_aud_users_intro"),
                           blocks=(users, failed_table)),
                   Section(id="failed_then_change", title=t("rpt_aud_sec_failed_change"),
@@ -313,7 +355,7 @@ def build_audit(inp: BuildInput) -> ReportDocument:
                   Section(id="policy", title=t("rpt_aud_sec_policy"), blocks=(policy,),
                           workbench_link=link((PROVISION,), DETAIL_ROWS)),
                   Section(id="agent", title=t("rpt_aud_sec_agent"),
-                          blocks=(agent, TextBlock(paragraphs=(t("rpt_aud_agent_see"),))),
+                          blocks=(agent_hosts, agent, TextBlock(paragraphs=(t("rpt_aud_agent_see"),))),
                           workbench_link=link(AGENT_SECURITY, DETAIL_ROWS)),
                   Section(id="brute_force", title=t("rpt_aud_sec_brute"), intro=t("rpt_aud_brute_intro"),
                           blocks=(brute,), workbench_link=link((AUTH_FAILED,), DETAIL_ROWS))))
