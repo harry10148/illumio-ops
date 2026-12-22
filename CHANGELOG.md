@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
-## [Unreleased]
+## [6.23.1] - 2026-12-22
 
 ### Changed
 
@@ -19,6 +19,7 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 
 - The browser's Back and Forward ask before they leave a changed form, as links and tabs do.
 - Lateral movement settings: a management port just added is shown before the settings are saved.
+- Lateral movement settings: a built-in port removed and then added by hand can be saved; it was refused.
 
 ## [6.23.0] - 2026-12-22
 
