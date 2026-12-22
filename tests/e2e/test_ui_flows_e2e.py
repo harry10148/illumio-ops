@@ -191,7 +191,7 @@ def test_an_unknown_address_is_said(context, live_app):
     page.goto(live_app.url + "/no-such-page")
     expect(page.locator("[data-role=not-found]")).to_contain_text("/no-such-page")
     page.goto(live_app.url + "/system")  # the System menu's own address opens its first page
-    expect(page).to_have_url(live_app.url + "/system/collection")
+    expect(page).to_have_url(live_app.url + "/system/pce")
 
 
 def test_a_refused_value_says_what_is_wrong_beside_it(context, live_app):

@@ -469,12 +469,15 @@ def test_recent_shows_conclusion(context, live_app):
     expect(cell).to_contain_text("New connections this period:")
 
 
-def test_schedules_tab_holds_the_settings(context, live_app):
+def test_the_settings_have_their_own_tab(context, live_app):
     page = context.new_page()
     sign_in(page, live_app.url)
     page.goto(live_app.url + "/system/reports")
-    page.wait_for_url("**/reports?tab=schedules")
+    page.wait_for_url("**/reports?tab=settings")
     expect(page.locator("[data-role=report-settings]")).to_have_count(1)
+    expect(page.locator("[data-role=report-retention]")).to_contain_text("kept for 90 days")
+    page.click("[data-tab=schedules]")
+    expect(page.locator("[data-role=report-settings]")).to_have_count(0)
 
 
 def test_reports_no_overflow_760(narrow_context, live_app):

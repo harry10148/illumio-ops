@@ -35,11 +35,6 @@ class RulesView(BaseModel):
     retention_days: int  # alert records kept; 0 = forever
 
 
-class RetentionUpdate(BaseModel):
-    revision: int
-    retention_days: int = Field(ge=0, le=3650)
-
-
 class EvaluateRequested(BaseModel):
     jobs: list[str]  # the scheduled jobs asked to run now
     requested_at: datetime
@@ -106,7 +101,6 @@ OP_TEST = operation("alert_rules.test", "POST", "/api/alert-rules/test", RuleTes
 OP_CHOICES = operation("alert_rules.condition_choices", "GET", "/api/alert-rules/condition-choices", None,
                        ConditionChoices)
 OP_RESET = operation("alert_rules.reset_state", "POST", "/api/alert-rules/<rule_id>/reset-state", None, RulesView)
-OP_RETENTION = operation("alert_rules.retention", "PUT", "/api/alert-rules/retention", RetentionUpdate, RulesView)
 OP_EVALUATE = operation("alert_rules.evaluate_now", "POST", "/api/alert-rules/evaluate-now", None, EvaluateRequested)
 OP_EVENT_CATALOG = operation("alert_rules.event_catalog", "GET", "/api/alert-rules/event-catalog", None, EventCatalog)
 OP_PACK_RULES = operation("alert_rules.pack_rules", "GET", "/api/alert-rules/pack-rules", None, PackRules)
@@ -234,12 +228,6 @@ def reset_state(rule_id: str) -> RulesView:
     if not any(r.id == rule_id for r in ctx.settings.current().alerts.rules):
         raise ApiFailure(404, "not_found", "err_not_found")
     reset_rule_state(ctx, rule_id)
-    return _view()
-
-
-@api_route(bp, OP_RETENTION)
-def set_retention(body: RetentionUpdate) -> RulesView:
-    get_ctx().settings.update(body.revision, lambda d: d["alerts"].__setitem__("retention_days", body.retention_days))
     return _view()
 
 

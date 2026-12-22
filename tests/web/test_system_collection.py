@@ -20,6 +20,20 @@ def test_get_and_update_collection(client, ctx):
     assert r.status_code == 200 and ctx.settings.current().collection.traffic_interval_seconds == 900
 
 
+def test_how_long_alerts_and_reports_are_kept_is_saved_with_the_collection(client, ctx):
+    """One page and one save: refused together too, so nothing is half saved."""
+    login(client)
+    data = client.get("/api/system/collection", environ_overrides=LOCAL).get_json()["data"]
+    assert (data["alert_retention_days"], data["report_retention_days"]) == (90, 90)
+    bad = {**data, "alert_retention_days": 30, "report_retention_days": 0}
+    assert _send(client, "PUT", "/api/system/collection", bad).status_code == 400
+    assert ctx.settings.current().alerts.retention_days == 90
+    r = _send(client, "PUT", "/api/system/collection", {**data, "alert_retention_days": 30, "report_retention_days": 60})
+    assert r.status_code == 200
+    s = ctx.settings.current()
+    assert (s.alerts.retention_days, s.reports.retention_days) == (30, 60)
+
+
 def test_collection_update_reschedules_and_sets_rate(client, ctx):
     from illumio_ops.jobs.scheduler import build_scheduler
     login(client)

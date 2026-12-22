@@ -68,8 +68,10 @@ def test_system_subnav_order(context, live_app):
     page.click(".sidenav .nav-item[data-nav='/system']")
     page.locator(".subnav-item").first.wait_for()
     names = [n.strip() for n in page.locator(".subnav-item").all_inner_texts()]
-    assert names[:3] == ["Modes and data sources", "PCE connection", "Lateral movement settings"]
-    assert names[-1] == "Display" and "Notification channels" not in names and "Report settings" not in names
+    assert names[:3] == ["PCE connection", "Modes and data sources", "Lateral movement settings"]  # set up in this order
+    groups = page.locator(".subnav-group")
+    assert [n.strip() for n in groups.nth(1).locator(".subnav-item").all_inner_texts()] == ["Background jobs", "Logs"]
+    assert "Notification channels" not in names and "Report settings" not in names
 
 
 def test_modes_page_disk_and_760(narrow_context, live_app):

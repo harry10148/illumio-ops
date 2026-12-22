@@ -98,13 +98,17 @@ function NotFound() {
   );
 }
 
-/** The System page's own list: every system page, in the order the spec gives (§3). */
+/** The System page's own list: what is set, and apart from it what only shows how things are going. */
 function SystemNav() {
+  const pages = navItems("system");
   return (
     <nav className="subnav" aria-label={t("nav_system")}>
       <span className="subnav-title" aria-hidden="true">{t("nav_system")}</span>
-      {navItems("system").map((item) => (
-        <NavLink key={item.path} to={item.path} className="subnav-item">{t(item.labelKey)}</NavLink>
+      {([["nav_system_settings", pages.filter((p) => !p.state)], ["nav_system_state", pages.filter((p) => p.state)]] as const).map(([key, own]) => (
+        <div key={key} className="subnav-group" role="group" aria-label={t(key)}>
+          <span className="subnav-label" aria-hidden="true">{t(key)}</span>
+          {own.map((item) => <NavLink key={item.path} to={item.path} className="subnav-item">{t(item.labelKey)}</NavLink>)}
+        </div>
       ))}
     </nav>
   );

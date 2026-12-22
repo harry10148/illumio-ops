@@ -98,4 +98,4 @@ export function Logs() {
   );
 }
 
-registerNav({ section: "system", path: "/system/logs", labelKey: "nav_system_logs", order: 70, component: Logs });
+registerNav({ section: "system", path: "/system/logs", labelKey: "nav_system_logs", order: 70, state: true, component: Logs });

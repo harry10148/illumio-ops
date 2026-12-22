@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { ReportSettingsView } from "../../api/generated";
@@ -11,19 +11,17 @@ import { RhcSection } from "./RhcSection";
 export function ReportSettings({ embedded = false }: { embedded?: boolean }) {
   const [view, setView] = useState<ReportSettingsView | null>(null);
   const [url, setUrl] = useState("");
-  const [days, setDays] = useState(90);
   const [error, setError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  useUnsavedChanges(Boolean(view && (url !== view.gui_external_url || days !== view.retention_days)), formRef);
+  useUnsavedChanges(Boolean(view && (url !== view.gui_external_url)), formRef);
 
   useEffect(() => {
     void call("system.reports.get").then((env) => {
       if (env.ok && env.data) {
         setView(env.data);
         setUrl(env.data.gui_external_url);
-        setDays(env.data.retention_days);
       } else setError(env.error);
     });
   }, []);
@@ -32,12 +30,11 @@ export function ReportSettings({ embedded = false }: { embedded?: boolean }) {
     e.preventDefault();
     if (!view) return;
     setBusy(true);
-    const env = await call("system.reports.update", { revision: view.revision, gui_external_url: url, retention_days: days });
+    const env = await call("system.reports.update", { revision: view.revision, gui_external_url: url, retention_days: view.retention_days });
     setBusy(false);
     if (env.ok && env.data) {
       setView(env.data);
       setUrl(env.data.gui_external_url);
-      setDays(env.data.retention_days);
       setError(null);
       setSaved(true);
     } else {
@@ -58,12 +55,9 @@ export function ReportSettings({ embedded = false }: { embedded?: boolean }) {
               onChange={(e) => { setUrl(e.target.value); setSaved(false); }} />
             <span className="hint">{t("gui_reports_external_url_hint")}</span>
           </label>
-          <label>
-            {t("gui_reports_retention")}
-            <input name="retention_days" type="number" min={1} max={3650} value={days}
-              onChange={(e) => { setDays(Number(e.target.value)); setSaved(false); }} />
-            <span className="hint">{t("gui_reports_retention_hint")}</span>
-          </label>
+          <p className="hint span-all" data-role="report-retention">
+            {t("gui_reports_retention_now", { n: String(view.retention_days) })} <Link to="/system/collection#retention">{t("retention_change")}</Link>
+          </p>
           <div className="actions span-all">
             <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
             {saved && <span className="form-ok" role="status">{t("saved_ok")}</span>}
@@ -75,9 +69,9 @@ export function ReportSettings({ embedded = false }: { embedded?: boolean }) {
   );
 }
 
-/** Report settings (retention, the link address, Rule Hit Count) moved to Reports › Scheduled delivery (spec §4.7). */
+/** Report settings (retention, the link address, Rule Hit Count) live on a tab of the Reports page. */
 function ReportSettingsRedirect() {
-  return <Navigate to="/reports?tab=schedules" replace />;
+  return <Navigate to="/reports?tab=settings" replace />;
 }
 
 registerNav({ section: "system", path: "/system/reports", labelKey: "nav_system_reports", order: 90,

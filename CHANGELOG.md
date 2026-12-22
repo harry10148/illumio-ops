@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Changed
+
+- How long everything is kept is set in one place, Modes and data sources, and saved together: traffic, events, archives,
+  alert records and reports. The alert rules and the reports pages say the number and link there. The API operation
+  `alert_rules.retention` is gone; `system.collection.update` takes both numbers.
+- Reports: the address for links in emails and Rule Hit Count have a Settings tab; they were under the schedules.
+- System: the pages that set something and those that only show how things are going are listed apart, and the PCE
+  connection comes first. What collection has read, its gaps and its state are one card.
+
+### Fixed
+
+- The traffic report said its thresholds could be changed in the report settings; they cannot.
+
 ## [6.25.0] - 2026-12-23
 
 ### Added

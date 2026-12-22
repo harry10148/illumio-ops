@@ -203,9 +203,9 @@ def test_alert_retention_zero_keeps_alerts_forever(client, ctx):
 
     from illumio_ops.services.alerts.retention import run_alert_retention
     login(client)
-    data = rules(client)
-    r = put(client, "/api/alert-rules/retention", {"revision": data["revision"], "retention_days": 0})
-    assert r.status_code == 200 and r.get_json()["data"]["retention_days"] == 0
+    kept = client.get("/api/system/collection", environ_overrides=LOCAL).get_json()["data"]
+    r = put(client, "/api/system/collection", {**kept, "alert_retention_days": 0})
+    assert r.status_code == 200 and rules(client)["retention_days"] == 0
     assert ctx.settings.current().alerts.retention_days == 0
     with ctx.db() as conn:
         conn.execute("INSERT INTO alerts (id, pce_url, org_id, rule_id, rule_type, rule_name, pack_key, severity, "
@@ -217,8 +217,8 @@ def test_alert_retention_zero_keeps_alerts_forever(client, ctx):
     assert run_alert_retention(ctx) == 0
     with ctx.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 1
-    bad = put(client, "/api/alert-rules/retention", {"revision": rules(client)["revision"], "retention_days": -1})
-    assert bad.status_code == 400
+    bad = put(client, "/api/system/collection", {**r.get_json()["data"], "alert_retention_days": -1})
+    assert bad.status_code == 400 and bad.get_json()["error"]["field"] == "alert_retention_days"
 
 
 def test_evaluate_now_asks_the_existing_jobs_to_run(client, ctx):

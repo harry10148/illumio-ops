@@ -73,8 +73,6 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
   const [confirm, setConfirm] = useState<PackMode | null>(null);
   const [resetting, setResetting] = useState<string | null>(null);
   const [evaluated, setEvaluated] = useState<EvaluateRequested | null>(null);
-  const [keep, setKeep] = useState("");
-  const [keepSaved, setKeepSaved] = useState(false);
   const [query, setQuery] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -86,7 +84,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     void Promise.all([call("alert_rules.list"), call("alert_rules.pack_rules"), call("alert_rules.condition_choices")])
       .then(([rules, builtins, conditionChoices]) => {
-        if (rules.ok && rules.data) { setView(rules.data); setKeep(String(rules.data.retention_days)); }
+        if (rules.ok && rules.data) { setView(rules.data); }
         else setError(rules.error);
         if (builtins.ok && builtins.data) setPack(builtins.data.rules);
         else setError(builtins.error);
@@ -125,12 +123,6 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
     const env = await call("alert_rules.evaluate_now");
     if (env.ok && env.data) { setEvaluated(env.data); setError(null); }
     else { setEvaluated(null); setError(env.error); }
-  }
-  async function saveKeep() {
-    if (!view) return;
-    const env = await call("alert_rules.retention", { revision: view.revision, retention_days: Number(keep) });
-    if (env.ok && env.data) { setView(env.data); setError(null); setKeepSaved(true); }
-    else { setError(env.error); setKeepSaved(false); }
   }
   async function applyPack(mode: PackMode) {
     if (!view) return;
@@ -278,13 +270,10 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
           </div>
         </section>;
       })}
-      {view && <div className="card row rules-retention" data-role="retention">
-        <label>{t("rules_retention")} <input name="alert_retention_days" type="number" min={0} max={3650} className="narrow" value={keep}
-          onChange={(e) => { setKeep(e.target.value); setKeepSaved(false); }} /></label>
-        <span className="hint">{/^\d+$/.test(keep) && Number(keep) === 0 ? t("rules_retention_forever") : t("rules_retention_hint")}</span>
-        <button type="button" className="btn-quiet" disabled={!/^\d+$/.test(keep)} onClick={() => void saveKeep()}>{t("btn_save")}</button>
-        {keepSaved && <span className="form-ok" role="status">{t("saved_ok")}</span>}
-      </div>}
+      {view && <p className="hint" data-role="retention">
+        {view.retention_days === 0 ? t("rules_retention_forever") : t("rules_retention_now", { n: String(view.retention_days) })}{" "}
+        <Link to="/system/collection#retention">{t("retention_change")}</Link>
+      </p>}
     </section>
   );
 }

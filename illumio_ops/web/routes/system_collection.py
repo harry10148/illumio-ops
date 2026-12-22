@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from flask import Blueprint
 from pydantic import BaseModel, Field
@@ -27,11 +27,16 @@ from illumio_ops.web.contract import ApiFailure, Empty, api_route, operation
 class CollectionView(BaseModel):
     revision: int
     settings: CollectionSettings
+    # How long everything is kept is set on one page (2026-12-23: it was on three).
+    alert_retention_days: int
+    report_retention_days: int
 
 
 class CollectionUpdate(BaseModel):
     revision: int
     settings: CollectionSettings
+    alert_retention_days: int = Field(ge=0, le=3650)  # 0 = forever
+    report_retention_days: int = Field(ge=1, le=3650)
 
 
 BackfillSources = Literal["both", "events", "traffic"]
@@ -101,7 +106,8 @@ bp = Blueprint("system_collection", __name__)
 
 def _view() -> CollectionView:
     s = get_ctx().settings.current()
-    return CollectionView(revision=s.revision, settings=s.collection)
+    return CollectionView(revision=s.revision, settings=s.collection, alert_retention_days=s.alerts.retention_days,
+                          report_retention_days=s.reports.retention_days)
 
 
 @api_route(bp, OP_GET)
@@ -112,7 +118,13 @@ def get_collection() -> CollectionView:
 @api_route(bp, OP_UPDATE)
 def update_collection(body: CollectionUpdate) -> CollectionView:
     ctx = get_ctx()
-    new = ctx.settings.update(body.revision, lambda d: d.__setitem__("collection", body.settings.model_dump(mode="json")))
+
+    def mutate(d: dict[str, Any]) -> None:
+        d["collection"] = body.settings.model_dump(mode="json")
+        d["alerts"]["retention_days"] = body.alert_retention_days
+        d["reports"]["retention_days"] = body.report_retention_days
+
+    new = ctx.settings.update(body.revision, mutate)
     if ctx.scheduler is not None:
         apply_schedule(ctx.scheduler, new)
     if ctx.rate_limiter is not None:

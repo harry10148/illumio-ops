@@ -1,14 +1,15 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
-import type { CollectionMode, CollectionSettings, CollectionStatus, SourceStatus } from "../../api/generated";
+import type { CollectionMode, CollectionSettings, CollectionStatus, CollectionView, SourceStatus } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { today } from "../../time";
 import { Purpose } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { useUnsavedChanges } from "../../shell/unsaved";
-import { GAP_KIND_KEYS, Modes, SOURCE_KEYS } from "./Modes";
+import { AllGaps, DataFacts, DiskParts, GAP_KIND_KEYS, ModeCards, SOURCE_KEYS, useDataStatus } from "./Modes";
 
 type BackfillSources = "both" | "events" | "traffic";
 const CLEAR_WORD = "CLEAR";  // the server's word (system_collection.CLEAR_WORD), the same in every language
@@ -92,9 +93,12 @@ interface Form {
   baseline_days: string;
   archive_enabled: boolean;
   archive_days: string;
+  alert_days: string;
+  report_days: string;
 }
 
-function toForm(c: CollectionSettings): Form {
+function toForm(v: CollectionView): Form {
+  const c = v.settings;
   return {
     enabled: c.enabled,
     mode: c.mode ?? "full",
@@ -110,6 +114,8 @@ function toForm(c: CollectionSettings): Form {
     baseline_days: String(c.retention.baseline_days),
     archive_enabled: c.archive.enabled,
     archive_days: String(c.archive.retention_days),
+    alert_days: String(v.alert_retention_days),
+    report_days: String(v.report_retention_days),
   };
 }
 
@@ -169,8 +175,8 @@ export function Collection() {
     void call("system.collection.get").then((env) => {
       if (env.ok && env.data) {
         setRevision(env.data.revision);
-        setForm(toForm(env.data.settings));
-        setLoadedForm(toForm(env.data.settings));
+        setForm(toForm(env.data));
+        setLoadedForm(toForm(env.data));
       } else setError(env.error);
     });
     void refresh();
@@ -188,12 +194,13 @@ export function Collection() {
     e.preventDefault();
     if (!form || revision === null) return;
     setBusy(true);
-    const env = await call("system.collection.update", { revision, settings: fromForm(form) });
+    const env = await call("system.collection.update", { revision, settings: fromForm(form),
+      alert_retention_days: Number(form.alert_days.trim() || NaN), report_retention_days: Number(form.report_days.trim() || NaN) });
     setBusy(false);
     if (env.ok && env.data) {
       setRevision(env.data.revision);
-      setForm(toForm(env.data.settings));
-      setLoadedForm(toForm(env.data.settings));
+      setForm(toForm(env.data));
+      setLoadedForm(toForm(env.data));
       setError(null);
       setSaved(true);
     } else {
@@ -256,23 +263,33 @@ export function Collection() {
     setSaved(false);
   };
 
-  const num = (key: keyof Form, text: string) => (
+  const num = (key: keyof Form, text: string, hint?: ReactNode) => (
     <label>
       {text}
       <input name={key} inputMode="numeric" value={String(form?.[key] ?? "")}
              onChange={(e) => set(key, e.target.value as Form[typeof key])} />
+      {hint && <span className="hint">{hint}</span>}
     </label>
   );
+  const { data, error: dataError } = useDataStatus(JSON.stringify([status?.open_gaps, status?.mode, status?.binding_host,
+    status?.sources.find((s) => s.source === "backfill")?.last_ok_at]));
+  // the alert rules and the reports pages send the reader here for how long they are kept
+  const { hash } = useLocation();
+  const loaded = form !== null && data !== null;
+  useEffect(() => {
+    if (loaded && hash === "#retention") document.getElementById("retention")?.scrollIntoView({ block: "start" });
+  }, [loaded, hash]);
 
   return (
     <section className="page stack">
       <div className="page-title"><h1>{t("nav_system_collection")}</h1><Purpose>{t("purpose_system_collection")}</Purpose></div>
-      <Modes stamp={JSON.stringify([status?.open_gaps, status?.mode, status?.binding_host,
-        status?.sources.find((s) => s.source === "backfill")?.last_ok_at])}>
+      {dataError && <p className="form-error" role="alert">{t(dataError.message_key, dataError.params)}</p>}
+      {data && <ModeCards data={data} />}
       {form && (
-        <form ref={formRef} className="card form-grid" onSubmit={save} data-role="collection-settings">
-          <h2 className="span-all">{t("collection_settings_title")}</h2>
-          <label className="check">
+        <form ref={formRef} className="card stack" onSubmit={save} data-role="collection-settings">
+          <h2>{t("collection_settings_title")}</h2>
+          <div className="form-grid">
+          <label className="check span-all">
             <input type="checkbox" name="enabled" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
             {t("collection_enabled")}
           </label>
@@ -283,22 +300,32 @@ export function Collection() {
             </select>
             <span className="hint">{t(MODES.find((m) => m.value === form.mode)?.hintKey ?? "mode_full_hint")}</span>
           </label>
+          </div>
+          <h3>{t("collection_group_reading")}</h3>
+          <div className="form-grid">
           {num("traffic_min", t("collection_traffic_minutes"))}
           {num("events_min", t("collection_events_minutes"))}
           {num("inventory_min", t("collection_inventory_minutes"))}
           {num("rate", t("collection_rate_limit"))}
           {num("backfill_days", t("collection_backfill_days"))}
           {num("disk_gb", t("collection_disk_warn_gb"))}
+          </div>
+          <h3 id="retention">{t("collection_group_retention")}</h3>
+          <div className="form-grid" data-role="retention">
           {num("flow_days", t("retention_flow_days"))}
           {num("event_days", t("retention_event_days"))}
           {num("rollup_days", t("retention_rollup_days"))}
           {num("baseline_days", t("retention_baseline_days"))}
+          {num("alert_days", t("rules_retention"), t(form.alert_days.trim() === "0" ? "rules_retention_forever" : "rules_retention_hint"))}
+          {num("report_days", t("gui_reports_retention"), t("gui_reports_retention_hint"))}
           <label className="check">
             <input type="checkbox" name="archive_enabled" checked={form.archive_enabled}
                    onChange={(e) => set("archive_enabled", e.target.checked)} />
             {t("archive_enabled")}
           </label>
           {num("archive_days", t("archive_retention_days"))}
+          </div>
+          <p className="hint">{t("retention_dlq_elsewhere")} <Link to="/siem">{t("nav_siem")}</Link></p>
           {error && (
             <div className="form-error" role="alert">
               {settingsError(error)}
@@ -310,52 +337,61 @@ export function Collection() {
           </div>
         </form>
       )}
-      </Modes>
-      {status && (
-        <div className="card" data-role="collection-status">
-          <h2>{t("collection_status_title")}</h2>
-          {!status.enabled && <p className="notice">{t("collection_disabled")}</p>}
-          {!status.pce_configured && <p className="notice">{t("collection_pce_missing")}</p>}
-          {status.binding_host && <p className="hint">{t("collection_bound_to", { host: status.binding_host })}</p>}
-          <ul className="status-list">
-            {status.sources.map((s) => {
-              const line = sourceLine(s);
-              return (
-                <li key={s.source} data-source={s.source}>
-                  <span className="status-name">{label(SOURCE_KEYS, s.source)}</span>
-                  <span className="badge" data-tone={line.tone}>{line.text}</span>
-                  {s.last_ok_at && <span className="hint">{t("collection_last_ok", { at: formatTime(s.last_ok_at, lang) })}</span>}
-                  {s.consecutive_failures > 0 && s.last_error && <span className="hint">{s.last_error}</span>}
-                </li>
-              );
-            })}
-          </ul>
-          <p className="hint">
-            {t("capacity_line", { db: bytes(status.db_bytes), free: bytes(status.disk_free_bytes) })}
-            {status.disk_low && <span className="badge" data-tone="warn">{t("capacity_low")}</span>}
-          </p>
-        </div>
-      )}
-      {status && (
-        <div className="card" data-role="collection-gaps">
-          <h2>{t("collection_gaps_title")}</h2>
-          {status.open_gaps.length === 0 ? (
-            <p className="muted">{t("collection_gaps_none")}</p>
-          ) : (
+      <div className="card stack" data-role="data-status">
+        <h2>{t("collection_state_title")}</h2>
+        {status && (
+          <div data-role="collection-status">
+            {!status.enabled && <p className="notice">{t("collection_disabled")}</p>}
+            {!status.pce_configured && <p className="notice">{t("collection_pce_missing")}</p>}
+            {status.binding_host && <p className="hint">{t("collection_bound_to", { host: status.binding_host })}</p>}
             <ul className="status-list">
-              {status.open_gaps.map((g) => (
-                <li key={`${g.source}-${g.window_start}`} data-kind={g.kind}>
-                  {t("gap_line", {
-                    source: label(SOURCE_KEYS, g.source),
-                    start: formatTime(g.window_start, lang),
-                    end: formatTime(g.window_end, lang),
-                    kind: label(GAP_KIND_KEYS, g.kind),
-                  })}
-                </li>
-              ))}
+              {status.sources.map((s) => {
+                const line = sourceLine(s);
+                return (
+                  <li key={s.source} data-source={s.source}>
+                    <span className="status-name">{label(SOURCE_KEYS, s.source)}</span>
+                    <span className="badge" data-tone={line.tone}>{line.text}</span>
+                    {s.last_ok_at && <span className="hint">{t("collection_last_ok", { at: formatTime(s.last_ok_at, lang) })}</span>}
+                    {s.consecutive_failures > 0 && s.last_error && <span className="hint">{s.last_error}</span>}
+                  </li>
+                );
+              })}
             </ul>
-          )}
-          {status.open_gaps_truncated && <p className="hint">{t("collection_gaps_more")}</p>}
+          </div>
+        )}
+        {data && <DataFacts data={data} />}
+        {status && (
+          <div data-role="collection-gaps">
+            <h3>{t("collection_gaps_title")}</h3>
+            {status.open_gaps.length === 0 ? (
+              <p className="muted">{t("collection_gaps_none")}</p>
+            ) : (
+              <ul className="status-list">
+                {status.open_gaps.map((g) => (
+                  <li key={`${g.source}-${g.window_start}`} data-kind={g.kind}>
+                    {t("gap_line", {
+                      source: label(SOURCE_KEYS, g.source),
+                      start: formatTime(g.window_start, lang),
+                      end: formatTime(g.window_end, lang),
+                      kind: label(GAP_KIND_KEYS, g.kind),
+                    })}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {status.open_gaps_truncated && <p className="hint">{t("collection_gaps_more")}</p>}
+          </div>
+        )}
+        {data && <AllGaps data={data} />}
+      </div>
+      {(data || status) && (
+        <div className="card stack" data-role="disk">
+          <h2>{t("modes_disk_title")}</h2>
+          <dl className="kv-list">
+            {data && <DiskParts data={data} />}
+            {status && <><dt>{t("modes_disk_free")}</dt>
+              <dd className="num">{bytes(status.disk_free_bytes)} {status.disk_low && <span className="badge" data-tone="warn">{t("capacity_low")}</span>}</dd></>}
+          </dl>
         </div>
       )}
       {status && (
@@ -447,4 +483,4 @@ export function Collection() {
   );
 }
 
-registerNav({ section: "system", path: "/system/collection", labelKey: "nav_system_collection", order: 10, component: Collection });
+registerNav({ section: "system", path: "/system/collection", labelKey: "nav_system_collection", order: 20, component: Collection });

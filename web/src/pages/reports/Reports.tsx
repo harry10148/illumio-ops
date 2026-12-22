@@ -31,7 +31,7 @@ function dayBefore(date: string, days: number): string {
 }
 
 const LONG_SECONDS = 120;  // the last report of a type took at least this long: the generate panel says how long
-type Tab = "templates" | "schedules" | "produced";
+type Tab = "templates" | "schedules" | "produced" | "settings";
 
 function GenerateForm({ entry, catalog, onDone, customId, readsFlows = true }: {
   entry: CatalogEntry; catalog: Catalog; onDone: () => void; customId?: number;
@@ -491,7 +491,7 @@ export function Reports() {
   const highlight = params.get("id") ? Number(params.get("id")) : null;
   const raw = params.get("tab");
   // An email link names a report (?id=): it opens on the produced list
-  const tab: Tab = raw === "schedules" ? "schedules" : raw === "produced" || params.get("id") ? "produced" : "templates";
+  const tab: Tab = raw === "schedules" || raw === "settings" ? raw : raw === "produced" || params.get("id") ? "produced" : "templates";
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<ReportPage | null>(null);
@@ -547,13 +547,12 @@ export function Reports() {
       <PageHead title={t("nav_reports")} purpose={t("purpose_reports")} />
       <Tabs id="reports" value={tab} label={t("nav_reports")} onChange={(id) => { if (id !== tab && confirmLeave()) setParams(id === "templates" ? {} : { tab: id }); }}
             items={[tabItem("templates", "rpt_tab_templates"), tabItem("schedules", "gui_reports_tab_schedules"),
-                    tabItem("produced", "rpt_tab_produced")]} />
+                    tabItem("produced", "rpt_tab_produced"), tabItem("settings", "rpt_tab_settings")]} />
       <TabPanel id="reports" value={tab} className="stack">
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
       {tab === "schedules" && (
         <>
           {catalog && <Schedules catalog={catalog} />}
-          <ReportSettings embedded />
         </>
       )}
       {tab === "templates" && (
@@ -568,6 +567,7 @@ export function Reports() {
         </>
       )}
       {tab === "produced" && list}
+      {tab === "settings" && <ReportSettings embedded />}
       </TabPanel>
     </section>
   );

@@ -620,11 +620,17 @@ def test_rules_page_holds_resets_evaluates_and_keeps(context, live_app):
         expect(page.locator("[data-role=evaluate-requested]")).to_contain_text("Requested at")
         assert live_app.ctx.scheduler.get_job("collect_events").next_run_time <= datetime.now(UTC)
         keep = page.locator("[data-role=retention]")
-        keep.locator("input[name=alert_retention_days]").fill("0")
-        expect(keep).to_contain_text("kept forever")
-        keep.get_by_role("button", name="Save").click()
-        expect(keep.get_by_role("status")).to_be_visible()
+        expect(keep).to_contain_text("kept for 90 days")
+        keep.locator("a").click()
+        kept = page.locator("[data-role=collection-settings] [data-role=retention]")
+        expect(kept.locator("input[name=alert_days]")).to_be_in_viewport()
+        kept.locator("input[name=alert_days]").fill("0")
+        expect(kept).to_contain_text("kept forever")
+        page.locator("[data-role=collection-settings] button[type=submit]").click()
+        expect(page.locator("[data-role=collection-settings] .form-ok")).to_be_visible()
         assert live_app.ctx.settings.current().alerts.retention_days == 0
+        page.goto(f"{live_app.url}/alert-rules")
+        expect(page.locator("[data-role=retention]")).to_contain_text("kept forever")
     finally:
         live_app.ctx.scheduler = None
 

@@ -11,7 +11,7 @@ def _configure(live_app, fake_pce, **pce):
 
 def _open(page, live_app):
     sign_in(page, live_app.url)
-    page.goto(f"{live_app.url}/reports?tab=schedules")
+    page.goto(f"{live_app.url}/reports?tab=settings")
     page.wait_for_selector("[data-role=rhc-state]")
 
 
