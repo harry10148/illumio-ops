@@ -22,7 +22,7 @@ def test_flows_carries_only_indexes_with_readers(tmp_path):
     """Every index costs a random write per stored record; P6 adds what its measured queries need."""
     with FlowDb(tmp_path / "flows.sqlite").connect() as conn:
         names = {n for n in _indexes(conn) if not n.startswith("sqlite_autoindex")}
-    assert names == {"ix_flows_conn", "ix_flows_tuple", "ix_flows_last", "ix_flows_long"}
+    assert names == {"ix_flows_conn", "ix_flows_tuple", "ix_flows_last", "ix_flows_long", "ix_flows_port"}
 
 
 def test_time_range_reads_use_the_time_index(tmp_path):

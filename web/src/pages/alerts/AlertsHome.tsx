@@ -10,7 +10,7 @@ import { DataTable, DetailPane, KpiStrip, PageHead, Segmented, SeverityTag, Tag,
 import { t, useLang } from "../../i18n";
 import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
-import { notifyShellStatus, useBasicMode } from "../../shell/status";
+import { notifyShellStatus, useBasicMode, useShellStatus } from "../../shell/status";
 import { AlertBody, AlertHosts, categoryWord } from "./AlertBody";
 import { deliveryText } from "./common";
 
@@ -33,6 +33,25 @@ function conclusion(data: AlertListData, days: string): string {
   const said = t("alerts_conclusion", { days, n: String(total), levels: levels
     .map(([key, n]) => t("alerts_level_count", { level: t(key), n: String(n) })).join(t("list_separator")) });
   return data.new > 0 ? `${said} ${t("alerts_conclusion_new", { k: String(data.new) })}` : said;
+}
+
+/** Nothing is collected until the PCE connection is set: what to set, in order, instead of a page that reads as
+ * "no alerts". */
+function Setup({ channelsOn }: { channelsOn: boolean }) {
+  const steps: [string, string, string][] = [
+    ["/system/pce", "setup_pce_link", "setup_pce_why"],
+    ["/system/collection", "setup_mode_link", "setup_mode_why"],
+    ...(channelsOn ? [] : [["/alert-rules?tab=channels", "setup_channels_link", "setup_channels_why"] as [string, string, string]]),
+  ];
+  return (
+    <div className="card stack" data-role="setup">
+      <h2>{t("setup_title")}</h2>
+      <p>{t("setup_banner")}</p>
+      <ol className="stack">
+        {steps.map(([to, link, why]) => <li key={to}><Link to={to}>{t(link)}</Link> <span className="hint">{t(why)}</span></li>)}
+      </ol>
+    </div>
+  );
 }
 
 function Deliveries({ item }: { item: AlertItem }) {
@@ -160,6 +179,17 @@ export function AlertsHome() {
   }, [data, selectedId]);
 
   const c = data?.counts;
+  const status = useShellStatus();
+  // counts are the period's before the filters: alerts that are there (illumio-ops's own) are never hidden by a filter
+  // that matches none, nor by a shorter period picked here
+  if (status && !status.pce_configured && c && !params.has("days") && Object.values(c).every((n) => n === 0)) {
+    return (
+      <section className="page" data-role="alerts-home">
+        <PageHead title={t("nav_alerts")} purpose={t("purpose_alerts")} />
+        <Setup channelsOn={status.channels_on} />
+      </section>
+    );
+  }
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   const categories = basic ? BASIC_CATEGORIES : ALL_CATEGORIES;
   return (
@@ -173,6 +203,9 @@ export function AlertsHome() {
         </label>
       </PageHead>
       {data && <p className="page-conclusion" data-role="page-conclusion">{conclusion(data, days)}</p>}
+      {status && status.pce_configured && !status.channels_on && (
+        <p className="notice" data-role="no-channel">{t("alerts_no_channel")} <Link to="/alert-rules?tab=channels">{t("alerts_no_channel_link")}</Link></p>
+      )}
       {basic && (
         <div className="needs-advanced" data-role="basic-mode-box">
           <p><Tag tone="muted">● {t("mode_basic")}</Tag> {t("home_basic_now")}</p>

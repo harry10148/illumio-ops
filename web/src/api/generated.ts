@@ -2598,10 +2598,12 @@ provision: boolean
  * via the `definition` "ShellStatus".
  */
 export interface ShellStatus {
+channels_on: boolean
 collection: ("ok" | "degraded" | "failing" | "not_started")
 collection_mode: CollectionMode
 mode: ("basic" | "advanced")
 new_alerts: number
+pce_configured: boolean
 version: string
 write_key: boolean
 }

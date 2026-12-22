@@ -8,7 +8,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from illumio_ops.domain.alerting import REPORT_PROBLEM_KEYS
@@ -86,7 +86,10 @@ def rule_title(v: AlertView, lang: Language) -> str:
     return v.rule_name or (translate(lang, v.pack_key) if v.pack_key else v.message_key)
 
 
-def display_zone(display: DisplaySettings) -> tuple[tzinfo | None, str | None]:
+Zone = tuple[tzinfo | None, str | None]  # display_zone's answer
+
+
+def display_zone(display: DisplaySettings) -> Zone:
     """The display time zone and how to name it next to a time ("local": the server's own zone's name)."""
     return display.zone(), None if display.timezone == "local" else display.timezone
 
@@ -154,9 +157,32 @@ def report_reading(v: AlertView, lang: Language) -> str | None:
     return translate(lang, key, {"reason": " ".join(x for x in (reason, detail) if x) or "?"})
 
 
-def summary(v: AlertView, lang: Language) -> str:
+SOURCE_KEYS: Mapping[str, str] = {
+    "traffic": "source_traffic", "events": "source_events", "inventory": "source_inventory",
+    "ransomware": "source_ransomware", "backfill": "source_backfill"}
+GAP_KEYS: Mapping[str, str] = {"failed": "gap_kind_failed", "truncated": "gap_kind_truncated"}
+
+
+def _system_words(v: AlertView, lang: Language, zone: Zone) -> dict[str, str]:
+    """A system alert's parameters that are stored as codes and UTC times, as the reader is shown them."""
+    p = v.params
+    out = {}
+    if p.get("source") in SOURCE_KEYS:
+        out["source"] = translate(lang, SOURCE_KEYS[p["source"]])
+    if v.message_key != "alert_system_data_loss":
+        return out
+    if p.get("kind") in GAP_KEYS:
+        out["kind"] = translate(lang, GAP_KEYS[p["kind"]])
+    try:
+        start, end = (datetime.fromisoformat(str(p[k])) for k in ("start", "end"))
+    except (KeyError, ValueError):
+        return out
+    return {**out, "start": f"{start.astimezone(zone[0]):%Y-%m-%d %H:%M}", "end": _when(end, *zone)}
+
+
+def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
     """The alert's one sentence: its message with the facts and parameters filled in (and a tampering alert's
-    reading after it)."""
+    reading after it). zone: display_zone, for the times in it."""
     values = {**{k: _text_value(x) for k, x in v.facts.items()}, **{k: _text_value(x) for k, x in v.params.items()}}
     hosts = v.params.get("hosts")
     total = v.params.get("hosts_total")
@@ -165,6 +191,7 @@ def summary(v: AlertView, lang: Language) -> str:
     if v.message_key == "alert_system_pce_health" and isinstance(v.params.get("failures"), list):
         values["failures"] = ", ".join(translate(lang, PROBE_NAME_KEYS[f]) if f in PROBE_NAME_KEYS else str(f)
                                        for f in v.params["failures"])
+    values |= _system_words(v, lang, zone)
     reading = tamper_reading(v, lang) or pce_health_reading(v, lang) or report_reading(v, lang)
     text = translate(lang, v.message_key, values)
     return f"{text} {reading}" if reading else text
@@ -202,7 +229,7 @@ class _Parts:
 
 def _parts(v: AlertView, lang: Language, tz: tzinfo | None, label: str | None) -> _Parts:
     return _Parts(severity=translate(lang, SEVERITY_KEYS[v.severity]), title=rule_title(v, lang),
-                  summary=summary(v, lang), when=_when(v.fired_at, tz, label), caveats=caveats(v, lang),
+                  summary=summary(v, lang, (tz, label)), when=_when(v.fired_at, tz, label), caveats=caveats(v, lang),
                   steps=next_steps(v, lang))
 
 
@@ -321,6 +348,6 @@ def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language,
         return Rendered(subject=subj, text=plain, html=page, card=None, payload=None)
     payload = {"subject": subj, "truncated": rest, "alerts": [
         {"id": a.id, "rule": rule_title(a, lang), "severity": a.severity.value, "subject": a.subject_key,
-         "fired_at": a.fired_at.isoformat(), "late": a.late, "summary": summary(a, lang),
+         "fired_at": a.fired_at.isoformat(), "late": a.late, "summary": summary(a, lang, (tz, tz_label)),
          "facts": dict(a.facts), "caveats": caveats(a, lang), "next_steps": next_steps(a, lang)} for a in shown]}
     return Rendered(subject=subj, text="\n".join(lines[:cap]), html=None, card=None, payload=payload)

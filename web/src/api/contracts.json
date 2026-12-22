@@ -40163,6 +40163,10 @@
           }
         },
         "properties": {
+          "channels_on": {
+            "title": "Channels On",
+            "type": "boolean"
+          },
           "collection": {
             "enum": [
               "ok",
@@ -40188,6 +40192,10 @@
             "title": "New Alerts",
             "type": "integer"
           },
+          "pce_configured": {
+            "title": "Pce Configured",
+            "type": "boolean"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -40203,6 +40211,8 @@
           "collection",
           "new_alerts",
           "write_key",
+          "pce_configured",
+          "channels_on",
           "version"
         ],
         "title": "ShellStatus",

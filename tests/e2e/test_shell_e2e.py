@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
-from tests.e2e.conftest import no_horizontal_overflow, sign_in
+from tests.e2e.conftest import no_horizontal_overflow, set_pce, sign_in
 
 
 def _nav_texts(page) -> list[str]:
@@ -86,6 +86,7 @@ def test_no_horizontal_overflow_760(live_app, narrow_context):
 
 
 def test_ui_labels_keep_their_authored_case(context, live_app):
+    set_pce(live_app.ctx)
     page = context.new_page()
     sign_in(page, live_app.url)
     page.goto(live_app.url + "/")

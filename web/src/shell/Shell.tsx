@@ -7,7 +7,7 @@ import type { Tone } from "../components/ui";
 import { t } from "../i18n";
 import { NAV_GROUPS, allNavItems, navItems, type NavItem } from "./nav";
 import { ShellStatusContext, useShellStatusPoll } from "./status";
-import { hasUnsavedChanges } from "./unsaved";
+import { confirmLeave, guardLinks } from "./unsaved";
 
 /** Pages fire this after changing something /api/auth/me reports (password, language). */
 export const ME_CHANGED_EVENT = "illumio-ops:me-changed";
@@ -67,7 +67,7 @@ function confirmNavigation(event: React.MouseEvent<HTMLAnchorElement>): void {
   const target = new URL(event.currentTarget.href, window.location.href);
   if (target.pathname === window.location.pathname && target.search === window.location.search &&
       target.hash === window.location.hash) return;
-  if (hasUnsavedChanges() && !window.confirm(t("unsaved_leave_confirm"))) event.preventDefault();
+  if (!confirmLeave()) event.preventDefault();
 }
 
 function Item({ item, status, onPick }: { item: NavItem; status: ShellStatus | null; onPick: (event: React.MouseEvent<HTMLAnchorElement>) => void }) {
@@ -156,10 +156,15 @@ export function Shell({ me, onSignedOut }: Props) {
             )}
           </div>
         </nav>
-        <main className="content" id="main-content" tabIndex={-1}>
+        <main className="content" id="main-content" tabIndex={-1} onClickCapture={guardLinks}>
           {me.default_password_in_use && (
             <p className="shell-banner banner" data-tone="high" role="status">
               {t("banner_default_password")} <Link to="/system/security">{t("banner_default_password_link")}</Link>
+            </p>
+          )}
+          {status && !status.pce_configured && !inSystem && location.pathname !== "/" && (
+            <p className="shell-banner banner" data-tone="high" role="status" data-role="setup-banner">
+              {t("setup_banner")} <Link to="/system/pce">{t("setup_pce_link")}</Link>
             </p>
           )}
           {inSystem && <SystemNav />}

@@ -8,6 +8,7 @@ import type { Candidate, RuleTestResult } from "../../api/generated";
 import { DataTable, PageHead, Panel, TabPanel, Tabs, Tag, shortTime } from "../../components/ui";
 import { t } from "../../i18n";
 import { registerNav } from "../../shell/nav";
+import { confirmLeave } from "../../shell/unsaved";
 import { Channels } from "../system/Channels";
 import { CHANNEL_KEYS, word } from "./common";
 import { RulesPage } from "./rules/RulesPage";
@@ -82,8 +83,7 @@ export function RulesAndChannels() {
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get("tab") === "channels" ? "channels" : "rules";
   const pick = (next: Tab) => {
-    const form = document.querySelector<HTMLFormElement>("[data-role=rule-form][data-dirty=true]");
-    if (form && !window.confirm(t("rule_form_unsaved_confirm"))) return;
+    if (next === tab || !confirmLeave()) return;
     setParams(next === "rules" ? {} : { tab: next }, { replace: true });
   };
   return (

@@ -92,3 +92,9 @@ def open_system(page, label: str) -> None:
     """System pages are listed in the System page's own sub-navigation (UI redesign spec §3)."""
     page.click(".sidenav .nav-item[data-nav='/system']")
     page.click(f".subnav >> text={label}")
+
+
+def set_pce(ctx: AppContext) -> None:
+    """A PCE connection is set (nothing answers there): without one the alerts page shows only what to set first."""
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["pce"].update(
+        url="https://127.0.0.1:9", org_id="1", api_key="api_1", api_secret="s"))

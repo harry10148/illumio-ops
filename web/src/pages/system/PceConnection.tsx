@@ -6,6 +6,7 @@ import { ProbeResults } from "../../components/ProbeResults";
 import { Purpose } from "../../components/ui";
 import { t } from "../../i18n";
 import { registerNav } from "../../shell/nav";
+import { notifyShellStatus } from "../../shell/status";
 import { useUnsavedChanges } from "../../shell/unsaved";
 
 type TlsMode = "system" | "bundle" | "off";
@@ -128,6 +129,7 @@ export function PceConnection() {
       setRevision(env.data.revision);
       setError(null);
       setSaved(true);
+      notifyShellStatus();
       setResetNote(env.data.reset ? { moved: env.data.reset.archive_moved_to } : null);
       setKeptNote(Boolean(env.data.kept_data));
     } else {

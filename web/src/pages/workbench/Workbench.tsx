@@ -9,7 +9,7 @@ import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
 import { Purpose, Reason, TabPanel, Tabs } from "../../components/ui";
 import { t, useLang } from "../../i18n";
-import { portWord, serviceWord } from "../../terms";
+import { decisionWord, portWord, serviceWord } from "../../terms";
 import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { QuarantineDialog, type QuarantineHost } from "../quarantine/QuarantineDialog";
@@ -178,6 +178,13 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine }:
   );
 }
 
+/** The program and account a flow names on one side, under that side's host. Most flows name none: as columns of their
+ * own they were two rows of dashes that pushed the table past the page (1,440 px wide). */
+function RanAs({ process, user }: { process: string | null; user: string | null }) {
+  const said = [process && t("wb_process", { name: process }), user && t("wb_user", { name: user })].filter(Boolean);
+  return said.length === 0 ? null : <div className="hint" data-role="ran-as">{said.join(" · ")}</div>;
+}
+
 function Detail({ result, mode }: { result: SegmentResult; mode: Req["mode"] }) {
   const lang = useLang();
   const rows = result.detail ?? [];
@@ -202,18 +209,17 @@ function Detail({ result, mode }: { result: SegmentResult; mode: Req["mode"] }) 
     <div className="table-wrap">
       <table className="table" data-role="wb-detail">
         <thead><tr><th>{t("evidence_col_last")}</th><th>{t("evidence_col_src")}</th><th>{t("evidence_col_dst")}</th>
-          <th>{t("evidence_col_port")}</th><th>{t("evidence_col_decision")}</th><th>{t("evidence_col_connections")}</th>
-          <th>{t("wb_col_initiator")}</th><th>{t("wb_col_service_side")}</th></tr></thead>
+          <th>{t("evidence_col_port")}</th><th>{t("evidence_col_decision")}</th><th>{t("evidence_col_connections")}</th></tr></thead>
         <tbody>
           {(rows as FlowRow[]).map((r) => (
             <tr key={r.record_key}>
               <td className="nowrap">{formatTime(r.last_detected, lang)}</td>
-              <td>{hostOf(r, "src")} {hostStateTag(r.src_key, r.src_managed)}</td>
-              <td>{hostOf(r, "dst")} {hostStateTag(r.dst_key, r.dst_managed)}</td>
-              <td className="nowrap">{portWord(r.port, r.proto)}</td><td>{r.policy_decision}</td>
+              <td className="wrap-any">{hostOf(r, "src")} {hostStateTag(r.src_key, r.src_managed)}
+                <RanAs process={r.initiator_process} user={r.initiator_user} /></td>
+              <td className="wrap-any">{hostOf(r, "dst")} {hostStateTag(r.dst_key, r.dst_managed)}
+                <RanAs process={r.service_process} user={r.service_user} /></td>
+              <td className="nowrap">{portWord(r.port, r.proto)}</td><td>{decisionWord(r.policy_decision)}</td>
               <td>{r.num_connections.toLocaleString()}</td>
-              <td>{[r.initiator_process, r.initiator_user].filter(Boolean).join(" · ") || "—"}</td>
-              <td>{[r.service_process, r.service_user].filter(Boolean).join(" · ") || "—"}</td>
             </tr>
           ))}
         </tbody>

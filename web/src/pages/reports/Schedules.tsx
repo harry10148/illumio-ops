@@ -7,7 +7,7 @@ import { formatTime } from "../../components/ProbeResults";
 import { Switch } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { STATUS_KEYS, STATUS_TONES, TYPE_KEYS, lookbackChoices, word } from "./common";
-import { useNavigateHere } from "../../shell/here";
+import { useNavigateHere, useSearchParamsHere } from "../../shell/here";
 import { useUnsavedChanges } from "../../shell/unsaved";
 import { FilterSummary, ReportFilter } from "./ReportFilter";
 
@@ -243,6 +243,17 @@ export function Schedules({ catalog }: { catalog: Catalog }) {
     else setError(env.error);
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // "Schedule it" on a report's card (?new=<type>) opens the form on that report, mailed when mail is set up. The
+  // address then drops it: a reload or a cancelled form does not open it again.
+  const [params, setParams] = useSearchParamsHere();
+  const asked = params.get("new");
+  useEffect(() => {
+    if (!asked || !view) return;
+    if (catalog.entries.some((e) => e.report_type === asked && e.available)) {
+      setEditing({ id: null, fields: { ...blank(asked), name: word(TYPE_KEYS, asked), email: view.smtp_enabled } });
+    }
+    setParams((now) => { now.delete("new"); return now; }, { replace: true });
+  }, [asked, view, catalog, setParams]);
 
   async function save(fields: ReportScheduleFields) {
     if (!view || !editing || writeInFlight.current) return;

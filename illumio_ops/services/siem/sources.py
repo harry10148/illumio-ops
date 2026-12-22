@@ -24,6 +24,7 @@ from illumio_ops.i18n import translate
 from illumio_ops.services.alerts.messages import (
     alert_view,
     caveats,
+    display_zone,
     rule_title,
     summary,
 )
@@ -111,7 +112,7 @@ def _alerts(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDest
     out = []
     for r in rows:
         v = alert_view(r)
-        text = " ".join([summary(v, lang), *caveats(v, lang)])
+        text = " ".join([summary(v, lang, display_zone(s.display)), *caveats(v, lang)])
         subject = v.subject_key
         facts: dict[str, Any] = {"rule_id": r["rule_id"], "subject": subject, "late": v.late, **dict(v.facts)}
         if dest.mask_pii:

@@ -102,7 +102,8 @@ def test_route_requires_login_and_answers(client):
     assert client.get("/api/shell/status", environ_overrides=LOCAL).status_code == 401
     login(client)
     data = client.get("/api/shell/status", environ_overrides=LOCAL).get_json()["data"]
-    assert set(data) == {"mode", "collection_mode", "collection", "new_alerts", "write_key", "version"}
+    assert set(data) == {"mode", "collection_mode", "collection", "new_alerts", "write_key", "pce_configured",
+                         "channels_on", "version"}
 
 
 def test_rule_summary_counts_known(ctx):
@@ -144,3 +145,14 @@ def test_status_names_the_product_version(ctx, client):
     login(client)
     body = client.get("/api/shell/status", environ_overrides=LOCAL).get_json()
     assert body["data"]["version"] == illumio_ops.__version__
+
+
+def test_status_says_what_is_not_set_up_yet(ctx):
+    s = shell.status(ctx, now=NOW)
+    assert not s.pce_configured and not s.channels_on
+    _set(ctx, lambda d: d["alerts"]["channels"]["webhook"].update({"enabled": True, "url": "https://hook.example"}))
+    assert shell.status(ctx, now=NOW).channels_on
+    _set(ctx, lambda d: d["pce"].update({"url": "https://pce.lab:8443", "org_id": "1"}))
+    assert not shell.status(ctx, now=NOW).pce_configured  # the address alone collects nothing
+    _set(ctx, lambda d: d["pce"].update({"api_key": "api_1", "api_secret": "s"}))
+    assert shell.status(ctx, now=NOW).pce_configured

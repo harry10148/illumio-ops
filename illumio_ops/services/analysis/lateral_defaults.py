@@ -54,7 +54,7 @@ def lateral_defaults(ctx: AppContext, *, start: datetime, end: datetime, now: da
 
     def named(name: str, key: str, limit: int | None = None) -> list[Initiator]:
         seg = segs[key] if limit is None else segs[key].model_copy(update={"limit": limit})
-        result = run_segment(ctx, seg, now=now)
+        result = run_segment(ctx, seg, now=now, with_field_coverage=False)  # read once, below
         if result.limit_hit:
             capped[name] = seg.limit
         return [Initiator(name=str(r.keys[0]), destinations=r.value) for r in result.ranking or []

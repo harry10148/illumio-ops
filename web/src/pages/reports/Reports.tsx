@@ -8,6 +8,7 @@ import { EmptyState, PageHead, TabPanel, Tabs, Tag } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
+import { confirmLeave } from "../../shell/unsaved";
 import {
   EMAIL_KEYS,
   lookbackChoices,
@@ -269,7 +270,7 @@ function TierGrid({ entries, catalog, open, setOpen, onGenerated }: {
                   onClick={() => setOpen(open === e.report_type ? null : e.report_type)}>
                   {t("gui_reports_generate_open")}
                 </button>
-                <Link to="/reports?tab=schedules" className="btn-text">{t("rpt_schedule_link")}</Link>
+                <Link to={`/reports?tab=schedules&new=${e.report_type}`} className="btn-text">{t("rpt_schedule_link")}</Link>
               </div>
             )}
             {e.report_type === "custom" && (
@@ -544,7 +545,7 @@ export function Reports() {
   return (
     <section className="page stack" data-role="reports-page">
       <PageHead title={t("nav_reports")} purpose={t("purpose_reports")} />
-      <Tabs id="reports" value={tab} label={t("nav_reports")} onChange={(id) => setParams(id === "templates" ? {} : { tab: id })}
+      <Tabs id="reports" value={tab} label={t("nav_reports")} onChange={(id) => { if (id !== tab && confirmLeave()) setParams(id === "templates" ? {} : { tab: id }); }}
             items={[tabItem("templates", "rpt_tab_templates"), tabItem("schedules", "gui_reports_tab_schedules"),
                     tabItem("produced", "rpt_tab_produced")]} />
       <TabPanel id="reports" value={tab} className="stack">

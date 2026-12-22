@@ -6,6 +6,7 @@ import type { ChannelsInput, ChannelsView } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
+import { notifyShellStatus } from "../../shell/status";
 import { useUnsavedChanges } from "../../shell/unsaved";
 
 type Kind = keyof ChannelsInput;
@@ -80,7 +81,7 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
     if (!current) return;
     const env = await call("system.channels.update", { revision: view.revision, channels: current });
     setSaving(false);
-    if (env.ok && env.data) { load(env.data); setError(null); setSaved(true); }
+    if (env.ok && env.data) { load(env.data); setError(null); setSaved(true); notifyShellStatus(); }
     else { setError(env.error); setSaved(false); }
   }
 

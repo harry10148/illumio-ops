@@ -92,3 +92,70 @@ def test_unmanaged_and_management_port_connections_count_decided_flows_only(tmp_
 
 def test_decided_is_the_three_decisions_the_pce_gives():
     assert flowsource.DECIDED == ("allowed", "potentially_blocked", "blocked")
+
+
+# ── a few ports over the whole store (6.23.0): 5,023 records of 2.8 million took a scan per read ────────────────
+
+def _ports(tmp_path):
+    ctx = configured_ctx(tmp_path)
+    flows = []
+    for i, (port, proto) in enumerate([(22, 6), (3389, 6), (22, 17), (443, 6), (443, 6), (8443, 6)]):
+        first = datetime(2026, 10, 20, 3, tzinfo=UTC) + timedelta(days=i)
+        raw = raw_flow(i + 1, first, first + timedelta(minutes=5), port=port)
+        raw["service"]["proto"] = proto
+        flows.append(normalize_flow(raw))
+    with ctx.flows().connect() as conn:
+        upsert_flows(conn, flows, origin=DataOrigin.INGEST, now=NOW)
+    return ctx
+
+
+def _spec(*ports, **more):
+    from illumio_ops.domain.filter import PortProto
+    return FilterSpec(start=NOW - timedelta(days=9), end=NOW, ports=tuple(PortProto(**p) for p in ports), **more)
+
+
+def _rows(conn, spec, **hints):
+    from illumio_ops.domain.filter import sql_functions
+    for name, fn in sql_functions().items():
+        conn.create_function(name, -1, fn, deterministic=True)
+    where, params = to_sql(spec, **hints)
+    plan = " ".join(r[3] for r in conn.execute(f"EXPLAIN QUERY PLAN SELECT * FROM flows f WHERE {where}", params))
+    return sorted(r[0] for r in conn.execute(f"SELECT record_key FROM flows f WHERE {where}", params)), plan
+
+
+def test_named_ports_are_found_through_their_index_and_are_the_same_rows(tmp_path):
+    spec = _spec({"port": 22, "proto": 6}, {"port": 3389, "proto": 6})
+    with _ports(tmp_path).flows().connect() as conn:
+        hints = flowsource.read_hints(conn, spec)
+        assert hints == {"wide": True, "by_port": True}
+        found, plan = _rows(conn, spec, **hints)
+        scanned, scan = _rows(conn, spec, wide=True)
+    assert "ix_flows_port" in plan and "ix_flows_port" not in scan
+    assert len(found) == 2 and found == scanned  # port 22 over UDP is another service
+
+
+def test_the_port_index_is_left_when_it_cannot_find_every_row_or_would_not_pay(tmp_path, monkeypatch):
+    with _ports(tmp_path).flows().connect() as conn:
+        for spec in (_spec(), _spec({"port": 22}), _spec({"port": 20, "to_port": 30, "proto": 6}),
+                     _spec({"port": 22, "proto": 6}, {"port": 443})):  # any protocol, a range, one of several
+            assert flowsource.read_hints(conn, spec) == {"wide": True, "by_port": False}, spec.ports
+        monkeypatch.setattr(flowsource, "PORT_ROWS_MAX", 1)
+        busy = _spec({"port": 443, "proto": 6})
+        assert not flowsource.port_index_pays(conn, busy)
+        assert flowsource.port_index_pays(conn, _spec({"port": 8443, "proto": 6}))
+
+
+def test_initiators_read_each_ranking_once(tmp_path):
+    """The rankings' field coverage was read three times and thrown away."""
+    from illumio_ops.services.analysis.lateral_defaults import lateral_defaults
+    ctx = _ports(tmp_path)
+    seen: list[str] = []
+    real = ctx.flows().connect
+
+    def spy():
+        conn = real()
+        conn.set_trace_callback(seen.append)
+        return conn
+    ctx.flows().connect = spy  # type: ignore[method-assign]
+    lateral_defaults(ctx, start=NOW - timedelta(days=9), end=NOW, now=NOW)
+    assert len([s for s in seen if " FROM flows f " in s]) == 4  # users, processes, system accounts, the coverage

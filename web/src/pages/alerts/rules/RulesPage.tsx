@@ -36,11 +36,6 @@ function stateLabel(value: State): string {
   return t("rules_state_notify");
 }
 
-function confirmFormLeave(): boolean {
-  const form = document.querySelector<HTMLFormElement>("[data-role=rule-form][data-dirty=true]");
-  return !form || window.confirm(t("rule_form_unsaved_confirm"));
-}
-
 function ruleSeverity(item: RuleListItem): string {
   if (item.rule.severity) return word(SEVERITY_KEYS, item.rule.severity);
   return item.rule.type === "event" ? t("rules_severity_event") : t("rules_severity_detection");
@@ -167,10 +162,11 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
           <label className="rules-search"><span className="sr-only">{t("rules_search_label")}</span>
             <input type="search" value={query} placeholder={t("rules_search_placeholder")} onChange={(e) => setQuery(e.target.value)} />
           </label>
-          <Link className={formId ? "btn-quiet" : "btn-primary"} to="/alert-rules?rule=new"
-            onClick={(event) => { if (!confirmFormLeave()) event.preventDefault(); }}>{t("rules_new")}</Link>
+          <Link className={formId ? "btn-quiet" : "btn-primary"} to="/alert-rules?rule=new">{t("rules_new")}</Link>
         </div>
       </div>
+      {formId && formId !== "new" && view && !view.items.some((item) => item.rule.id === formId) &&
+        <p className="notice" data-role="rule-gone">{t("rules_gone")}</p>}
       {formId && <RuleForm key={formId} id={formId} view={view} pack={pack} onView={setView}
         onCreated={() => setQuery("")}
         stateSaving={savingId === formId}
@@ -270,8 +266,7 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
                         <span>{stateLabel(value)}</span>
                       </label>)}
                     </div></td>
-                    <td className="rules-edit-cell"><Link to={`/alert-rules?rule=${rule.id}`}
-                      onClick={(event) => { if (!confirmFormLeave()) event.preventDefault(); }}>{t("rules_edit")}</Link></td>
+                    <td className="rules-edit-cell"><Link to={`/alert-rules?rule=${rule.id}`}>{t("rules_edit")}</Link></td>
                   </tr>;
                 })}
                 {rows[id].length === 0 && <tr><td colSpan={6} className="rules-empty">{t("rules_no_match")}</td></tr>}

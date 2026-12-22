@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
-from tests.e2e.conftest import no_horizontal_overflow, open_system, sign_in
+from tests.e2e.conftest import no_horizontal_overflow, open_system, set_pce, sign_in
 
 
 def _basic(live_app):
@@ -14,12 +14,16 @@ def _basic(live_app):
 
 def test_basic_mode_explained_across_pages(context, live_app):
     _basic(live_app)
+    set_pce(live_app.ctx)
     page = context.new_page()
     sign_in(page, live_app.url)
     box = page.locator("[data-role=basic-mode-box]")
     expect(box).to_contain_text("Alert or full mode adds lateral-movement detection")
     assert sorted(page.locator("[data-category]").evaluate_all("els => els.map(e => e.dataset.category)")) == [
         "all", "event", "system"]
+    # nothing answers at that PCE: the host page's live reads would hold the browser's connections until they give up
+    live_app.ctx.settings.update(live_app.ctx.settings.current().revision, lambda d: d["pce"].update(
+        url="", org_id="", api_key="", api_secret=""))
 
     page.goto(f"{live_app.url}/detect")
     expect(page.locator("[data-role=detections-need-mode] [data-role=needs-advanced]")).to_have_count(1)

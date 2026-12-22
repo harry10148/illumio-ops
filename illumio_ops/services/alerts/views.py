@@ -271,14 +271,16 @@ def _host_section(rule_type: AlertRuleType, pack_key: str | None,
 def _item(ctx: AppContext, row: sqlite3.Row, deliveries: list[sqlite3.Row],
           names: Mapping[str, str] | None = None, found: Sequence[Device] = (),
           new_after: datetime | None = None) -> AlertItem:
-    lang = ctx.settings.current().display.language
+    display = ctx.settings.current().display
+    lang = display.language
     params = _named_params(json.loads(row["params_json"]), names or {})
     v = replace(alert_view(row), params=params)
+    said = summary(v, lang, display_zone(display))
     rule_type = AlertRuleType(row["rule_type"])
     src, dst = ends(params) if rule_type is AlertRuleType.LATERAL else (None, None)
     return AlertItem(id=v.id, fired_at=v.fired_at, severity=v.severity, rule_id=row["rule_id"],
                      rule_type=rule_type, rule_name=rule_title(v, lang),
-                     subject_key=v.subject_key, summary=summary(v, lang), caveats=caveats(v, lang), late=v.late,
+                     subject_key=v.subject_key, summary=said, caveats=caveats(v, lang), late=v.late,
                      grouped=row["grouped_annotation"] is not None,
                      withdrawn=row["withdrawn_at"] is not None, deliveries=_deliveries(deliveries),
                      category=category(rule_type, params.get("detector")), src=src, dst=dst,
@@ -287,7 +289,7 @@ def _item(ctx: AppContext, row: sqlite3.Row, deliveries: list[sqlite3.Row],
                      is_new=new_after is not None and v.fired_at > new_after,
                      host_section=_host_section(rule_type, row["pack_key"], params), group_size=1,
                      group_ids=[v.id], group_members=[AlertGroupMember(id=v.id, fired_at=v.fired_at,
-                                                                         summary=summary(v, lang))],
+                                                                         summary=said)],
                      group_ids_truncated=False)
 
 

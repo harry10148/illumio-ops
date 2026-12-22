@@ -45,7 +45,10 @@ def _latency(ctx: AppContext, source: IngestSource, at: datetime) -> int | None:
     return max(0, int((at - state.watermark).total_seconds()))
 
 
-def run_segment(ctx: AppContext, seg: FlowSegment | EventSegment, *, now: datetime | None = None) -> SegmentResult:
+def run_segment(ctx: AppContext, seg: FlowSegment | EventSegment, *, now: datetime | None = None,
+                with_field_coverage: bool = True) -> SegmentResult:
+    """with_field_coverage: a ranking's field coverage is a second read of the same rows; a caller that does not show
+    it leaves it out."""
     at = (now or datetime.now(UTC)).astimezone(UTC)
     start, end = seg.filter.start, seg.filter.end
     if isinstance(seg, EventSegment):
@@ -60,7 +63,7 @@ def run_segment(ctx: AppContext, seg: FlowSegment | EventSegment, *, now: dateti
                              limit_hit=eq.limit_hit, observed_from=start, observed_to=end, latency_seconds=latency)
     latency = _latency(ctx, IngestSource.TRAFFIC, at)
     if seg.view is SegmentView.RANKING:
-        fagg = aggregate_flows(ctx, seg, now=at)
+        fagg = aggregate_flows(ctx, seg, now=at, with_field_coverage=with_field_coverage)
         return SegmentResult(view=seg.view, ranking=fagg.rows, coverage=fagg.coverage,
                              field_coverage=fagg.field_coverage, limit_hit=fagg.limit_hit, observed_from=start,
                              observed_to=end, latency_seconds=latency)

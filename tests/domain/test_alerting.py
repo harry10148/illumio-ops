@@ -357,6 +357,21 @@ def test_disk_low_summary_names_the_space():
     assert "{" not in text and "3.0 GB" in text and "10.0 GB" in text
 
 
+def test_data_loss_summary_says_when_in_the_readers_time():
+    """It printed the stored codes and UTC times: 從 2026-12-18T02:29:56+00:00 … 的資料缺漏（failed）."""
+    from zoneinfo import ZoneInfo
+
+    from illumio_ops.domain.values import Language
+    from illumio_ops.services.alerts.messages import AlertView, summary
+    v = AlertView(**{f: None for f in AlertView.__dataclass_fields__} | {
+        "message_key": "alert_system_data_loss", "facts": {},
+        "params": {"source": "events", "kind": "failed", "start": "2026-12-18T02:29:56+00:00",
+                   "end": "2026-12-18T02:39:56+00:00"}})
+    assert summary(v, Language.ZH_TW, (ZoneInfo("Asia/Taipei"), "Asia/Taipei")) == \
+        "事件 從 2026-12-18 10:29 到 2026-12-18 10:39 Asia/Taipei 的資料缺漏（收集失敗）"
+    assert "2026-12-18 02:29" in summary(v, Language.EN) and "02:39 UTC" in summary(v, Language.EN)  # no zone given
+
+
 # ── the hosts an alert is about (purpose-led UI spec §8) ──
 
 def test_an_event_alert_about_one_host_names_it():

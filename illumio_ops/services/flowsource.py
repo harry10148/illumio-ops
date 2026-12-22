@@ -15,7 +15,7 @@ import time
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, TypedDict
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict
@@ -23,12 +23,14 @@ from pydantic import BaseModel, ConfigDict
 from illumio_ops.domain.detectors import Obs
 from illumio_ops.domain.echo import MIRROR_WINDOW, EchoRow, candidate, echoes
 from illumio_ops.domain.filter import (
+    PORT_KEY,
     FilterSpec,
     FlowCondition,
     PortProto,
     ip_list_hrefs,
     label_group_hrefs,
     matches,
+    port_keys,
     port_matches,
     service_hrefs,
     sql_any,
@@ -502,6 +504,31 @@ def wide_window(conn: Any, spec: FilterSpec) -> bool:
     overlap = (min(spec.end, last) - max(spec.start, first)).total_seconds()
     return overlap > 0 and (span <= 0 or overlap / span > WIDE_SHARE)
 
+
+PORT_ROWS_MAX = 200_000  # records read one by one through ix_flows_port; past it a scan of the table is no slower
+
+
+def port_index_pays(conn: Any, spec: FilterSpec) -> bool:
+    """The filter names its ports and the store has few records on them (to_sql's `by_port`)."""
+    keys = port_keys(spec)
+    if not keys:
+        return False
+    n = conn.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM flows WHERE {PORT_KEY} IN ({','.join('?' * len(keys))}) "
+                     "LIMIT ?)", (*keys, PORT_ROWS_MAX + 1)).fetchone()[0]
+    return bool(n <= PORT_ROWS_MAX)
+
+
+class ReadHints(TypedDict):
+    wide: bool
+    by_port: bool
+
+
+def read_hints(conn: Any, spec: FilterSpec) -> ReadHints:
+    """How to_sql should write the filter for what the store holds: the rows are the same, the time is not."""
+    wide = wide_window(conn, spec)
+    return {"wide": wide, "by_port": wide and port_index_pays(conn, spec)}
+
+
 def _store_read(ctx: AppContext) -> tuple[Any, int, Any]:
     """(flow db, generation noted before the settings, settings) for a store-only read."""
     fdb = ctx.flows()
@@ -528,10 +555,10 @@ def aggregate_flows(ctx: AppContext, seg: FlowSegment, *, now: datetime | None =
             conn.create_function(name, -1, fn, deterministic=True)
         cov = store_coverage(conn, IngestSource.TRAFFIC, (seg.filter.start, seg.filter.end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
-        wide = wide_window(conn, seg.filter)
-        sql, params = compile_flow_ranking(seg, wide=wide)
+        hints = read_hints(conn, seg.filter)
+        sql, params = compile_flow_ranking(seg, **hints)
         found = conn.execute(sql, params).fetchall()
-        where, where_params = to_sql(seg.filter, wide=wide)
+        where, where_params = to_sql(seg.filter, **hints)
         fields = _field_coverage(conn, where, where_params) if with_field_coverage else None
     if fdb.generation != gen:
         raise StaleGeneration
@@ -553,7 +580,7 @@ def field_coverage(ctx: AppContext, spec: FilterSpec) -> FieldCoverage:
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         fields = _field_coverage(conn, where, params)
     if fdb.generation != gen:
         raise StaleGeneration
@@ -570,7 +597,7 @@ def _where_any(conn: Any, spec: FilterSpec | Sequence[FilterSpec]) -> tuple[str,
     both match is one row), as one SQL condition."""
     parts, params = [], []
     for s in [spec] if isinstance(spec, FilterSpec) else spec:
-        w, p = to_sql(s, wide=wide_window(conn, s))
+        w, p = to_sql(s, **read_hints(conn, s))
         parts.append(f"({w})")
         params += p
     return (f"({sql_any(parts)})" if parts else "()"), params
@@ -641,7 +668,7 @@ def connections_by_day(ctx: AppContext, spec: FilterSpec) -> dict[str, int]:
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         rows = conn.execute("SELECT substr(f.last_detected, 1, 10), SUM(f.num_connections) FROM flows f "
                             f"WHERE {where} GROUP BY 1 ORDER BY 1", params).fetchall()
     if fdb.generation != gen:
@@ -728,7 +755,7 @@ def flow_totals(ctx: AppContext, spec: FilterSpec, *,
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         decisions = [DecisionTotals(decision=r[0], flows=r[1], connections=r[2] or 0, into_managed=r[3] or 0,
                                     from_managed=r[4] or 0, deny_flows=r[5] or 0, deny_connections=r[6] or 0,
                                     unsure_flows=r[7] or 0, unsure_connections=r[8] or 0)
@@ -867,7 +894,7 @@ def label_mix(ctx: AppContext, spec: FilterSpec, *, app_key: str, env_key: str, 
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         sub = rows.format(where=where)
         keys = [app_key, env_key, app_key, env_key, *params]
         r = conn.execute(
@@ -892,7 +919,7 @@ def connections_by_app(ctx: AppContext, spec: FilterSpec, *, app_key: str) -> di
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         rows = conn.execute(f"SELECT {_label_of('dst')} AS app, SUM(f.num_connections) FROM flows f WHERE {where} "
                             "GROUP BY 1", [app_key, *params]).fetchall()
     if fdb.generation != gen:
@@ -945,7 +972,7 @@ def traffic_volume(ctx: AppContext, spec: FilterSpec, *, top: int, app_key: str 
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         protos = conn.execute(f"SELECT f.proto, COUNT(*), COALESCE(SUM(f.num_connections), 0) AS n FROM flows f "
                               f"WHERE {where} GROUP BY f.proto ORDER BY n DESC, f.proto", params).fetchall()
         counts = conn.execute(
@@ -994,7 +1021,7 @@ def label_conflicts(ctx: AppContext, spec: FilterSpec, *, top: int) -> LabelConf
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         ends = (f"SELECT f.src_key AS k, COALESCE(f.src_label_set, 0) AS ls, f.num_connections AS n FROM flows f "
                 f"WHERE {where} AND f.src_managed = 1 UNION ALL "
                 f"SELECT f.dst_key, COALESCE(f.dst_label_set, 0), f.num_connections FROM flows f "
@@ -1038,7 +1065,7 @@ def readiness_rows(ctx: AppContext, spec: FilterSpec, *, app_key: str, env_key: 
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         sub = (f"SELECT f.port, f.proto, f.policy_decision AS d, f.num_connections AS n, {_label_of('src')} AS sa, "
                f"{_label_of('dst')} AS da, {_label_of('dst')} AS de FROM flows f WHERE {where} AND f.dst_managed = 1")
         found = conn.execute(
@@ -1072,7 +1099,7 @@ def unruled_inbound(ctx: AppContext, spec: FilterSpec, *, app_key: str, env_key:
         require_same_pce(conn, settings.pce)
         for name, fn in sql_functions().items():
             conn.create_function(name, -1, fn, deterministic=True)
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         sub = (f"SELECT f.port, f.proto, f.num_connections AS n, {_label_of('src')} AS sa, {_label_of('dst')} AS da, "
                f"{_label_of('dst')} AS de FROM flows f WHERE {where} AND f.dst_managed = 1 "
                "AND f.policy_decision = 'potentially_blocked'")
@@ -1184,7 +1211,7 @@ def observations(ctx: AppContext, spec: FilterSpec, *, now: datetime | None = No
             conn.create_function(name, -1, fn, deterministic=True)
         cov = store_coverage(conn, IngestSource.TRAFFIC, (spec.start, spec.end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
-        where, params = to_sql(spec, wide=wide_window(conn, spec))
+        where, params = to_sql(spec, **read_hints(conn, spec))
         found = conn.execute(f"SELECT {_OBS_COLUMNS} FROM flows f WHERE {where}", params).fetchall()
         labels = _labels(conn, {r[k] for r in found for k in ("src_label_set", "dst_label_set") if r[k]})
     if fdb.generation != gen:

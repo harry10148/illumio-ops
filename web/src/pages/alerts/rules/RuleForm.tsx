@@ -434,9 +434,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
       </Disclosure>
       <p className="hint" data-role="notify-channels">
         {channelsOn.length ? t("scn_channels_on", { channels: channelsOn.map((key) => word(CHANNEL_KEYS, key)).join(t("list_separator")) }) : t("scn_channels_none")} {" "}
-        <Link to="/alert-rules?tab=channels" onClick={(event) => {
-          if (dirty && !window.confirm(t("rule_form_unsaved_confirm"))) event.preventDefault();
-        }}>{t("nav_system_channels")}</Link>
+        <Link to="/alert-rules?tab=channels">{t("nav_system_channels")}</Link>
       </p>
     </Step>
     {error && !error.field && <p className="form-error" role="alert" data-role="rule-form-error">

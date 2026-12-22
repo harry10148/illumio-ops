@@ -476,12 +476,29 @@ def _sql_port(p: PortProto, a: str, params: list[Any]) -> str:
     return "(" + " AND ".join(parts) + ")"
 
 
-def to_sql(spec: FilterSpec, *, table_alias: str = "f", wide: bool = False) -> tuple[str, list[Any]]:
+PORT_KEY = "port * 256 + proto"  # what ix_flows_port holds (flow db 0027)
+
+
+def port_keys(spec: FilterSpec) -> list[int]:
+    """The PORT_KEY values of every record the filter can match, when its port conditions name them all: single ports
+    of a named protocol and nothing else beside them. Empty otherwise."""
+    if spec.services or any(p.port is None or p.to_port is not None or p.proto is None for p in spec.ports):
+        return []
+    return sorted({p.port * 256 + p.proto for p in spec.ports if p.port is not None and p.proto is not None})
+
+
+def to_sql(spec: FilterSpec, *, table_alias: str = "f", wide: bool = False,
+           by_port: bool = False) -> tuple[str, list[Any]]:
     """wide: the window holds most of the stored rows, so the time bound must not pick the last_detected index
-    (walking it for most of the table is several times slower than a scan; flowsource.wide_window decides)."""
+    (walking it for most of the table is several times slower than a scan; flowsource.wide_window decides).
+    by_port: the filter's ports have few records in the store, so they are found through ix_flows_port; the same rows
+    either way (flowsource.port_index_pays decides)."""
     a = table_alias
     params: list[Any] = [store_time(spec.start), store_time(spec.end)]
     clauses = [f"{a}.is_primary = 1", f"{'+' if wide else ''}{a}.last_detected >= ?", f"{a}.first_detected <= ?"]
+    if by_port and (keys := port_keys(spec)):
+        clauses.append(f"{a}.port * 256 + {a}.proto IN ({','.join('?' * len(keys))})")
+        params.extend(keys)
     for side, ep, negate in (("src", spec.src, False), ("dst", spec.dst, False),
                              ("src", spec.src_exclude, True), ("dst", spec.dst_exclude, True)):
         if ep is not None and not ep.is_empty():

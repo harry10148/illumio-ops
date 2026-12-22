@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 from illumio_ops.domain.alerting import Confidence, Trigger
 from illumio_ops.domain.values import AlertRuleType, DeliveryStatus, Severity
 from illumio_ops.store import alerts as store
-from tests.e2e.conftest import sign_in
+from tests.e2e.conftest import set_pce, sign_in
 
 
 def seed(ctx, *, channels=("line",), hold=None, at=None, severity=Severity.HIGH, subject="disk_low"):
@@ -675,6 +675,7 @@ def test_opening_one_alert_from_a_link_leaves_the_rest_new(context, live_app):
 
 
 def test_no_alerts_is_said_in_a_sentence(context, live_app):
+    set_pce(live_app.ctx)
     page = context.new_page()
     sign_in(page, live_app.url)
     expect(page.locator("[data-role=page-conclusion]")).to_have_text("No alerts in the last 7 days.")
