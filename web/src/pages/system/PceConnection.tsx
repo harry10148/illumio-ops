@@ -1,9 +1,9 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { type ApiError, call } from "../../api/client";
 import type { PceConnection as Conn, ProbeRun } from "../../api/generated";
 import { ProbeResults } from "../../components/ProbeResults";
-import { Purpose } from "../../components/ui";
+import { Disclosure, Purpose } from "../../components/ui";
 import { t } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { notifyShellStatus } from "../../shell/status";
@@ -69,7 +69,8 @@ export function PceConnection() {
   const [keptNote, setKeptNote] = useState(false);
   const [busy, setBusy] = useState(false);
   const [run, setRun] = useState<ProbeRun | null>(null);
-  useUnsavedChanges(Boolean(form && loadedForm && JSON.stringify(form) !== JSON.stringify(loadedForm)));
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(Boolean(form && loadedForm && JSON.stringify(form) !== JSON.stringify(loadedForm)), formRef);
 
   const load = useCallback(async () => {
     const [conn, latest] = await Promise.all([call("system.pce.get"), call("system.pce.latest")]);
@@ -158,7 +159,17 @@ export function PceConnection() {
   return (
     <section className="page">
       <div className="page-title"><h1>{t("nav_system_pce")}</h1><Purpose>{t("purpose_system_pce")}</Purpose></div>
-      <form className="card form-grid" onSubmit={save}>
+      <form ref={formRef} className="card stack" onSubmit={save}>
+        <h2>{t("pce_section_connection")}</h2>
+        <div className="form-grid">
+        <label>
+          {t("pce_deployment")}
+          <select name="deployment_type" value={form.deployment_type}
+                  onChange={(e) => set("deployment_type", e.target.value as Form["deployment_type"])}>
+            <option value="on_prem">{t("deployment_on_prem")}</option>
+            <option value="saas">{t("deployment_saas")}</option>
+          </select>
+        </label>
         <label>
           {t("pce_url")}
           <input name="url" aria-invalid={fieldOf(error) === "url" || undefined} value={form.url} onChange={(e) => set("url", e.target.value)}
@@ -186,21 +197,6 @@ export function PceConnection() {
           <FieldError name="api_secret" error={error} />
         </label>
         <label>
-          {t("pce_deployment")}
-          <select name="deployment_type" value={form.deployment_type}
-                  onChange={(e) => set("deployment_type", e.target.value as Form["deployment_type"])}>
-            <option value="on_prem">{t("deployment_on_prem")}</option>
-            <option value="saas">{t("deployment_saas")}</option>
-          </select>
-        </label>
-        <label>
-          {t("pce_console_url")}
-          <input name="console_url" aria-invalid={fieldOf(error) === "console_url" || undefined} value={form.console_url} onChange={(e) => set("console_url", e.target.value)}
-                 placeholder={saas ? SAAS_CONSOLE : form.url} />
-          <span className="hint">{t(saas ? "pce_console_url_hint_saas" : "pce_console_url_hint_on_prem")}</span>
-          <FieldError name="console_url" error={error} />
-        </label>
-        <label>
           {t("pce_verify_tls")}
           <select name="tls" value={form.tls} onChange={(e) => set("tls", e.target.value as TlsMode)}>
             <option value="system">{t("verify_system")}</option>
@@ -216,16 +212,10 @@ export function PceConnection() {
             <FieldError name="ca_path" error={error} />
           </label>
         )}
-        <label>
-          {t("pce_events_timeout")}
-          <input name="events_timeout" aria-invalid={fieldOf(error) === "events_timeout_seconds" || undefined} type="number" min={5} max={600} inputMode="numeric" value={form.events_timeout}
-                 onChange={(e) => set("events_timeout", e.target.value)} placeholder={saas ? "180" : "30"} />
-          <span className="hint">{t("pce_events_timeout_hint", { seconds: saas ? "180" : "30" })}</span>
-          <FieldError name="events_timeout_seconds" error={error} />
-        </label>
-        <fieldset>
-          <legend>{t("pce_write_key_title")}</legend>
-          <p className="hint">{t("pce_write_key_hint")}</p>
+        </div>
+        <h2>{t("pce_write_key_title")}</h2>
+        <p className="hint">{t("pce_write_key_hint")}</p>
+        <div className="form-grid" data-role="pce-write-key">
           <label>
             {t("pce_write_api_key")}
             <input name="write_api_key" aria-invalid={fieldOf(error) === "write_api_key" || undefined} autoComplete="off" value={form.write_api_key} disabled={form.clear_write_key}
@@ -237,6 +227,7 @@ export function PceConnection() {
             <input name="write_api_secret" type="password" autoComplete="new-password" value={form.write_api_secret}
                    disabled={form.clear_write_key} onChange={(e) => set("write_api_secret", e.target.value)} />
             {form.write_saved && <span className="hint">{t("pce_secret_hint")}</span>}
+            <FieldError name="write_api_secret" error={error} />
           </label>
           {form.write_saved && (
             <label>
@@ -244,7 +235,27 @@ export function PceConnection() {
                      onChange={(e) => set("clear_write_key", e.target.checked)} /> {t("pce_write_key_clear")}
             </label>
           )}
-        </fieldset>
+        </div>
+        {/* what is set there is never folded away, nor a field the server refused */}
+        <Disclosure role="pce-more" summary={t("pce_section_more")} again={error}
+                    open={Boolean(loadedForm?.console_url || loadedForm?.events_timeout) || ["console_url", "events_timeout_seconds"].includes(fieldOf(error) ?? "")}>
+        <div className="form-grid">
+        <label>
+          {t("pce_console_url")}
+          <input name="console_url" aria-invalid={fieldOf(error) === "console_url" || undefined} value={form.console_url} onChange={(e) => set("console_url", e.target.value)}
+                 placeholder={saas ? SAAS_CONSOLE : form.url} />
+          <span className="hint">{t(saas ? "pce_console_url_hint_saas" : "pce_console_url_hint_on_prem")}</span>
+          <FieldError name="console_url" error={error} />
+        </label>
+        <label>
+          {t("pce_events_timeout")}
+          <input name="events_timeout" aria-invalid={fieldOf(error) === "events_timeout_seconds" || undefined} type="number" min={5} max={600} inputMode="numeric" value={form.events_timeout}
+                 onChange={(e) => set("events_timeout", e.target.value)} placeholder={saas ? "180" : "30"} />
+          <span className="hint">{t("pce_events_timeout_hint", { seconds: saas ? "180" : "30" })}</span>
+          <FieldError name="events_timeout_seconds" error={error} />
+        </label>
+        </div>
+        </Disclosure>
         {generalError && (
           <div className="form-error" role="alert">
             {t(generalError.message_key, generalError.params)}

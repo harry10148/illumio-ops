@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { type ApiError, call, setCsrfToken } from "../../api/client";
 import type { SecurityView } from "../../api/generated";
@@ -22,7 +22,8 @@ function AllowedAddresses({ view, onSaved, onReload }: AllowedProps) {
   const [error, setError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  useUnsavedChanges(text !== view.allowed_ips.join("\n"));
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(text !== view.allowed_ips.join("\n"), formRef);
 
   async function save(confirmLockout: boolean) {
     setBusy(true);
@@ -47,7 +48,7 @@ function AllowedAddresses({ view, onSaved, onReload }: AllowedProps) {
   };
 
   return (
-    <form className="card" onSubmit={submit}>
+    <form ref={formRef} className="card" onSubmit={submit}>
       <h2>{t("security_allowed_title")}</h2>
       <p className="muted">{t("security_allowed_intro")}</p>
       <label className="block">
@@ -159,11 +160,13 @@ export function Security() {
       {view && (
         <>
           {/* a rename saves the settings too: reload so the next save is not stale */}
+          <div className="card-pair">
           <Username view={view} onChanged={() => { notifyMeChanged(); void load(); }} />
           <div>
             {/* a password change saves the settings too: reload so the next save is not stale */}
             <PasswordChange requireOld onChanged={() => { setChanged(true); notifyMeChanged(); void load(); }} />
             {changed && <p className="form-ok" role="status">{t("security_password_changed")}</p>}
+          </div>
           </div>
           <AllowedAddresses view={view} onSaved={setView} onReload={() => void load()} />
         </>

@@ -340,7 +340,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     <Step number={2} label={t("rule_form_step_condition")} kind={rule.type}>
       {eventRule && <EventCondition rule={eventRule as EventRule} set={(patch) => set(patch)} fieldError={fieldError} fieldsSeq={fieldsSeq}
         forceOpen={Boolean(error?.field?.includes("match_fields") || error?.field?.includes("event_types"))}
-        items={view?.items ?? []} onOpenOwner={(ownerId) => {
+        items={view?.items ?? []} onInvalid={setLocalError} onOpenOwner={(ownerId) => {
           if (dirty && !window.confirm(t("rule_form_unsaved_confirm"))) return;
           setParams({ rule: ownerId });
         }} />}
@@ -349,7 +349,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
         forceMoreOpen={Boolean(error?.field?.includes("condition."))}
         forceAdvancedOpen={Boolean(error?.field?.includes("condition."))}
         forceExclusionsOpen={Boolean(error?.field?.includes("exclude"))} />}
-      {localError && <p className="field-error" data-field={localError} role="alert">{t(localError === "event_severity_empty" ? "rule_event_severity_empty" : "rule_ports_invalid")}</p>}
+      {localError && localError !== "event_severity_empty" && <p className="field-error" data-field={localError} role="alert">{t("rule_ports_invalid")}</p>}
       {fieldError("condition")}
     </Step>
     <Step number={3} label={t("rule_form_step_threshold")}>

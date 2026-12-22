@@ -9,7 +9,7 @@ def test_change_language_switches_ui(context, live_app):
     expect(page.locator(".sidenav")).to_contain_text("Alerts")
     open_system(page, "Display")
     page.select_option("select[name=language]", "zh_TW")
-    page.get_by_role("button", name="Save").click()
+    page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator(".sidenav")).to_contain_text("告警")
     expect(page.locator("h1")).to_contain_text("顯示")
     page.reload()

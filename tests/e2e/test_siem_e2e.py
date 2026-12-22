@@ -42,7 +42,7 @@ def test_add_a_destination_test_it_and_see_its_status(context, live_app, udp):
     line = udp.recv(65535).decode()
     assert '"kind":"test"' in line and "illumio-ops" in line
     page.locator("input[name=siem_enabled]").check()
-    page.get_by_role("button", name="Save").click()
+    page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("p.form-ok[role=status]")).to_have_text("Saved.")
     row = page.locator("[data-role=siem-status] tr[data-dest=local][data-source=audit]")
     expect(row).to_have_attribute("data-state", "ok")  # saving placed its cursor: nothing stored after it is skipped
@@ -111,7 +111,7 @@ def test_turning_certificate_verification_off_asks_and_then_warns(context, live_
     expect(card.locator("[data-role=siem-tls-warning]")).to_have_count(0)
     card.locator("input[name=siem_verify_tls]").uncheck()
     expect(card.locator("[data-role=siem-tls-warning]")).to_be_visible()
-    page.get_by_role("button", name="Save").click()
+    page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("p.form-error")).to_contain_text("Certificate verification is off for splunk")
     assert live_app.ctx.settings.current().siem.destinations[0].verify_tls is True  # not saved yet
     page.locator("[data-role=siem-save-anyway]").click()

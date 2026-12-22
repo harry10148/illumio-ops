@@ -30,7 +30,7 @@ def test_alert_times_use_the_configured_zone_and_render_midnight(browser, live_a
         page.goto(f"{live_app.url}/system/display")
         page.locator("input[name=timezone]").fill("Asia/Taipei")
         with page.expect_response(lambda response: response.url.endswith("/api/auth/me") and response.status == 200):
-            page.get_by_role("button", name="Save").click()
+            page.get_by_role("button", name="Save", exact=True).click()
         page.goto(f"{live_app.url}/alerts/{alert_id}")
         expect(page.locator("[data-role=alert-body] .hint span.num")).to_have_text("2026-11-27 00:00")
     finally:
@@ -167,6 +167,7 @@ def test_notification_recipients_keep_newlines_until_save(context, live_app):
     sign_in(page, live_app.url)
     page.goto(live_app.url + "/alert-rules?tab=channels")
     form = page.locator("[data-role=channels]")
+    form.locator("[data-channel=smtp] summary").click()
     box = form.locator("textarea[name=smtp_recipients]")
     box.fill("a@example.com")
     box.press("Enter")
@@ -863,3 +864,30 @@ def test_a_workload_the_host_page_cannot_open_is_named_but_not_a_link(context, l
     row = page.locator("[data-role=alert-list] tbody tr").first
     expect(row.locator("[data-role=alert-hosts]")).to_be_visible()
     expect(row.locator("[data-role=host-link]")).to_have_count(1)  # the address; the pod is words
+
+
+def test_a_click_as_the_list_arrives_is_not_written_over(context, live_app):
+    """The first alert is selected when the list arrives; a view picked in that same moment was lost."""
+    _about(live_app.ctx, [("ip:10.0.0.9", "source")])
+    page = context.new_page()
+    page.add_init_script("""(() => {
+      const real = window.fetch;
+      window.fetch = async (...args) => {
+        const answer = await real(...args);
+        if (String(args[0]?.url ?? args[0]).includes('/api/alerts?') && !window.clicked) {
+          for (const how of ['json', 'text']) {
+            const read = answer[how].bind(answer);
+            answer[how] = async () => {
+              const got = await read();
+              const by = [...document.querySelectorAll('[data-role=alert-view] *')].filter((n) => n.textContent.trim() === 'By host').pop();
+              if (by && !window.clicked) { window.clicked = true; by.click(); }
+              return got;
+            };
+          }
+        }
+        return answer;
+      };
+    })()""")
+    sign_in(page, live_app.url)
+    expect(page.locator("[data-role=alert-host-list]")).to_be_visible()
+    assert page.evaluate("window.clicked") is True

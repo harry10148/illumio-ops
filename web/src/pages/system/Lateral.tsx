@@ -1,4 +1,4 @@
-import { type FormEvent, Fragment, useEffect, useState } from "react";
+import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
@@ -241,7 +241,8 @@ export function Lateral() {
   const [error, setError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  useUnsavedChanges(Boolean(view && settings && JSON.stringify(collect(settings)) !== JSON.stringify(view.settings)));
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(Boolean(view && settings && JSON.stringify(collect(settings)) !== JSON.stringify(view.settings)), formRef);
 
   const load = (v: LateralView) => {
     setView(v);
@@ -359,7 +360,7 @@ export function Lateral() {
         ))}
       </div>
 
-      <form className="card stack" onSubmit={save} data-role="lateral-settings">
+      <form ref={formRef} className="card stack" onSubmit={save} data-role="lateral-settings">
         <h2>{t("lateral_settings_title")}</h2>
 
         <div className="block">
@@ -374,7 +375,7 @@ export function Lateral() {
         <LabelPicker name="admin_groups" choices={view.label_choices} selected={settings.admin_groups}
                      onChange={(next) => change({ ...settings, admin_groups: next })} />
         </div>
-        <label>
+        <label className="field-short">
           {t("lateral_env_key")}
           <input name="environment_label_key" value={settings.environment_label_key}
                  onChange={(e) => change({ ...settings, environment_label_key: e.target.value })} />
@@ -465,7 +466,7 @@ export function Lateral() {
         <div className="block" data-role="anomaly-settings">
         <h3>{t("lateral_anomaly_title")}</h3>
         <p className="hint">{t("lateral_anomaly_hint")}</p>
-        <label>
+        <label className="field-short">
           {t("lateral_peer_keys")}
           <input name="peer_group_keys" value={lists.peer_group_keys ?? ""}
                  onChange={(e) => { setLists({ ...lists, peer_group_keys: e.target.value }); setSaved(false); }} />

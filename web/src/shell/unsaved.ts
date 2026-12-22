@@ -1,8 +1,26 @@
-import { type MouseEvent, useEffect } from "react";
+import { type MouseEvent, type RefObject, useEffect, useSyncExternalStore } from "react";
 
 import { t } from "../i18n";
 
 const dirtyForms = new Set<symbol>();
+// Of those, the settings forms: a long page's Save button is out of sight while its first field is being changed.
+let settingsForms: readonly RefObject<HTMLFormElement | null>[] = [];
+const watchers = new Set<() => void>();
+
+function setSettingsForms(next: readonly RefObject<HTMLFormElement | null>[]): void {
+  settingsForms = next;
+  watchers.forEach((tell) => tell());
+}
+
+function watch(tell: () => void): () => void {
+  watchers.add(tell);
+  return () => { watchers.delete(tell); };
+}
+
+/** The settings forms with changes not saved yet. */
+export function useChangedForms(): readonly RefObject<HTMLFormElement | null>[] {
+  return useSyncExternalStore(watch, () => settingsForms);
+}
 let unloadBound = false;
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
@@ -73,7 +91,13 @@ export function useShownPlace(location: { pathname: string; search: string; key:
   useEffect(() => { shown = { place: place(), index: historyIndex() }; }, [location.pathname, location.search, location.key]);
 }
 
-export function useUnsavedChanges(dirty: boolean): void {
+/** form: a settings form, which the bar at the foot of the page then offers to save. */
+export function useUnsavedChanges(dirty: boolean, form?: RefObject<HTMLFormElement | null>): void {
+  useEffect(() => {
+    if (!dirty || !form) return;
+    setSettingsForms([...settingsForms, form]);
+    return () => setSettingsForms(settingsForms.filter((f) => f !== form));
+  }, [dirty, form]);
   useEffect(() => {
     const id = Symbol("dirty-form");
     if (dirty) dirtyForms.add(id);

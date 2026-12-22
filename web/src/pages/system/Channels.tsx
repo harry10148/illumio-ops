@@ -1,9 +1,10 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { ChannelsInput, ChannelsView } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
+import { Disclosure } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { notifyShellStatus } from "../../shell/status";
@@ -27,6 +28,11 @@ const FIELDS: Record<Kind, [string, string, boolean][]> = {
   teams: [["webhook_url", "teams_webhook_url", true]],
   webhook: [["url", "webhook_url", true]],
 };
+// what each needs before it can be turned on (settings/schema.py, the channels' _complete)
+const NEEDED: Record<Kind, string[]> = {
+  smtp: ["host", "sender", "recipients"], line: ["access_token", "target_id"], telegram: ["bot_token", "chat_id"],
+  teams: ["webhook_url"], webhook: ["url"],
+};
 const SECURITY_KEYS: Record<string, string> = { none: "smtp_security_none", starttls: "smtp_security_starttls", tls: "smtp_security_tls" };
 
 type Result = { ok: boolean; error: string | null } | ApiError;
@@ -43,8 +49,9 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<Kind | null>(null);
   const [testingAll, setTestingAll] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   useUnsavedChanges(Boolean(view && channels && (JSON.stringify(channels) !== JSON.stringify(view.channels) ||
-    recipientText !== view.channels.smtp.recipients.join("\n"))));
+    recipientText !== view.channels.smtp.recipients.join("\n"))), formRef);
 
   const load = (v: ChannelsView) => { setView(v); setChannels(v.channels); setRecipientText(v.channels.smtp.recipients.join("\n")); };
   useEffect(() => {
@@ -110,6 +117,12 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
     setResults(Object.fromEntries(env.data.results.map((r) => [r.channel, { ok: r.ok, error: r.error }])));
   }
 
+  /** Turned off with what it needs already saved: said, or the folded card reads as never set up. */
+  const filled = (kind: Kind) => NEEDED[kind].every((field) => {
+    const value = (view.channels[kind] as unknown as Record<string, unknown>)[field];
+    return typeof value === "string" ? value !== "" : Array.isArray(value) && value.length > 0;
+  });
+
   // the server names the field (alerts.channels.smtp…, channels.smtp.port): said in that channel's card, by its label
   const errorKind = KINDS.find((kind) => error?.field?.split(".").includes(kind)) ?? null;
   const said = (e: ApiError) => {
@@ -124,20 +137,24 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
     <section className="page stack">
       {!embedded && <h1>{t("nav_system_channels")}</h1>}
       <p className="hint">{t("channels_intro")}</p>
-      <form className="stack" onSubmit={save} data-role="channels">
+      <form ref={formRef} className="stack" onSubmit={save} data-role="channels">
         {KINDS.map((kind) => {
           const c = channels[kind] as unknown as Record<string, unknown>;
           const state = view.state.find((s) => s.channel === kind);
           const result = results[kind];
           return (
             <div key={kind} className="card stack" data-channel={kind}>
-              <h2>{t(TITLE_KEYS[kind])}</h2>
+              <div className="row card-head">
+                <h2>{t(TITLE_KEYS[kind])}</h2>
+                <label className="check">
+                  <input type="checkbox" name={`${kind}_enabled`} checked={Boolean(c.enabled)}
+                         onChange={(e) => set(kind, "enabled", e.target.checked)} />
+                  {t("channel_enabled")}
+                </label>
+              </div>
+              <Disclosure role="channel-fields" open={Boolean(c.enabled) || errorKind === kind} again={errorKind === kind ? error : null}
+                          summary={t(!c.enabled && filled(kind) ? "channel_fields_filled" : "channel_fields")}>
               <p className="hint">{t(HINT_KEYS[kind])}</p>
-              <label className="check">
-                <input type="checkbox" name={`${kind}_enabled`} checked={Boolean(c.enabled)}
-                       onChange={(e) => set(kind, "enabled", e.target.checked)} />
-                {t("channel_enabled")}
-              </label>
               <div className="form-grid">
                 {FIELDS[kind].map(([field, labelKey, secret]) => (
                   <label key={field}>
@@ -162,6 +179,16 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
                   </label>
                 )}
               </div>
+              <div className="row">
+                <button type="button" className="btn-quiet" disabled={testing !== null} aria-busy={testing === kind || undefined} onClick={() => void test(kind)}>{t("channel_test")}</button>
+              </div>
+              </Disclosure>
+              {/* outside what folds: "test every channel" answers here too */}
+              {result && ("message_key" in result
+                ? <p className="form-error" data-role="test-result" role="status">{t(result.message_key, result.params)}</p>
+                : <p className={result.ok ? "form-ok" : "form-error"} data-role="test-result" role="status">
+                    {result.ok ? t("channel_test_ok") : t("channel_test_failed", { error: result.error ?? "" })}
+                  </p>)}
               {error && errorKind === kind && <p className="form-error" data-field={error.field ?? ""} role="alert">{said(error)}</p>}
               {state?.last_error && (
                 <p className="hint" data-role="channel-last-error">
@@ -169,14 +196,6 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
                   {state.cooldown_until && ` · ${t("channel_resting", { until: formatTime(state.cooldown_until, lang) })}`}
                 </p>
               )}
-              <div className="row">
-                <button type="button" className="btn-quiet" disabled={testing !== null} aria-busy={testing === kind || undefined} onClick={() => void test(kind)}>{t("channel_test")}</button>
-                {result && ("message_key" in result
-                  ? <span className="form-error" data-role="test-result" role="status">{t(result.message_key, result.params)}</span>
-                  : <span className={result.ok ? "form-ok" : "form-error"} data-role="test-result" role="status">
-                      {result.ok ? t("channel_test_ok") : t("channel_test_failed", { error: result.error ?? "" })}
-                    </span>)}
-              </div>
             </div>
           );
         })}

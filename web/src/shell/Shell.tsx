@@ -7,6 +7,7 @@ import type { Tone } from "../components/ui";
 import { t } from "../i18n";
 import { NAV_GROUPS, allNavItems, navItems, type NavItem } from "./nav";
 import { ShellStatusContext, useShellStatusPoll } from "./status";
+import { UnsavedBar } from "./UnsavedBar";
 import { confirmLeave, guardLinks, useShownPlace } from "./unsaved";
 
 /** Pages fire this after changing something /api/auth/me reports (password, language). */
@@ -187,6 +188,7 @@ export function Shell({ me, onSignedOut }: Props) {
             {systemFirst && <Route path="/system" element={<Navigate to={systemFirst} replace />} />}
             <Route path="*" element={<NotFound />} />
           </Routes>
+          <UnsavedBar />
         </main>
       </div>
     </ShellStatusContext.Provider>

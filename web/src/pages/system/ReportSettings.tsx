@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
@@ -15,7 +15,8 @@ export function ReportSettings({ embedded = false }: { embedded?: boolean }) {
   const [error, setError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  useUnsavedChanges(Boolean(view && (url !== view.gui_external_url || days !== view.retention_days)));
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(Boolean(view && (url !== view.gui_external_url || days !== view.retention_days)), formRef);
 
   useEffect(() => {
     void call("system.reports.get").then((env) => {
@@ -50,8 +51,8 @@ export function ReportSettings({ embedded = false }: { embedded?: boolean }) {
       {embedded ? <h2>{t("nav_system_reports")}</h2> : <h1>{t("nav_system_reports")}</h1>}
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
       {view && (
-        <form className="card form-grid" onSubmit={save}>
-          <label className="span-all">
+        <form ref={formRef} className="card form-grid" onSubmit={save}>
+          <label className="span-all field-url">
             {t("gui_reports_external_url")}
             <input name="gui_external_url" value={url} placeholder="https://illumio-ops.example.com:5443"
               onChange={(e) => { setUrl(e.target.value); setSaved(false); }} />

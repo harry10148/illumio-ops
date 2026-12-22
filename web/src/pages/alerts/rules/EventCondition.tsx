@@ -56,7 +56,7 @@ function valueSummary(picks: Picks<SeverityPick> | Picks<StatusPick>, labels: Re
   return picks.values.map((value) => labels[value]).join(t("rule_condition_separator"));
 }
 
-export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, items, onOpenOwner }: {
+export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, items, onOpenOwner, onInvalid }: {
   rule: EventRule;
   set: (patch: Partial<EventRule>) => void;
   fieldError: (name: string) => ReactElement | null;
@@ -64,6 +64,7 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   forceOpen?: boolean;
   items: RuleListItem[];
   onOpenOwner: (id: string) => void;
+  onInvalid: (error: string | null) => void;
 }) {
   const [catalog, setCatalog] = useState<EventCatalog>(emptyCatalog);
   const [category, setCategory] = useState("*");
@@ -72,6 +73,7 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   const [hideOwned, setHideOwned] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [emptySeverity, setEmptySeverity] = useState(false);
+  useEffect(() => { setEmptySeverity(false); }, [fieldsSeq]);  // a template or a reload filled the form anew
   useEffect(() => {
     let active = true;
     void call("alert_rules.event_catalog").then((env) => { if (active && env.ok && env.data) setCatalog(env.data); });
@@ -134,6 +136,12 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   const severity = readSeverity(rule.event_severity);
   const status = readStatus(rule.status);
   const severityVisible = showSeverity(scopeAll, picked, rule.event_severity);
+  // The form holds the save back: the rule itself still has the last severity that was ticked, and was saved with it.
+  const refused = emptySeverity && severityVisible;
+  useEffect(() => {
+    onInvalid(refused ? "event_severity_empty" : null);
+    return () => onInvalid(null);
+  }, [refused, onInvalid]);
   const statusVisible = showStatus(scopeAll, picked, rule.status);
   const matchFieldsText = Object.entries(rule.match_fields ?? {}).map(([path, pattern]) => `${path}=${pattern}`).join("\n");
   const hasMore = split.other.some((entry) => entry.trim() !== "") || Object.keys(rule.match_fields ?? {}).length > 0 || Boolean(forceOpen);
@@ -142,9 +150,7 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   const actionLabels = { all: t("rule_event_action_all"), create: t("rule_event_action_create"), update: t("rule_event_action_update"),
     delete: t("rule_event_action_delete"), other: t("rule_event_action_other") };
 
-  return <div className="event-condition" onSubmitCapture={(event) => {
-    if (emptySeverity) { event.preventDefault(); event.stopPropagation(); }
-  }}>
+  return <div className="event-condition">
     <fieldset className="event-scope">
       <legend>{t("rule_event_types")}</legend>
       <label className="check"><input type="radio" name="event_scope" value="all" checked={scopeAll}

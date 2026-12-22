@@ -1,9 +1,9 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { type ApiError, call } from "../../api/client";
 import type { CsrRequest, TlsStatus, TlsUpdate } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
-import { Purpose } from "../../components/ui";
+import { Disclosure, Purpose } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { registerNav } from "../../shell/nav";
 import { useUnsavedChanges } from "../../shell/unsaved";
@@ -43,7 +43,15 @@ function CertCard({ status }: { status: TlsStatus }) {
   );
 }
 
-function SettingsCard({ status, onSaved }: { status: TlsStatus; onSaved: (s: TlsStatus) => void }) {
+type Done = "saved" | "renewed" | "imported";
+const DONE_KEYS: Record<Done, string> = { saved: "saved_ok", renewed: "tls_renewed", imported: "tls_imported" };
+
+/** done: what was just done here. The page keeps it, because a save gives this card a new revision and it starts
+ * over: said by the card itself, "Saved" was gone before it was seen. */
+function SettingsCard({ status, done, onSaved, onChanged }: {
+  status: TlsStatus; done: Done | null; onSaved: (s: TlsStatus, done: Done) => void; onChanged: () => void;
+}) {
+  const formRef = useRef<HTMLFormElement>(null);
   const [form, setForm] = useState<TlsUpdate>({
     revision: status.revision, enabled: status.enabled, mode: status.mode, cert_file: status.cert_file,
     key_file: status.key_file, auto_renew: status.auto_renew, auto_renew_days: status.auto_renew_days,
@@ -55,27 +63,29 @@ function SettingsCard({ status, onSaved }: { status: TlsStatus; onSaved: (s: Tls
     revision: status.revision, enabled: status.enabled, mode: status.mode, cert_file: status.cert_file,
     key_file: status.key_file, auto_renew: status.auto_renew, auto_renew_days: status.auto_renew_days,
     validity_days: status.validity_days, key_algorithm: status.key_algorithm, min_version: status.min_version,
-  }));
-  const set = <K extends keyof TlsUpdate>(k: K, v: TlsUpdate[K]) => setForm({ ...form, [k]: v });
+  }), formRef);
+  const set = <K extends keyof TlsUpdate>(k: K, v: TlsUpdate[K]) => { setForm({ ...form, [k]: v }); onChanged(); };
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
+    onChanged();
     const env = await call("system.tls.update", { ...form, revision: status.revision });
     setBusy(false);
     if (env.ok && env.data) {
       setError(null);
-      onSaved(env.data);
+      onSaved(env.data, "saved");
     } else setError(env.error);
   }
 
   async function renew() {
     setBusy(true);
+    onChanged();
     const env = await call("system.tls.renew");
     setBusy(false);
     if (env.ok && env.data) {
       setError(null);
-      onSaved(env.data);
+      onSaved(env.data, "renewed");
     } else setError(env.error);
   }
 
@@ -83,7 +93,7 @@ function SettingsCard({ status, onSaved }: { status: TlsStatus; onSaved: (s: Tls
     error?.field === name ? <span className="field-error" role="alert">{t(error.message_key, error.params)}</span> : null;
 
   return (
-    <form className="card form-grid" onSubmit={save}>
+    <form ref={formRef} className="card form-grid" onSubmit={save}>
       <h2 className="span-all">{t("tls_settings_title")}</h2>
       <label className="check">
         <input type="checkbox" name="enabled" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
@@ -144,7 +154,8 @@ function SettingsCard({ status, onSaved }: { status: TlsStatus; onSaved: (s: Tls
           <option value="TLSv1.3">TLS 1.3</option>
         </select>
       </label>
-      {error && !error.field && <div className="span-all"><ErrorLine error={error} /></div>}
+      {error && !["cert_file", "key_file"].includes(error.field ?? "") && <div className="span-all"><ErrorLine error={error} /></div>}
+      {done && <p className="form-ok" role="status">{t(DONE_KEYS[done])}</p>}
       <div className="actions">
         <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
         {status.mode === "self_signed" && (
@@ -160,7 +171,7 @@ function SettingsCard({ status, onSaved }: { status: TlsStatus; onSaved: (s: Tls
 
 const splitList = (v: string) => v.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
 
-function CaSignedCard({ onImported }: { onImported: (s: TlsStatus) => void }) {
+function CaSignedCard({ onStart, onImported }: { onStart: () => void; onImported: (s: TlsStatus) => void }) {
   const [req, setReq] = useState({ cn: "", o: "", ou: "", c: "", san_dns: "", san_ip: "",
                                    key_algorithm: "rsa-2048" as CsrRequest["key_algorithm"] });
   const [csr, setCsr] = useState<string | null>(null);
@@ -182,6 +193,7 @@ function CaSignedCard({ onImported }: { onImported: (s: TlsStatus) => void }) {
   async function importCert(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
+    onStart();
     const env = await call("system.tls.import", { cert_pem: pem });
     setBusy(false);
     if (env.ok && env.data) {
@@ -192,8 +204,8 @@ function CaSignedCard({ onImported }: { onImported: (s: TlsStatus) => void }) {
   }
 
   return (
-    <div className="card">
-      <h2>{t("tls_ca_title")}</h2>
+    <div className="card" data-role="tls-ca">
+      <Disclosure summary={t("tls_ca_title")}>
       <p className="muted">{t("tls_ca_intro")}</p>
       <form className="form-grid" onSubmit={generate}>
         <label>{t("tls_csr_cn")}<input name="cn" required value={req.cn} onChange={(e) => setReq({ ...req, cn: e.target.value })} /></label>
@@ -223,6 +235,7 @@ function CaSignedCard({ onImported }: { onImported: (s: TlsStatus) => void }) {
         </div>
       </form>
       <ErrorLine error={error} />
+      </Disclosure>
     </div>
   );
 }
@@ -230,6 +243,9 @@ function CaSignedCard({ onImported }: { onImported: (s: TlsStatus) => void }) {
 export function Tls() {
   const [status, setStatus] = useState<TlsStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+
+  const [done, setDone] = useState<Done | null>(null);
+  const got = (next: TlsStatus, what: Done) => { setStatus(next); setDone(what); };
 
   const load = useCallback(async () => {
     const env = await call("system.tls.status");
@@ -248,8 +264,8 @@ export function Tls() {
       {status && (
         <>
           <CertCard status={status} />
-          <SettingsCard key={status.revision} status={status} onSaved={setStatus} />
-          <CaSignedCard onImported={setStatus} />
+          <SettingsCard key={status.revision} status={status} done={done} onSaved={got} onChanged={() => setDone(null)} />
+          <CaSignedCard onStart={() => setDone(null)} onImported={(next) => got(next, "imported")} />
         </>
       )}
     </section>

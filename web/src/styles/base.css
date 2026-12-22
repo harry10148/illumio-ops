@@ -292,7 +292,18 @@ button[aria-busy="true"]:disabled { cursor: progress; }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-7); align-content: start; min-width: 0; }
 .stack > * { min-width: 0; }
 .stack > h1 { margin-bottom: 0; }
+/* the gap is the stack's; the browser's own paragraph margins came on top of it and pulled a card's lines apart */
+.stack > :is(p, ul, ol) { margin-block: 0; }
+.stack > .hint:has(+ .stack) { margin-bottom: calc(var(--space-4) - var(--space-7)); }
 .span-all { grid-column: 1 / -1; margin: 0; }
+/* a field as wide as what goes in it, not as the page */
+.field-short { max-width: 24rem; }
+.field-url { max-width: 40rem; }
+.card-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-7); align-items: start; }
+.card-pair .auth-card { width: auto; }
+.unsaved-bar { position: sticky; bottom: calc(-1 * var(--space-7)); z-index: 5; display: flex; align-items: center; gap: var(--space-5); max-width: 1400px; min-height: 52px;
+               margin-top: var(--space-6); padding: var(--space-4) var(--space-6); background: var(--surface-1); color: var(--text-1);
+               border: 1px solid var(--line-strong); border-left: var(--rule-w) solid var(--accent); border-radius: var(--radius-m); }
 /* a checkbox is drawn here, not by the browser: a 16px box on the text's line, ink when ticked */
 input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 16px; height: 16px;
                        margin: 0; padding: 0; border: 1px solid var(--text-3); border-radius: var(--radius-s); background: var(--surface-0);

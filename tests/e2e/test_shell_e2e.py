@@ -96,7 +96,7 @@ def test_ui_labels_keep_their_authored_case(context, live_app):
     table = page.locator(".table th").first.evaluate("el => getComputedStyle(el).textTransform")
     page.goto(live_app.url + "/alert-rules?tab=channels")
     page.locator("[data-role=channels]").wait_for()
-    eyebrow = page.locator(".card > h2, .panel-head h2, .card h3").first.evaluate("el => getComputedStyle(el).textTransform")
+    eyebrow = page.locator(".card > h2, .card-head h2, .panel-head h2, .card h3").first.evaluate("el => getComputedStyle(el).textTransform")
     computed = {
         "eyebrow": eyebrow,
         "kpi": kpi,

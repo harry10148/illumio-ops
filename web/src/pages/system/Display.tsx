@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
@@ -26,7 +26,8 @@ export function Display() {
   const navigate = useNavigateHere();
   const { state } = useLocation();
   const [saved, setSaved] = useState(Boolean((state as { saved?: boolean } | null)?.saved));
-  useUnsavedChanges(Boolean(view && (language !== view.language || timezone !== view.timezone)));
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(Boolean(view && (language !== view.language || timezone !== view.timezone)), formRef);
 
   useEffect(() => {
     if ((window.history.state as { usr?: { saved?: boolean } } | null)?.usr?.saved) navigate("/system/display", { replace: true, state: null });
@@ -62,7 +63,7 @@ export function Display() {
       <div className="page-title"><h1>{t("nav_system_display")}</h1><Purpose>{t("purpose_system_display")}</Purpose></div>
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
       {view && (
-        <form className="card form-grid" onSubmit={save}>
+        <form ref={formRef} className="card form-grid" onSubmit={save}>
           <label>
             {t("display_language")}
             <select name="language" value={language} onChange={(e) => { setLanguage(e.target.value as DisplayView["language"]); setSaved(false); }}>

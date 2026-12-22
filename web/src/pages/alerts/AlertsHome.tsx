@@ -164,8 +164,10 @@ export function AlertsHome() {
   const selectedId = params.get("alert");
   const scrollDetailOnSelection = useRef(false);
   const updateView = (changes: Record<string, string | null>, replace = false) => {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
+    // From the address as it is now, not as this draw of the page had it: the first alert is selected when the list
+    // arrives, and a click made at that moment (another view, a filter) was written over.
+    setParams(() => {
+      const next = new URLSearchParams(window.location.search);
       for (const [key, value] of Object.entries(changes)) {
         if (value === null || value === "") next.delete(key);
         else next.set(key, value);
@@ -347,7 +349,7 @@ export function AlertsHome() {
             {head.hosts_recorded_since && (byHost || mainHost) && (
               <p className="hint" data-role="alerts-since">{t("host_alerts_since", { date: formatTime(head.hosts_recorded_since, lang) })}</p>
             )}
-            {hosts && <ByHost data={hosts} empty={empty} onPick={(key) => updateView({ host: key, page: "1", host_page: String(page) })} />}
+            {hosts && <ByHost data={hosts} empty={empty} onPick={(key) => updateView({ host: key, alert: null, page: "1", host_page: String(page) })} />}
             {data && <div data-role="alert-list">
               <DataTable<AlertItem>
                 rows={data.items}

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [Unreleased]
+
+### Added
+
+- Settings pages say at the foot of the window that there are unsaved changes, with a Save button while the page's own
+  is out of sight.
+
+### Changed
+
+- Notification channels: one that is turned off is folded, and says when it is filled in.
+- PCE connection: the page is in three parts, connection, write key and advanced. The advanced part is folded unless
+  something is set in it.
+- Certificate: changing to a certificate signed by your CA is folded. Security: the account and the password are side by
+  side. Fields are as wide as what goes in them, and cards have less empty space.
+
+### Fixed
+
+- Certificate settings said nothing after they were saved, renewed or imported, and some refused values were not said.
+- Alerts page: a view or filter clicked at the moment the list arrived was lost.
+- Event rule form: with every severity unticked the form asked for one, but Save still saved the rule with the last one
+  that was ticked.
+
 ## [6.24.0] - 2026-12-22
 
 ### Added

@@ -268,7 +268,8 @@ export function Siem() {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const saveInFlight = useRef(false);
-  useUnsavedChanges(Boolean(view && siem && JSON.stringify(siem) !== JSON.stringify(view.siem)));
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(Boolean(view && siem && JSON.stringify(siem) !== JSON.stringify(view.siem)), formRef);
 
   const loadStatus = () => void call("siem.status").then((env) => {
     if (env.ok && env.data) setStatus(env.data);
@@ -322,7 +323,7 @@ export function Siem() {
         {status && !status.enabled && <p className="notice" data-role="siem-off">{t("siem_off")}</p>}
         {status && <StatusTable status={status} />}
       </div>
-      <form className="stack" onSubmit={save} data-role="siem-settings">
+      <form ref={formRef} className="stack" onSubmit={save} data-role="siem-settings">
         <label className="check">
           <input type="checkbox" name="siem_enabled" checked={siem.enabled} onChange={(e) => change({ ...siem, enabled: e.target.checked })} />
           {t("siem_enabled")}

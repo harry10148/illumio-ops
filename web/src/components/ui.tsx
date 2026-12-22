@@ -295,14 +295,17 @@ export function PageHead({ title, purpose, children }: { title: string; purpose:
 
 /** A long explanation starts closed; what changes how the numbers are read (a gap, a limit, a missing mode) is never
  * put in one. */
-export function Disclosure({ summary, children, role, open }: {
+export function Disclosure({ summary, children, role, open, again }: {
   summary?: string; children: ReactNode; role?: string; /** Starts open: something inside needs the reader now. */ open?: boolean;
+  /** What the reader is needed for: another one (a second refusal) opens it again. */ again?: unknown;
 }) {
   // opened by the page when something inside needs the reader; closed only by the reader
   const [shown, setShown] = useState(Boolean(open));
-  useEffect(() => { if (open) setShown(true); }, [open]);
+  useEffect(() => { if (open) setShown(true); }, [open, again]);
   return (
     <details className="disclosure" data-role={role} open={shown}
+             // a field the browser refuses cannot be shown to the reader while it is folded: the save did nothing at all
+             onInvalidCapture={(e) => { e.currentTarget.open = true; }}
              onToggle={(e) => setShown((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>{summary ?? t("ui_what_is_this")}</summary>
       <div className="disclosure-body">{children}</div>

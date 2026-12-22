@@ -40,7 +40,7 @@ def test_sign_in_connect_probe_and_see_it_everywhere():
         page.select_option("select[name=tls]", verify if verify in ("system", "off") else "bundle")
         if verify not in ("system", "off"):
             page.fill("input[name=ca_path]", verify)
-        page.get_by_role("button", name="Save").click()
+        page.get_by_role("button", name="Save", exact=True).click()
         page.wait_for_selector("text=Saved.")
         # The page already shows the previous check; wait for THIS probe's answer and for the
         # rendered check time to change, or we would read stale rows (a false green seen once).

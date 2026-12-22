@@ -170,5 +170,6 @@ def test_clearing_every_severity_is_a_field_error_and_blocks_save(context, live_
         form.locator(f"input[name=event_severity_{level}]").uncheck()
     expect(form).to_contain_text("Select at least one event severity.")
     form.locator("button[type=submit]").click()
+    page.wait_for_timeout(800)  # asked at once, a rule on its way to being saved was not there yet
     expect(form).to_be_visible()
     assert "No severity selected" not in [rule.name for rule in live_app.ctx.settings.current().alerts.rules]

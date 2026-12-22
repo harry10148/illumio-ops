@@ -46,11 +46,12 @@ _JS = r"""
   const px = (v) => parseFloat(v) || 0;
   const lineHeight = (cs) => cs.lineHeight === 'normal' ? px(cs.fontSize) * 1.5 : px(cs.lineHeight);
 
-  // one_primary: at most one filled primary action in a region
+  // one_primary: at most one filled primary action in a region (the unsaved bar is its own: it has one only while
+  // the form's is out of sight)
   const regions = new Map();
   for (const el of all('button, a')) {
     if (getComputedStyle(el).backgroundColor !== PRIMARY_FILL) continue;
-    const region = el.closest('.page-head, .card, .panel, [role=dialog], dialog, aside') || root;
+    const region = el.closest('.page-head, .card, .panel, .unsaved-bar, [role=dialog], dialog, aside') || root;
     regions.set(region, [...(regions.get(region) || []), el]);
   }
   for (const [, els] of regions) if (els.length > 1) add('one_primary', els[1], `${els.length} primary actions in one region`);

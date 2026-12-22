@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { type ApiError, call } from "../../api/client";
 import type { CollectionMode, CollectionSettings, CollectionStatus, SourceStatus } from "../../api/generated";
@@ -157,7 +157,8 @@ export function Collection() {
   const [runningRetention, setRunningRetention] = useState(false);
   const [backfillNote, setBackfillNote] = useState<string | null>(null);
   const [backfillError, setBackfillError] = useState<ApiError | null>(null);
-  useUnsavedChanges(Boolean(form && loadedForm && JSON.stringify(form) !== JSON.stringify(loadedForm)));
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(Boolean(form && loadedForm && JSON.stringify(form) !== JSON.stringify(loadedForm)), formRef);
 
   const refresh = useCallback(async () => {
     const env = await call("system.collection.status");
@@ -269,7 +270,7 @@ export function Collection() {
       <Modes stamp={JSON.stringify([status?.open_gaps, status?.mode, status?.binding_host,
         status?.sources.find((s) => s.source === "backfill")?.last_ok_at])}>
       {form && (
-        <form className="card form-grid" onSubmit={save} data-role="collection-settings">
+        <form ref={formRef} className="card form-grid" onSubmit={save} data-role="collection-settings">
           <h2 className="span-all">{t("collection_settings_title")}</h2>
           <label className="check">
             <input type="checkbox" name="enabled" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
