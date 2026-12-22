@@ -2307,6 +2307,7 @@ group: string
 last_days?: (number | null)
 last_seconds?: (number | null)
 latest_day: string
+local_from?: (string | null)
 max_lookback: (number | null)
 mode: ("basic" | "on_demand")
 reason_key: (string | null)

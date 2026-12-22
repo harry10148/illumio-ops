@@ -1,6 +1,6 @@
 """Reports API (P5a Task 8): catalog, generate, list, one report, delete, and the file download."""
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -220,11 +220,17 @@ def test_a_report_says_it_asks_the_pce_only_where_no_traffic_is_kept(client, ctx
     """.106, full mode: every traffic report's card said "Queries the PCE when made; slower"; it reads the store."""
     login(client)
 
-    def modes():
-        return {e["report_type"]: e["mode"] for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
-    assert set(modes().values()) == {"basic"}
+    def said():
+        return {e["report_type"]: (e["mode"], e["local_from"])
+                for e in get(client, "/api/reports/catalog").get_json()["data"]["entries"]}
+    keeps = said()
+    assert {m for m, _ in keeps.values()} == {"basic"} and keeps["audit"][1] is None
+    # a period from before the traffic kept is still pulled: the form says so from this day on
+    days = ctx.settings.current().collection.retention.flow_days
+    first = date.fromisoformat(keeps["traffic"][1])
+    assert timedelta(days=days - 2) <= datetime.now(UTC).date() - first <= timedelta(days=days)
     _lightweight(ctx)
-    assert modes()["traffic"] == "on_demand" and modes()["audit"] == "basic"
+    assert said()["traffic"] == ("on_demand", None) and said()["audit"] == ("basic", None)
 
 
 def test_type_groups_and_modes(client, ctx):

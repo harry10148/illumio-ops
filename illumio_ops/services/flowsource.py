@@ -394,11 +394,29 @@ def _live_rows(conn: Any, spec: FilterSpec, fetched: list[FlowRecord]) -> tuple[
     return out, superseded
 
 
+def _window_rows(conn: Any, spec: FilterSpec, order: Order, limit: int, now: datetime) -> list[Any]:
+    """The stored rows a filter matches, the first `limit` in this order. A record belongs to every window it spans, and
+    only its last sighting is indexed: a ten-minute window of three weeks ago was read up to now (.106: 5 seconds). The
+    records last seen within a day of the window are read as such; the ones seen since span days, and have an index of
+    their own (flow db 0026). Together they are every record of the window."""
+    where, params = to_sql(spec)
+    select = f"SELECT {_COLUMNS} FROM flows f WHERE {where}"
+    tail = f"ORDER BY {_ORDER_SQL[order]} LIMIT ?"
+    past = spec.end + timedelta(days=1)
+    if past >= now:
+        return list(conn.execute(f"{select} {tail}", [*params, limit]))
+    at = db_time(past)
+    rows = [*conn.execute(f"{select} AND f.last_detected > ? AND substr(f.last_detected, 1, 10) > "
+                          f"substr(f.first_detected, 1, 10) {tail}", [*params, at, limit]),
+            *conn.execute(f"{select} AND f.last_detected <= ? {tail}", [*params, at, limit])]
+    if order == "connections_desc":
+        rows.sort(key=lambda r: (r["num_connections"], r["last_detected"]), reverse=True)
+    return rows[:limit]  # by last sighting: the first read's are all later than the second's
+
+
 def query_flows(ctx: AppContext, spec: FilterSpec, *, limit: int, order: Order,
-                fill_gaps: bool = False, now: datetime | None = None, last_by: datetime | None = None) -> FlowQuery:
-    """last_by: only the connections last seen by then. A connection belongs to every window it spans, so a window long
-    past is read up to now otherwise; with it, a few minutes of last month are a few minutes' read. For the store only.
-    Raises StaleGeneration if the PCE was switched while the query ran (its parts would belong to two)."""
+                fill_gaps: bool = False, now: datetime | None = None) -> FlowQuery:
+    """Raises StaleGeneration if the PCE was switched while the query ran (its parts would belong to two)."""
     at = (now or datetime.now(UTC)).astimezone(UTC)
     fdb = ctx.flows()
     gen = fdb.generation  # noted before the settings it goes with (FlowDb.generation)
@@ -410,11 +428,7 @@ def query_flows(ctx: AppContext, spec: FilterSpec, *, limit: int, order: Order,
             conn.create_function(name, -1, fn, deterministic=True)
         cov = store_coverage(conn, IngestSource.TRAFFIC, (spec.start, spec.end), floor=floor,
                              collected=ctx.ondemand or collects(settings, IngestSource.TRAFFIC))
-        where, params = to_sql(spec)
-        if last_by is not None:
-            where, params = f"{where} AND f.last_detected <= ?", [*params, db_time(last_by)]
-        db_rows = conn.execute(f"SELECT {_COLUMNS} FROM flows f WHERE {where} ORDER BY {_ORDER_SQL[order]} LIMIT ?",
-                               [*params, limit + 1]).fetchall()
+        db_rows = _window_rows(conn, spec, order, limit + 1, at)
         labels = _labels(conn, {r[k] for r in db_rows for k in ("src_label_set", "dst_label_set") if r[k]})
         rows = [_row_from_store(r, labels) for r in db_rows]
     filled: list[tuple[datetime, datetime]] = []

@@ -548,18 +548,13 @@ def _device_facts(ctx: AppContext, keys: Sequence[str]) -> dict[str, DeviceFacts
 # collector's overlap, and when the VEN's comes after a firewall's, the VEN's is the one kept — with its own time (lab
 # .106, alert 1677: raised on 17:30:19, the connection then stood at 17:33:08, and the alert showed no evidence).
 NEARBY = OVERLAP
-ENDED_WITHIN = timedelta(days=1)
 
 
 def _flow_evidence(ctx: AppContext, row: sqlite3.Row, seg: FlowSegment, now: datetime,
                    ) -> tuple[FlowSegment, FlowQuery, EvidenceNote | None]:
     """The connections a flow alert was raised on, as the store has them now, and the segment that shows them."""
-    # Nearly every connection ends within the day: looked for there first, for a window of weeks ago is otherwise read
-    # up to now (.106: 13 seconds for a 10-minute window of three weeks ago). One still open since then is found by the
-    # last read below.
-    def read(spec: FilterSpec, *, soon: bool = True) -> FlowQuery:
-        return query_flows(ctx, spec, limit=EVIDENCE_LIMIT, order="last_detected_desc",
-                           last_by=spec.end + ENDED_WITHIN if soon else None)
+    def read(spec: FilterSpec) -> FlowQuery:
+        return query_flows(ctx, spec, limit=EVIDENCE_LIMIT, order="last_detected_desc")
 
     f = seg.filter
     first = read(f)
@@ -578,10 +573,6 @@ def _flow_evidence(ctx: AppContext, row: sqlite3.Row, seg: FlowSegment, now: dat
     if found.rows:
         return seg.model_copy(update={"filter": spec}), found, note
     kept_from = ctx.traffic_floor(ctx.settings.current().collection.retention.flow_days, now)
-    if now - f.end > ENDED_WITHIN and f.end >= kept_from:
-        late = read(spec, soon=False)
-        if late.rows:
-            return seg.model_copy(update={"filter": spec}), late, note
     return seg, first, "expired" if f.end < kept_from else "missing"
 
 

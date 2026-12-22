@@ -35895,6 +35895,19 @@
                 "title": "Latest Day",
                 "type": "string"
               },
+              "local_from": {
+                "anyOf": [
+                  {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Local From"
+              },
               "max_lookback": {
                 "anyOf": [
                   {

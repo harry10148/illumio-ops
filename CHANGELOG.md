@@ -12,14 +12,16 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 ### Changed
 
 - Reports: after "Generate" the page goes to the produced reports. The templates page no longer lists them a second time.
-- A report's card says it queries the PCE only in lightweight mode, where that is so; the other modes read the store.
+- A report's card says it queries the PCE only in lightweight mode, where that is so. In the other modes the form says it
+  for a period from before the traffic kept.
 
 ### Fixed
 
 - The host page opens in a second instead of half a minute (lab: 34 → 0.5 seconds), and a detection alert's page in a
   fraction of one instead of three. Whether a host has a VEN was asked of the whole flow table, host by host. A host
   that was removed long ago still takes some seconds.
-- An old alert's connections are found at once: a window of weeks ago was read up to now.
+- An old alert's connections, and any old window in Investigate, are found at once: they were read up to now. The
+  upgrade adds a small index for it (lab: 2 seconds).
 - Host page: the ransomware note printed "{section}", and the policy sync state was the PCE's code.
 - Jobs: a job that runs every 20 seconds said "every 0 minutes".
 - Rule schedules: the page said "lightweight mode" in every mode, and that every schedule provisions by itself; by

@@ -8,14 +8,13 @@ from typing import Literal
 from pydantic import BaseModel
 
 from illumio_ops.domain.values import (
-    IngestSource,
+    CollectionMode,
     Language,
     ReportFormat,
     ReportStatus,
     ReportType,
 )
 from illumio_ops.services import custom_reports
-from illumio_ops.services.collect.mode import collects
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports.generate import (
     availability,
@@ -52,7 +51,10 @@ class CatalogEntry(BaseModel):
     ui_group: Literal["assessment", "traffic", "policy", "operations"]  # the reports page's column (spec §4.7)
     # common: one of the templates the reports page leads with; topic: the rest (UI redesign spec §9.1)
     tier: Literal["common", "topic"]
-    mode: Literal["basic", "on_demand"]  # on_demand: reads traffic, pulled from the PCE where none is kept (§5)
+    mode: Literal["basic", "on_demand"]  # on_demand: reads traffic, and this install keeps none (lightweight mode)
+    # The first day whose traffic the install reads itself (kept, or archived): a period starting before it is pulled
+    # from the PCE, which takes longer. None: a type that reads no traffic, or an install that keeps none (mode).
+    local_from: date | None = None
     schedules: int  # schedules that make this type
     copies: int  # finished reports of this type kept
     # The newest finished report of this type still kept: the days it covered and the seconds it took to make
@@ -134,8 +136,10 @@ def catalog(ctx: AppContext) -> Catalog:
             return max(own, events) if own is not None and events is not None else events
         return own
 
-    # an install that keeps traffic reads its own: only one that keeps none asks the PCE when the report is made
-    pulls = not collects(settings, IngestSource.TRAFFIC)
+    # as the generator decides it (keeps_traffic)
+    pulls = settings.collection.mode is CollectionMode.LIGHTWEIGHT
+    kept = now - timedelta(days=settings.collection.retention.flow_days)
+    local = None if pulls else first_day(min(kept, reached["flows"]) if "flows" in reached else kept, tz)
     return Catalog(entries=[CatalogEntry(report_type=t, group=s.group, available=avail.get(t) is None,
                                          reason_key=avail.get(t), accepts_filter=s.accepts_filter,
                                          requires_app=s.requires_app,
@@ -144,6 +148,7 @@ def catalog(ctx: AppContext) -> Catalog:
                                          formats=list(s.formats), ui_group=UI_GROUPS.get(s.group, "traffic"),  # type: ignore[arg-type]
                                          tier="common" if t in COMMON else "topic",
                                          mode="on_demand" if pulls and (s.needs_traffic or s.own_traffic) else "basic",
+                                         local_from=local if s.needs_traffic or s.own_traffic else None,
                                          schedules=scheduled.get(t.value, 0), copies=copies.get(t.value, 0),
                                          last_days=took.get(t.value, (None, None))[0],
                                          last_seconds=took.get(t.value, (None, None))[1])

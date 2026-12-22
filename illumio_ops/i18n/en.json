@@ -4344,5 +4344,6 @@
   "gui_reports_filter_env": "Environment (Label “{key}”)",
   "gui_reports_filter_env_all": "All environments (added up)",
   "hosts_rw_approx": "The score added up from the services is approximate: the PCE gives each service's protection state, not its exact coverage.",
-  "jobs_every_seconds": "Every {n} {n|second|seconds}"
+  "jobs_every_seconds": "Every {n} {n|second|seconds}",
+  "gui_reports_period_pulled": "This period starts before the traffic kept here (from {first}): it is queried from the PCE when the report is made, which takes longer."
 }

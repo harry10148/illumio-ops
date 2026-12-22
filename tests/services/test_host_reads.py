@@ -5,10 +5,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from illumio_ops.domain.filter import FilterSpec
 from illumio_ops.domain.flows import normalize_flow
 from illumio_ops.domain.values import AlertRuleType, DataOrigin
 from illumio_ops.services.alerts import views
-from illumio_ops.services.flowsource import latest_host_managed
+from illumio_ops.services.flowsource import latest_host_managed, query_flows
 from illumio_ops.store.flowdb import workloads
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.alerts.test_alert_console import _alert as _raised
@@ -58,10 +59,26 @@ def _alert(ctx, start, end):
     return alert_id
 
 
-@pytest.mark.parametrize(("ended", "note"), [(timedelta(0), None), (timedelta(days=9), "nearby")])
-def test_an_old_alerts_connection_is_found_also_when_it_stayed_open(ctx, ended, note):
-    """The window of an old alert is read to a day past its end; one still open after that is looked for last."""
+def test_an_old_windows_connections_are_all_found_also_those_still_seen_since(ctx):
+    """The window of an old alert is read to a day past its end, and the records spanning days on their own."""
     at = NOW - timedelta(days=20)
-    _flow(ctx, 1, at + ended, first=at - timedelta(minutes=2), src=_href("a"), dst=_href("b"))
-    got = views.alert_evidence(ctx, _alert(ctx, at - timedelta(minutes=5), at + timedelta(minutes=5)), now=NOW)
-    assert len(got.rows) == 1 and got.note == note
+    window = (at - timedelta(minutes=5), at + timedelta(minutes=5))
+    _flow(ctx, 1, at, src=_href("a"), dst=_href("short"))
+    _flow(ctx, 2, at + timedelta(days=9), first=at - timedelta(minutes=2), src=_href("a"), dst=_href("long"))
+    _flow(ctx, 3, at + timedelta(days=9), src=_href("a"), dst=_href("later"))  # not of the window
+    _flow(ctx, 4, at + timedelta(days=9), first=at + timedelta(days=2), src=_href("a"), dst=_href("later2"))
+    got = views.alert_evidence(ctx, _alert(ctx, *window), now=NOW)
+    assert [r["dst_href"] for r in got.rows] == [_href("long"), _href("short")] and got.note is None  # newest first
+    spec = FilterSpec(start=window[0], end=window[1])
+    for order in ("last_detected_desc", "connections_desc"):
+        q = query_flows(ctx, spec, limit=1, order=order, now=NOW)
+        assert len(q.rows) == 1 and q.limit_hit  # one more was there: said
+
+
+def test_only_a_record_that_spans_days_is_looked_for_past_the_window(ctx):
+    with ctx.flows().connect() as conn:
+        plan = [r[3] for r in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM flows f WHERE f.is_primary = 1 AND f.last_detected >= ? AND "
+            "f.first_detected <= ? AND f.last_detected > ? AND substr(f.last_detected, 1, 10) > "
+            "substr(f.first_detected, 1, 10) ORDER BY f.last_detected DESC LIMIT 5", ("a", "b", "c"))]
+    assert plan == ["SEARCH f USING INDEX ix_flows_long (last_detected>?)"]

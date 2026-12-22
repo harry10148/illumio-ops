@@ -1,11 +1,12 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { BulkDeleted, Catalog, CatalogEntry, FlowCondition, ReportItem, ReportPage } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { EmptyState, PageHead, TabPanel, Tabs, Tag } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import {
   EMAIL_KEYS,
@@ -23,6 +24,11 @@ import { Schedules } from "./Schedules";
 import { ReportSettings } from "../system/ReportSettings";
 
 const POLL_MS = 5000;
+/** The date `days` before a date, both as YYYY-MM-DD. */
+function dayBefore(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
+}
+
 const LONG_SECONDS = 120;  // the last report of a type took at least this long: the generate panel says how long
 type Tab = "templates" | "schedules" | "produced";
 
@@ -44,6 +50,9 @@ function GenerateForm({ entry, catalog, onDone, customId }: {
   const [recipients, setRecipients] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // the first day of the chosen period, as the server counts it back from yesterday
+  const start = days === "custom" ? from : dayBefore(entry.latest_day, Number(days) - 1);
 
   async function submit() {
     setBusy(true);
@@ -109,6 +118,9 @@ function GenerateForm({ entry, catalog, onDone, customId }: {
         <p className="hint" data-role="last-took">
           {t("gui_reports_last_took", { days: String(entry.last_days), minutes: String(Math.round(entry.last_seconds / 60)) })}
         </p>
+      )}
+      {entry.local_from != null && start !== "" && start < entry.local_from && (
+        <p className="hint" data-role="pulls-period">{t("gui_reports_period_pulled", { first: entry.local_from })}</p>
       )}
       <div className="row">
         <label>
@@ -468,7 +480,7 @@ function History({ data, highlight, onChanged, retired }: {
 }
 
 export function Reports() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParamsHere();
   // The PCE may have been switched since this page was last open: read the choices again. In the first render (a
   // lazy state initializer), before the forms' own effects read them.
   useState(() => { forgetChoices(); return null; });

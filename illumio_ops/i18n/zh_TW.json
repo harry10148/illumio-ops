@@ -4344,5 +4344,6 @@
   "gui_reports_filter_env": "環境（Label「{key}」）",
   "gui_reports_filter_env_all": "所有環境（合在一起算）",
   "hosts_rw_approx": "「依服務加總」的分數是近似值：PCE 只給每個服務的防護狀態，不給精確覆蓋率。",
-  "jobs_every_seconds": "每 {n} 秒"
+  "jobs_every_seconds": "每 {n} 秒",
+  "gui_reports_period_pulled": "這個期間早於本機保留的流量（{first} 起），產生時會向 PCE 查詢，時間較久。"
 }
