@@ -67,8 +67,8 @@ def test_a_scenario_names_the_detection_and_system_rules_that_cover_it(context, 
     expect(_row(listing, "system:disk_low").locator("[data-role=covered-by]")).to_have_count(1)
     expect(_row(listing, "detector:quiet_host_wakes").locator("[data-role=covered-by]")).to_have_count(1)
     # a scenario no rule is filed under has no such line, and no words in its place
-    expect(_row(listing, "detector:pivot_chain").locator("[data-role=covered-by]")).to_have_count(0)
-    assert _row(listing, "detector:pivot_chain").locator("[data-role=scenario-new]").count() == 1
+    expect(_row(listing, "detector:off_hours").locator("[data-role=covered-by]")).to_have_count(0)
+    assert _row(listing, "detector:off_hours").locator("[data-role=scenario-new]").count() == 1
     assert ui_rules.violations(page) == {}
 
 

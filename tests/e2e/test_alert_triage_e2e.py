@@ -67,3 +67,23 @@ def test_grouped_row_expands_and_member_selects_detail(context, live_app):
     members.locator(f"[data-member-id='{first}']").click()
     assert f"alert={first}" in page.url
     expect(page.locator("[data-role=alert-side]")).to_be_visible()
+
+
+def test_a_withdrawn_alert_is_out_of_the_list_and_the_counts_and_can_be_shown(context, live_app):
+    """6.21.0: an alert whose connections were the reply half of others is kept, marked, and counted nowhere."""
+    seed(live_app.ctx)
+    gone = seed(live_app.ctx)
+    with live_app.ctx.db() as conn:
+        conn.execute("UPDATE alerts SET withdrawn_at = ? WHERE id = ?", (datetime.now(UTC).isoformat(), gone))
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    total = page.locator("[data-role=alert-total]")
+    expect(total).to_contain_text("Alerts: 1")
+    expect(page.locator("[data-kpi=high]")).to_contain_text("1")
+    page.locator("[data-role=withdrawn-show]").click()
+    expect(page.locator("[data-role=withdrawn-note]")).to_be_visible()
+    expect(page.locator(f"[data-role=alert-list] [data-alert-id='{gone}']")).to_have_count(1)
+    expect(page.locator("[data-role=alert-side] [data-role=withdrawn]")).to_be_visible()
+    expect(page.locator("[data-role=alert-side] [data-role=next-steps]")).to_have_count(0)
+    page.locator("[data-role=withdrawn-back]").click()
+    expect(page.locator(f"[data-role=alert-list] [data-alert-id='{gone}']")).to_have_count(0)

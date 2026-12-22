@@ -96,17 +96,19 @@ export function AlertBody({ d, full }: { d: AlertDetail; full: boolean }) {
         <Tag tone="muted">{categoryWord(d.category)}</Tag>
         {d.category !== "event" && d.category !== "system" && <Tag tone="adv">◆ {t("mode_advanced")}</Tag>}
         {d.grouped && <Tag tone="muted">{t("alerts_grouped_tag")}</Tag>}
+        {d.withdrawn && <Tag tone="muted">{t("alerts_withdrawn_tag")}</Tag>}
       </div>
       <h2 className="side-title" data-role="alert-summary">{d.summary}</h2>
       <p className="hint">{d.rule_name} · <span className="num">{formatTime(d.fired_at, lang)}</span></p>
       {d.caveats.map((c) => <p key={c} className="notice">{c}</p>)}
+      {d.withdrawn && <p className="notice" data-role="withdrawn">{t("alert_withdrawn_reply")}</p>}
       {d.grouped && (
         <p className="hint" data-role="known-reason">
           {typeof d.params.known_reason === "string" ? t("alert_known_reason", { reason: d.params.known_reason })
             : t("alert_grouped_known_cause")}
         </p>
       )}
-      {firstStep && (
+      {firstStep && !d.withdrawn && (
         <div data-role="next-steps">
           <h3 className="side-h">{t("guide_title")}</h3>
           <p>{firstStep}</p>
@@ -147,7 +149,7 @@ export function AlertBody({ d, full }: { d: AlertDetail; full: boolean }) {
           <span className="hint" data-role="quarantine-reason">{t(q.reason === "unmanaged" ? "alert_q_unmanaged"
             : q.reason === "not_in_inventory" ? "alert_q_not_in_inventory" : "alert_q_no_subject")}</span>
         )}
-        {d.rule_type === "lateral" && !d.grouped && (
+        {d.rule_type === "lateral" && !d.grouped && !d.withdrawn && (
           full ? <a className="btn-text" href="#mark-known">{t("alert_known_mark")}</a>
             : <Link className="btn-text" to={`/alerts/${d.id}#mark-known`}>{t("alert_known_mark")}</Link>
         )}

@@ -26,6 +26,8 @@ class DetectionWrite:
     segment_json: str
     confidence_json: str
     ends_json: str = "[]"
+    # Not seen by the rules, the pages or the SIEM until let_through (services/analysis/settle.py)
+    waits: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,7 +75,8 @@ def upsert_detections(conn: sqlite3.Connection, rows: Sequence[DetectionWrite], 
                       late: bool, at: datetime) -> tuple[int, int]:
     """(new rows, updated rows). A detection within its detector's dedup window of a row of the same
     fingerprint — before or after it, the nearest such row — extends that row; the severity never goes
-    down, and the evidence stays the newer of the two (a late pass reaching back must not replace it)."""
+    down, and the evidence stays the newer of the two (a late pass reaching back must not replace it). A withdrawn
+    row is over: the same fingerprint found again is a detection of its own."""
     new = updated = 0
     stamp = db_time(at)
     with transaction(conn):
@@ -81,7 +84,7 @@ def upsert_detections(conn: sqlite3.Connection, rows: Sequence[DetectionWrite], 
             gap = dedup[d.detector]
             near = conn.execute(
                 "SELECT id, first_seen, last_seen, severity, ends_json FROM detections WHERE detector = ? AND fingerprint = ? "
-                "AND last_seen >= ? AND first_seen <= ?",
+                "AND last_seen >= ? AND first_seen <= ? AND withdrawn_at IS NULL",
                 (d.detector, d.fingerprint, db_time(d.first_seen - gap), db_time(d.last_seen + gap))).fetchall()
             old = min(near, key=lambda r: (_distance(r, d), -int(r["id"])), default=None)
             if old is not None:
@@ -101,17 +104,61 @@ def upsert_detections(conn: sqlite3.Connection, rows: Sequence[DetectionWrite], 
                 conn.execute(
                     "INSERT INTO detections (detector, fingerprint, subject_key, severity, first_seen, last_seen, "
                     "occurrences, late, critical_asset, summary_json, segment_json, confidence_json, ends_json, "
-                    "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "created_at, updated_at, available_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (d.detector, d.fingerprint, d.subject_key, d.severity, db_time(d.first_seen),
                      db_time(d.last_seen), int(late), int(d.critical_asset), d.summary_json, d.segment_json,
-                     d.confidence_json, _bounded(d.ends_json), stamp, stamp))
+                     d.confidence_json, _bounded(d.ends_json), stamp, stamp, None if d.waits else stamp))
                 new += 1
     return new, updated
 
 
+# What the rules, the pages, the reports and the SIEM read: let through, and not withdrawn since.
+LIVE = "available_at IS NOT NULL AND withdrawn_at IS NULL"
+
+
+def next_stamp(conn: sqlite3.Connection, at: datetime) -> datetime:
+    """The time to mark this run's changes with: `at`, or just after the newest mark when another job's run, begun
+    later, was written first — the rules read what is past their last mark, and would never see an earlier one."""
+    newest = conn.execute("SELECT MAX(updated_at) FROM detections").fetchone()[0]
+    if newest is None or db_time(at) > newest:  # compared as stored: to the millisecond
+        return at
+    return datetime.fromisoformat(newest) + timedelta(milliseconds=1)
+
+
+def unsettled(conn: sqlite3.Connection, *, limit: int) -> list[sqlite3.Row]:
+    """The detections not judged for good yet (ix_detections_unsettled): every one still waiting — the SIEM waits for
+    the oldest of them — then the newest `limit` of those let through before they were judged."""
+    waiting = conn.execute("SELECT * FROM detections WHERE settled = 0 AND available_at IS NULL ORDER BY id").fetchall()
+    return waiting + conn.execute("SELECT * FROM detections WHERE settled = 0 AND available_at IS NOT NULL "
+                                  "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+
+
+def let_through(conn: sqlite3.Connection, detection_id: int, *, at: datetime, for_good: bool) -> None:
+    """The first time also marks the row changed, so that an evaluation already past it sees it."""
+    stamp = db_time(at)
+    conn.execute("UPDATE detections SET updated_at = CASE WHEN available_at IS NULL THEN ? ELSE updated_at END, "
+                 "available_at = COALESCE(available_at, ?), settled = MAX(settled, ?) WHERE id = ?",
+                 (stamp, stamp, int(for_good), detection_id))
+
+
+def withdraw(conn: sqlite3.Connection, detection_id: int, *, at: datetime) -> None:
+    conn.execute("UPDATE detections SET withdrawn_at = ?, settled = 1 WHERE id = ?", (db_time(at), detection_id))
+
+
+def withdrawn_untold(conn: sqlite3.Connection) -> list[tuple[int, str]]:
+    """(id, fingerprint) of the withdrawn detections whose alerts have not been marked yet."""
+    return [(int(r[0]), str(r[1])) for r in conn.execute(
+        "SELECT id, fingerprint FROM detections WHERE withdrawn_at IS NOT NULL AND alerts_told = 0 ORDER BY id")]
+
+
+def alerts_told(conn: sqlite3.Connection, ids: Collection[int]) -> None:
+    with transaction(conn):
+        conn.executemany("UPDATE detections SET alerts_told = 1 WHERE id = ?", [(i,) for i in ids])
+
+
 def detections_since(conn: sqlite3.Connection, since: datetime, *, detectors: Collection[str] = (),
                      limit: int) -> list[sqlite3.Row]:
-    sql = "SELECT * FROM detections WHERE last_seen >= ?"
+    sql = f"SELECT * FROM detections WHERE last_seen >= ? AND {LIVE}"
     params: list[Any] = [db_time(since)]
     if detectors:
         sql += f" AND detector IN ({','.join('?' * len(detectors))})"
@@ -128,7 +175,7 @@ def detections_of_subject(conn: sqlite3.Connection, subject: str, *, start: date
                           limit: int) -> list[sqlite3.Row]:
     """A subject's detections first seen between start and end, newest first (ix_detections_subject): a cap keeps the
     latest."""
-    return conn.execute("SELECT * FROM detections WHERE subject_key = ? AND first_seen >= ? AND first_seen <= ? "
+    return conn.execute(f"SELECT * FROM detections WHERE subject_key = ? AND first_seen >= ? AND first_seen <= ? AND {LIVE} "
                         "ORDER BY first_seen DESC, id DESC LIMIT ?",
                         (subject, db_time(start), db_time(end), limit)).fetchall()
 
@@ -144,14 +191,14 @@ def detections_about(conn: sqlite3.Connection, subjects: Collection[str], *, sin
         chunk = ordered[i:i + 500]
         out += conn.execute(
             f"SELECT * FROM detections WHERE subject_key IN ({','.join('?' * len(chunk))}) AND last_seen >= ? "
-            f"AND detector IN ({','.join('?' * len(kinds))})", [*chunk, db_time(since), *kinds]).fetchall()
+            f"AND detector IN ({','.join('?' * len(kinds))}) AND {LIVE}", [*chunk, db_time(since), *kinds]).fetchall()
     return out
 
 
 def detections_changed_since(conn: sqlite3.Connection, since: tuple[str, int], *, limit: int) -> list[sqlite3.Row]:
     """Detections changed after (updated_at, id), in that order (alert evaluation). One detection run stamps all
     its rows alike, so the id breaks the tie: a page cut inside one stamp continues where it stopped."""
-    return conn.execute("SELECT * FROM detections WHERE updated_at > ? OR (updated_at = ? AND id > ?) "
+    return conn.execute(f"SELECT * FROM detections WHERE (updated_at > ? OR (updated_at = ? AND id > ?)) AND {LIVE} "
                         "ORDER BY updated_at, id LIMIT ?", (since[0], since[0], since[1], limit)).fetchall()
 
 
@@ -170,14 +217,15 @@ def max_detection_update(conn: sqlite3.Connection) -> tuple[str, int]:
 _COUNTED_NOW = "updated_at >= COALESCE((SELECT MAX(changed_at) FROM counting_change), '')"
 _DETECTOR_NOW = ("updated_at >= COALESCE((SELECT MAX(c.changed_at) FROM detector_change c "
                  "WHERE c.detector = detections.detector), '')")
-CURRENT = f"{_COUNTED_NOW} AND {_DETECTOR_NOW}"
+_RULES_NOW = f"{_COUNTED_NOW} AND {_DETECTOR_NOW}"
+CURRENT = f"{_RULES_NOW} AND {LIVE}"
 
 
 def detections_set_aside(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
     """How many detections first seen in [start, end) the reads leave out: made by the rules before the counting
     changed, or before their detector's rules changed, and not found again since."""
     return int(conn.execute(f"SELECT COUNT(*) FROM detections WHERE first_seen >= ? AND first_seen < ? "
-                            f"AND NOT ({CURRENT})", (db_time(start), db_time(end))).fetchone()[0])
+                            f"AND {LIVE} AND NOT ({_RULES_NOW})", (db_time(start), db_time(end))).fetchone()[0])
 
 
 @dataclass(frozen=True)
@@ -193,7 +241,7 @@ def detections_set_aside_by_detector(conn: sqlite3.Connection, start: datetime,
     """Of those, the ones only their detector's own change leaves out (the counting change's are said apart), by
     detector, with the detector's last change."""
     found = conn.execute(f"SELECT detector, COUNT(*) FROM detections WHERE first_seen >= ? AND first_seen < ? "
-                         f"AND {_COUNTED_NOW} AND NOT {_DETECTOR_NOW} GROUP BY detector ORDER BY detector",
+                         f"AND {LIVE} AND {_COUNTED_NOW} AND NOT {_DETECTOR_NOW} GROUP BY detector ORDER BY detector",
                          (db_time(start), db_time(end))).fetchall()
     out = []
     for detector, n in found:
@@ -326,7 +374,7 @@ def upsert_focus(conn: sqlite3.Connection, items: Sequence[FocusWrite], *, at: d
 
 def count_detections_before(conn: sqlite3.Connection, before: datetime, *, after_id: int) -> int:
     """Detections delete_expired would delete with an id above after_id (a SIEM cursor's, P7)."""
-    return int(conn.execute("SELECT COUNT(*) FROM detections WHERE id > ? AND last_seen < ?",
+    return int(conn.execute(f"SELECT COUNT(*) FROM detections WHERE id > ? AND last_seen < ? AND {LIVE}",
                             (after_id, db_time(before))).fetchone()[0])
 
 

@@ -33,6 +33,12 @@ from illumio_ops.services.analysis.context import (
     host_for,
     load_lateral_context,
 )
+from illumio_ops.services.analysis.settle import (
+    ONE_CONNECTION,
+    judge,
+    settle,
+    tell_alerts,
+)
 from illumio_ops.services.collect.traffic import OVERLAP
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.eventsource import precursor_events
@@ -40,7 +46,7 @@ from illumio_ops.services.flowsource import baseline_first_seen, observations
 from illumio_ops.settings.schema import DetectorSettings, LateralSettings
 from illumio_ops.store.flowdb import analysis
 from illumio_ops.store.flowdb.analysis import DetectionWrite
-from illumio_ops.store.flowdb.db import StaleGeneration
+from illumio_ops.store.flowdb.db import StaleGeneration, transaction
 
 KIND = "detect"
 LATE_KIND = "detect_late"  # its status holds the days whose late pass is still owed
@@ -94,7 +100,8 @@ def _write(d: Detection) -> DetectionWrite:
         detector=d.detector.value, fingerprint=d.fingerprint, subject_key=d.subject_key, severity=d.severity.value,
         first_seen=d.first_seen, last_seen=d.last_seen, critical_asset=d.critical_asset,
         summary_json=json.dumps(d.summary, default=str), segment_json=d.segment.model_dump_json(),
-        confidence_json=json.dumps(asdict(d.confidence), default=str), ends_json=json.dumps(d.ends))
+        confidence_json=json.dumps(asdict(d.confidence), default=str), ends_json=json.dumps(d.ends),
+        waits=d.detector in ONE_CONNECTION)
 
 
 def _lookback(cfg: DetectorConfig) -> timedelta:
@@ -123,6 +130,7 @@ def run_detection(ctx: AppContext, *, now: datetime | None = None, window: tuple
                 run = analysis.get_run(conn, KIND)
             previous = datetime.fromisoformat(run["watermark"]) if run is not None and run["watermark"] else None
             if hi is None or (previous is not None and hi <= previous):
+                settle(ctx, generation=lc.generation, now=at)  # what waits is not held up by a collection that stopped
                 return empty
             lo = (previous if previous is not None else hi - cfg.fanout_window) - OVERLAP
         else:
@@ -158,11 +166,14 @@ def run_detection(ctx: AppContext, *, now: datetime | None = None, window: tuple
         for row in status_rows:
             if row["detector"] == DetectorKind.BLOCKED_SURGE.value and history_mode is not None:
                 row["params"]["history"] = history_mode
-        with fdb.writing(lc.generation) as conn:
+        with fdb.writing(lc.generation) as conn, transaction(conn):
+            stamp = analysis.next_stamp(conn, at)
             new, updated = analysis.upsert_detections(conn, [_write(d) for d in found], dedup=dedup_windows(cfg),
-                                                      late=late, at=at)
+                                                      late=late, at=stamp)
+            judge(conn, stamp)
             analysis.set_run(conn, KIND, watermark=None if window is not None else hi, ok_at=at,
                              status={s["detector"]: s for s in status_rows})
+        tell_alerts(ctx, generation=lc.generation, now=at)
         return DetectionRun(window=(lo, hi), new=new, updated=updated, statuses=status_rows, gaps=list(gaps),
                             late=late)
     except StaleGeneration:

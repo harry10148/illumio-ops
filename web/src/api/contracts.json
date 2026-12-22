@@ -743,7 +743,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -792,6 +792,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -1887,7 +1898,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -1936,6 +1947,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -3183,7 +3205,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -3232,6 +3254,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -4576,7 +4609,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -4625,6 +4658,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -5881,7 +5925,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -5930,6 +5974,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -7165,7 +7220,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -7214,6 +7269,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -8329,7 +8395,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -8378,6 +8444,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -9523,7 +9600,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -9572,6 +9649,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -10826,7 +10914,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -10875,6 +10963,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -12280,7 +12379,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -12329,6 +12428,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -13424,7 +13534,7 @@
           },
           "LateralRule": {
             "additionalProperties": false,
-            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).",
+            "description": "severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection\nwhose source matches, or whose every target does, does not alert (it stays on the lateral page).\nnotify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.",
             "properties": {
               "cooldown_minutes": {
                 "maximum": 10080,
@@ -13473,6 +13583,17 @@
               "notify": {
                 "title": "Notify",
                 "type": "boolean"
+              },
+              "notify_min_severity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Severity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "pack_key": {
                 "anyOf": [
@@ -14225,6 +14346,24 @@
           "limit_hit": {
             "title": "Limit Hit",
             "type": "boolean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reply",
+                  "nearby",
+                  "expired",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
           },
           "rows": {
             "items": {
@@ -15146,6 +15285,10 @@
             },
             "title": "Timeline",
             "type": "array"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "boolean"
           }
         },
         "required": [
@@ -15160,6 +15303,7 @@
           "caveats",
           "late",
           "grouped",
+          "withdrawn",
           "deliveries",
           "category",
           "src",
@@ -15198,7 +15342,7 @@
       "response_schema": {
         "$defs": {
           "AlertCounts": {
-            "description": "The period's alerts per severity and how many were marked as known, before the page's filters.",
+            "description": "The period's alerts per severity and how many were marked as known, before the page's filters. withdrawn: how\nmany more there were that were withdrawn since; no other number holds them.",
             "properties": {
               "critical": {
                 "title": "Critical",
@@ -15219,6 +15363,10 @@
               "medium": {
                 "title": "Medium",
                 "type": "integer"
+              },
+              "withdrawn": {
+                "title": "Withdrawn",
+                "type": "integer"
               }
             },
             "required": [
@@ -15226,7 +15374,8 @@
               "high",
               "medium",
               "low",
-              "grouped"
+              "grouped",
+              "withdrawn"
             ],
             "title": "AlertCounts",
             "type": "object"
@@ -15439,6 +15588,10 @@
               "summary": {
                 "title": "Summary",
                 "type": "string"
+              },
+              "withdrawn": {
+                "title": "Withdrawn",
+                "type": "boolean"
               }
             },
             "required": [
@@ -15453,6 +15606,7 @@
               "caveats",
               "late",
               "grouped",
+              "withdrawn",
               "deliveries",
               "category",
               "src",
@@ -16274,6 +16428,10 @@
             },
             "title": "Timeline",
             "type": "array"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "boolean"
           }
         },
         "required": [
@@ -16288,6 +16446,7 @@
           "caveats",
           "late",
           "grouped",
+          "withdrawn",
           "deliveries",
           "category",
           "src",
@@ -27548,6 +27707,13 @@
               }
             ],
             "default": null
+          },
+          "unalerted": {
+            "items": {
+              "$ref": "#/$defs/DetectorKind"
+            },
+            "title": "Unalerted",
+            "type": "array"
           }
         },
         "required": [
@@ -27565,6 +27731,7 @@
           "detectors",
           "detections",
           "detections_total",
+          "unalerted",
           "collection_stopped",
           "last_run_failed",
           "detect_state",
@@ -29569,6 +29736,13 @@
               }
             ],
             "default": null
+          },
+          "unalerted": {
+            "items": {
+              "$ref": "#/$defs/DetectorKind"
+            },
+            "title": "Unalerted",
+            "type": "array"
           }
         },
         "required": [
@@ -29586,6 +29760,7 @@
           "detectors",
           "detections",
           "detections_total",
+          "unalerted",
           "collection_stopped",
           "last_run_failed",
           "detect_state",

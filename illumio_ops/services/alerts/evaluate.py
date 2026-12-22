@@ -47,6 +47,7 @@ from illumio_ops.domain.alertrules import (
     VolumeRule,
     event_matches,
     exact_types,
+    notifies,
     uses_regex,
 )
 from illumio_ops.domain.segment import FlowSegment
@@ -95,6 +96,7 @@ EVENT_BATCH = 5_000
 EVENT_BATCHES = 10
 DETECTION_BATCH = 2_000
 DETECTION_BATCHES = 25
+STILL_GOING = timedelta(hours=24)
 
 SOURCE_EVENTS = "events"
 SOURCE_TRAFFIC = "traffic"
@@ -169,7 +171,7 @@ class _Recorder:
                         held.add((rule.id, t.subject_key))
                         continue
                     hold = (DeliveryStatus.GROUPED if t.grouped_annotation is not None
-                            else None if rule.notify else DeliveryStatus.NOT_NOTIFIED)
+                            else None if notifies(rule, t.severity) else DeliveryStatus.NOT_NOTIFIED)
                     store.insert_alert(conn, pce_url=self.pce[0], org_id=self.pce[1], rule_name=rule.name,
                                        pack_key=rule.pack_key, trigger=t, at=self.now, channels=self.channels,
                                        hold=hold)
@@ -353,8 +355,10 @@ def evaluate_traffic(ctx: AppContext, *, now: datetime | None = None) -> EvalRun
 # ── lateral movement ─────────────────────────────────────────────────────────
 
 def _is_new(row: Any, start: tuple[str, int]) -> bool:
-    """Created after the run's starting watermark (a new row's created_at equals its updated_at)."""
-    return bool(row["created_at"] > start[0] or (row["created_at"] == start[0] and row["id"] > start[1]))
+    """Let through after the run's starting watermark (services/analysis/settle.py: a detection let through is
+    marked updated at the same time)."""
+    since = str(row["available_at"])
+    return bool(since > start[0] or (since == start[0] and row["id"] > start[1]))
 
 
 def _previous_severity(conn: Any, rule_id: str, fingerprint: str) -> Severity | None:
@@ -388,13 +392,22 @@ def _ends(raw: str | None, labels: Mapping[str, Mapping[str, str]]) -> tuple[End
     return tuple(out)
 
 
+def _still_going(row: Any, at: datetime) -> bool:
+    """A high or critical detection seen again within STILL_GOING: to a rule that never saw it, news."""
+    return (SEVERITY_ORDER.index(Severity(row["severity"])) >= SEVERITY_ORDER.index(Severity.HIGH)
+            and datetime.fromisoformat(row["last_seen"]) >= at - STILL_GOING)
+
+
 def detection_fact(row: Any, *, start: tuple[str, int], names: Mapping[str, str | None],
-                   labels: Mapping[str, Mapping[str, str]], previous: Severity | None) -> DetectionFact:
+                   labels: Mapping[str, Mapping[str, str]], previous: Severity | None,
+                   now: datetime | None = None) -> DetectionFact:
     """previous: the detection's severity when the rule last evaluated it; None for one the rule has not seen,
-    which only sets the baseline (a detection older than alerting is history, spec §7). labels: the Workloads'
-    current labels, which a rule's exclusion compares the detection's ends with."""
+    which only sets the baseline (a detection older than alerting is history, spec §7) — unless it is high or
+    critical and still going on at `now`: an account sweeping ten hosts for three weeks said nothing to a rule added
+    meanwhile (lab .106, 2026-12). labels: the Workloads' current labels, which a rule's exclusion compares the
+    detection's ends with."""
     severity = Severity(row["severity"])
-    is_new = _is_new(row, start)
+    is_new = _is_new(row, start) or (previous is None and now is not None and _still_going(row, now))
     rose = previous is not None and SEVERITY_ORDER.index(severity) > SEVERITY_ORDER.index(previous)
     return DetectionFact(
         id=row["id"], detector=DetectorKind(row["detector"]), fingerprint=row["fingerprint"],
@@ -447,7 +460,7 @@ def evaluate_lateral(ctx: AppContext, *, now: datetime | None = None) -> EvalRun
                 if not _is_new(row, start):  # changed, not new: alert again only if its severity rose
                     with ctx.db() as conn:
                         previous = _previous_severity(conn, rule.id, row["fingerprint"])
-                facts.append(detection_fact(row, start=start, names=names, labels=labels, previous=previous))
+                facts.append(detection_fact(row, start=start, names=names, labels=labels, previous=previous, now=at))
                 if DetectorKind(row["detector"]) in rule.detectors:
                     rec.seen.append((rule.id, row["fingerprint"], row["severity"]))
             rec.record(rule, known.apply_known(evaluate_lateral_rule(rule, facts, ip_lists=nets,

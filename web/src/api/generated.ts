@@ -360,6 +360,7 @@ window_minutes: number
 /**
  * severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection
  * whose source matches, or whose every target does, does not alert (it stays on the lateral page).
+ * notify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are.
  *
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "LateralRule".
@@ -377,6 +378,7 @@ id: string
 min_severity: Severity
 name: string
 notify: boolean
+notify_min_severity?: (Severity | null)
 pack_key: (string | null)
 severity: (Severity | null)
 throttle: (Throttle | null)
@@ -647,6 +649,7 @@ export interface AlertEvidence {
 coverage: (Coverage | null)
 kind: (("flow" | "event") | null)
 limit_hit: boolean
+note?: (("reply" | "nearby" | "expired" | "missing") | null)
 rows: {
 [k: string]: unknown
 }[]
@@ -837,9 +840,11 @@ src: (string | null)
 subject_key: string
 summary: string
 timeline: TimelineEntry[]
+withdrawn: boolean
 }
 /**
- * The period's alerts per severity and how many were marked as known, before the page's filters.
+ * The period's alerts per severity and how many were marked as known, before the page's filters. withdrawn: how
+ * many more there were that were withdrawn since; no other number holds them.
  *
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "AlertCounts".
@@ -850,6 +855,7 @@ grouped: number
 high: number
 low: number
 medium: number
+withdrawn: number
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -880,6 +886,7 @@ severity: Severity
 src: (string | null)
 subject_key: string
 summary: string
+withdrawn: boolean
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -1791,6 +1798,7 @@ source: (("stored" | "pulled") | null)
 stale: boolean
 state: ("ok" | "not_computed" | "collection_off" | "lightweight")
 surface?: (SurfaceNumbers | null)
+unalerted: DetectorKind[]
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema

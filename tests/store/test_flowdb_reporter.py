@@ -113,6 +113,14 @@ def test_a_store_kept_before_is_paired_again_by_the_backlog(conn):
     assert [tuple(r) for r in conn.execute("SELECT connections FROM flow_rollup_daily")] == [(3,)]
 
 
+def _without_settling(c):
+    """The detections table as it was before 0024."""
+    c.execute("DROP INDEX ix_detections_unsettled")
+    c.execute("DROP INDEX ix_detections_untold")
+    for column in ("available_at", "settled", "withdrawn_at", "alerts_told"):
+        c.execute(f"ALTER TABLE detections DROP COLUMN {column}")
+
+
 def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp_path):
     path = tmp_path / "flows.sqlite"
     with FlowDb(path).connect() as c:
@@ -128,6 +136,7 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
         c.execute("ALTER TABLE workloads DROP COLUMN networks_json")
         c.execute("DROP TABLE counting_change")
         c.execute("DROP TABLE detector_change")
+        _without_settling(c)
         c.execute("PRAGMA user_version = 19")
         c.commit()
     with FlowDb(path).connect() as c:
@@ -195,6 +204,7 @@ def test_the_upgrade_marks_the_pivot_chain_changed_only_where_it_had_made_detect
                 confidence_json="{}")], dedup={"pivot_chain": timedelta(days=1)}, late=False, at=NOW)
         c.execute("DROP TABLE detector_change")
         c.execute("ALTER TABLE flows DROP COLUMN boundary_decision")
+        _without_settling(c)
         c.execute("PRAGMA user_version = 21")
         c.commit()
     with FlowDb(path).connect() as c:

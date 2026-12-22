@@ -26,7 +26,7 @@ function fromScenario(s: Scenario): Rule {
 function advancedHolds(rule: Rule, start: Rule): boolean {
   const now = rule as unknown as Record<string, unknown>;
   const then = start as unknown as Record<string, unknown>;
-  const shown = rule.type === "lateral" ? ["name", "notify", "min_severity"] : ["name", "notify"];
+  const shown = rule.type === "lateral" ? ["name", "notify", "notify_min_severity", "min_severity"] : ["name", "notify"];
   return Object.keys(now).some((key) => !shown.includes(key) && !same(now[key], then[key]));
 }
 
@@ -236,6 +236,17 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
       {t("rule_notify")}
     </label>
   );
+  const notifyFromField = rule.type === "lateral" && rule.notify && (
+    <label>
+      {t("rule_notify_from")}
+      <select name="notify_min_severity" value={rule.notify_min_severity ?? ""}
+              onChange={(e) => set({ notify_min_severity: (e.target.value || null) as Severity | null })}>
+        <option value="">{t("rule_notify_from_all")}</option>
+        {SEVERITIES.map((severity) => <option key={severity} value={severity}>{word(SEVERITY_KEYS, severity)}</option>)}
+      </select>
+      <span className="hint">{t("rule_notify_from_hint")}</span>
+    </label>
+  );
   const channelsOn = channels ? (Object.keys(CHANNEL_KEYS) as (keyof ChannelsInput)[]).filter((key) => channels[key]?.enabled) : [];
   const channelsLine = channels && (
     <p className="hint" data-role="notify-channels">
@@ -266,6 +277,7 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
               </label>
               {minSeverityField}
               {notifyField}
+              {notifyFromField}
               {channelsLine}
               {noTrial && <p className="hint" data-role="preview-na">{t("rule_preview_na")}</p>}
             </div>
@@ -288,7 +300,7 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
                      placeholder={rule.pack_key ? t(rule.pack_key) : ""} />
               {fieldError("name")}
             </label>
-            {checkField}{detectorsField}{minSeverityField}{lateralRest}{severityField}{limits}{enabledField}{notifyField}
+            {checkField}{detectorsField}{minSeverityField}{lateralRest}{severityField}{limits}{enabledField}{notifyField}{notifyFromField}
           </>
         )}
 

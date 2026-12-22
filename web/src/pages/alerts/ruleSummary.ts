@@ -110,6 +110,9 @@ export function conditionSummary(rule: AlertRule, choices?: ConditionChoices): s
       const parts = [rule.detectors.map((d: string) => t(DETECTOR_KEYS[d] ?? d)).join(", "),
         t("rsum_min_severity", { severity: word(SEVERITY_KEYS, rule.min_severity) })];
       if (rule.critical_assets_only) parts.push(t("rsum_critical_only"));
+      if (rule.notify && rule.notify_min_severity) {
+        parts.push(t("rsum_notify_from", { severity: word(SEVERITY_KEYS, rule.notify_min_severity) }));
+      }
       return parts.join(SEP);
     }
     default:

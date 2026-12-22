@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
+from illumio_ops.domain.alertrules import LateralRule
 from illumio_ops.domain.deny import DenyProposal, proposal_filter
 from illumio_ops.domain.exposure import EdgeIn, ExposureResult, stored_metric
 from illumio_ops.domain.filter import FilterSpec, PortProto
@@ -109,6 +110,7 @@ class LateralPage(BaseModel):
     detectors: list[DetectorStatusView]
     detections: list[LateralDetection]
     detections_total: int
+    unalerted: list[DetectorKind]  # the detectors no enabled alert rule reads: what they find is on this page only
     collection_stopped: bool  # traffic is no longer collected: the result shown is the last one computed
     last_run_failed: bool     # the latest hourly computation failed: the result shown is older
     detect_state: Literal["ok", "failed", "not_run"]  # the latest detection run; "not_run": none succeeded yet
@@ -223,6 +225,12 @@ def _surface(result: ExposureResult, *, critical_set: bool, snaps: list[tuple[st
         new_this_week=new_this_week, critical_reason=None if critical_set else "lat_surface_no_critical")
 
 
+def _unalerted(ctx: AppContext) -> list[DetectorKind]:
+    read = {d for r in ctx.settings.current().alerts.rules if r.enabled and isinstance(r, LateralRule)
+            for d in r.detectors}
+    return [d for d in DetectorKind if d not in read]
+
+
 def view(ctx: AppContext, *, now: datetime | None = None) -> LateralPage:
     at = (now or datetime.now(UTC)).astimezone(UTC)
     with ctx.flows().connect() as conn:
@@ -254,7 +262,7 @@ def view(ctx: AppContext, *, now: datetime | None = None) -> LateralPage:
                             "critical_set": bool(lc.settings.critical_assets), "admin_set": bool(lc.settings.admin_groups),
             "ransomware_unsupported": cap is not None and cap.state == CapabilityState.UNSUPPORTED,
             "detections_available": lc.collected and not light, "detectors": [] if light else detectors,
-            "detections": detections, "detections_total": total,
+            "detections": detections, "detections_total": total, "unalerted": _unalerted(ctx),
             "observation_days_setting": lc.settings.observation_days,
             "lightweight_days": [d for d in LIGHTWEIGHT_DAYS if d <= lc.settings.observation_days] or [1],
             "port_names": {f"{e.port}/{e.proto}": e.name for e in lc.admin_ports.entries

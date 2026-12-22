@@ -84,10 +84,22 @@ ANOMALY: tuple[tuple[str, tuple[DetectorKind, ...]], ...] = (
 # The second batch (spec §6.5.8 第二批): what the v12 → v13 settings upgrade adds.
 ANOMALY_BATCH2 = frozenset({"rule_anomaly_direction", "rule_anomaly_pair_port", "rule_anomaly_quiet",
                             "rule_anomaly_staging"})
+# The detectors no rule read until 6.21.0: their findings were on the detection page only, a high one too (lab .106: an
+# account on management ports to ten hosts, from 2026-12-01 on, never alerted). Sent when high, recorded when medium:
+# the pivot chain alone makes some 30 medium ones a week there. Without a rule on purpose: new_process and off_hours
+# (always low).
+UNWATCHED: tuple[tuple[str, DetectorKind], ...] = (
+    ("rule_lateral_account_fanout", DetectorKind.ACCOUNT_FANOUT),
+    ("rule_lateral_initiator", DetectorKind.UNEXPECTED_INITIATOR),
+    ("rule_lateral_pivot_chain", DetectorKind.PIVOT_CHAIN),
+    ("rule_lateral_blocked_surge", DetectorKind.BLOCKED_SURGE),
+    ("rule_lateral_non_admin", DetectorKind.NON_ADMIN_GROUP),
+)
 HIGH_BLOCKED = "rule_high_blocked"
 
 PACK_KEYS: frozenset[str] = frozenset(
     {k for k, *_ in _EVENTS} | {k for k, *_ in _SYSTEM} | {k for k, _ in _LATERAL} | {k for k, _ in ANOMALY}
+    | {k for k, _ in UNWATCHED}
     | {HIGH_BLOCKED})
 
 
@@ -118,8 +130,18 @@ def best_practice_rules(*, notify_new_defaults: bool) -> tuple[AlertRule, ...]:
                                notify=notify_new_defaults, severity=None, cooldown_minutes=0, throttle=None,
                                detectors=(detector,), min_severity=Severity.MEDIUM, critical_assets_only=False,
                                exclude=NORTH_SOUTH))
+    out += unwatched_rules(notify=notify_new_defaults)
     out += anomaly_rules(notify=notify_new_defaults)
     return tuple(out)
+
+
+def unwatched_rules(*, notify: bool) -> list[AlertRule]:
+    """The rules of UNWATCHED. The v17 → v18 settings upgrade adds them recording only (notify False)."""
+    return [LateralRule(type="lateral", id=pack_rule_id(key), name="", pack_key=key, enabled=True, notify=notify,
+                        severity=None, cooldown_minutes=0, throttle=None, detectors=(detector,),
+                        min_severity=Severity.MEDIUM, notify_min_severity=Severity.HIGH, critical_assets_only=False,
+                        exclude=NORTH_SOUTH)
+            for key, detector in UNWATCHED]
 
 
 def anomaly_rules(*, notify: bool) -> list[AlertRule]:

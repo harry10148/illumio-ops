@@ -15,7 +15,13 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from illumio_ops.domain.filter import EndpointFilter, FlowCondition
-from illumio_ops.domain.values import DetectorKind, Severity, SystemCheck, ThresholdType
+from illumio_ops.domain.values import (
+    SEVERITY_ORDER,
+    DetectorKind,
+    Severity,
+    SystemCheck,
+    ThresholdType,
+)
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _ANY = ("*", "any", "all", "")
@@ -144,16 +150,24 @@ class SystemRule(_NeedsSeverity):
 
 class LateralRule(RuleBase):
     """severity None: each alert takes its detection's severity (precursor weighting included). exclude: a detection
-    whose source matches, or whose every target does, does not alert (it stays on the lateral page)."""
+    whose source matches, or whose every target does, does not alert (it stays on the lateral page).
+    notify_min_severity: with notify on, only alerts this severe are sent, the others are recorded; None: all are."""
     type: Literal["lateral"]
     detectors: tuple[DetectorKind, ...] = Field(min_length=1)
     min_severity: Severity
+    notify_min_severity: Severity | None = None
     critical_assets_only: bool
     exclude: EndpointFilter | None
 
 
 AlertRule = Annotated[EventRule | TrafficRule | BandwidthRule | VolumeRule | SystemRule | LateralRule,
                       Field(discriminator="type")]
+
+
+def notifies(rule: AlertRule, severity: Severity) -> bool:
+    """Whether an alert of this severity by the rule is sent, not only recorded."""
+    floor = rule.notify_min_severity if isinstance(rule, LateralRule) else None
+    return rule.notify and (floor is None or SEVERITY_ORDER.index(severity) >= SEVERITY_ORDER.index(floor))
 
 
 # ── matching (5.x src/events/matcher.py) ─────────────────────────────────────

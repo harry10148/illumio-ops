@@ -193,6 +193,7 @@ export function blank(type: Rule["type"]): Rule {
       return { ...base, type, severity: "high", check: "pce_health", cooldown_minutes: 60 };
     default:
       return { ...base, type: "lateral", severity: null, detectors: ["fanout"], min_severity: "medium",
+        notify_min_severity: null,
         critical_assets_only: false, exclude: { public: true }, cooldown_minutes: 0 };
   }
 }
