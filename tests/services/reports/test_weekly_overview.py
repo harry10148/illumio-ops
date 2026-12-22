@@ -3,13 +3,14 @@ for the same data; the previous period only where its records are whole; and, wh
 and the PCE cannot give it, a report that is still made — two chapters and the rules say why, the rest stands."""
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from illumio_ops.domain.conclusion import CONCLUSIONS, conclusion
 from illumio_ops.domain.filter import FilterSpec
 from illumio_ops.domain.flows import normalize_flow
-from illumio_ops.domain.report import TableBlock, TextBlock
+from illumio_ops.domain.report import Section, TextBlock
 from illumio_ops.domain.values import (
     AlertRuleType,
     DataOrigin,
@@ -20,19 +21,23 @@ from illumio_ops.domain.values import (
 )
 from illumio_ops.i18n import translate
 from illumio_ops.services import ondemand
-from illumio_ops.services.flowsource import flow_totals
+from illumio_ops.services.flowsource import connections_by_app, flow_totals
 from illumio_ops.services.reports import generate, views, weekly_overview
 from illumio_ops.services.reports.finish import finish
 from illumio_ops.services.reports.registry import BuildInput, ReportParams, specs
 from illumio_ops.services.reports.render_email import render_email
-from illumio_ops.services.reports.render_html import to_do
+from illumio_ops.services.reports.render_html import render_html, to_do
+from illumio_ops.services.reports.render_xlsx import render_xlsx
 from illumio_ops.store import alerts as alert_store
+from illumio_ops.store import detection_annotations
 from illumio_ops.store import reports as store
 from illumio_ops.store.flowdb import binding
+from illumio_ops.store.flowdb.db import db_time
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.collect.conftest import PCE, configured_ctx
 from tests.services.reports import test_ondemand_reports as od
 from tests.services.reports import test_report_i18n as rich
+from tests.services.reports.conftest import make_doc
 from tests.services.reports.dom import dom
 from tests.services.reports.test_ven_status import _inventory, host
 from tests.store.test_alert_store import trig
@@ -61,8 +66,10 @@ def _section(doc, sid):
     return next(s for s in doc.sections if s.id == sid)
 
 
-def _table(doc, sid, n=0):
-    return [b for b in _section(doc, sid).blocks if isinstance(b, TableBlock)][n]
+def _table(doc, title_key):
+    """The table of that title, on the page or in the XLSX only."""
+    title = translate(doc.lang, title_key, {"n": "3"})
+    return next(t for _, t in doc.tables() if t.title == title)
 
 
 def alert(ctx, at, *, severity=Severity.HIGH, rule_type=AlertRuleType.SYSTEM, devices=(), detector=None):
@@ -76,15 +83,75 @@ def alert(ctx, at, *, severity=Severity.HIGH, rule_type=AlertRuleType.SYSTEM, de
 
 # ── full mode: the chapters, and every number against its topic report ───────────────────────────────────────
 
-def test_the_five_chapters_come_in_order_and_none_is_folded_away(full):
+def test_two_pages_what_goes_on_what_changed_and_how_the_week_is_made_up(full):
+    """6.22.0: nine pages, five of them tables of the numbers the bars draw, are two; the tables are in the XLSX."""
     doc = finish(_build(full))
-    assert [s.id for s in doc.sections][:5] == ["alerts", "vens", "flows", "new_connections", "policy"]
+    assert [s.id for s in doc.sections][:4] == ["detections", "apps", "makeup", "detail"]
     assert doc.title == "Weekly overview" and _build(full, lang=Language.ZH_TW).title == "每週總覽"
-    # each chapter ends with the sentence naming where its detail is
-    for sid, named in (("vens", "VEN status"), ("flows", "Traffic"), ("new_connections", "New connections"),
-                       ("policy", "Audit"), ("alerts", "Alerts page")):
-        last = _section(doc, sid).blocks[-1]
-        assert isinstance(last, TextBlock) and named in last.paragraphs[-1], sid
+    detail = _section(doc, "detail").blocks
+    assert len(detail) == 8 and all(b.xlsx_only for b in detail)
+    page = dom(render_html(doc, tz=UTC))
+    assert page.find_attr("id", "detail") == [] and len(page.one("id", "makeup").find("figure")) == 4
+    left = page.text_of("data-role", "tables-left-out")
+    import io
+
+    import openpyxl
+    sheets = openpyxl.load_workbook(io.BytesIO(render_xlsx(doc, tz=UTC))).sheetnames
+    assert len(sheets) == 1 + len(doc.tables())
+    named = [n for (_, t), n in zip(doc.tables(), sheets[1:], strict=True) if t.xlsx_only and t.rows]
+    assert len(named) >= 6 and all(n in left for n in named), "a table left out of the page is named by its sheet"
+
+
+def _detection(ctx, kind, host_href, first, last, severity="high"):
+    with ctx.flows().connect() as conn:
+        conn.execute("INSERT INTO detections (detector, fingerprint, subject_key, severity, first_seen, last_seen, occurrences, late, "
+                     "critical_asset, summary_json, segment_json, confidence_json, created_at, updated_at, available_at, settled) "
+                     "VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, '{}', '{}', '{}', ?, ?, ?, 1)",
+                     (kind, f"{kind}|{host_href}|{first}", host_href, severity, db_time(first), db_time(last), *[db_time(last)] * 3))
+        conn.commit()
+
+
+def test_the_high_detections_that_go_on_whenever_they_began(tmp_path):
+    ctx = configured_ctx(tmp_path)
+    _inventory(ctx, [host("a"), host("b")])
+    a, b = "/orgs/1/workloads/a", "/orgs/1/workloads/b"
+    old, inside = START - timedelta(days=20), START + timedelta(days=2)
+    _detection(ctx, "cross_env", a, old, inside)  # began before the period and goes on
+    _detection(ctx, "cross_env", a, inside, inside)  # the same kind and host: one row
+    _detection(ctx, "fanout", b, inside, inside, severity="critical")
+    _detection(ctx, "fanout", a, old, START - timedelta(days=1))  # over before the period
+    _detection(ctx, "volume_surge", a, inside, inside, severity="medium")  # not high
+    table = _table(_build(ctx), "rpt_wk_tbl_detections")
+    assert [(r[0], r[2], r[3]) for r in table.rows] == [("High", "a", db_time(old)), ("Critical", "b", db_time(inside))]
+    assert table.host_keys == {"host": (a, b)}  # the one that has gone on the longest first, whatever its severity
+    with ctx.db() as conn:
+        detection_annotations.add(conn, pce_url=PCE["url"], org_id=PCE["org_id"], detector="fanout", subject_key=b,
+                                  fingerprint=None, reason="r", created_by="u", at=NOW)
+        conn.commit()
+    doc = _build(ctx)
+    assert [r[2] for r in _table(doc, "rpt_wk_tbl_detections").rows] == ["a"]
+    assert "1 more is marked as known" in _section(doc, "detections").blocks[1].paragraphs[0]
+
+
+def test_the_apps_are_listed_by_how_much_they_changed(full):
+    doc = _build(full)  # the sample's previous period was not collected whole: the most, and why there is no change
+    rows = _table(doc, "rpt_wk_tbl_apps_most").rows
+    totals = connections_by_app(full, FilterSpec(start=START, end=END), app_key="app")
+    assert rows and dict(rows) == totals and "" not in totals
+    assert "not collected whole" in _section(doc, "apps").blocks[-1].paragraphs[0]
+    traffic = SimpleNamespace(apps={"grew": 9, "same": 5, "new": 3}, apps_before={"grew": 7, "same": 5, "gone": 40})
+    (table,) = weekly_overview._apps(traffic, Language.EN, "")
+    assert table.rows == (("gone", 0, 40, -40), ("new", 3, 0, 3), ("grew", 9, 7, 2))
+
+
+def test_a_list_cut_to_five_says_of_how_many_with_and_without_an_xlsx():
+    traffic = SimpleNamespace(apps={f"app{i}": i * 10 for i in range(1, 9)}, apps_before={})
+    (table,) = weekly_overview._apps(traffic, Language.EN, "")
+    doc = make_doc(sections=(Section(id="apps", title="Apps", blocks=(table,)),))
+    for xlsx in (True, False):
+        text = dom(render_html(doc, tz=UTC, xlsx=xlsx)).one("id", "apps").text()
+        assert "app8" in text and "app1 " not in text and "The first 5 of 8 apps are listed here." in text
+        assert ("The whole list is in the XLSX" in text) is xlsx
 
 
 def test_the_key_numbers_are_the_six_in_order_with_the_lead_three_first(full):
@@ -107,7 +174,7 @@ def test_alert_numbers_are_the_alert_stores_counts_for_the_period(full):
     assert total > 0 and before > 0 and before != total, "the sample no longer tells the two periods apart"
     assert (_kpi(doc, "new_alerts").value, _kpi(doc, "new_alerts").previous) == (total, before)
     assert _kpi(doc, "critical_high_alerts").value == crit_high
-    by_severity, by_category = _table(doc, "alerts", 0), _table(doc, "alerts", 1)
+    by_severity, by_category = _table(doc, "rpt_wk_tbl_alerts_severity"), _table(doc, "rpt_wk_tbl_alerts_category")
     assert sum(r[1] for r in by_severity.rows) == total == sum(r[1] for r in by_category.rows)
     assert sum(r[2] for r in by_severity.rows) == before == sum(r[2] for r in by_category.rows)
 
@@ -116,7 +183,7 @@ def test_the_hosts_with_the_most_alerts_are_the_stores_ranking(full):
     doc = _build(full)
     with full.db() as conn:
         ranked = alert_store.alerted_devices(conn, pce_url=PCE["url"], org_id=PCE["org_id"], since=START, until=END)
-    hosts = _table(doc, "alerts", 2)
+    hosts = _table(doc, "rpt_wk_tbl_alert_hosts")
     assert ranked and [(r[1], r[2]) for r in hosts.rows] == [(r["n"], r["last"]) for r in ranked[:5]]
     assert hosts.host_keys["host"] == tuple(r["key"] for r in ranked[:5]) and hosts.host_section == "alerts"
     assert hosts.total_rows == len(ranked)
@@ -126,7 +193,7 @@ def test_alerts_about_no_host_are_not_said_as_no_alert(full, monkeypatch):
     """6.19.3 acceptance, .135: 3 system alerts and an empty host ranking that said "no alert of this period has a
     host" read as no alert sent at all."""
     monkeypatch.setattr(alert_store, "alerted_devices", lambda *a, **kw: [])
-    hosts = _table(_build(full), "alerts", 2)
+    hosts = _table(_build(full), "rpt_wk_tbl_alert_hosts")
     assert not hosts.rows and hosts.empty_text.startswith("None of this period's alerts is about one host")
 
 
@@ -135,7 +202,7 @@ def test_ven_numbers_are_the_ven_status_reports(full):
     out = sum(_kpi(ven, k).value for k in ("lost_24h", "lost_48h", "long_offline"))
     assert out > 0 and _kpi(doc, "vens_not_online").value == out
     assert _kpi(doc, "vens_not_online").previous is None  # the inventory keeps no history of who was online
-    states = {r[0]: r[1] for r in _table(doc, "vens", 0).rows}
+    states = {r[0]: r[1] for r in _table(doc, "rpt_wk_tbl_ven_state").rows}
     for key, label in (("online", "Online"), ("lost_24h", "Quiet under 24 hours"), ("lost_48h", "Quiet 24–48 hours"),
                        ("long_offline", "Quiet over 48 hours"), ("status_unknown", "Status not collected")):
         assert states[label] == _kpi(ven, key).value, key
@@ -150,7 +217,7 @@ def test_flow_numbers_are_flow_totals_and_the_rules_are_the_security_risk_report
     totals = flow_totals(full, FilterSpec(start=START, end=END))
     by = {d.decision: d.connections for d in totals.decided()}
     assert by["potentially_blocked"] > 0 and _kpi(doc, "pb_connections").value == by["potentially_blocked"]
-    rows = _table(doc, "flows").rows
+    rows = _table(doc, "rpt_wk_tbl_decisions").rows
     assert [r[1] for r in rows] == [by["allowed"], by["potentially_blocked"], by["blocked"]]
     assert rows[1][0] == translate(Language.EN, "term_decision_potentially_blocked", {})
     rule_titles = [f.title for f in risk.findings if not (f.action_code or "").startswith("rw_")]
@@ -164,7 +231,7 @@ def test_new_connection_numbers_are_the_new_connections_reports(full):
     assert _kpi(new, "new").value > 0
     assert (_kpi(doc, "new_connections").value, _kpi(doc, "new_connections").previous) == (
         _kpi(new, "new").value, _kpi(new, "new").previous)
-    rows = _table(doc, "new_connections").rows
+    rows = _table(doc, "rpt_wk_tbl_new").rows
     assert [r[1] for r in rows] == [_kpi(new, "new").value, _kpi(new, "admin").value]
     # more new connections is change, not the week getting worse (6.19.1 reader test): no direction
     assert _kpi(doc, "new_connections").better == "neutral"
@@ -175,7 +242,7 @@ def test_provisions_are_the_audit_reports(full):
     assert _kpi(audit, "policy_provisions").value > 0
     assert (_kpi(doc, "provisions").value, _kpi(doc, "provisions").previous) == (
         _kpi(audit, "policy_provisions").value, _kpi(audit, "policy_provisions").previous)
-    assert _table(doc, "policy").rows == (("alice", _kpi(audit, "policy_provisions").value),)
+    assert _table(doc, "rpt_wk_tbl_provision_users").rows == (("alice", _kpi(audit, "policy_provisions").value),)
 
 
 def test_the_opening_sentence_is_the_full_form(full):
@@ -183,7 +250,8 @@ def test_the_opening_sentence_is_the_full_form(full):
     said = conclusion(doc, lambda key, p: translate(Language.EN, key, p), tz=UTC)
     assert said == translate(Language.EN, "rpt_conclusion_weekly_overview",
                              {k: f"{_kpi(doc, k).value:,}" for k in CONCLUSIONS[WK][0][0]})
-    assert "Potentially Blocked connections, allowed by no rule and not blocked yet: " in said
+    assert "Potentially Blocked connection; " in said and len(translate(Language.ZH_TW, "rpt_conclusion_weekly_overview", {
+        k: "12" for k in CONCLUSIONS[WK][0][0]})) < 90  # it stands above the numbers it says: two lines, not four
 
 
 # ── the previous period of the alerts ────────────────────────────────────────────────────────────────────────
@@ -208,8 +276,8 @@ def test_no_previous_alert_count_when_the_records_do_not_reach_back_over_it(tmp_
     doc = _build(ctx)
     assert (_kpi(doc, "new_alerts").value, _kpi(doc, "new_alerts").previous) == (1, None)
     assert _kpi(doc, "critical_high_alerts").previous is None
-    assert [c.key for c in finish(doc).tables()[0][1].columns] == ["severity", "now"]  # no column of blanks
-    assert "previous period is not wholly within" in " ".join(_section(doc, "alerts").blocks[0].paragraphs)
+    assert [c.key for c in _table(finish(doc), "rpt_wk_tbl_alerts_severity").columns] == ["severity", "now"]  # no blanks
+    assert "previous period is not wholly within" in " ".join(doc.data_quality)
 
 
 def test_the_binding_says_since_when_alerts_were_evaluated(tmp_path):
@@ -248,7 +316,7 @@ def test_only_a_ven_whose_last_heartbeat_is_in_the_period_is_listed_as_lost_in_i
     _inventory(ctx, [host("recent", online=0, hb=timedelta(days=3)), host("old", online=0, hb=timedelta(days=20)),
                      host("fine")])
     doc = _build(ctx)
-    lost = _table(doc, "vens", 1)
+    lost = _table(doc, "rpt_wk_tbl_lost")
     assert [r[0] for r in lost.rows] == ["recent"] and lost.rows[0][2] == "Over 48 hours"
     assert lost.host_keys == {"host": ("/orgs/1/workloads/recent",)} and lost.host_section == "status"
     assert _kpi(doc, "vens_not_online").value == 2  # both are out of contact now
@@ -260,29 +328,27 @@ def test_an_empty_lost_table_says_when_the_vens_out_of_contact_went_quiet(tmp_pa
     ctx = configured_ctx(tmp_path)
     _inventory(ctx, [host("late", online=0, hb=timedelta(minutes=30)), host("old", online=0, hb=timedelta(days=20)),
                      host("fine")])
-    assert _table(_build(ctx), "vens", 1).empty_text == (
+    assert _table(_build(ctx), "rpt_wk_tbl_lost").empty_text == (
         "The 2 out of contact now did not go out of contact in this period: their last heartbeat was 1 before it "
         "began and 1 after it ended, so none is listed here.")  # not "no VEN went out of contact" first (6.19.2)
     ctx2 = configured_ctx(tmp_path / "none")
     _inventory(ctx2, [host("fine")])
-    assert _table(_build(ctx2), "vens", 1).empty_text == "No VEN is out of contact now."
+    assert _table(_build(ctx2), "rpt_wk_tbl_lost").empty_text == "No VEN is out of contact now."
 
 
 def test_modes_are_compared_with_the_snapshot_of_the_previous_periods_last_day(tmp_path):
     ctx = configured_ctx(tmp_path)
     _inventory(ctx, [host("a", mode="full"), host("b", mode="visibility_only")])
     doc = _build(ctx)
-    assert all(r[2] is None for r in _table(doc, "vens", 2).rows)
-    vens_tables = [b for b in finish(doc).sections[1].blocks if isinstance(b, TableBlock)]
-    assert [c.key for c in vens_tables[2].columns] == ["mode", "now"]  # no column of blanks
-    words = [b for b in _section(doc, "vens").blocks if isinstance(b, TextBlock)]
-    assert "no host snapshot" in " ".join(words[0].paragraphs)
+    assert all(r[2] is None for r in _table(doc, "rpt_wk_tbl_modes").rows)
+    assert [c.key for c in _table(finish(doc), "rpt_wk_tbl_modes").columns] == ["mode", "now"]  # no column of blanks
+    assert "no host snapshot" in " ".join(doc.data_quality)
     with ctx.flows().connect() as conn:
         conn.execute("INSERT INTO workload_snapshot_daily (day, href, enforcement_mode, managed) VALUES "
                      "('2026-10-19', '/orgs/1/workloads/a', 'visibility_only', 1), "
                      "('2026-10-19', '/orgs/1/workloads/b', 'visibility_only', 1)")
         conn.commit()
-    rows = {r[0]: (r[1], r[2]) for r in _table(_build(ctx), "vens", 2).rows}
+    rows = {r[0]: (r[1], r[2]) for r in _table(_build(ctx), "rpt_wk_tbl_modes").rows}
     assert rows[translate(Language.EN, "term_mode_full", {})] == (1, 0)
     assert rows[translate(Language.EN, "term_mode_visibility_only", {})] == (1, 2)
 
@@ -322,7 +388,7 @@ def _html(ctx, row):
     return next((ctx.paths.reports_dir / str(row.id) / f).read_text() for f in row.files if f.endswith(".html"))
 
 
-def test_lightweight_pulls_once_and_all_five_chapters_have_content(tmp_path, pce):
+def test_lightweight_pulls_once_and_the_chapters_have_content(tmp_path, pce):
     ctx = _light(tmp_path)
     row = _run(ctx)
     assert row.status is ReportStatus.DONE, (row.error_key, row.error_detail)
@@ -336,10 +402,10 @@ def test_lightweight_pulls_once_and_all_five_chapters_have_content(tmp_path, pce
     values = {k["key"]: k["value"] for k in row.kpis}
     assert values["pb_connections"] == pb and values["new_connections"] == len(od.ROWS)
     assert values["new_alerts"] == 1 and values["vens_not_online"] == 1 and values["provisions"] == 1
-    assert "Potentially Blocked connections, allowed by no rule and not blocked yet: " in row.conclusion
+    assert "Potentially Blocked connections; " in row.conclusion
     page = dom(_html(ctx, row))
-    for sid in ("alerts", "vens", "flows", "new_connections", "policy"):
-        assert page.one("id", sid).find("table"), sid
+    assert page.one("id", "makeup").find("figure") and page.one("id", "apps").text()
+    assert page.find_attr("id", "detections") == []  # lightweight mode runs no detector
     assert "queried from the PCE when the report was made" in page.text()
     assert "could not be had from the PCE" not in page.text()
 
@@ -363,11 +429,10 @@ def test_when_the_pce_cannot_give_the_traffic_the_report_is_still_made(tmp_path,
     top = page.one("data-role", "top-actions")
     assert "The traffic could not be had from the PCE, so the rules were not evaluated. See “" in top.text()
     assert [a.attrs["href"] for a in top.find("a")][-1] == "#findings" and len(page.find_attr("id", "findings")) == 1
-    for sid in ("flows", "new_connections"):  # one sentence each, and no table
+    for sid in ("apps", "makeup"):  # one sentence each, and no table
         assert not page.one("id", sid).find("table"), sid
         assert "could not be had from the PCE" in page.one("id", sid).text(), sid
-    for sid in ("alerts", "vens", "policy"):
-        assert page.one("id", sid).find("table"), sid
+    assert len(page.one("id", "makeup").find("figure")) == 3  # the alerts and the VENs stand
 
 
 def test_the_failed_pull_as_a_document(tmp_path, pce):
@@ -375,9 +440,9 @@ def test_the_failed_pull_as_a_document(tmp_path, pce):
     pce.fail = True
     ctx = _light(tmp_path)
     doc = finish(_build(ctx))
-    assert [s.id for s in doc.sections] == ["alerts", "vens", "flows", "new_connections", "policy", "findings"]
-    for sid in ("flows", "new_connections"):
-        assert [type(b) for b in _section(doc, sid).blocks] == [TextBlock]
+    assert [s.id for s in doc.sections] == ["apps", "makeup", "detail", "findings"]
+    assert [type(b) for b in _section(doc, "apps").blocks] == [TextBlock]
+    assert "Connections by decision" not in [t.title for _, t in doc.tables()]
     # the critical and high findings too (6.19.0): the rules did not run, so their count is not known — never 0
     for key in ("pb_connections", "new_connections", "critical_high_findings"):
         assert _kpi(doc, key).value is None and "could not be had from the PCE" in _kpi(doc, key).note
@@ -392,7 +457,7 @@ def test_the_failed_pull_as_a_document(tmp_path, pce):
     assert "could not be had from the PCE, so the rules were not evaluated" in render_email(doc, tz=UTC).text
     zh = finish(_build(ctx, lang=Language.ZH_TW))
     assert to_do(zh).held == "流量向 PCE 取不到，所以規則沒有評估。見〈未評估的規則〉。"
-    assert _section(zh, "flows").blocks[0].paragraphs == ("這段期間的流量向 PCE 取不到：向 PCE 查詢失敗。",)
+    assert _section(zh, "apps").blocks[0].paragraphs == ("這段期間的流量向 PCE 取不到：向 PCE 查詢失敗。",)
     # the PCE's own error is said once, in the data notes
     assert sum("traffic query poll failed" in line for line in doc.data_quality) == 1
     assert "poll failed" not in " ".join(k.note or "" for k in doc.kpis)
@@ -404,7 +469,7 @@ def test_a_pce_that_returns_nothing_at_all_is_said_as_not_had_not_as_no_traffic(
     pce.rows = []
     doc = finish(_build(_light(tmp_path)))
     assert _kpi(doc, "pb_connections").value is None and _kpi(doc, "new_connections").value is None
-    assert "the PCE returned no flow for this period" in _section(doc, "flows").blocks[0].paragraphs[0]
+    assert "the PCE returned no flow for this period" in _section(doc, "apps").blocks[0].paragraphs[0]
     assert "findings" in [s.id for s in doc.sections] and to_do(doc).nothing is False
     assert "so the rules were not evaluated" in to_do(doc).held
 
@@ -434,7 +499,7 @@ def test_a_pull_that_stops_at_its_row_limit_before_the_period_is_said_as_not_had
     pce.rows = [od.raw(1, day=1), od.raw(2, day=2), od.raw(3, day=3), od.raw(4, day=22)]
     doc = finish(_build(_light(tmp_path)))
     assert _kpi(doc, "pb_connections").value is None
-    assert "reading stopped at 2 rows before it reached this period" in _section(doc, "flows").blocks[0].paragraphs[0]
+    assert "reading stopped at 2 rows before it reached this period" in _section(doc, "apps").blocks[0].paragraphs[0]
 
 
 def test_on_a_pull_the_previous_period_is_given_only_when_the_pce_reaches_back_over_it(tmp_path, pce):
@@ -442,8 +507,8 @@ def test_on_a_pull_the_previous_period_is_given_only_when_the_pce_reaches_back_o
     doc = _build(_light(tmp_path))  # the PCE's first record is of 10-22: nothing says it keeps the week before
     assert _kpi(doc, "pb_connections").value is not None and _kpi(doc, "pb_connections").previous is None
     assert _kpi(doc, "new_connections").previous is None
-    for sid in ("flows", "new_connections"):  # and each chapter says why, in the PCE's terms
-        said = " ".join(p for b in _section(doc, sid).blocks if isinstance(b, TextBlock) for p in b.paragraphs)
+    apps = " ".join(p for b in _section(doc, "apps").blocks if isinstance(b, TextBlock) for p in b.paragraphs)
+    for sid, said in (("apps", apps), ("notes", " ".join(doc.data_quality))):  # and it says why, in the PCE's terms
         assert "The PCE returned no flow from before the previous period began" in said, sid
         assert "not collected whole" not in said
     pce.rows = [*od.ROWS, od.raw(9, day=5), od.raw(10, day=15, port=22, decision="potentially_blocked", conns=2)]
@@ -461,11 +526,11 @@ def test_on_a_pull_a_previous_period_the_pce_keeps_by_the_week_is_not_compared(t
     doc = _build(_light(tmp_path))
     assert _kpi(doc, "pb_connections").value == 5 and _kpi(doc, "pb_connections").previous is None
     assert _kpi(doc, "new_connections").previous is None
-    for sid in ("flows", "new_connections"):
-        said = " ".join(p for b in _section(doc, sid).blocks if isinstance(b, TextBlock) for p in b.paragraphs)
+    apps = " ".join(p for b in _section(doc, "apps").blocks if isinstance(b, TextBlock) for p in b.paragraphs)
+    for sid, said in (("apps", apps), ("notes", " ".join(doc.data_quality))):
         assert "records longer than a day (the longest spans 7 days)" in said, sid
         assert "The PCE returned no flow" not in said and "not collected whole" not in said
-    assert not any("records longer than a day" in q for q in doc.data_quality)  # this period's are records of a day
+    assert not any("counted whole, so" in q for q in doc.data_quality)  # this period's are records of a day
     assert not any("by the week" in c for c in doc.caveats)
 
 
@@ -515,7 +580,8 @@ def test_a_week_with_no_traffic_in_the_store_says_no_traffic_not_that_the_pce_fa
     doc = finish(_build(configured_ctx(tmp_path, mode="full")))
     assert _kpi(doc, "pb_connections").value is None and _kpi(doc, "pb_connections").note == "No traffic in this period."
     assert to_do(doc).held.startswith("No traffic in this period matches this report")
-    assert [s.id for s in doc.sections][:5] == ["alerts", "vens", "flows", "new_connections", "policy"]
+    assert [s.id for s in doc.sections] == ["apps", "detail", "findings", "nothing"]
+    assert "No traffic in this period." in _section(doc, "apps").blocks[-1].paragraphs
 
 
 # ── how the type is registered ───────────────────────────────────────────────────────────────────────────────
@@ -606,20 +672,17 @@ def test_how_many_alerts_went_out_is_not_said_to_make_the_week_better_or_worse(f
 
 
 def test_the_charts_draw_the_tables_numbers_and_the_flows_without_a_decision(full):
-    """Each chart sits beside the table holding its numbers and draws the same ones; the bar of decisions also draws
+    """Each chart draws the numbers of its table (in the XLSX); the bar of decisions also draws
     the connections without one (a whole of the decided ones alone would hide them)."""
     from illumio_ops.domain.report import RankBlock, ShareBlock
     doc = _build(full)
-    charts = {s.id: [b for b in s.blocks if isinstance(b, (ShareBlock, RankBlock))] for s in doc.sections}
-    (sev,) = charts["alerts"]  # the hosts with the most alerts are a table only: a ranking drew the same rows
-    assert [p.value for p in sev.parts] == [r[1] for r in _table(doc, "alerts", 0).rows]
+    decisions, sev, state, modes = [b for b in _section(doc, "makeup").blocks if isinstance(b, (ShareBlock, RankBlock))]
+    assert [p.value for p in sev.parts] == [r[1] for r in _table(doc, "rpt_wk_tbl_alerts_severity").rows]
     assert [p.tone for p in sev.parts] == ["crit", "high", "warn-soft", "neutral"]
-    state, modes = charts["vens"]
-    assert [p.value for p in state.parts] == [r[1] for r in _table(doc, "vens", 0).rows]
-    assert [p.value for p in modes.parts] == [r[1] for r in _table(doc, "vens", 2).rows]
-    (decisions,) = charts["flows"]
+    assert [p.value for p in state.parts] == [r[1] for r in _table(doc, "rpt_wk_tbl_ven_state").rows]
+    assert [p.value for p in modes.parts] == [r[1] for r in _table(doc, "rpt_wk_tbl_modes").rows]
     totals = flow_totals(full, FilterSpec(start=START, end=END))
-    assert [p.value for p in decisions.parts[:-1]] == [r[1] for r in _table(doc, "flows").rows]
+    assert [p.value for p in decisions.parts[:-1]] == [r[1] for r in _table(doc, "rpt_wk_tbl_decisions").rows]
     assert decisions.parts[-1].tone == "none" and decisions.parts[-1].value == totals.undecided.connections
 
 
@@ -630,6 +693,6 @@ def test_the_decisions_bar_draws_the_connections_without_a_decision(tmp_path):
     undecided_sample(ctx)
     totals = flow_totals(ctx, FilterSpec(start=START, end=END))
     assert totals.undecided.connections > 0
-    (bar,) = [b for b in _section(_build(ctx), "flows").blocks if isinstance(b, ShareBlock)]
+    bar = next(b for b in _section(_build(ctx), "makeup").blocks if isinstance(b, ShareBlock))
     assert (bar.parts[-1].tone, bar.parts[-1].value) == ("none", totals.undecided.connections)
     assert sum(p.value for p in bar.parts) == sum(d.connections for d in totals.decided()) + totals.undecided.connections

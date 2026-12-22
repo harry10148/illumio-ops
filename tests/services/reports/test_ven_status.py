@@ -109,7 +109,7 @@ def test_sync_problems_online_only(ctx):
 
 def test_mode_unknown_not_selective(ctx):
     _inventory(ctx, [host("a", mode="selective"), host("b", mode=None)])
-    row = _table(_build(ctx), "modes").rows[0]
+    row = _table(_build(ctx), "online", 1).rows[0]
     assert row[0] == "Web (Prod)" and row[1:] == (2, 0, 1, 0, 0, 1, "0.0%")  # the share in Full: Selective is not in it
 
 
@@ -127,14 +127,19 @@ def test_tamper_section_from_analysis(tmp_path):
     assert sum("tamper analysis has not been computed" in q for q in doc.data_quality) == 1
     assert doc.findings_pending == ("tamper analysis",)
     b = configured_ctx(tmp_path / "b")
-    _inventory(b, [host("on")])
+    _inventory(b, [host("on"), host("old")])
     with b.flows().connect() as conn:
         analysis.write_result(conn, "tamper", params={}, at=NOW, result={"unmatched": 0, "hosts": [
+            {"href": "/orgs/1/workloads/old", "hostname": "old", "n_60d": 5, "n_7d": 0, "pattern": "periodic",
+             "last_at": (NOW - timedelta(days=10)).isoformat(), "unexplained_7d": 0, "has_signal": False},
             {"href": "/orgs/1/workloads/on", "hostname": "on", "n_60d": 12, "n_7d": 3, "pattern": "periodic",
              "median_minutes": 10.0, "last_at": NOW.isoformat(), "unexplained_7d": 2, "has_signal": True}]})
         conn.commit()
     doc = _build(b)
     assert _table(doc, "tamper").rows[0][:4] == ("on", 12, 3, 2) and _kpi(doc)["unexplained_tamper"] == 1
+    table = _table(doc, "tamper")
+    assert table.rows[1][:4] == ("old", 5, 0, 0) and table.html_rows == 1 and table.html_rows_always
+    assert table.html_note == "1 more host has no record in the last 7 days."
 
 
 def test_all_kpis_rendered(ctx):
@@ -191,7 +196,7 @@ def test_online_list_and_compat_tally(ctx):
     assert dict(zip(cols, online.rows[0], strict=True))["compat"] == "Unknown"
     assert dict(zip(cols, online.rows[2], strict=True))["compat"] == "Not checked (not Idle)"
     assert dict(zip(cols, online.rows[3], strict=True))["compat"] == "Not checked (not Idle)"  # its report is a leftover
-    tally = {r[0]: r[1] for r in _table(doc, "online", 1).rows}
+    tally = {r[0]: r[1] for r in _table(doc, "compat", 1).rows}
     assert tally == {"Pass": 0, "Warning": 1, "Fail": 1, "Unknown": 1, "Not checked (not Idle)": 2}
     quality = " ".join(doc.data_quality)
     assert "compatibility report" in quality and "1 host has" in quality
@@ -239,10 +244,10 @@ def test_findings_count_what_the_tables_list(ctx):
     by = {f.action_code: f for f in doc.findings}
     assert set(by) == {"ven_offline", "ven_tamper", "ven_sync", "ven_compat"} and all(f.action_short for f in by.values())
     off = by["ven_offline"]
-    assert off.what == "Under 24 hours: 1; 24–48 hours: 0; over 48 hours: 1."
+    assert off.what == "Servers: 2; laptops and desktops: 0 (by operating system). Under 24 hours: 1; 24–48 hours: 0; over 48 hours: 1."
     assert off.why == "A VEN that is not reporting gets no policy updates and reports no traffic."
     assert off.action_focus == "old has been out of contact the longest."
-    assert by["ven_compat"].what.startswith("Warning: 1; failed: 0,") and "failed or need attention" in by["ven_compat"].why
+    assert by["ven_compat"].what == "Warning: 1; failed: 0." and "failed or need attention" in by["ven_compat"].why
     assert "no known cause recorded on the host page" in by["ven_tamper"].what and by["ven_tamper"].why
     assert by["ven_sync"].what == "" and by["ven_sync"].why
 
@@ -291,7 +296,7 @@ def test_the_compatibility_finding_says_warning_or_failure_as_the_table_does(ctx
     assert next(f.title for f in _build(ctx).findings if f.action_code == "ven_compat") == title
 
 
-def test_the_bars_draw_the_states_compatibility_and_modes_the_tables_count(ctx):
+def test_the_bars_draw_the_states_and_modes_the_tables_count(ctx):
     from illumio_ops.domain.report import ShareBlock
     _inventory(ctx, [host("on", compat=("green", (), db_time(NOW - timedelta(days=1)))), host("i", mode="idle"),
                      host("d1", online=0, hb=timedelta(hours=5), mode="selective"),
@@ -299,13 +304,25 @@ def test_the_bars_draw_the_states_compatibility_and_modes_the_tables_count(ctx):
                      host("u", status=None, hb=None, mode=None)])
     doc = _build(ctx)
     k = _kpi(doc)
-    state, compat = [b for b in _section(doc, "online").blocks if isinstance(b, ShareBlock)]
+    state, modes = [b for b in _section(doc, "online").blocks if isinstance(b, ShareBlock)]
     assert [(p.value, p.tone) for p in state.parts] == [
         (k["online"], "ok"), (k["lost_24h"], "warn-soft"), (k["lost_48h"], "warn"), (k["long_offline"], "crit"),
         (k["status_unknown"], "none")]
     assert sum(p.value for p in state.parts) == k["managed"] == 5
-    assert [(p.label, p.value) for p in compat.parts] == [(r[0], r[1]) for r in _table(doc, "online", 1).rows]
-    (modes,) = [b for b in _section(doc, "modes").blocks if isinstance(b, ShareBlock)]
+    assert _table(doc, "online").xlsx_only and _table(doc, "online", 1).xlsx_only
+    assert [r[:2] for r in _table(doc, "compat", 1).rows] == [
+        ("Pass", 0), ("Warning", 0), ("Fail", 0), ("Unknown", 1), ("Not checked (not Idle)", 4)]
     assert {p.label: p.value for p in modes.parts} == {"Full": 1, "Selective": 1, "Visibility Only": 1, "Idle": 1,
                                                        "Unknown": 1}
     assert modes.parts[-1].tone == "none"
+
+
+@pytest.mark.parametrize("age,severity", [(48, Severity.MEDIUM), (49, Severity.HIGH)])
+def test_only_a_server_out_over_48_hours_makes_offline_high(ctx, age, severity):
+    _inventory(ctx, [host("client", os_id="win-x86_64-client", online=0, hb=timedelta(days=6)),
+                     host("mac", os_id="macOS-14", online=0, hb=timedelta(days=5)),
+                     host("server", os_id="win-x86_64-server", online=0, hb=timedelta(hours=age))])
+    doc = _build(ctx)
+    assert [r[:2] for r in _table(doc, "offline").rows] == [
+        ("server", "Server"), ("mac", "Laptop or desktop"), ("client", "Laptop or desktop")]
+    assert next(f for f in doc.findings if f.action_code == "ven_offline").severity is severity

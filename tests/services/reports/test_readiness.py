@@ -66,8 +66,8 @@ def _table(doc, sid, i=0):
 def _joined(doc):
     """The verdict table and the basis table (6.6.0: one table of eleven columns, now two) as one row per app:
     app, score, grade, explanation, the factor shares, the modes, the action."""
-    basis = {r[0]: r[1:] for r in _table(doc, "scores", 1).rows}
-    return [(*r[:4], *basis[r[0]], r[4]) for r in _table(doc, "scores").rows]
+    basis = {r[0]: r[1:] for r in _table(doc, "next", 2).rows}
+    return [(*r[:4], *basis[r[0]], r[4]) for r in _table(doc, "next", 1).rows]
 
 
 def _texts(doc, sid):
@@ -76,12 +76,13 @@ def _texts(doc, sid):
 
 def test_inbound_only(ctx):
     # DB's inbound: two allowed from Web, one potentially blocked from DB itself; DB -> Web counts for Web only.
+    _inventory(ctx, [("d1", "DB", "idle"), ("w1", "Web", "idle")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, conns=2),
                  flow(src_app="DB", dst_app="DB", port=5432, decision="potentially_blocked", conns=2),
                  flow(src_app="DB", dst_app="Web", port=443, conns=10)])
     rows = {r[0]: r for r in _joined(_build(ctx))}
     db = rows["DB (Dev)"]
-    assert db[4:8] == ("50.0%", "50.0%", "—", "50.0%")  # policy, ringfence, enforcement (no hosts), staged
+    assert db[4:8] == ("50.0%", "50.0%", "0.0%", "50.0%")  # policy, ringfence, enforcement, staged
 
 
 def test_enforcement_from_inventory_exact_labels(ctx):
@@ -114,7 +115,7 @@ def test_predicted_error_report_still_built(ctx, monkeypatch):
     monkeypatch.setattr(readiness_report, "predicted_summary", boom)
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     doc = _build(ctx)
-    assert "could not" in _texts(doc, "predicted").lower() and _table(doc, "scores").rows
+    assert "could not" in _texts(doc, "predicted").lower() and _table(doc, "next", 1).rows
 
 
 def test_predicted_capped_disclosed(ctx, monkeypatch):
@@ -189,7 +190,7 @@ def test_queue_orders_by_score(ctx):
 def test_filter_narrows_apps(ctx):
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432), flow(src_app="DB", dst_app="Web", port=443)])
     cond = FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("DB",)),)))
-    assert [r[0] for r in _table(_build(ctx, cond), "scores").rows] == ["DB (Dev)"]
+    assert [r[0] for r in _table(_build(ctx, cond), "next", 1).rows] == ["DB (Dev)"]
 
 
 def test_zh_tw_builds(ctx):
@@ -200,6 +201,7 @@ def test_zh_tw_builds(ctx):
 def test_unknown_decisions_left_out(ctx):
     """Lab, 2026-10-28: 84% of the traffic had no reported decision and every app scored F on "allowed by a rule".
     A connection without a decision says nothing about policy: it is left out of policy and staged, and said."""
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, conns=2),
                  flow(src_app="Web", dst_app="DB", port=5432, decision="unknown", conns=8)])
     covered(ctx)
@@ -231,6 +233,7 @@ def test_remote_factor_is_a_share_of_the_remote_connections_with_a_decision(ctx)
     not 6 of 20)."""
     from illumio_ops.services.flowsource import readiness_rows
     from illumio_ops.services.reports import flowsections
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=22, conns=6),
                  flow(src_app="Web", dst_app="DB", port=22, decision="potentially_blocked", conns=2),
                  flow(src_app="Web", dst_app="DB", port=22, decision="unknown", conns=12)])
@@ -244,13 +247,14 @@ def test_remote_factor_is_a_share_of_the_remote_connections_with_a_decision(ctx)
 def test_remote_connections_all_without_a_decision_leave_the_factor_out(ctx):
     """Remote-access connections that all lack a decision say nothing about rules: the factor has no data and is
     not scored — never 0%, which would cost the app its 10 points."""
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, conns=3),
                  flow(src_app="Web", dst_app="DB", port=22, decision="unknown", conns=12)])
     row = {r[0]: r for r in _joined(_build(ctx))}["DB (Dev)"]
     assert row[8] == "—"
-    # policy 3 of 3, from the app itself 0 of 15, no hosts, staged 3 of 3: 50 of the 70 points that have data
-    # (with the remote factor at 0 it would be 50 of 80: 63)
-    assert row[1] == 71
+    # policy 3 of 3, from the app itself 0 of 15, its host in Full, staged 3 of 3: 70 of the 90 points that have data
+    # (with the remote factor at 0 it would be 70 of 100)
+    assert row[1] == 78
 
 
 def test_how_to_read_says_which_factors_count_every_connection(ctx):
@@ -305,7 +309,7 @@ def test_next_steps_list_the_connections_to_write_rules_for(ctx):
                  flow(src_app="Web", dst_app="DB", port=5432, conns=1)])
     rows = _table(_build(ctx), "next").rows
     db = next(r for r in rows if r[0] == "DB (Dev)")
-    assert "Web → 5432/TCP" in db[2] and db[2].index("Web →") < db[2].index("Batch")  # busiest first
+    assert "Web → 5432/TCP" in db[4] and db[4].index("Web →") < db[4].index("Batch")  # busiest first
 
 
 def test_projected_score_with_one_factor_fixed():
@@ -338,7 +342,29 @@ def test_the_finding_names_a_held_back_app_not_the_best_app(ctx):
     assert f.what.startswith("The highest-scoring D or F app is DB (Dev): ")
 
 
+def test_an_app_without_a_host_with_a_ven_is_not_scored(ctx):
+    """.106: five Kubernetes apps without a managed host led "closest to Full" — the enforcement factor had no data
+    and was left out, which raised their scores — and the one "ready" app was one of them."""
+    _inventory(ctx, [("d1", "DB", "selective")])
+    _write(ctx, [flow(src_app="Web", dst_app="Shop", port=443, conns=9), flow(src_app="Web", dst_app="DB", port=5432)])
+    doc = _build(ctx)
+    rows = {r[0]: r for r in _table(doc, "next", 1).rows}
+    assert rows["Shop (Dev)"][1] is None and "no host with a VEN" in rows["Shop (Dev)"][3]
+    assert [r[0] for r in _table(doc, "next").rows] == ["DB (Dev)"]
+    assert {k.key: k.value for k in doc.kpis}["apps"] == 1
+
+
+def test_the_grades_counted_add_up_to_the_apps(ctx):
+    _inventory(ctx, [("a1", "A1", "full"), ("d1", "DB", "idle"), ("w1", "Web", "selective")])
+    _write(ctx, [flow(src_app="A1", dst_app="A1", port=443), flow(src_app="Web", dst_app="DB", port=5432,
+                                                                    decision="potentially_blocked"),
+                 flow(src_app="DB", dst_app="Web", port=443)])
+    k = {k.key: k.value for k in _build(ctx).kpis}
+    assert k["apps"] == 3 == k["ready"] + k["near"] + k["partly"] + k["held_back"] and k["ready"] == 1
+
+
 def test_average_score_in_points(ctx):
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     k = {k.key: k for k in _build(ctx).kpis}["overall"]
     assert k.unit == "count" and isinstance(k.value, int)
@@ -349,14 +375,16 @@ def test_next_step_and_rules_to_write_in_one_column(ctx):
     _inventory(ctx, [("d1", "DB", "selective")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, decision="potentially_blocked", conns=9)])
     table = _table(_build(ctx), "next")
-    assert len(table.columns) == 3 and "Web → 5432/TCP" in table.rows[0][2]
+    assert [c.key for c in table.columns] == ["app", "score", "grade", "where", "next"]
+    assert "Web → 5432/TCP" in table.rows[0][4]
 
 
 def test_the_verdict_and_what_it_rests_on_are_two_tables(ctx):
     """6.6.0 Task 6: eleven columns in one table were unreadable; the factor shares are their own table."""
     _inventory(ctx, [("d1", "DB", "full")])
     doc = _build(ctx)
-    verdict, basis = _table(doc, "scores"), _table(doc, "scores", 1)
+    verdict, basis = _table(doc, "next", 1), _table(doc, "next", 2)
+    assert verdict.xlsx_only and basis.xlsx_only
     assert [c.key for c in verdict.columns] == ["app", "score", "grade", "explain", "advice"]
     assert basis.columns[0].key == "app" and basis.columns[-1].key == "modes" and len(basis.columns) >= 4
     assert [r[0] for r in verdict.rows] == [r[0] for r in basis.rows]
@@ -366,25 +394,20 @@ def test_a_period_read_in_pieces_says_so_and_only_then(ctx, monkeypatch):
     monkeypatch.setattr(readiness_report, "predicted_summary", lambda ctx, spec, **kw: summary(queries=31))
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     doc = _build(ctx)
-    said = [p for b in next(s for s in doc.sections if s.id == "predicted").blocks
-            if hasattr(b, "paragraphs") for p in b.paragraphs]
+    said = doc.data_quality
     assert any("31 queries" in p and "50,000" in p for p in said)
     assert next(k for k in doc.kpis if k.key == "predicted_blocked").note is None  # the number is whole
     monkeypatch.setattr(readiness_report, "predicted_summary", lambda ctx, spec, **kw: summary())
     doc = _build(ctx)
-    assert not [b for b in next(s for s in doc.sections if s.id == "predicted").blocks if hasattr(b, "paragraphs")]
+    assert not any("50,000" in p for p in doc.data_quality)
 
 
-def test_the_grade_bar_counts_every_app_and_the_ranking_only_those_with_a_score(ctx):
+def test_the_grade_bar_counts_every_app_without_a_ranking(ctx):
     from illumio_ops.domain.report import RankBlock, ShareBlock
-    from illumio_ops.services.reports.common import GRADE_PART as _GRADE_PART
     _inventory(ctx, [("w1", "Web", "full"), ("d1", "DB", "idle")])
     _write(ctx, [flow(src_app="Web", dst_app="Web", port=443), flow(src_app="Web", dst_app="DB", port=5432,
                                                                     decision="potentially_blocked")])
     doc = _build(ctx)
-    grades, ranking = [b for b in _section(doc, "scores").blocks if isinstance(b, (ShareBlock, RankBlock))]
-    rows = _table(doc, "scores").rows
+    grades, = [b for b in _section(doc, "next").blocks if isinstance(b, (ShareBlock, RankBlock))]
+    rows = _table(doc, "next", 1).rows
     assert sum(p.value for p in grades.parts) == len(rows)
-    scored = sorted(((r[0], r[1], r[2]) for r in rows if r[1] is not None), key=lambda r: (-r[1], r[0]))
-    assert list(ranking.rows) == [(a, s) for a, s, _ in scored] and ranking.scale_max == 100
-    assert list(ranking.tones) == [_GRADE_PART[g] for _, _, g in scored]

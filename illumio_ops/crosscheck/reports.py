@@ -324,15 +324,14 @@ def _whole(f: Fetched, what: str) -> None:
 
 def _traffic(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
     decisions = carried_decisions(r.params)
-    f = fetch(run.pce, day_windows(r.start, r.end), decisions=decisions, draft=False, max_results=F_MAX_RESULTS,
+    f = fetch(run.pce, day_windows(r.start, r.end), decisions=kpis.asked_for(decisions), draft=False, max_results=F_MAX_RESULTS,
               leftovers=leftovers)
     _whole(f, "traffic")
     flows = kpis.without_echoes(f.flows.values(), _recurrence(run))
     if kpis.long_records(flows):
         raise CannotCheck("the PCE answered with records longer than two days: it keeps traffic this old by the "
                          "week, which the report's store did not hold")
-    primaries = [p for p, _ in kpis.pair(flows)]
-    return Recomputed(kpis.traffic_values(primaries, r.start, r.end, decisions), f.describe(decisions))
+    return Recomputed(kpis.traffic_values(kpis.pair(flows), r.start, r.end, decisions), f.describe(decisions))
 
 
 def _unmanaged(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
@@ -473,7 +472,7 @@ def _readiness(run: Run, r: Report, leftovers: list[str]) -> Recomputed:
     _daily(f)
     p = kpis.predicted(kpis.pair(kpis.without_echoes(f.flows.values(), _recurrence(run))))
     return Recomputed({"predicted_blocked": p.value()},
-                      f"{f.describe(decisions)}; {p.blocked_flows:,} connections into managed hosts the draft blocks, "
+                      f"{f.describe(decisions)}; {p.blocked_flows:,} connections to a workload the draft blocks, "
                       f"{p.undetermined_flows:,} without a draft decision; read per UTC day (the report asks one "
                       "window for the whole period)")
 

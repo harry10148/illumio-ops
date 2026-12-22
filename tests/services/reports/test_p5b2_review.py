@@ -87,7 +87,7 @@ def test_readiness_survives_policy_read_failure(ctx, monkeypatch):
     monkeypatch.setattr(readiness_report, "predicted_summary", boom)
     write_flows(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     doc = _build(ctx, ReportType.READINESS)
-    assert "could not" in _texts(doc, "predicted").lower() and _tables(doc, "scores")[0].rows
+    assert "could not" in _texts(doc, "predicted").lower() and _tables(doc, "next")[1].rows
 
 
 # 4: rows without a draft decision are counted, and zero blocked is not claimed
@@ -111,10 +111,10 @@ def test_readiness_says_undetermined(ctx, monkeypatch):
 
 # 5: an app without traffic in the period is not scored
 def test_no_traffic_not_scored(ctx):
-    _inventory(ctx, [("d1", "DB", "full")])
+    _inventory(ctx, [("d1", "DB", "full"), ("w1", "Web", "full")])
     write_flows(ctx, [flow(src_app="Web", dst_app="Web", port=443)])
     doc = _build(ctx, ReportType.READINESS)
-    db = {r[0]: r for r in _tables(doc, "scores")[0].rows}["DB (Dev)"]
+    db = {r[0]: r for r in _tables(doc, "next")[1].rows}["DB (Dev)"]
     assert db[1] is None and db[2] == "—" and _kpi(doc)["ready"].value == 1  # Web only
     assert "DB (Dev)" not in [r[0] for r in _tables(doc, "next")[0].rows]
 
@@ -129,7 +129,7 @@ def test_stale_analysis_disclosed(ctx):
         conn.commit()
     doc = _build(ctx, ReportType.SECURITY_RISK)
     quality = " ".join(doc.data_quality)
-    assert "PCE timeout" in quality and "2026-09-27" in (_section(doc, "rw_priority").intro or "")
+    assert "PCE timeout" in quality and "2026-09-27" in (_section(doc, "rw_services").intro or "")
 
 
 # 8: a source condition does not take the destination app's hosts away
@@ -138,16 +138,17 @@ def test_readiness_source_filter_keeps_destination_hosts(ctx):
     write_flows(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     cond = FlowCondition(src=EndpointFilter(labels=(LabelCond(key="app", values=("Web",)),)))
     doc = _build(ctx, ReportType.READINESS, cond=cond)
-    rows = {r[0]: r for r in _tables(doc, "scores")[0].rows}
-    basis = {r[0]: r for r in _tables(doc, "scores")[1].rows}  # 6.6.0: the factor shares are a table of their own
+    rows = {r[0]: r for r in _tables(doc, "next")[1].rows}
+    basis = {r[0]: r for r in _tables(doc, "next")[2].rows}  # 6.6.0: the factor shares are a table of their own
     assert basis["DB (Dev)"][3] == "100.0%" and rows["Web (Dev)"][1] is None  # Web has no traffic into it here
 
 
-# 9: the predicted blocks counted are the ones into managed hosts, as the scores
-def test_summary_into_managed_only(tmp_path, fake, monkeypatch):  # noqa: F811
+# 9: the predicted blocks counted are the ones a VEN would make: at either end, not between two addresses
+def test_summary_needs_a_ven_at_one_end(tmp_path, fake, monkeypatch):  # noqa: F811
     rows = copy.deepcopy(ROWS)
     for r in rows:
-        r["dst"].pop("workload", None)  # every destination unmanaged
+        r["dst"].pop("workload", None)
+        r["src"].pop("workload", None)
     monkeypatch.setattr(predicted_block, "run_traffic_query", lambda client, payload, **kw: AsyncQueryResult(
         rows=rows, matches_count=len(rows), flows_count=len(rows), capped=False))
     assert predicted_summary(configured_ctx(tmp_path), SPEC).blocked_flows == 0
@@ -174,7 +175,7 @@ def test_org_summary_bounded_to_the_periods(ctx):
         conn.commit()
     doc = _build(ctx, ReportType.SECURITY_RISK)
     # A summary outside this and the previous period is not shown.
-    assert "org_percent" not in _kpi(doc) and "2026-09-01" not in (" ".join(doc.data_quality) + _texts(doc, "rw_priority"))
+    assert "org_percent" not in _kpi(doc) and "2026-09-01" not in (" ".join(doc.data_quality) + _texts(doc, "rw_services"))
 
 
 # 12: the audit trend counts local days, across a DST change too
@@ -266,8 +267,8 @@ def test_blocked_count_kept_with_a_few_undetermined(ctx, monkeypatch):
 def test_unscored_app_gets_no_advice_and_is_not_counted(ctx):
     _inventory(ctx, [("d1", "DB", "full")])
     doc = _build(ctx, ReportType.READINESS)
-    row = _tables(doc, "scores")[0].rows[0]
-    assert "not assessed" in row[-1].lower() and _kpi(doc)["apps"].value == 0
+    row = _tables(doc, "next")[1].rows[0]
+    assert "not assessed" in row[3].lower() and row[-1] == "—" and _kpi(doc)["apps"].value == 0
 
 
 def test_empty_predicted_table_not_claimed_with_undetermined(ctx, monkeypatch):

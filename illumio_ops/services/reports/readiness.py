@@ -16,11 +16,9 @@ from illumio_ops.domain.readiness import (
     score_with,
 )
 from illumio_ops.domain.report import (
-    RANK_ROW_CAP,
     Column,
     Finding,
     Kpi,
-    RankBlock,
     ReportDocument,
     Section,
     Share,
@@ -77,7 +75,6 @@ _FACTOR_KEYS = {"policy": "rpt_rdy_factor_policy", "ringfence": "rpt_rdy_factor_
 _ADVICE_KEYS = {"policy": "rpt_rdy_advice_policy", "ringfence": "rpt_rdy_advice_ringfence",
                 "enforcement": "rpt_rdy_advice_enforcement", "staged": "rpt_rdy_advice_staged",
                 "remote": "rpt_rdy_advice_remote"}
-NEXT_APPS = 5  # the apps closest to ready, in "what to do first"
 UNRULED_TOP = 3  # inbound connections without a rule, per app
 _MEASURES_KEYS = {"policy": "rpt_rdy_measures_policy", "ringfence": "rpt_rdy_measures_ringfence",
                   "enforcement": "rpt_rdy_measures_enforcement", "staged": "rpt_rdy_measures_staged",
@@ -88,7 +85,8 @@ _FULL_KEYS = {"policy": "rpt_rdy_full_policy", "ringfence": "rpt_rdy_full_ringfe
 _GRADE_KEYS = {"A": ("rpt_rdy_range_a", "rpt_rdy_means_a"), "B": ("rpt_rdy_range_b", "rpt_rdy_means_b"),
                "C": ("rpt_rdy_range_c", "rpt_rdy_means_c"), "D": ("rpt_rdy_range_d", "rpt_rdy_means_d"),
                "F": ("rpt_rdy_range_f", "rpt_rdy_means_f")}
-_KPI_KEYS = {"apps": "rpt_rdy_kpi_apps", "ready": "rpt_rdy_kpi_ready", "held_back": "rpt_rdy_kpi_held_back",
+_KPI_KEYS = {"apps": "rpt_rdy_kpi_apps", "ready": "rpt_rdy_kpi_ready", "near": "rpt_rdy_kpi_near",
+             "partly": "rpt_rdy_kpi_partly", "held_back": "rpt_rdy_kpi_held_back",
              "overall": "rpt_rdy_kpi_overall", "predicted_blocked": "rpt_rdy_kpi_predicted"}
 
 
@@ -120,7 +118,9 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
     scored: list[tuple[tuple[str | None, str | None], Readiness, Counter[str]]] = []
     for key in sorted(set(flows) | set(hosts), key=lambda k: (k[0] or "", k[1] or "")):
         f, m = flows.get(key), hosts.get(key, Counter())
-        if f is None or not f.connections:  # no traffic into it in the period: not assessed (Review Focus 1)
+        # No traffic into it in the period, or no host with a VEN of its own (a Kubernetes app: its mode is set in the
+        # PCE's container settings, and without that factor such apps scored highest): not assessed (Review Focus 1).
+        if f is None or not f.connections or not sum(m.values()):
             scored.append((key, Readiness(score=None, grade=None, parts=dict.fromkeys(WEIGHTS), blocking=None), m))
             continue
         scored.append((key, readiness(ReadinessInputs(
@@ -149,7 +149,8 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
 
     rated = [r.score for _, r, _ in scored if r.score is not None]
     values: dict[str, float | int | None] = {
-        "apps": sum(1 for _, r, _ in scored if r.score is not None), "ready": sum(1 for _, r, _ in scored if r.grade in ("A", "B")),
+        "apps": sum(1 for _, r, _ in scored if r.score is not None), "ready": sum(1 for _, r, _ in scored if r.grade == "A"),
+        "near": sum(1 for _, r, _ in scored if r.grade == "B"), "partly": sum(1 for _, r, _ in scored if r.grade == "C"),
         "held_back": sum(1 for _, r, _ in scored if r.grade in ("D", "F")),
         "overall": round(sum(rated) / len(rated)) if rated else None,  # points, as each app's score
         "predicted_blocked": predicted.blocked_connections if usable and predicted else None}
@@ -166,16 +167,16 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
             part_missing()
         if predicted.undetermined_flows:
             predicted_notes.append(t("rpt_rdy_predicted_undetermined", n=f"{predicted.undetermined_flows:,}"))
-    notes = {"overall": None if rated else no_data,
-             "predicted_blocked": (
+    notes = {"predicted_blocked": (
                  t("rpt_rdy_predicted_failed", error=failure or "") if predicted is None
                  else t("rpt_rdy_predicted_unsupported") if predicted.unsupported
                  else " ".join(predicted_notes) or None)}
     before = previous_values(inp)
     kpis = tuple(Kpi(key=k, label=t(label), value=values[k], previous=before.get(k) if before else None,
                      unit="count",
-                     better="higher" if k in ("ready", "overall") else "lower" if k != "apps" else "neutral",
-                     note=notes.get(k)) for k, label in _KPI_KEYS.items())
+                     better="higher" if k in ("ready", "overall") else "neutral" if k in ("apps", "near", "partly") else "lower",
+                     note=notes.get(k)) for k, label in _KPI_KEYS.items()
+                 if k != "overall" or rated)  # an average of no score is no number
 
     def pct(v: float | None) -> str:
         return f"{100 * v:.1f}%" if v is not None else "—"
@@ -186,21 +187,30 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                  visibility_word=mode_word(lang, "visibility_only"),
                  idle_word=mode_word(lang, "idle")) if m else t("rpt_rdy_no_hosts")
 
-    def advice(r: Readiness) -> str:
+    def advice(r: Readiness, m: Counter[str]) -> str:
         if r.score is None:
-            return t("rpt_rdy_advice_not_assessed")
+            return t("rpt_rdy_advice_not_assessed" if sum(m.values()) else "rpt_rdy_advice_no_hosts")
         return t(_ADVICE_KEYS[r.blocking]) if r.blocking else t("rpt_rdy_advice_ready")
 
-    def explain(r: Readiness) -> str:
+    def explain(r: Readiness, m: Counter[str]) -> str:
         """Why the score is what it is, in words: the factor costing most, its points, and the score without it."""
         if r.score is None or r.grade is None:
-            return t("rpt_rdy_advice_not_assessed")
+            return t("rpt_rdy_advice_not_assessed" if sum(m.values()) else "rpt_rdy_advice_no_hosts")
         if r.blocking is None:
             return t("rpt_rdy_explain_ready", score=f"{r.score:.0f}", grade=r.grade)
         part = r.parts[r.blocking] or 0.0
         fixed = score_with(r.parts, r.blocking)
         return t("rpt_rdy_explain", score=f"{r.score:.0f}", grade=r.grade, factor=t(_FACTOR_KEYS[r.blocking]),
                  got=f"{WEIGHTS[r.blocking] * part:.0f}", weight=WEIGHTS[r.blocking], share=pct(part),
+                 fixed=f"{fixed:.0f}" if fixed is not None else "—")
+
+    def costs(r: Readiness) -> str:
+        """explain() without the score and the grade, which stand beside it."""
+        if r.blocking is None:
+            return t("rpt_rdy_costs_nothing")
+        fixed = score_with(r.parts, r.blocking)
+        return t("rpt_rdy_costs", factor=t(_FACTOR_KEYS[r.blocking]),
+                 got=f"{WEIGHTS[r.blocking] * (r.parts[r.blocking] or 0.0):.0f}", weight=WEIGHTS[r.blocking],
                  fixed=f"{fixed:.0f}" if fixed is not None else "—")
 
     unruled = unruled_inbound(inp.ctx, spec, app_key=APP, env_key=env_key, top=UNRULED_TOP)
@@ -219,23 +229,15 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                  Column(key="explain", label=t("rpt_rdy_col_explain")),
                  Column(key="advice", label=t("rpt_col_action"))),
         # whole points, as the explanation says them
-        rows=tuple((name(k), round(r.score) if r.score is not None else None, r.grade or "—", explain(r), advice(r))
+        rows=tuple((name(k), round(r.score) if r.score is not None else None, r.grade or "—", explain(r, m),
+                    advice(r, m) if r.score is not None else "—")
                    for k, r, m in scored),
-        total_rows=len(scored), empty_text=no_data)
+        total_rows=len(scored), empty_text=no_data, xlsx_only=True)
     graded = Counter(r.grade for _, r, _ in scored)
     grades_share = ShareBlock(
         title=t("rpt_rdy_chart_grades"), empty_text=no_data,
         parts=(*(Share(label=g, value=graded[g], tone=tone) for g, tone in GRADE_PART.items()),
                Share(label=t("rpt_chart_no_score"), value=graded[None], tone="none")))
-    # the apps with a score, highest first; the ones without one are the grey part of the bar above
-    ranked = sorted(((k, r) for k, r, _ in scored if r.score is not None and r.grade is not None),
-                    key=lambda x: (-(x[1].score or 0), name(x[0])))
-    scores_rank = RankBlock(
-        title=t("rpt_rdy_chart_scores"), rows=tuple((name(k), round(r.score or 0)) for k, r in ranked[:RANK_ROW_CAP]),
-        tones=tuple(GRADE_PART[r.grade or "F"] for _, r in ranked[:RANK_ROW_CAP]),
-        total_rows=len(ranked), scale_max=100, empty_text=no_data,
-        limit_note=(t("rpt_rdy_chart_scores_capped", n=RANK_ROW_CAP, total=len(ranked))
-                    if len(ranked) > RANK_ROW_CAP else None))
     # What each verdict rests on, in a table of its own: one of eleven columns was unreadable (6.6.0 Task 6).
     basis = TableBlock(
         title=t("rpt_rdy_tbl_basis"),
@@ -243,7 +245,7 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                  *(Column(key=k, label=t(_FACTOR_KEYS[k])) for k in WEIGHTS),
                  Column(key="modes", label=t("rpt_rdy_col_modes"))),
         rows=tuple((name(k), *(pct(r.parts[f]) for f in WEIGHTS), modes(m)) for k, r, m in scored),
-        total_rows=len(scored), empty_text=no_data)
+        total_rows=len(scored), empty_text=no_data, xlsx_only=True)
 
     predicted_blocks: tuple[TableBlock | TextBlock, ...]
     if predicted is None:
@@ -275,21 +277,22 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                 t("rpt_limit_top_n", n=PREDICTED_ROWS) if len(groups) > PREDICTED_ROWS else "",
                 t("rpt_rdy_predicted_capped", n=f"{PREDICTED_MAX_RESULTS:,}") if predicted.capped else "",
                 unread_note(predicted) if predicted.unread else "") if x)
-                or None), *(undetermined if predicted.undetermined_flows else ()),
-            *((TextBlock(paragraphs=(t("rpt_rdy_predicted_split", n=f"{PREDICTED_MAX_RESULTS:,}",
-                                      queries=predicted.queries),)),) if predicted.queries > 1 else ()))
+                or None), *(undetermined if predicted.undetermined_flows else ()))
 
-    closest = sorted((x for x in scored if x[1].score is not None),
-                     key=lambda x: (-(x[1].score or 0), name(x[0])))[:NEXT_APPS]
+    assessed = sorted((x for x in scored if x[1].score is not None), key=lambda x: (-(x[1].score or 0), name(x[0])))
+    # The page's one table of the apps: how far each is, what costs it the most, and which connections need a rule
+    # first (the score was on four tables and a chart until 6.21.0). What every factor gave is in the XLSX.
     next_steps = TableBlock(
         title=t("rpt_rdy_tbl_next"),
-        # the next step and the rules to write in one column: at 1280 px a fourth column was past the edge
-        columns=(Column(key="app", label=t("rpt_col_app_env")), Column(key="where", label=t("rpt_rdy_col_where")),
+        columns=(Column(key="app", label=t("rpt_col_app_env")),
+                 Column(key="score", label=t("rpt_rdy_col_score"), kind="number"),
+                 Column(key="grade", label=t("rpt_rdy_col_grade")),
+                 Column(key="where", label=t("rpt_rdy_col_explain")),
                  Column(key="next", label=t("rpt_rdy_col_next"))),
-        rows=tuple((name(k), explain(r), advice(r) if links(k) == "—" else t("rpt_rdy_next_with_links",
-                                                                                advice=advice(r), links=links(k)))
-                   for k, r, _ in closest),
-        total_rows=len(closest), empty_text=no_data)
+        # whole points, as the explanation says them
+        rows=tuple((name(k), round(r.score or 0), r.grade or "—", costs(r), advice(r, m) if links(k) == "—" else t(
+            "rpt_rdy_next_with_links", advice=advice(r, m), links=links(k))) for k, r, m in assessed),
+        total_rows=len(assessed), empty_text=no_data)
     factors = TableBlock(
         title=t("rpt_rdy_tbl_factors"),
         columns=(Column(key="factor", label=t("rpt_rdy_col_factor")), Column(key="measures", label=t("rpt_rdy_col_measures")),
@@ -308,10 +311,10 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
     # the finding is about the D and F apps: it names the highest-scoring of those, not of every app
     held = sorted((x for x in scored if x[1].grade in ("D", "F")), key=lambda x: (-(x[1].score or 0), name(x[0])))
     if held:
-        first_key, first, _ = held[0]
+        first_key, first, first_modes = held[0]
         findings = (Finding(severity=Severity.MEDIUM,
                             title=t("rpt_rdy_finding_title", n=values["held_back"], total=values["apps"]),
-                            what=t("rpt_rdy_finding_what", app=name(first_key), explain=explain(first)),
+                            what=t("rpt_rdy_finding_what", app=name(first_key), explain=explain(first, first_modes)),
                             why=t("rpt_rdy_finding_why"), action=t("rpt_rdy_finding_action"),
                             action_code="write_rules", action_short=t("rpt_act_write_rules")),)
 
@@ -319,7 +322,9 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
     cov = coverage_text(inp.ctx, inp.start, inp.end, lang, now=inp.now, tz=inp.tz, flows=True)
     quality = (*cov.lines,
                *((t("rpt_quality_filter", filter=filter_line),) if filter_line else ()),
-               t("rpt_rdy_quality_definition"))
+               t("rpt_rdy_quality_definition"),
+               *((t("rpt_rdy_predicted_split", n=f"{PREDICTED_MAX_RESULTS:,}", queries=predicted.queries),)
+                 if predicted is not None and not predicted.unsupported and predicted.queries > 1 else ()))
     # The flows without a decision, said as the flow reports say them: their share of the period's flows under this
     # report's filter (not only the connections into managed hosts the scores read). This report has no chapter for
     # them, so the sentence names the three factors that leave them out instead of pointing at one.
@@ -331,7 +336,6 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
         caveats=caveats_in_order(gaps=cov.caveats,
                                  undecided=flowsections.undecided_caveat(lang, saw, chapter=False)),
         sections=(Section(id="how", title=t("rpt_rdy_sec_how"), intro=t("rpt_rdy_how_intro"), blocks=(factors, grades)),
-                  Section(id="next", title=t("rpt_rdy_sec_next"), intro=t("rpt_rdy_next_intro"), blocks=(next_steps,)),
-                  Section(id="scores", title=t("rpt_rdy_sec_scores"), intro=t("rpt_rdy_scores_intro"), blocks=(grades_share, scores_rank, scores, basis)),
+                  Section(id="next", title=t("rpt_rdy_sec_next"), intro=t("rpt_rdy_next_intro"), blocks=(grades_share, next_steps, scores, basis)),
                   Section(id="predicted", title=t("rpt_rdy_sec_predicted"), intro=t("rpt_rdy_predicted_intro"),
                           blocks=predicted_blocks), *visibility_sections(inp)))

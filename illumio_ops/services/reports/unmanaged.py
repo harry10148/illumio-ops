@@ -37,7 +37,7 @@ from illumio_ops.services.reports.generate import (
 from illumio_ops.services.reports.registry import BuildInput
 
 ROW_LIMIT = 100_000
-PUBLIC_HTML_ROWS = 20  # public addresses the HTML lists (by managed hosts reached); the XLSX has them all
+PUBLIC_ROWS = 10  # public addresses listed on their own (by managed hosts reached); the whole list has them all
 CANDIDATE_MIN_PEERS = 3
 TOP_PORTS = 3
 SCOPE_KEYS = {"public": "rpt_unm_public", "private": "rpt_unm_private", "shared": "rpt_unm_shared",
@@ -205,19 +205,23 @@ def build_unmanaged_content(inp: BuildInput) -> UnmanagedContent:
     def keys(eps: Sequence[_Endpoint]) -> dict[str, tuple[str | None, ...]]:
         return host_keys(address=(e.key for e in eps))  # ip:<address>: the host page opens for an address too
 
+    # The page's tables leave out what the whole list has beside them (the kind of address, the days): nine columns
+    # took a landscape page each.
+    brief = tuple(c for c in columns if c.key in ("address", "direction", "peers", "connections", "ports", "decisions"))
+
+    def brief_row(e: _Endpoint) -> tuple[Any, ...]:
+        return (e.address, direction(e), e.peers, e.connections, top_ports(e), decisions(e))
     shown = ordered[:ROW_LIMIT]
-    # The whole list and the public one run to thousands of rows that the sections above already sort: the HTML gives
-    # their counts and the XLSX holds every row (6.6.0).
+    # The whole list, public ones included, runs to thousands of rows: the XLSX holds every row.
     all_table = TableBlock(title=t("rpt_unm_tbl_all"), columns=columns, rows=tuple(row(e) for e in shown),
-                           total_rows=len(ordered), empty_text=t("rpt_unm_none"), html_rows=0,
+                           total_rows=len(ordered), empty_text=t("rpt_unm_none"), xlsx_only=bool(ordered),
                            host_keys=keys(shown), host_section="connections",
-                           html_note=t("rpt_unm_all_in_xlsx", n=f"{len(ordered):,}"),
                            limit_note=t("rpt_limit_top", shown=f"{len(shown):,}", total=f"{len(ordered):,}")
                            if len(ordered) > len(shown) else None)
     candidates = [e for e in ordered if _can_be_host(e.address, directed_broadcasts) and not _public(e.address)
                   and e.peers >= CANDIDATE_MIN_PEERS]
-    cand_table = TableBlock(title=t("rpt_unm_tbl_candidates"), columns=columns,
-                            rows=tuple(row(e) for e in candidates), total_rows=len(candidates),
+    cand_table = TableBlock(title=t("rpt_unm_tbl_candidates"), columns=brief,
+                            rows=tuple(brief_row(e) for e in candidates), total_rows=len(candidates),
                             host_keys=keys(candidates), host_section="connections",
                             empty_text=t("rpt_unm_candidates_none", n=CANDIDATE_MIN_PEERS))
     admin_eps = sorted((e for e in ordered if e.admin_in), key=lambda e: (-e.admin_peers, e.key))
@@ -230,10 +234,12 @@ def build_unmanaged_content(inp: BuildInput) -> UnmanagedContent:
         total_rows=len(admin_eps), empty_text=t("rpt_unm_admin_none"), host_keys=keys(admin_eps),
         host_section="connections")
     public = [e for e in ordered if _public(e.address)]
-    public_table = TableBlock(title=t("rpt_unm_tbl_public"), columns=columns, rows=tuple(row(e) for e in public),
-                              total_rows=len(public), empty_text=t("rpt_unm_public_none"), html_rows=PUBLIC_HTML_ROWS,
-                              host_keys=keys(public), host_section="connections",
-                              html_note=t("rpt_unm_public_top", n=PUBLIC_HTML_ROWS))
+    top_public = public[:PUBLIC_ROWS]
+    public_table = TableBlock(title=t("rpt_unm_tbl_public"), columns=brief,
+                              rows=tuple(brief_row(e) for e in top_public),
+                              total_rows=len(public), empty_text=t("rpt_unm_public_none"),
+                              host_keys=keys(top_public), host_section="connections",
+                              limit_note=t("rpt_unm_public_top", n=PUBLIC_ROWS, total=f"{len(public):,}") if len(public) > PUBLIC_ROWS else None)
     # an internet source first, then by managed hosts reached: the findings run from the highest severity down
     flagged = sorted(admin_eps, key=lambda e: (not _public(e.address), -e.admin_peers, e.key))[:5]
     from illumio_ops.services.hosts import display_names
@@ -258,8 +264,5 @@ def build_unmanaged_content(inp: BuildInput) -> UnmanagedContent:
         findings=findings,
         finding_sources=frozenset(e.key for e in flagged),
         data_quality=quality,
-        sections=(Section(id="unm_candidates", title=t("rpt_unm_sec_candidates"), intro=intro,
-                          blocks=(cand_table,)),
-                  Section(id="unm_admin", title=t("rpt_unm_sec_admin"), blocks=(admin_table,)),
-                  Section(id="unm_public", title=t("rpt_unm_sec_public"), blocks=(public_table,)),
-                  Section(id="unm_all", title=t("rpt_unm_sec_all"), blocks=(all_table,))))
+        sections=(Section(id="unmanaged", title=t("rpt_unm_sec"), intro=intro,
+                          blocks=(cand_table, admin_table, public_table, all_table)),))

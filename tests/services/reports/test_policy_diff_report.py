@@ -130,3 +130,10 @@ def test_change_without_an_event_says_so(ctx, lang, text):
     rows = {r[0]: r[-1] for r in _table(_build(ctx, lang), "rule_sets").rows}
     assert rows["tedt"] == text
     assert rows["Quarantine"].startswith("admin@lab (")
+
+
+def test_new_ruleset_putting_a_deny_rule_in_force_has_its_own_action(ctx, monkeypatch):
+    change = CHANGES[1].model_copy(update={"deny_count": 1, "risk": "high"})
+    monkeypatch.setattr(report, "policy_diff", lambda ctx, **kw: _diff(changes=[change], other_pending=[]))
+    finding, = _build(ctx).findings
+    assert finding.action_code == "deny_takes_effect" and finding.action_short

@@ -5,7 +5,8 @@ from __future__ import annotations
 from illumio_ops.domain.values import Severity
 
 _EXACT: dict[str, Severity] = {
-    "agent.tampering": Severity.CRITICAL, "agent.clone_detected": Severity.CRITICAL,
+    # as their alert rules say (domain/alertpack.py _HIGH): one event, one severity
+    "agent.tampering": Severity.HIGH, "agent.clone_detected": Severity.HIGH,
     "agent.suspend": Severity.HIGH, "workloads.unpair": Severity.HIGH, "agents.unpair": Severity.HIGH,
     "request.authorization_failed": Severity.HIGH,
     "sec_policy.create": Severity.MEDIUM, "api_key.create": Severity.MEDIUM, "api_key.delete": Severity.MEDIUM,

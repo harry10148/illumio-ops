@@ -494,17 +494,10 @@ def test_six_findings_in_four_things_to_do():
     assert [i.text_of("data-role", "action-short") for i in items] == ["Short enforce.", "Short accounts.",
                                                                        "Short unmanaged."]
     assert [i.text_of("class", "badge") for i in items] == ["Critical", "High", "Medium"]
-    assert items[0].text_of("data-role", "action-solves") == (
-        "Findings this addresses (3): Ransomware ports open, Lateral ports open, Extra lateral finding")
-    assert [p.text() for p in items[0].find_attr("data-role", "action-focus")] == ["Mostly dc (65).", "Mostly web (12)."]
+    assert [p.text() for p in items[0].find_attr("data-role", "action-focus")] == ["Mostly dc (65)."]
     assert top.text_of("data-role", "actions-more") == "1 more to do; see the findings below."
-    # every link in a thing to do opens the card whose title it shows
     cards = {c.attrs["id"]: c for c in page.find_attr("data-role", "finding")}
     assert len(cards) == 6
-    links = [a for i in items for a in i.find("a")]
-    assert len(links) == 5
-    for a in links:
-        assert cards[a.attrs["href"][1:]].find("h3")[0].text().endswith(a.text())
     # the cards: every finding, the most severe first, each saying which thing to do it belongs to
     order = [c.find("h3")[0].text() for c in page.find_attr("data-role", "finding")]
     assert order == ["Critical Ransomware ports open", "High Lateral ports open", "High One account, many hosts",
@@ -519,13 +512,33 @@ def test_six_findings_in_four_things_to_do():
     assert page.one("data-role", "findings").find("h2")[0].text() == "Findings (6, most severe first)"
 
 
-def test_one_thing_with_six_findings_lists_four_titles_and_counts_the_rest():
-    doc = make_doc(findings=tuple(_f(f"Finding {i}", "enforce") for i in range(6)))
-    top = _dom(render_html(doc, tz=UTC)).one("data-role", "top-actions")
-    assert top.find("h2")[0].text() == "What to do first (1)"
-    assert top.text_of("data-role", "action-solves") == (
-        "Findings this addresses (6): Finding 0, Finding 1, Finding 2, Finding 3, and 2 more")
-    assert top.find_attr("data-role", "actions-more") == []
+def test_a_finding_another_report_explains_is_one_line_and_names_it():
+    """6.22.0: the same cards were printed whole in four reports. Its report prints the card; another gives the
+    critical and high ones a line, counts the others and says where the rest is."""
+    where = {"home": ReportType.SECURITY_RISK}
+    findings = (_f("Open ports", "enforce", Severity.HIGH, what="285 flows were not blocked (10.0.0.1). Ports: 445.", **where),
+                _f("Wide", "narrow_rules", Severity.MEDIUM, what="A. B.", **where), _f("Own", "accounts", Severity.HIGH))
+    page = _dom(render_html(make_doc(findings=findings, report_type=ReportType.TRAFFIC), tz=UTC))
+    (line,) = page.find_attr("data-role", "finding-line")
+    assert line.text() == "High Open ports 285 flows were not blocked (10.0.0.1). (thing to do 1 above)"
+    assert [c.find("h3")[0].text() for c in page.find_attr("data-role", "finding")] == ["High Own"]
+    said = page.text_of("data-role", "findings-elsewhere")
+    assert said.startswith("Also: 1 Medium.") and "“Security risk”" in said
+    home = _dom(render_html(make_doc(findings=findings, report_type=ReportType.SECURITY_RISK), tz=UTC))
+    assert len(home.find_attr("data-role", "finding")) == 3 and home.find_attr("data-role", "finding-line") == []
+
+
+@pytest.mark.parametrize("lang", list(Language))
+def test_the_data_notes_show_two_and_every_one_that_says_a_number_is_incomplete(lang):
+    from illumio_ops.i18n import translate
+    from illumio_ops.services.reports.finish import INCOMPLETE_NOTES, finish
+    gaps = [translate(lang, k, {p: "7" for p in ("n", "start", "end", "reason", "days", "since", "detail", "error", "date",
+                                                  "version")}) for k in INCOMPLETE_NOTES[:3]]
+    doc = finish(make_doc(lang=lang, data_quality=("note a", "note b", "note c", *gaps)))
+    page = _dom(render_html(doc, tz=UTC))
+    shown, folded = page.find_attr("class", "notes-list")
+    assert [li.text() for li in shown.find("li")] == gaps and len(folded.find("li")) == len(doc.data_quality) - 3
+    assert page.one("data-role", "notes-more").tag == "details" and page.text_of("data-role", "notes-print")
 
 
 def test_no_finding_is_one_sentence_without_a_list_or_cards():
@@ -792,3 +805,13 @@ def test_a_table_of_one_row_or_one_column_has_no_sort_button_and_no_sort_value()
     headers = two.find("th")
     assert [th.attrs["aria-sort"] for th in headers] == ["none", "none"]
     assert [th.find("button")[0].text() for th in headers] == ["Col 0", "Col 1"]  # the button's name is the column's
+
+
+@pytest.mark.parametrize("report_type", list(ReportType))
+def test_compact_reports_and_short_cells(report_type):
+    data = table([("HTTPS", "a longer sentence that should wrap normally across several lines")])
+    doc = make_doc(report_type=report_type, sections=(Section(id="ports", title="Ports", blocks=(data,)),))
+    html = render_html(doc, tz=UTC)
+    assert ('data-compact="true"' in html.split("<body ")[1].split(">")[0]) == (report_type is not ReportType.CUSTOM)
+    assert re.search(r'<td class="short"[^>]*>HTTPS</td>', html)
+    assert re.search(r'<td(?![^>]*short)[^>]*>a longer', html)

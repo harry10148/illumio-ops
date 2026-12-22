@@ -45,12 +45,12 @@ def ctx(tmp_path):
     return c
 
 
-def _table(doc, sid):
-    return next(b for s in doc.sections if s.id == sid for b in s.blocks if isinstance(b, TableBlock))
+def _table(doc, index):
+    return [b for s in doc.sections if s.id == "unmanaged" for b in s.blocks if isinstance(b, TableBlock)][index]
 
 
 def test_unmanaged_rollup_grouping(ctx):
-    rows = {r[0]: r for r in _table(build_new_connections(_inp(ctx)), "unm_all").rows}
+    rows = {r[0]: r for r in _table(build_new_connections(_inp(ctx)), 3).rows}
     assert set(rows) == {"10.5.5.5", "8.8.8.8", "10.6.6.6"}
     r = rows["10.5.5.5"]
     assert r[1] == "Private" and r[2] == "Both directions" and r[3] == 3 and r[4] == 23
@@ -58,12 +58,12 @@ def test_unmanaged_rollup_grouping(ctx):
 
 
 def test_private_vs_public(ctx):
-    rows = {r[0]: r for r in _table(build_new_connections(_inp(ctx)), "unm_all").rows}
+    rows = {r[0]: r for r in _table(build_new_connections(_inp(ctx)), 3).rows}
     assert rows["8.8.8.8"][1] == "Public" and rows["8.8.8.8"][2] == "Managed hosts connect to it"
 
 
 def test_ven_candidates_need_three_peers(ctx):
-    table = _table(build_new_connections(_inp(ctx)), "unm_candidates")
+    table = _table(build_new_connections(_inp(ctx)), 0)
     assert [r[0] for r in table.rows] == ["10.5.5.5"]
     assert table.host_keys == {"address": ("ip:10.5.5.5",)} and table.host_section == "connections"
 
@@ -73,7 +73,7 @@ def test_ven_candidates_exclude_addresses_that_cannot_be_hosts(ctx):
     rows = [("2026-10-21", f"ip:{address}", f"/orgs/1/workloads/peer-{i}", 443, "allowed", 1)
             for address in (*invalid, "not-an-ip") for i in range(3)]
     _rollup(ctx, rows)
-    candidates = _table(build_new_connections(_inp(ctx)), "unm_candidates")
+    candidates = _table(build_new_connections(_inp(ctx)), 0)
     assert [row[0] for row in candidates.rows] == ["10.5.5.5", "not-an-ip"]
     assert candidates.total_rows == 2
 
@@ -86,17 +86,17 @@ def test_ven_candidates_exclude_known_broadcast_and_keep_unknown_network_broadca
         conn.execute("INSERT INTO workloads (href, managed, fetched_at, networks_json) VALUES (?, 1, 'x', ?)",
                      (W.format("network-known"), '["192.168.20.30/24"]'))
         conn.commit()
-    candidates = _table(build_new_connections(_inp(c)), "unm_candidates")
+    candidates = _table(build_new_connections(_inp(c)), 0)
     assert [row[0] for row in candidates.rows] == ["192.168.20.254"]
     c = configured_ctx(tmp_path / "unknown-network")
     _rollup(c, [("2026-10-21", "ip:192.168.20.255", f"/orgs/1/workloads/peer-{i}", 443, "allowed", 1)
                 for i in range(3)])
-    candidates = _table(build_new_connections(_inp(c)), "unm_candidates")
+    candidates = _table(build_new_connections(_inp(c)), 0)
     assert [row[0] for row in candidates.rows] == ["192.168.20.255"]
 
 
 def test_admin_port_sources(ctx):
-    rows = _table(build_new_connections(_inp(ctx)), "unm_admin").rows
+    rows = _table(build_new_connections(_inp(ctx)), 1).rows
     assert [r[0] for r in rows] == ["10.5.5.5"] and "445/TCP" in rows[0][2] and "3389/TCP" in rows[0][2]
 
 
@@ -126,14 +126,14 @@ def test_shared_coverage_lines_are_kept_once(ctx, monkeypatch):
 
 def test_limit_disclosed(ctx, monkeypatch):
     monkeypatch.setattr(unmanaged, "ROW_LIMIT", 2)
-    t = _table(build_new_connections(_inp(ctx)), "unm_all")
+    t = _table(build_new_connections(_inp(ctx)), 3)
     assert len(t.rows) == 2 and t.total_rows == 3 and t.limit_note
 
 
 def test_empty_period_says_why(ctx):
     inp = BuildInput(**{**_inp(ctx).__dict__, "start": datetime(2026, 9, 1, tzinfo=UTC),
                         "end": datetime(2026, 9, 8, tzinfo=UTC)})
-    t = _table(build_new_connections(inp), "unm_all")
+    t = _table(build_new_connections(inp), 3)
     assert t.rows == () and t.empty_text
 
 
@@ -143,14 +143,14 @@ def test_outbound_management_port_is_not_an_inbound_use(tmp_path):
     _rollup(c, [("2026-10-21", "ip:10.4.4.4", W.format("a"), 443, "allowed", 3),
                 ("2026-10-21", W.format("b"), "ip:10.4.4.4", 445, "allowed", 3)])
     doc = build_new_connections(_inp(c))
-    assert _table(doc, "unm_admin").rows == () and doc.findings == ()
+    assert _table(doc, 1).rows == () and doc.findings == ()
 
 
 def test_admin_peers_count_only_admin_targets(tmp_path):
     c = configured_ctx(tmp_path)
     _rollup(c, [("2026-10-21", "ip:10.4.4.4", W.format("a"), 22, "allowed", 3),
                 ("2026-10-21", "ip:10.4.4.4", W.format("b"), 443, "allowed", 3)])
-    [row] = _table(build_new_connections(_inp(c)), "unm_admin").rows
+    [row] = _table(build_new_connections(_inp(c)), 1).rows
     assert row[3] == 1  # only a was reached on a management port
 
 
@@ -171,11 +171,11 @@ def test_findings_run_from_the_highest_severity_down(tmp_path):
     doc = build_new_connections(_inp(c))
     assert [f.severity.value for f in doc.findings] == ["high", "medium", "medium"]
     assert "8.8.4.4" in doc.findings[0].title and "10.4.4.4" in doc.findings[1].title
-    # one thing to do for the three endpoints (the findings rules' "unmanaged"), naming the first two
+    # one thing to do for the three endpoints (the findings rules' "unmanaged"), starting with the first
     from illumio_ops.domain.actions import group_actions
     assert all(f.action_code == "unmanaged" and f.action_short for f in doc.findings)
     (action,) = group_actions(doc.findings)
-    assert action.focus == ("8.8.4.4 reaches 1 managed host on management ports.", "10.4.4.4 reaches 3 managed hosts on management ports.")
+    assert action.focus == "8.8.4.4 reaches 1 managed host on management ports."
 
 
 def test_overlapping_new_admin_connection_has_one_high_finding(tmp_path):
@@ -228,7 +228,7 @@ def test_shared_address_space_is_not_called_private(tmp_path):
                 ("2026-10-21", "ip:169.254.3.3", W.format("a"), 443, "allowed", 3),
                 ("2026-10-21", "ip:192.168.1.9", W.format("a"), 443, "allowed", 3)])
     doc = build_new_connections(_inp(c))
-    rows = {r[0]: r[1] for r in _table(doc, "unm_all").rows}
+    rows = {r[0]: r[1] for r in _table(doc, 3).rows}
     assert rows == {"100.64.1.9": "Shared (100.64.0.0/10)", "169.254.3.3": "Other non-public",
                     "192.168.1.9": "Private"}
     kpi = next(k for k in doc.kpis if k.key == "unm_private")
@@ -243,21 +243,25 @@ def test_a_multicast_group_is_not_called_public(tmp_path):
                 ("2026-10-21", W.format("a"), "ip:ff02::fb", 5353, "allowed", 3),
                 ("2026-10-21", W.format("a"), "ip:8.8.8.8", 53, "allowed", 3)])
     doc = build_new_connections(_inp(c))
-    rows = {r[0]: r[1] for r in _table(doc, "unm_all").rows}
+    rows = {r[0]: r[1] for r in _table(doc, 3).rows}
     assert rows == {"239.255.255.250": "Multicast (to a group of devices, not one host)",
                     "ff02::fb": "Multicast (to a group of devices, not one host)", "8.8.8.8": "Public"}
-    assert [r[0] for r in _table(doc, "unm_public").rows] == ["8.8.8.8"]
+    assert [r[0] for r in _table(doc, 2).rows] == ["8.8.8.8"]
     k = {x.key: x.value for x in doc.kpis}
     assert (k["unm_public"], k["unm_private"]) == (1, 2)
 
-def test_the_long_lists_are_counted_in_the_html_and_whole_in_the_xlsx(ctx):
-    """6.6.0 Task 5 (.106: an 18,000-pixel page): the list of every address and of every public one are sorted by
-    the sections above them; the HTML gives the count and the first public ones, the tables keep every row."""
+def test_only_the_top_ten_public_addresses_are_printed(ctx):
     from illumio_ops.services.reports.render_html import render_html
     _rollup(ctx, [("2026-10-21", f"ip:8.8.{i}.1", "/orgs/1/workloads/a", 443, "allowed", 1) for i in range(30)])
     doc = build_new_connections(_inp(ctx))
-    every, public = _table(doc, "unm_all"), _table(doc, "unm_public")
-    assert len(every.rows) >= 30 and every.html_rows == 0 and len(public.rows) >= 30 and public.html_rows == 20
+    every, public = _table(doc, 3), _table(doc, 2)
+    assert len(every.rows) == every.total_rows == 33
+    assert [c.key for c in every.columns] == [
+        "address", "scope", "direction", "peers", "connections", "ports", "decisions", "first", "last"]
+    assert [c.key for c in public.columns] == ["address", "direction", "peers", "connections", "ports", "decisions"]
+    assert every.xlsx_only and {f"8.8.{i}.1" for i in range(30)} <= {r[0] for r in every.rows}
+    assert len(public.rows) == 10 and public.total_rows == 31
+    assert public.limit_note == "The first 10 by managed hosts reached; public addresses in all: 31."
     html = render_html(doc, tz=UTC)
-    assert f"{len(every.rows)} unmanaged addresses are not listed row by row" in html
-    assert sum(f"8.8.{i}.1<" in html for i in range(30)) <= 20  # at most the listed public ones
+    assert public.limit_note in html
+    assert sum(f"{r[0]}<" in html for r in public.rows) == 10

@@ -373,9 +373,9 @@ def _finished_keys(report_type, keys):
 
 
 def test_finish_puts_the_lead_numbers_first_and_keeps_the_rest_in_order():
-    keys = ["allowed_pct", "pb_flows", "blocked_flows", "enforced_hosts_pct", "critical_high_findings", "maturity"]
+    keys = ["allowed_pct", "pb_connections", "blocked_connections", "enforced_hosts_pct", "critical_high_findings", "maturity"]
     assert _finished_keys(ReportType.SECURITY_RISK, keys) == [
-        "maturity", "enforced_hosts_pct", "pb_flows", "allowed_pct", "blocked_flows", "critical_high_findings"]
+        "maturity", "enforced_hosts_pct", "pb_connections", "allowed_pct", "blocked_connections", "critical_high_findings"]
 
 
 def test_finish_fills_a_missing_security_risk_lead_number_from_the_ones_after():

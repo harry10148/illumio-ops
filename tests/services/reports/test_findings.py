@@ -330,24 +330,14 @@ def test_b005_low_policy_coverage(ctx):
     assert o.severity is Severity.MEDIUM and o.params["coverage_pct"] == "25.0"
 
 
-def test_b005_says_the_share_by_connections_too(ctx):
-    """6.19.1: the report's other numbers are by connections and one record can hold many, so the finding gives
-    both shares (.106: 0.2% of the records, 16.9% of the connections, and a reader saw a contradiction)."""
-    _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)] + [flow(port=443, conns=9)])
+def test_b005_is_a_share_of_the_connections(ctx):
+    """6.22.0: as every other number of the reports; one record can hold many (.106: 0.6% of the records and 13.3% of
+    the connections, in one sentence)."""
+    _write(ctx, [flow(port=443, decision="potentially_blocked", conns=9) for _ in range(1)] + [flow(port=443)])
     o = run(ctx)["B005"]
-    assert o.params["coverage_pct"] == "25.0" and o.params["coverage_conn_pct"] == "75.0"
+    assert o.params["coverage_pct"] == "10.0" and o.params["n"] == "10"
     for lang in Language:
-        assert "75.0%" in tr(lang, o.desc_key, **o.params)
-
-
-def test_b005_does_not_say_the_two_shares_differ_when_they_do_not(ctx):
-    """6.19.3 acceptance, .135: "0.0% ... by connections 0.0% (so the two shares differ)" read as two different
-    shares rounded alike."""
-    _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)])
-    o = run(ctx)["B005"]
-    said = tr(Language.EN, o.desc_key, **o.params)
-    assert o.params["coverage_pct"] == o.params["coverage_conn_pct"] == "0.0"
-    assert "differ" not in said and said.endswith("by connections it is 0.0% too.")
+        assert "10.0%" in tr(lang, o.desc_key, **o.params)
 
 
 def test_b006_fanout_on_management_ports(ctx):
@@ -383,7 +373,7 @@ def test_b007_counts_a_local_account_per_host(ctx):
     o = run(ctx, user_destination=2)["B007"]
     assert o.params["top_users"].startswith("corp\\bob (4), local account root on h1 (")  # h1: not in the inventory
     assert o.params["top_users"].endswith(") (3)")
-    assert findings.as_findings([o], Language.EN)[0].action_focus.endswith(": start with corp\\bob, the one this finding's details show the most of.")
+    assert findings.as_findings([o], Language.EN)[0].action_focus == "Start with corp\\bob."
 
 
 def test_b008_byte_outliers_need_byte_data(ctx):
@@ -438,8 +428,7 @@ def test_l008_pb_lateral(ctx):
     o = run(ctx, pb_lateral=2)["L008"]
     assert o.severity is Severity.HIGH
     # the most is an app label's hosts, said so ("the most is infra" read as a host: 6.19.2 reader test, .135)
-    assert findings.as_findings([o], Language.EN)[0].action_focus == (
-        "Potentially Blocked Flows on Lateral Ports (a Path It Could Spread On, Not an Attack Seen): start with the destination app DB, the one this finding's details show the most of.")
+    assert findings.as_findings([o], Language.EN)[0].action_focus == "Start with the destination app DB."
 
 
 def test_l009_exfil_bytes(ctx):
@@ -663,9 +652,9 @@ def test_focus_is_the_first_row_not_cut_out_of_the_joined_text(ctx):
     assert o.params["top_destinations"].startswith("db, primary (2), ") and o.focus == "db, primary"
     assert o.params["top_destinations"].split(", ")[0] == "db"  # what cutting the text would have given
     (f,) = [f for f in findings.as_findings([o], Language.EN) if f.action_code]
-    assert f.action_focus == "Unblocked Connections on Ports Ransomware Often Uses (a Path It Could Spread On, Not an Attack Seen): start with db, primary, the one this finding's details show the most of."
+    assert f.action_focus == "Start with db, primary."
     zh = findings.as_findings([o], Language.ZH_TW)[0]
-    assert zh.action_focus == "勒索軟體常利用的 port 上有沒被擋的連線（可擴散的路徑，不代表已遭攻擊）：先從 db, primary 看起（這項發現的明細裡，它涉及的量最多）。"
+    assert zh.action_focus == "先從 db, primary 開始。"
 
 
 def test_focus_costs_no_second_ranking_query(ctx, monkeypatch):
@@ -793,11 +782,10 @@ def test_b005_coverage_is_a_share_of_the_decided_flows(ctx):
     _write(ctx, [flow(port=443)] + [flow(port=443, decision="potentially_blocked") for _ in range(3)] +
            [flow(port=443, decision="unknown") for _ in range(6)])
     o = run(ctx)["B005"]
-    assert o.params["coverage_pct"] == "25.0" and o.params["n_flows"] == 4  # 1 of 4, not 1 of 10
-    assert findings.as_findings([o], Language.EN)[0].what.startswith(
-        "By flow records, only 25.0% of 4 flow records with a decision")
-    assert findings.as_findings([o], Language.ZH_TW)[0].what.startswith(
-        "依流量紀錄筆數計算，4 筆有判定的流量紀錄中只有 25.0%")
+    assert o.params["coverage_pct"] == "25.0" and o.params["n"] == "4"  # 1 of 4, not 1 of 10
+    assert findings.as_findings([o], Language.EN)[0].what == (
+        "A rule allows only 25.0% of the 4 connections with a decision (threshold 30%).")
+    assert findings.as_findings([o], Language.ZH_TW)[0].what == "4 次有判定的連線中只有 25.0% 有規則允許（門檻 30%）。"
 
 
 def test_b005_does_not_fire_without_a_decided_flow(ctx):

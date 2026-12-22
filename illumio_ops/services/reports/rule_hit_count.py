@@ -10,21 +10,21 @@ when Rule Hit Count reads as on: producing one writes to the PCE (POST /reports)
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
 from loguru import logger
 
 from illumio_ops.domain.policy import RuleRef, index_rules
+from illumio_ops.domain.policy_diff import draft_href
 from illumio_ops.domain.report import (
-    RANK_ROW_CAP,
     Block,
     ChartTone,
     Column,
     Finding,
     Kpi,
-    RankBlock,
     Section,
     Share,
     ShareBlock,
@@ -69,6 +69,9 @@ class RhcChapter:
     findings: tuple[Finding, ...]
     data_quality: tuple[str, ...]
     counted: bool  # the PCE's counts were read (the chapter holds its tables); False: it holds the reason
+    # Each provisioned rule's count by its Draft href, which the report's own rules have; None: the PCE has none for it
+    # (never a 0). A rule that is not here is not provisioned.
+    by_rule: Mapping[str, int | None] = field(default_factory=dict)
 
 
 def _created(sets: list[dict[str, Any]]) -> dict[str, datetime | None]:
@@ -144,11 +147,12 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
     # A rule created after the period ended had no count in it either (final review #2).
     later = {h for h, at in _created(sets).items() if at is not None and at >= inp.end}
     counted = {h for h in rules if h not in later}
-    zero = sorted((r for r in pull.rows if r.hit_count == 0 and r.rule_href in counted), key=lambda r: r.rule_href)
+    off = {h for h, r in rules.items() if not r.in_effect}  # a rule or its ruleset is disabled: 0 is all it can be
+    zero = sorted((r for r in pull.rows if r.hit_count == 0 and r.rule_href in counted - off), key=lambda r: r.rule_href)
     unprovisioned = sorted((r for r in pull.rows if r.hit_count == 0 and r.rule_href not in counted),
                            key=lambda r: (r.ruleset_name, r.rule_href))
     # Enabled provisioned rules the PCE has no count for; a disabled rule is not expected to have one.
-    no_record = sorted((r for r in rules.values() if r.enabled and r.href not in by_href),
+    no_record = sorted((r for r in rules.values() if r.in_effect and r.href not in by_href),
                        key=lambda r: (r.ruleset_name, r.href))
 
     def cells(row: RhcRow) -> tuple[str, str, str, str]:
@@ -159,7 +163,7 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
         return (ref.ruleset_name, f"{rule_id(ref)} {ref.description or ''}".strip(), t(_TYPE_KEYS[ref.rule_type]),
                 rule_scope(ref, any_text))
 
-    base_cols = (Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
+    base_cols = (Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
                  Column(key="type", label=t("rpt_rhc_col_type")), Column(key="scope", label=t("rpt_pu_col_scope")))
 
     def limit(n: int) -> str | None:
@@ -171,24 +175,24 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
                  Column(key="last", label=t("rpt_rhc_col_last_hit")), base_cols[3]),
         rows=tuple((c[0], c[1], c[2], r.hit_count, fmt_time(r.last_hit_at, inp.tz) if r.last_hit_at else "—", c[3])
                    for r in hit[:ROWS] for c in (cells(r),)),
-        total_rows=len(hit), empty_text=t("rpt_rhc_none_hit"), limit_note=limit(len(hit)))
+        total_rows=len(hit), empty_text=t("rpt_rhc_none_hit"), limit_note=limit(len(hit)), xlsx_only=True)
     zero_table = TableBlock(
         title=t("rpt_rhc_tbl_zero"),
         columns=(*base_cols[:3], Column(key="last", label=t("rpt_rhc_col_last_hit_ever")), base_cols[3]),
         rows=tuple((c[0], c[1], c[2], fmt_time(r.last_hit_at, inp.tz) if r.last_hit_at else t("rpt_rhc_never"), c[3])
                    for r in zero[:ROWS] for c in (cells(r),)),
-        total_rows=len(zero), empty_text=t("rpt_rhc_none_zero"), limit_note=limit(len(zero)))
+        total_rows=len(zero), empty_text=t("rpt_rhc_none_zero"), limit_note=limit(len(zero)), xlsx_only=True)
     unprovisioned_table = TableBlock(
         title=t("rpt_rhc_tbl_unprovisioned"),
-        columns=(Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule"))),
+        columns=(Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule"))),
         rows=tuple((r.ruleset_name or "—", f"#{r.rule_href.rsplit('/', 1)[-1]} {r.description}".strip())
                    for r in unprovisioned[:ROWS]),
-        total_rows=len(unprovisioned), empty_text="", limit_note=limit(len(unprovisioned)))
+        total_rows=len(unprovisioned), empty_text="", limit_note=limit(len(unprovisioned)), xlsx_only=True)
     no_record_table = TableBlock(
         title=t("rpt_rhc_tbl_no_record"), columns=base_cols,
         rows=tuple((r.ruleset_name, f"{rule_id(r)} {r.description or ''}".strip(), t(_TYPE_KEYS[r.rule_type]),
                     rule_scope(r, any_text)) for r in no_record[:ROWS]),
-        total_rows=len(no_record), empty_text=t("rpt_rhc_none_no_record"), limit_note=limit(len(no_record)))
+        total_rows=len(no_record), empty_text=t("rpt_rhc_none_no_record"), limit_note=limit(len(no_record)), xlsx_only=True)
 
     # what each table lists. A rule hit in the period and deleted since counts as hit (traffic did go through it, and
     # the label says so); a Draft-only, deleted or later rule at 0 is not "0 hits" (no count, see above)
@@ -204,26 +208,19 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
                                 action_code="unused_rules", action_short=t("rpt_act_unused_rules")))
     title = t("rpt_rhc_sec")
     quality = [t("rpt_rhc_quality_source", chapter=title)]
+    if off:
+        quality.append(t("rpt_rhc_quality_off", n=len(off), chapter=title))
     if pull.unparsed:
         quality.append(t("rpt_rhc_quality_unparsed", n=pull.unparsed))
     gone = sum(1 for r in pull.rows if r.rule_href not in rules and r.hit_count > 0)
     if gone:
         quality.append(t("rpt_rhc_quality_gone", n=gone))
-    # each table under the sentence that says how to read it, as each had when it was a section of its own report
-    # the provisioned rules by what the PCE counted for them (a rule only in Draft is none of these), and the rules
-    # hit most, the first RANK_ROW_CAP of the hit table
+    # The provisioned rules by what the PCE counted for them (a rule only in Draft is none of these). The counts
+    # themselves stand beside each rule in the report's table of rules (by_rule); the lists are in the XLSX.
     rules_share = ShareBlock(title=t("rpt_rhc_chart_rules"), empty_text=t("rpt_rhc_chart_rules_none"), parts=tuple(
         Share(label=t(_KPI_KEYS[k]), value=values[k], tone=tone) for k, tone in _RULES_PART.items()))
-    hits_rank = RankBlock(
-        title=t("rpt_rhc_chart_hits"), rows=tuple((f"{c[0]} · {c[1]}", r.hit_count)
-                                                  for r in hit[:RANK_ROW_CAP] for c in (cells(r),)),
-        total_rows=len(hit), empty_text=t("rpt_rhc_none_hit"),
-        limit_note=t("rpt_limit_top_n", n=RANK_ROW_CAP) if len(hit) > RANK_ROW_CAP else None)
-    blocks: tuple[Block, ...] = (
-        # without a rule hit the ranking would only repeat the table's "no rule was hit"
-        rules_share, TextBlock(paragraphs=(t("rpt_rhc_hit_intro"),)), *((hits_rank,) if hit else ()), hit_table,
-        TextBlock(paragraphs=(t("rpt_rhc_zero_intro"),)), zero_table,
-        TextBlock(paragraphs=(t("rpt_rhc_no_record_intro", table=unprovisioned_table.title),)), no_record_table,
-        *((unprovisioned_table,) if unprovisioned else ()))
+    blocks: tuple[Block, ...] = (rules_share, hit_table, zero_table, no_record_table,
+                                 *((unprovisioned_table,) if unprovisioned else ()))
+    counts = {draft_href(h): by_href[h].hit_count if h in by_href and h in counted else None for h in rules}
     return RhcChapter(section=Section(id=SECTION, title=title, intro=t("rpt_rhc_intro"), blocks=blocks), kpis=kpis,
-                      findings=tuple(findings), data_quality=tuple(quality), counted=True)
+                      findings=tuple(findings), data_quality=tuple(quality), counted=True, by_rule=counts)

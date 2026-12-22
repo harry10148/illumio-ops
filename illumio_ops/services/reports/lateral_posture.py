@@ -346,22 +346,32 @@ class _Builder:
         return Section(id="assets", title=title, intro=self.t("rpt_lat_assets_intro"), blocks=(table,))
 
     def reach_section(self, exposure: Mapping[str, Any] | None) -> Section | None:
+        """The hosts that reach the most, the pivots among them first: one list (two until 6.21.0, with the pivots in
+        both)."""
         title = self.t("rpt_lat_sec_reach")
         if exposure is None:
             return None
-        hosts = sorted(exposure.get("hosts") or (), key=lambda h: (-h.get("reach_now", 0), h["key"]))
-        shown = [h for h in hosts if h.get("reach_now")]
-        rows = tuple((self.name(h["key"]), h.get("reach_now"), h.get("reach_enforced"),
-                      self.t("rpt_yes") if h.get("pivot_now") else "") for h in shown[:REACH_ROWS])
+        hosts = sorted(exposure.get("hosts") or (), key=lambda h: (
+            not h.get("pivot_now"), not h.get("pivot_enforced"), -h.get("reach_now", 0), h["key"]))
+        shown = [h for h in hosts if h.get("reach_now") or h.get("pivot_now") or h.get("pivot_enforced")]
+
+        def pivot(h: Mapping[str, Any]) -> str:
+            if h.get("pivot_now"):
+                return self.t("rpt_lat_pivot_both" if h.get("pivot_enforced") else "rpt_lat_pivot_now")
+            return self.t("rpt_lat_pivot_after_only") if h.get("pivot_enforced") else ""
+        rows = tuple((self.name(h["key"]), pivot(h), h.get("reach_now"), h.get("reach_enforced"))
+                     for h in shown[:REACH_ROWS])
         table = TableBlock(title=title, columns=(
             Column(key="host", label=self.t("rpt_col_host"), kind="host"),
+            Column(key="pivot", label=self.t("rpt_col_pivot")),
             Column(key="now", label=self.t("rpt_col_reach_now"), kind="number"),
-            Column(key="enforced", label=self.t("rpt_col_reach_enforced"), kind="number"),
-            Column(key="pivot", label=self.t("rpt_col_pivot"))),
+            Column(key="enforced", label=self.t("rpt_col_reach_enforced"), kind="number")),
             rows=rows, total_rows=len(shown), empty_text=self.t("rpt_lat_reach_none"),
             host_keys=self.keys(host=(h["key"] for h in shown[:REACH_ROWS])), host_section="connections",
             limit_note=self.t("rpt_limit_top", shown=len(rows), total=len(shown)) if len(shown) > len(rows) else None)
-        intro = self.t("rpt_lat_reach_intro", hops=exposure.get("hops"))
+        intro = self.t("rpt_lat_reach_intro", hops=exposure.get("hops"),
+                       now=sum(1 for h in hosts if h.get("pivot_now")),
+                       after=sum(1 for h in hosts if h.get("pivot_enforced")))
         # rows that are earlier records of a host now known by another key: the same machine may be listed twice
         # (6.19.3 acceptance, .106: "ca (earlier record …)" five times beside ca)
         if n := sum(1 for h in shown if earlier_record(str(h["key"]), self.earlier, self.lc.address_hosts)):
@@ -370,32 +380,6 @@ class _Builder:
         if n := sum(1 for h in shown if key_outside(str(h["key"]))):
             intro += " " + self.t("rpt_lat_reach_internet", n=n)
         return Section(id="reach", title=title, intro=intro, blocks=(table,))
-
-    def pivots_section(self, exposure: Mapping[str, Any] | None) -> Section | None:
-        title = self.t("rpt_lat_sec_pivots")
-        if exposure is None:
-            return None
-        pivots = sorted((h for h in exposure.get("hosts") or () if h.get("pivot_now") or h.get("pivot_enforced")),
-                        key=lambda h: (-h.get("reach_now", 0), h["key"]))
-        rows = tuple((self.name(h["key"]), h.get("reach_now"),
-                      self.t("rpt_yes") if h.get("pivot_now") and h.get("pivot_enforced")
-                      else self.t("rpt_no") if h.get("pivot_now") else self.t("rpt_lat_pivot_after_only"))
-                     for h in pivots)
-        table = TableBlock(title=title, columns=(
-            Column(key="host", label=self.t("rpt_col_host"), kind="host"),
-            Column(key="now", label=self.t("rpt_col_reach_now"), kind="number"),
-            Column(key="enforced", label=self.t("rpt_col_pivot_after_enforcement"))),
-            rows=rows, total_rows=len(rows), empty_text=self.t("rpt_lat_pivots_none"),
-            host_keys=self.keys(host=(h["key"] for h in pivots)), host_section="connections")
-        # the table lists the pivots now and those once all are in Full: the intro says how many of each, so that
-        # its rows add up to the summary's two numbers
-        intro = self.t("rpt_lat_pivots_intro", now=sum(1 for h in pivots if h.get("pivot_now")),
-                       after=sum(1 for h in pivots if h.get("pivot_enforced")))
-        # as in the reach ranking: an earlier record of a host may be the same machine (6.19.4 reader test, .106:
-        # "5 pivots now", one of them ca's earlier record)
-        if n := sum(1 for h in pivots if earlier_record(str(h["key"]), self.earlier, self.lc.address_hosts)):
-            intro += " " + self.t("rpt_lat_reach_earlier", n=n, total=len(pivots))
-        return Section(id="pivots", title=title, intro=intro, blocks=(table,))
 
     def findings_note(self, counts: Mapping[str, tuple[int, int]]) -> str:
         """How the findings were chosen, beside how many detections the period has: the findings are the first items
@@ -474,7 +458,8 @@ class _Builder:
             Column(key="first", label=self.t("rpt_col_first_seen"), kind="time")),
             rows=tuple((detector_name(self.lang, r["detector"]), self.name(r["subject_key"]),
                         self._detail(json.loads(r["summary_json"])), r["first_seen"]) for r in relevant),
-            total_rows=len(relevant), empty_text=self.t("rpt_lat_dir_detections_none"),
+            # among the detections the report lists already
+            total_rows=len(relevant), empty_text=self.t("rpt_lat_dir_detections_none"), xlsx_only=True,
             host_keys=self.keys(subject=(r["subject_key"] for r in relevant)), host_section="connections",
             limit_note=self.t("rpt_limit_detections_read", n=DETECTION_ROWS, total=det_total)
             if det_total > len(dets) else None)
@@ -485,6 +470,12 @@ class _Builder:
                 continue
             before = prev.get(src, 0)
             source_rows.append((self.name(src), n, before, self._change(n, before)))
+        # printed: the sources that are new on these ports or at least doubled; the others are as busy as last period
+        # (.106: 16 rows within 4% of it), counted here and listed in the XLSX
+        jumped = [not prev_known or prev.get(src, 0) * 2 <= n for src, n in top]
+        order = sorted(range(len(top)), key=lambda i: not jumped[i])
+        top, source_rows = [top[i] for i in order], [source_rows[i] for i in order]
+        steady = len(top) - sum(jumped)
         source_table = TableBlock(title=self.t("rpt_lat_tbl_directory_sources"), columns=(
             Column(key="source", label=self.t("rpt_col_source"), kind="host"),
             Column(key="now", label=self.t("rpt_col_connections"), kind="number"),
@@ -492,6 +483,8 @@ class _Builder:
             Column(key="change", label=self.t("rpt_col_change"))),
             rows=tuple(source_rows), total_rows=len(source_rows), empty_text=self.t("rpt_lat_dir_sources_none"),
             host_keys=self.keys(source=(src for src, _ in top)), host_section="connections",
+            html_rows=len(top) - steady if steady else None, html_rows_always=True,
+            html_note=self.t("rpt_lat_dir_sources_steady", n=steady) if steady else None,
             limit_note=self.t("rpt_lat_dir_sources_top", n=DIRECTORY_SOURCES)
             if len(source_rows) == DIRECTORY_SOURCES else None)
         intro = self.t("rpt_lat_directory_intro", ports=", ".join(port_text(p, q) for p, q in ds.ports))
@@ -520,14 +513,15 @@ class _Builder:
         def share(n: int) -> str:
             return f"{n:,} ({100 * n / d.flows:.1f}%)" if d.flows else "0 (0.0%)"
 
-        def table(key: str, title_key: str, col_key: str, rows: Sequence[Initiator], none_key: str) -> TableBlock:
+        def table(key: str, title_key: str, col_key: str, rows: Sequence[Initiator], none_key: str, *,
+                  xlsx_only: bool = False) -> TableBlock:
             more, capped = d.more.get(key, 0), d.capped.get(key)
             notes = [self.t("rpt_limit_top_n", n=len(rows))] if more else []
             if capped:  # the read stopped there: more exist, uncounted (system accounts: not checked past it)
                 notes.append(self.t("rpt_lat_init_capped_system" if key == "system_accounts" else "rpt_lat_init_capped",
                                     n=capped))
             return TableBlock(
-                title=self.t(title_key),
+                title=self.t(title_key), xlsx_only=xlsx_only,
                 columns=(Column(key="name", label=self.t(col_key)),
                          Column(key="n", label=self.t("rpt_col_distinct_destinations"), kind="number")),
                 rows=tuple((r.name, r.destinations) for r in rows), total_rows=len(rows) + more,
@@ -542,7 +536,7 @@ class _Builder:
                     table("processes", "rpt_lat_tbl_init_processes", "rpt_col_process", d.processes,
                           "rpt_lat_init_none_processes"),
                     table("system_accounts", "rpt_lat_tbl_init_system", "rpt_col_user", d.system_accounts,
-                          "rpt_lat_init_none_system")))
+                          "rpt_lat_init_none_system", xlsx_only=True)))
 
     def _detail(self, summary: Mapping[str, Any]) -> str:
         parts = []
@@ -593,7 +587,7 @@ def _made_after(row: Any, end: datetime, period: timedelta) -> bool:
 def _unavailable_section(b: _Builder, reason: str) -> Section:
     """The traffic chapters when the exposure could not be read: one chapter says why and names the ones left out
     (the same sentence under each of them was read seven times)."""
-    keys = (*(("rpt_lat_sec_assets",) if b.critical_set else ()), "rpt_lat_sec_reach", "rpt_lat_sec_pivots",
+    keys = (*(("rpt_lat_sec_assets",) if b.critical_set else ()), "rpt_lat_sec_reach",
             "rpt_lat_sec_cross_env", "rpt_lat_sec_initiators", "rpt_lat_sec_directory")
     zh = b.lang is Language.ZH_TW
     names = ("、" if zh else ", ").join(f"〈{b.t(k)}〉" if zh else f"“{b.t(k)}”" for k in keys)
@@ -716,8 +710,7 @@ def _build_lateral_posture(inp: BuildInput, base: Any, exposure_ctx: Any | None,
         caveats=(*(() if not b.detections_need_mode else (b.t("rpt_lat_caveat_no_detections"),)), *cov.caveats,
                  *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
-            *((b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure),
-               b.pivots_section(exposure)) if exposure_reason is None else (_unavailable_section(b, exposure_reason),)),
+            *((b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure)) if exposure_reason is None else (_unavailable_section(b, exposure_reason),)),
             *detection_doc.sections,
             *((b.cross_env_section(exposure), b.initiators_section(), b.directory_section())
               if exposure_reason is None else ()),

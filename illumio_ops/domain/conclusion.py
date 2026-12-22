@@ -55,9 +55,9 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.TRAFFIC: ("critical_high_findings", "flows", "connections", "pb_connections", "sources", "destinations"),
     ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "critical_high_findings"),
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "intra_connections", "allowed_pct"),
-    ReportType.VEN_STATUS: ("managed", "online", "long_offline", "status_unknown", "sync_problems"),
+    ReportType.VEN_STATUS: ("managed", "online", "not_online", "long_offline", "status_unknown", "sync_problems"),
     ReportType.AUDIT: ("total", "high_risk", "auth_failed", "authz_denied", "policy_provisions"),
-    ReportType.READINESS: ("apps", "ready", "held_back", "predicted_blocked"),
+    ReportType.READINESS: ("apps", "ready", "near", "partly", "held_back", "predicted_blocked"),
     ReportType.POLICY_USAGE: ("rules", "used", "unused", "disabled", "no_rule", "rhc_hit", "rhc_zero"),
     ReportType.POLICY_DIFF: ("total", "rule_sets", "rules", "objects", "high"),
     ReportType.CUSTOM: ("sections", "period"),
@@ -70,12 +70,12 @@ CONCLUSION_KPIS: Mapping[ReportType, tuple[str, ...]] = {
 # have no row of numbers on a first page.
 LEAD_KPIS: Mapping[ReportType, tuple[str, ...]] = {
     ReportType.WEEKLY_OVERVIEW: ("critical_high_findings", "vens_not_online", "pb_connections"),
-    ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "pb_flows"),
+    ReportType.SECURITY_RISK: ("maturity", "enforced_hosts_pct", "pb_connections"),
     ReportType.LATERAL_POSTURE: ("assets_reachable", "pivots", "new_detections"),
     ReportType.NEW_CONNECTIONS: ("new", "admin", "unm_admin_sources"),
     ReportType.TRAFFIC: ("critical_high_findings", "connections", "pb_connections"),
     ReportType.APP_SUMMARY: ("inbound_connections", "outbound_connections", "allowed_pct"),
-    ReportType.VEN_STATUS: ("managed", "long_offline", "sync_problems"),
+    ReportType.VEN_STATUS: ("managed", "not_online", "sync_problems"),
     ReportType.AUDIT: ("high_risk", "auth_failed", "policy_provisions"),
     ReportType.READINESS: ("apps", "ready", "predicted_blocked"),
     ReportType.POLICY_USAGE: ("rules", "unused", "no_rule"),
@@ -127,6 +127,34 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("new_alerts", "vens_not_online"), "rpt_conclusion_weekly_overview_alerts_vens"),
     ),
 }
+
+
+# The few words a report's email subject gives after its title and dates: the first form whose numbers the report has.
+BRIEFS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
+    ReportType.WEEKLY_OVERVIEW: ((("critical_high_findings", "vens_not_online"), "rpt_brief_weekly_overview"),
+                                 (("new_alerts", "vens_not_online"), "rpt_brief_weekly_overview_no_flows")),
+    ReportType.SECURITY_RISK: ((("maturity", "critical_high_findings"), "rpt_brief_security_risk"),),
+    ReportType.TRAFFIC: ((("critical_high_findings",), "rpt_brief_traffic"),),
+    ReportType.LATERAL_POSTURE: ((("pivots", "high_critical_detections"), "rpt_brief_lateral_posture"),
+                                 (("high_critical_detections",), "rpt_brief_lateral_posture_detections"),
+                                 (("pivots", "detection_alerts"), "rpt_brief_lateral_posture_alerts")),
+    ReportType.NEW_CONNECTIONS: ((("new", "admin"), "rpt_brief_new_connections"),),
+    ReportType.APP_SUMMARY: ((("inbound_connections", "allowed_pct"), "rpt_brief_app_summary"),),
+    ReportType.VEN_STATUS: ((("not_online", "sync_problems"), "rpt_brief_ven_status"),),
+    ReportType.AUDIT: ((("high_risk", "policy_provisions"), "rpt_brief_audit"),),
+    ReportType.READINESS: ((("apps", "ready"), "rpt_brief_readiness"),),
+    ReportType.POLICY_USAGE: ((("rules", "unused"), "rpt_brief_policy_usage"),),
+    ReportType.POLICY_DIFF: ((("total", "high"), "rpt_brief_policy_diff"),),
+}
+
+
+def brief(doc: ReportDocument, tr: Translate) -> str:
+    """The report's numbers in a few words, or "" when it lacks them (or has none: a custom report)."""
+    kpis = {k.key: k for k in doc.kpis if k.value is not None}
+    for keys, message in BRIEFS.get(doc.report_type, ()):
+        if set(keys) <= kpis.keys():
+            return tr(message, {k: _value(kpis[k]) for k in keys})
+    return ""
 
 
 def _form(doc: ReportDocument) -> tuple[tuple[str, ...], str] | None:

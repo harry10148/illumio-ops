@@ -22,14 +22,13 @@ from illumio_ops.domain.report import (
     TableBlock,
     TextBlock,
 )
-from illumio_ops.domain.values import SEVERITY_ORDER, Language, Severity
+from illumio_ops.domain.values import SEVERITY_ORDER, Language, ReportType, Severity
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.analysis.tamper import list_annotations
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
     BUCKET_PART,
-    COMPAT_PART,
     MODE_KEYS,
     host_key,
     host_keys,
@@ -51,7 +50,9 @@ ONLINE_WITHIN = timedelta(hours=1)
 DAY = timedelta(hours=24)
 IN_SYNC = frozenset({"applied", "synced"})
 MODES = ("full", "selective", "visibility_only", "idle")
-_KPI_KEYS = {"managed": "rpt_ven_kpi_managed", "online": "rpt_ven_kpi_online", "lost_24h": "rpt_ven_kpi_lost_24h",
+OUT_OF_CONTACT = ("lost_24h", "lost_48h", "long_offline")
+_KPI_KEYS = {"managed": "rpt_ven_kpi_managed", "online": "rpt_ven_kpi_online",
+             "not_online": "rpt_ven_kpi_not_online", "lost_24h": "rpt_ven_kpi_lost_24h",
              "lost_48h": "rpt_ven_kpi_lost_48h", "long_offline": "rpt_ven_kpi_long_offline",
              "status_unknown": "rpt_ven_kpi_status_unknown", "sync_problems": "rpt_ven_kpi_sync_problems",
              "unexplained_tamper": "rpt_ven_kpi_unexplained_tamper"}
@@ -72,6 +73,13 @@ _COMPAT_CHECK_KEYS = {"required_packages_installed": "rpt_ven_check_packages",
 _PROBLEM_KEYS = {"sync_state": "rpt_ven_problem_sync_state", "fw_stale": "rpt_ven_problem_fw_stale",
                  "behind": "rpt_ven_problem_behind", "never_applied": "rpt_ven_problem_never_applied",
                  "health": "rpt_ven_problem_health"}
+
+
+def is_endpoint(w: WorkloadRow) -> bool:
+    """A laptop or desktop by its operating system (win-x86_64-client, macOS-…), not a server: switched off or taken
+    away is what it does every day, so its silence is not a server's."""
+    os_id = (w.os_id or "").lower()
+    return os_id.startswith("macos") or (os_id.startswith("win") and "client" in os_id)
 
 
 def _when(value: str | None) -> datetime | None:
@@ -176,12 +184,17 @@ def ven_findings(fleet: Fleet, lang: Language) -> list[Finding]:
     found: list[Finding] = []
     if offline:
         # the one out of contact the longest, among those whose last heartbeat is known
-        oldest_out = min((w for w in offline if w.last_heartbeat_at), key=lambda w: w.last_heartbeat_at or "",
-                         default=None)
+        # a server before a laptop
+        oldest_out = min((w for w in offline if w.last_heartbeat_at),
+                         key=lambda w: (is_endpoint(w), w.last_heartbeat_at or ""), default=None)
+        endpoints = sum(1 for w in offline if is_endpoint(w))
+        # a server out of contact for two days is high; a laptop is not one until someone asks for it
+        server_out = any(not is_endpoint(w) and fleet.buckets[w.href] == "long_offline" for w in offline)
         found.append(Finding(
-            severity=Severity.HIGH if counts["long_offline"] else Severity.MEDIUM,
+            severity=Severity.HIGH if server_out else Severity.MEDIUM,
             title=t("rpt_ven_find_offline_title", n=f"{len(offline):,}"),
-            what=t("rpt_ven_find_offline_what", d1=counts["lost_24h"], d2=counts["lost_48h"], old=counts["long_offline"]),
+            what=t("rpt_ven_find_offline_what", servers=len(offline) - endpoints, endpoints=endpoints,
+                   d1=counts["lost_24h"], d2=counts["lost_48h"], old=counts["long_offline"]),
             why=t("rpt_ven_find_offline_why"), action=t("rpt_ven_find_offline_action"), action_code="ven_offline",
             action_short=t("rpt_act_ven_offline"),
             action_focus=t("rpt_ven_find_offline_focus", host=fleet.name[oldest_out.href]) if oldest_out else ""))
@@ -206,7 +219,7 @@ def ven_findings(fleet: Fleet, lang: Language) -> list[Finding]:
             why=t("rpt_ven_find_compat_why"), action=t("rpt_ven_find_compat_action"), action_code="ven_compat",
             action_short=t("rpt_act_ven_compat")))
     found.sort(key=lambda f: -SEVERITY_ORDER.index(f.severity))
-    return found
+    return [f.model_copy(update={"home": ReportType.VEN_STATUS}) for f in found]
 
 
 def build_ven_status(inp: BuildInput) -> ReportDocument:
@@ -224,7 +237,8 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
     report_of, compat, compat_counts = state.report_of, state.compat, state.compat_counts
     computed_at, run_error = state.computed_at, state.run_error
     values: dict[str, int | None] = {
-        "managed": len(fleet), "online": counts["online"], "lost_24h": counts["lost_24h"],
+        "managed": len(fleet), "online": counts["online"],
+        "not_online": sum(counts[b] for b in OUT_OF_CONTACT), "lost_24h": counts["lost_24h"],
         "lost_48h": counts["lost_48h"], "long_offline": counts["long_offline"], "status_unknown": counts["unknown"],
         "sync_problems": len(trouble), "unexplained_tamper": unexplained if tamper is not None else None}
     before = previous_values(inp)
@@ -235,14 +249,15 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
 
     def stamp(value: str | None) -> str | None:
         return value or None  # time columns: the renderers show it in the display zone; missing stays blank
-    offline = state.offline()
+    offline = sorted(state.offline(), key=is_endpoint)  # servers first, each kind by its latest heartbeat
     offline_table = TableBlock(
         title=t("rpt_ven_tbl_offline"),
         columns=(Column(key="host", label=t("rpt_col_host"), kind="host"),
+                 Column(key="kind", label=t("rpt_ven_col_kind")),
                  Column(key="bucket", label=t("rpt_ven_col_bucket")),
                  Column(key="heartbeat", label=t("rpt_ven_col_heartbeat"), kind="time"),
                  Column(key="sync", label=t("rpt_ven_col_sync")), Column(key="version", label=t("rpt_ven_col_version"))),
-        rows=tuple((name[w.href], t(_BUCKET_KEYS[buckets[w.href]]), stamp(w.last_heartbeat_at),
+        rows=tuple((name[w.href], t("rpt_ven_kind_endpoint" if is_endpoint(w) else "rpt_ven_kind_server"), t(_BUCKET_KEYS[buckets[w.href]]), stamp(w.last_heartbeat_at),
                     sync_state_name(lang, w.policy_sync_state), w.ven_version or "—") for w in offline),
         total_rows=len(offline), empty_text=t("rpt_ven_none_offline"),
         host_keys=host_keys(host=(w.href for w in offline)), host_section="status")
@@ -276,19 +291,27 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
                     stamp(w.last_heartbeat_at), sync_state_name(lang, w.policy_sync_state), compat_cell(w))
                    for w in online),
         total_rows=len(online), empty_text=t("rpt_ven_none_online"),
-        host_keys=host_keys(host=(w.href for w in online)), host_section="status")
+        host_keys=host_keys(host=(w.href for w in online)), host_section="status", xlsx_only=True)
+    # of the hosts online, the page lists the ones something is wrong with (here and under policy sync)
+    checked = sorted((w for w in fleet if compat[w.href] in ("warn", "fail")), key=lambda w: (
+        compat[w.href] != "fail", name[w.href]))
+    checked_table = TableBlock(
+        title=t("rpt_ven_tbl_checked"),
+        columns=(Column(key="host", label=t("rpt_col_host"), kind="host"), Column(key="app", label=t("rpt_col_app_env")),
+                 Column(key="compat", label=t("rpt_ven_col_compat"))),
+        rows=tuple((name[w.href], app_env(w), compat_cell(w)) for w in checked), total_rows=len(checked),
+        empty_text=t("rpt_ven_none_checked"), host_keys=host_keys(host=(w.href for w in checked)),
+        host_section="status")
     # the states, reporting first; the hosts of each are counted in the numbers above (and listed in the tables)
     state_share = ShareBlock(title=t("rpt_wk_chart_ven_state"), empty_text=t("rpt_ven_none_hosts"), parts=tuple(
         Share(label=t(_KPI_KEYS["status_unknown" if b == "unknown" else b]), value=counts[b], tone=BUCKET_PART[b])
         for b in BUCKET_PART))
-    compat_share = ShareBlock(title=t("rpt_ven_chart_compat"), empty_text=t("rpt_ven_none_hosts"), parts=tuple(
-        Share(label=t(_COMPAT_KEYS[c]), value=compat_counts[c], tone=COMPAT_PART[c]) for c in COMPAT_STATES))
     compat_table = TableBlock(
         title=t("rpt_ven_tbl_compat"),
         columns=(Column(key="state", label=t("rpt_ven_col_compat")),
                  Column(key="n", label=t("rpt_col_managed_hosts"), kind="number")),
         rows=tuple((t(_COMPAT_KEYS[c]), compat_counts[c]) for c in COMPAT_STATES), total_rows=len(COMPAT_STATES),
-        empty_text=t("rpt_ven_none_hosts"))
+        empty_text=t("rpt_ven_none_hosts"), xlsx_only=bool(fleet))
     by_href = {w.href: w for w in fleet}
     sync_rows = sorted(trouble.items(), key=lambda kv: name[kv[0]])
     sync_table = TableBlock(
@@ -328,13 +351,18 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
                  Column(key="enforced", label=t("rpt_col_enforced_pct"))),
         rows=tuple((g, sum(c.values()), *(c[m] for m in MODES), c["unknown"],
                     pct(c["full"], sum(c.values()))) for g, c in ordered),
-        total_rows=len(ordered), empty_text=t("rpt_ven_none_hosts"))
+        # the security risk report prints it, with what to do about it
+        total_rows=len(ordered), empty_text=t("rpt_ven_none_hosts"), xlsx_only=bool(ordered))
 
     tamper_blocks: tuple[TableBlock | TextBlock, ...]
     if tamper is None:
         tamper_blocks = ()
     else:
         notes = list_annotations(inp.ctx)
+        # printed: the hosts with a record in the last 7 days (the analysis lists the unexplained first); the others'
+        # last one is weeks old
+        tamper_hosts = sorted(tamper_hosts, key=lambda h: not int(h.get("n_7d") or 0))
+        recent = sum(1 for h in tamper_hosts if int(h.get("n_7d") or 0))
         tamper_blocks = (TableBlock(
             title=t("rpt_ven_tbl_tamper"),
             columns=(Column(key="host", label=t("rpt_col_host"), kind="host"),
@@ -347,6 +375,8 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
                         int(h.get("n_7d") or 0), int(h.get("unexplained_7d") or 0), tamper_pattern_name(lang, h.get("pattern")),
                         stamp(h.get("last_at"))) for h in tamper_hosts),
             total_rows=len(tamper_hosts), empty_text=t("rpt_ven_none_tamper"),
+            html_rows=recent if recent < len(tamper_hosts) else None, html_rows_always=True,
+            html_note=t("rpt_ven_tamper_older", n=len(tamper_hosts) - recent) if recent < len(tamper_hosts) else None,
             host_keys=host_keys(host=(host_key(name, h.get("href")) for h in tamper_hosts)), host_section="tamper"),
             TextBlock(paragraphs=(t("rpt_ven_tamper_known", n=len(notes)),)))
 
@@ -369,14 +399,14 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
         period_end=inp.end, generated_at=now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(found),
         findings_pending=((t("rpt_analysis_tamper"),) if tamper is None else ()),
         data_quality=(*quality, *(() if tamper is not None else (hint(lang, "rpt_hint_pending_ven_tamper"),))),
-        sections=(Section(id="online", title=t("rpt_ven_sec_online"), intro=t("rpt_ven_online_intro"),
-                          blocks=(state_share, online_table, compat_share, compat_table)),
+        sections=(Section(id="online", title=t("rpt_ven_sec_state"),
+                          blocks=(state_share, modes_share(lang, t("rpt_wk_chart_modes"), sum(groups.values(), Counter()),
+                                                           t("rpt_ven_none_hosts")), online_table, modes)),
                   Section(id="offline", title=t("rpt_ven_sec_offline"), intro=t("rpt_ven_offline_intro"),
                           blocks=(offline_table,)),
                   Section(id="sync", title=t("rpt_ven_sec_sync"), intro=t("rpt_ven_sync_intro"), blocks=(sync_table,)),
+                  Section(id="compat", title=t("rpt_ven_sec_compat"), intro=t("rpt_ven_online_intro"),
+                          blocks=(checked_table, compat_table)),
                   Section(id="versions", title=t("rpt_ven_sec_versions"), blocks=(versions, systems)),
-                  Section(id="modes", title=t("rpt_sec_sec_enforcement"),
-                          blocks=(modes_share(lang, t("rpt_wk_chart_modes"), sum(groups.values(), Counter()),
-                                              t("rpt_ven_none_hosts")), modes)),
                   *((Section(id="tamper", title=t("rpt_ven_sec_tamper"), intro=t("rpt_ven_tamper_intro"),
                              blocks=tamper_blocks),) if tamper is not None else ())))

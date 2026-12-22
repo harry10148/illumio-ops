@@ -22,7 +22,6 @@ def test_every_word_has_a_name_and_a_meaning_in_both_languages():
     for t in glossary.TERMS:
         for d in DICTS.values():
             assert d[t.name].strip() and d[t.meaning].strip(), t.id
-    assert set(glossary.FIRST_PAGE) <= set(glossary.BY_ID)
 
 
 @pytest.mark.parametrize(("text", "lang", "ids"), [
@@ -43,9 +42,7 @@ def test_a_meaning_brings_the_words_it_uses(lang):
     # Potentially Blocked is explained by the VEN (whose meaning uses the PCE) and Full; Selective by Deny Rule
     assert glossary.explained(["potentially_blocked", "selective"], lang) == [
         "ven", "pce", "potentially_blocked", "full", "selective", "deny_rule"]
-    # within a list, only that list's words come along (the VEN's meaning uses the PCE)
     assert glossary.explained(["ven"], lang) == ["ven", "pce"]
-    assert glossary.explained(["ven"], lang, within=("ven", "port")) == ["ven"]
 
 
 def _page(ctx, report_type, lang):
@@ -76,27 +73,17 @@ def _listed(piece: str) -> list[str]:
 @pytest.mark.parametrize("report_type", rich.GENERATED)
 def test_the_terms_listed_are_those_the_page_uses(ctx, report_type, lang):
     """Read from the rendered page: the closing part lists every word the rest of the page uses and the words their
-    meanings use — no other. The first page's box lists the words of its short list the first page uses."""
+    meanings use — no other, and nowhere else on the page (6.22.0: the first page's box said the same again)."""
     page = _page(ctx, report_type, lang)
     rest, section = _cut(page, '<section class="chapter" id="terms"', "</section>")
-    rest, box = _cut(rest, '<div class="terms-box"', "</dl></div>")
     if report_type not in glossary.GLOSSARY_TYPES:
-        assert section == box == "", "only the four types explain their words (6.19.0)"
+        assert section == "", "only the four types explain their words (6.19.0)"
         return
     names = {glossary.name(t.id, lang): t.id for t in glossary.TERMS}
     used = glossary.found(glossary.page_text(rest), lang)
     assert {"ven", "pce", "potentially_blocked"} <= used, "the sample no longer uses the words it is meant to"
     assert [names[n] for n in _listed(section)] == glossary.explained(used, lang)
-    first, _ = _cut(rest, '<section class="findings"', "</section>")  # the first page: up to the findings
-    first = first.split('<nav class="toc"', 1)[0].split('<section class="other-kpis"', 1)[0]
-    in_box = [names[n] for n in _listed(box)]
-    assert in_box and set(in_box) <= set(glossary.FIRST_PAGE)
-    import re
-    lead_names = set(re.findall(r'data-role="kpi-label">(.*?)</div><div class="lead-meaning"', page))
-    assert not set(_listed(box)) & lead_names, "a lead number's cell says what it counts: the box does not again"
-    assert in_box == [i for i in glossary.explained(glossary.found(glossary.page_text(first), lang), lang,
-                                                    within=glossary.FIRST_PAGE)
-                      if glossary.name(i, lang) not in lead_names]
+    assert page.count('data-role="terms"') == 1
 
 
 @pytest.mark.parametrize("lang", list(Language))

@@ -44,6 +44,12 @@ class RuleRef:
     consumers: tuple[ActorRef, ...]
     providers: tuple[ActorRef, ...]
     services: tuple[ServiceRef, ...]
+    ruleset_enabled: bool = True
+
+    @property
+    def in_effect(self) -> bool:
+        """Enabled, in an enabled ruleset: a disabled ruleset's rules open and block nothing, whatever they say."""
+        return self.enabled and self.ruleset_enabled
 
 
 _ACTOR_KEYS: tuple[tuple[str, ActorKind], ...] = (
@@ -79,6 +85,7 @@ def _rule(raw: Mapping[str, Any], rule_type: RuleAction, rs: Mapping[str, Any],
     return RuleRef(
         href=str(raw["href"]), rule_type=rule_type, enabled=bool(raw.get("enabled", True)),
         ruleset_name=str(rs.get("name") or ""), ruleset_href=str(rs.get("href") or ""),
+        ruleset_enabled=bool(rs.get("enabled", True)),
         # without the note illumio-ops writes there to mark its own schedule: that is not what the rule is called
         description=strip_notes(str(raw.get("description") or "")) or None,
         consumers=tuple(_actor(a, labels, names) for a in raw.get("consumers") or ()),

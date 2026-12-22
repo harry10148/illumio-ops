@@ -10,6 +10,7 @@ from loguru import logger
 
 from illumio_ops.domain.policy import RuleRef
 from illumio_ops.domain.report import (
+    Cell,
     Column,
     Finding,
     Kpi,
@@ -62,8 +63,8 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
     ok = usage is not None and not usage.unsupported
     used = sorted((r for r in allow if r.href in hits), key=lambda r: -hits[r.href].connections)
     # Without a recompute nothing is known to be unused (review #4).
-    unused = [r for r in allow if r.enabled and r.href not in hits] if ok else []
-    disabled = [r for r in allow if not r.enabled]
+    unused = [r for r in allow if r.in_effect and r.href not in hits] if ok else []
+    disabled = [r for r in allow if not r.in_effect]
     deny_hit = sorted((r for r in deny if r.href in hits), key=lambda r: -hits[r.href].connections)
     missing = (t("rpt_pu_failed", error=failure or "") if usage is None else t("rpt_pu_unsupported"))
 
@@ -103,29 +104,60 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
 
     hedge = (t("rpt_pu_unused_hedge", n=len(usage.truncated)) if usage and usage.truncated else None)
 
-    def rule_table(title: str, items: list[RuleRef], empty: str, *, counts: bool, note: str | None = None) -> TableBlock:
-        cols = [Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
+    def rule_table(title: str, items: list[RuleRef], empty: str, *, counts: bool, note: str | None = None,
+                   why_off: bool = False) -> TableBlock:
+        cols = [Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
                 Column(key="scope", label=t("rpt_pu_col_scope"))]
         if counts:
             cols += [Column(key="flows", label=t("rpt_col_flows"), kind="number"),
                      Column(key="connections", label=t("rpt_col_connections"), kind="number"),
                      Column(key="pairs", label=t("rpt_pu_col_pairs"))]
+        if why_off:
+            cols.append(Column(key="off", label=t("rpt_pu_col_off")))
         rows = tuple(
             (*rule_cells(r), *((hits[r.href].flows, hits[r.href].connections,
                                 "; ".join(f"{a or no_label} → {b or no_label}（{n:,}）"
-                                          for a, b, n in hits[r.href].top_pairs) or "—") if counts else ()))
+                                          for a, b, n in hits[r.href].top_pairs) or "—") if counts else ()),
+             *((t("rpt_pu_off_ruleset" if not r.ruleset_enabled else "rpt_pu_off_rule"),) if why_off else ()))
             for r in items[:ROWS])
         return TableBlock(title=title, columns=tuple(cols), rows=rows, total_rows=len(items),
                           empty_text=t(empty) if ok else missing,
                           limit_note=" ".join(x for x in (t("rpt_limit_top_n", n=ROWS) if len(items) > ROWS else None,
                                                           note) if x) or None)
 
-    used_blocks: tuple[TextBlock | TableBlock, ...] = (
-        (rule_table(t("rpt_pu_tbl_used"), used, "rpt_pu_none_used", counts=True, note=hedge),) if ok
-        else (TextBlock(paragraphs=(missing,)),))
+    used_table = rule_table(t("rpt_pu_tbl_used"), used, "rpt_pu_none_used", counts=True, note=hedge)
     unused_table = rule_table(t("rpt_pu_tbl_unused"), unused, "rpt_pu_none_unused", counts=False, note=hedge)
-    disabled_table = rule_table(t("rpt_pu_tbl_disabled"), disabled, "rpt_pu_none_disabled", counts=False)
+    disabled_table = rule_table(t("rpt_pu_tbl_disabled"), disabled, "rpt_pu_none_disabled", counts=False,
+                                why_off=True)
     deny_table = rule_table(t("rpt_pu_tbl_deny"), deny_hit, "rpt_pu_none_deny", counts=True, note=hedge)
+    # The page's one table of the rules: what became of each, by the recompute and by the PCE's own count (the same rules
+    # were listed under both until 6.21.0). The ones to review first, then the ones in use, the most used first.
+    def times(r: RuleRef) -> Cell:
+        if not r.in_effect:  # disabled: a 0 is all it can have
+            return "—"
+        if r.href not in hits_chapter.by_rule:
+            return t("rpt_pu_not_provisioned")
+        n = hits_chapter.by_rule[r.href]
+        return t("rpt_pu_no_record") if n is None else n
+    fates = (*((r, "rpt_pu_state_unused") for r in unused), *((r, "rpt_pu_state_used") for r in used),
+             *((r, "rpt_pu_state_deny") for r in deny_hit),
+             *((r, "rpt_pu_off_ruleset" if not r.ruleset_enabled else "rpt_pu_off_rule") for r in disabled))
+    rules_table = TableBlock(
+        title=t("rpt_pu_tbl_rules"),
+        columns=(Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
+                 Column(key="scope", label=t("rpt_pu_col_scope")), Column(key="state", label=t("rpt_pu_col_state")),
+                 Column(key="connections", label=t("rpt_col_connections"), kind="number"),
+                 *((Column(key="rhc", label=t("rpt_pu_col_rhc"), kind="number"),) if hits_chapter.counted else ())),
+        rows=tuple((*rule_cells(r), t(state), hits[r.href].connections if r.href in hits else 0 if r.in_effect else None,
+                    *((times(r),) if hits_chapter.counted else ())) for r, state in fates[:ROWS]),
+        total_rows=len(fates), empty_text=t("rpt_pu_none_rules"),
+        limit_note=" ".join(x for x in (t("rpt_limit_top_n", n=ROWS) if len(fates) > ROWS else None, hedge) if x) or None)
+    listed = tuple(b.model_copy(update={"xlsx_only": True}) for b in (used_table, unused_table, disabled_table, deny_table))
+    rules_blocks: tuple[TextBlock | TableBlock, ...] = (rules_table, *listed) if ok else (
+        TextBlock(paragraphs=(missing,)), *((listed[2],) if usage else ()))
+    hits_section = hits_chapter.section if ok else hits_chapter.section.model_copy(update={"blocks": tuple(
+        b.model_copy(update={"xlsx_only": False}) if isinstance(b, TableBlock) else b  # no other list of rules then
+        for b in hits_chapter.section.blocks)})
     no_rule = usage.no_rule if ok and usage else []
     no_rule_table = TableBlock(
         title=t("rpt_pu_tbl_no_rule"),
@@ -157,6 +189,10 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
         part_missing()  # counts of a part of the traffic: not the next period's "previous"
     if usage and usage.undetermined_connections:
         quality.append(t("rpt_pu_quality_undetermined", n=f"{usage.undetermined_connections:,}"))
+    if usage and usage.built_in_connections:
+        quality.append(t("rpt_pu_quality_built_in", n=f"{usage.built_in_connections:,}"))
+    if usage and usage.no_ven_connections:
+        quality.append(t("rpt_pu_quality_no_ven", n=f"{usage.no_ven_connections:,}"))
     quality.extend(hits_chapter.data_quality)
     if usage:
         quality.append(t("rpt_quality_analysis_at", at=fmt_time(usage.computed_at.isoformat(), inp.tz)))
@@ -170,14 +206,9 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
                               t("rpt_pu_how_terms"),
                               # what "hit", "0 hits" and "no record" mean, where the chapter has tables that say them
                               *((t("rpt_rhc_how_terms"),) if hits_chapter.counted else ()))),)),
-                  Section(id="pending", title=t("rpt_pu_sec_pending"), intro=t("rpt_pu_pending_intro"),
-                          blocks=pending_blocks),
-                  Section(id="used", title=t("rpt_pu_sec_used"), intro=t("rpt_pu_used_intro"), blocks=used_blocks),
-                  Section(id="unused", title=t("rpt_pu_sec_unused"), intro=t("rpt_pu_unused_intro"),
-                          blocks=(unused_table,)),
-                  hits_chapter.section,
-                  Section(id="disabled", title=t("rpt_pu_sec_disabled"), intro=t("rpt_pu_disabled_intro"),
-                          blocks=(disabled_table,)),
-                  Section(id="deny", title=t("rpt_pu_sec_deny"), intro=t("rpt_pu_deny_intro"), blocks=(deny_table,)),
+                  Section(id="rules", title=t("rpt_pu_sec_rules"), intro=t("rpt_pu_rules_intro"), blocks=rules_blocks),
                   Section(id="no_rule", title=t("rpt_pu_sec_no_rule"), intro=t("rpt_pu_no_rule_intro"),
-                          blocks=(no_rule_table,)), *visibility_sections(inp)))
+                          blocks=(no_rule_table,)),
+                  hits_section,
+                  Section(id="pending", title=t("rpt_pu_sec_pending"), intro=t("rpt_pu_pending_intro"),
+                          blocks=pending_blocks), *visibility_sections(inp)))

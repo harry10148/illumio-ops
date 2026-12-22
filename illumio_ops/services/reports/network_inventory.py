@@ -188,8 +188,10 @@ def build_inventory_content(inp: BuildInput, *, no_flows: str, filter_note: str)
     hygiene_intro = t("rpt_inv_hygiene_intro", keys=", ".join(keys))
     hygiene_blocks = ((TextBlock(paragraphs=(filter_note,)),) if not host_numbers_supported else (hygiene_table,))
     hygiene = Section(id="label_hygiene", title=t("rpt_inv_sec_hygiene"), intro=hygiene_intro,
-                      blocks=(*hygiene_blocks, TextBlock(paragraphs=(t("rpt_inv_unlabeled_flows",
-                                                                         n=f"{mix.unlabeled_app_flows:,}"),)),
+                      # without a word when every label is there: finish.py then folds the chapter into one line
+                      blocks=(*hygiene_blocks, *((TextBlock(paragraphs=(t("rpt_inv_unlabeled_flows",
+                                                                           n=f"{mix.unlabeled_app_flows:,}"),)),)
+                                                 if mix.unlabeled_app_flows else ()),
                               conflicts,
                               # what the table means only when it has rows: under "none" it pointed at nothing
                               *((TextBlock(paragraphs=(t("rpt_inv_conflicts_note"),)),) if found.rows else ())))

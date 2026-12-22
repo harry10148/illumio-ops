@@ -133,6 +133,8 @@ def test_the_upgrade_tells_stored_records_by_their_look_and_queues_every_day(tmp
         c.execute("ALTER TABLE flows DROP COLUMN ingest")
         c.execute("ALTER TABLE flows DROP COLUMN client_type")
         c.execute("ALTER TABLE flows DROP COLUMN boundary_decision")
+        for column in ("own_decision", "own_boundary"):
+            c.execute(f"ALTER TABLE flows DROP COLUMN {column}")
         c.execute("ALTER TABLE workloads DROP COLUMN networks_json")
         c.execute("DROP TABLE counting_change")
         c.execute("DROP TABLE detector_change")
@@ -204,6 +206,8 @@ def test_the_upgrade_marks_the_pivot_chain_changed_only_where_it_had_made_detect
                 confidence_json="{}")], dedup={"pivot_chain": timedelta(days=1)}, late=False, at=NOW)
         c.execute("DROP TABLE detector_change")
         c.execute("ALTER TABLE flows DROP COLUMN boundary_decision")
+        for column in ("own_decision", "own_boundary"):
+            c.execute(f"ALTER TABLE flows DROP COLUMN {column}")
         _without_settling(c)
         c.execute("PRAGMA user_version = 21")
         c.commit()

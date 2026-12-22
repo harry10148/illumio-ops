@@ -14571,6 +14571,11 @@
               "rule_type": {
                 "$ref": "#/$defs/RuleAction"
               },
+              "ruleset_enabled": {
+                "default": true,
+                "title": "Ruleset Enabled",
+                "type": "boolean"
+              },
               "ruleset_href": {
                 "title": "Ruleset Href",
                 "type": "string"
@@ -22618,6 +22623,11 @@
               "rule_type": {
                 "$ref": "#/$defs/RuleAction"
               },
+              "ruleset_enabled": {
+                "default": true,
+                "title": "Ruleset Enabled",
+                "type": "boolean"
+              },
               "ruleset_href": {
                 "title": "Ruleset Href",
                 "type": "string"
@@ -23410,6 +23420,11 @@
               },
               "rule_type": {
                 "$ref": "#/$defs/RuleAction"
+              },
+              "ruleset_enabled": {
+                "default": true,
+                "title": "Ruleset Enabled",
+                "type": "boolean"
               },
               "ruleset_href": {
                 "title": "Ruleset Href",
@@ -24708,6 +24723,11 @@
               },
               "rule_type": {
                 "$ref": "#/$defs/RuleAction"
+              },
+              "ruleset_enabled": {
+                "default": true,
+                "title": "Ruleset Enabled",
+                "type": "boolean"
               },
               "ruleset_href": {
                 "title": "Ruleset Href",
@@ -26200,6 +26220,11 @@
               },
               "rule_type": {
                 "$ref": "#/$defs/RuleAction"
+              },
+              "ruleset_enabled": {
+                "default": true,
+                "title": "Ruleset Enabled",
+                "type": "boolean"
               },
               "ruleset_href": {
                 "title": "Ruleset Href",
@@ -51237,6 +51262,11 @@
               },
               "rule_type": {
                 "$ref": "#/$defs/RuleAction"
+              },
+              "ruleset_enabled": {
+                "default": true,
+                "title": "Ruleset Enabled",
+                "type": "boolean"
               },
               "ruleset_href": {
                 "title": "Ruleset Href",

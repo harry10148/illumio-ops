@@ -52,9 +52,9 @@ DECISION_TERMS = {
 # brackets, in both languages. A sentence keeps the PCE's word as it is. Potentially Blocked is the exception (user
 # 2026-11-14): its name is the PCE's word alone, everywhere, with no plain words beside it.
 DECISION_NAMES = {
-    "rpt_sec_kpi_allowed_pct": "Allowed", "rpt_sec_kpi_pb_flows": "Potentially Blocked",
-    "rpt_sec_kpi_blocked_flows": "Blocked", "rpt_sec_sec_pb": "Potentially Blocked",
-    "rpt_sec_tbl_pb": "Potentially Blocked", "wb_pred_pb_by_boundary": "Potentially Blocked",
+    "rpt_sec_kpi_allowed_pct": "Allowed", "rpt_wk_kpi_pb_connections": "Potentially Blocked",
+    "rpt_sec_kpi_blocked": "Blocked",
+    "wb_pred_pb_by_boundary": "Potentially Blocked",
     "wb_pred_pb_by_override_deny": "Potentially Blocked", "wb_pred_blocked_by_boundary": "Blocked",
     "wb_pred_blocked_by_override_deny": "Blocked", "wb_pred_allowed_across_boundary": "Allowed",
     **{key: pce for key, pce in zip(DECISION_TERMS, ("Allowed", "Potentially Blocked", "Blocked"), strict=True)},
@@ -64,11 +64,11 @@ DECISION_NAMES = {
 def test_a_decision_is_named_in_plain_words_with_the_pce_word_beside():
     zh, en = dictionary(Language.ZH_TW), dictionary(Language.EN)
     assert {k: (zh[k], en[k]) for k in DECISION_TERMS} == DECISION_TERMS
-    assert zh["rpt_sec_kpi_pb_flows"] == "Potentially Blocked 的流量"
+    assert zh["rpt_wk_kpi_pb_connections"] == "Potentially Blocked 的連線"
     for key, pce in DECISION_NAMES.items():
         if pce == "Potentially Blocked":  # the PCE's word itself is the name; what follows it in brackets is the rule kind
             assert pce in zh[key] and "（Potentially Blocked" not in zh[key] and "blocked once" not in en[key], key
-            assert zh[key].replace(pce, "").strip() in ("", "的流量", "依目的端 app 與服務： 的連線", "（Deny Rule）", "（Override Deny）"), key
+            assert zh[key].replace(pce, "").strip() in ("", "的流量", "的連線", "依目的端 app 與服務： 的連線", "（Deny Rule）", "（Override Deny）"), key
         else:
             assert f"（{pce}" in zh[key] and zh[key] != pce, key  # the PCE's word in brackets, after the plain words
         assert pce in en[key], key

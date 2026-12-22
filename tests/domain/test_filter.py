@@ -60,10 +60,33 @@ def test_user_and_process_go_to_residual():
     s = spec(initiator_user="alice", service_process="sql*", text="db", exclude_system_accounts=True,
              decisions=(PolicyDecision.ALLOWED,), ports=(PortProto(port=445, proto=6),))
     payload, residual = to_pce_payload(s, max_results=10, query_name="q", label_hrefs={})
-    assert payload["policy_decisions"] == ["allowed"]
+    # the program and the user are on one end's record, whatever its own decision: every record is asked for, and the
+    # connection is checked once they are paired
+    assert payload["policy_decisions"] == []
+    assert residual.decisions == (PolicyDecision.ALLOWED,)
     assert payload["services"]["include"] == [{"port": 445, "proto": 6}]
     assert (residual.initiator_user, residual.service_process, residual.text) == ("alice", "sql*", "db")
-    assert residual.exclude_system_accounts is True and residual.decisions == () and residual.ports == ()
+    assert residual.exclude_system_accounts is True and residual.ports == ()
+
+
+def test_a_decision_asks_for_the_stricter_records_too():
+    """A connection's decision is the stricter of its two ends': it is checked once they are paired."""
+    payload, residual = to_pce_payload(spec(decisions=(PolicyDecision.ALLOWED,)), max_results=1, query_name="q",
+                                       label_hrefs={})
+    assert payload["policy_decisions"] == ["allowed", "potentially_blocked", "blocked"]
+    assert residual.decisions == (PolicyDecision.ALLOWED,)
+
+
+def test_a_blocked_connections_program_is_on_the_record_that_let_it_out():
+    payload, residual = to_pce_payload(spec(decisions=(PolicyDecision.BLOCKED,), initiator_process="ssh"), max_results=1,
+                                       query_name="q", label_hrefs={})
+    assert payload["policy_decisions"] == [] and residual.decisions == (PolicyDecision.BLOCKED,)
+
+
+def test_the_strictest_decision_and_every_decision_are_the_pces_to_answer():
+    for asked, pushed in (((PolicyDecision.BLOCKED,), ["blocked"]), ((), [])):
+        payload, residual = to_pce_payload(spec(decisions=asked), max_results=1, query_name="q", label_hrefs={})
+        assert payload["policy_decisions"] == pushed and residual.decisions == ()
 
 
 def test_cidr_stays_local_exact_ip_goes_to_pce():

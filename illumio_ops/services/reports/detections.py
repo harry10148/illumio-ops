@@ -10,7 +10,6 @@ from typing import Any
 from illumio_ops.domain.alert_devices import devices_of_detection
 from illumio_ops.domain.alertcategory import category_filter
 from illumio_ops.domain.report import (
-    BarBlock,
     Column,
     Kpi,
     ReportDocument,
@@ -60,12 +59,6 @@ _DELIVERY_NOT_NOTIFIED = frozenset({DeliveryStatus.GROUPED.value, DeliveryStatus
 def _host_rows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[sqlite3.Row]:
     return conn.execute("SELECT detector, fingerprint, subject_key, critical_asset FROM detections WHERE first_seen >= ? "
                         f"AND first_seen < ? AND {analysis.CURRENT}", (db_time(start), db_time(end))).fetchall()
-
-
-def _marked(row: sqlite3.Row, marks: list[sqlite3.Row]) -> bool:
-    return any(mark["detector"] == row["detector"] and
-               (mark["fingerprint"] == row["fingerprint"] if mark["fingerprint"] is not None
-                else mark["subject_key"] == row["subject_key"]) for mark in marks)
 
 
 def _period_alerts(ctx: AppContext, pce_url: str, org_id: str, start: datetime,
@@ -168,7 +161,7 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
         rows=tuple((detector_name(lang, kind), *kind_counts.get(kind, (0, 0)), len(by_kind_hosts[kind]),
                     sum(1 for row in all_detection_rows if row["detector"] == kind and row["critical_asset"]))
                    for kind in all_kinds),
-        total_rows=len(all_kinds), empty_text=none_text)
+        total_rows=len(all_kinds), empty_text=none_text, xlsx_only=True)
     kinds_key = "rpt_det_no_kinds_set_aside" if set_aside.total else "rpt_det_no_kinds"
     none_line = (TextBlock(paragraphs=(tr(lang, kinds_key, kinds=tr(lang, "rpt_list_sep").join(
         detector_name(lang, kind) for kind in empty_kinds)),)) if empty_kinds else None)
@@ -192,7 +185,7 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
          shown(str(row["subject_key"])),
          row["first_seen"], row["last_seen"], row["occurrences"],
          tr(lang, "rpt_yes") if row["critical_asset"] else tr(lang, "rpt_no"),
-         tr(lang, "rpt_yes") if _marked(row, marks) else tr(lang, "rpt_no"))
+         tr(lang, "rpt_yes") if detection_annotations.marked(row, marks) else tr(lang, "rpt_no"))
         for row in detection_rows)
     detail = TableBlock(
         title=tr(lang, "rpt_det_tbl_list"),
@@ -208,6 +201,35 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
         limit_note=tr(lang, "rpt_limit_top", shown=len(detection_rows), total=detection_total)
         if detection_total > len(detection_rows) else None,
         host_keys=host_keys(host=(host_key({}, str(row["subject_key"])) for row in detection_rows)),
+        host_section="connections", xlsx_only=True)
+    # The page's list: one row per kind and host, for the same host's same kind is one thing to look at (6.22.0: 93
+    # detections were 93 rows on .106, 25 of them of one host). detection_rows come most severe first, a critical
+    # asset before the others, so a group's first row is its most serious one and gives its example.
+    groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
+    for row in detection_rows:
+        groups.setdefault((str(row["detector"]), str(row["subject_key"])), []).append(row)
+    rank = {s.value: n for n, s in enumerate(_SEVERITIES)}
+    grouped = sorted(groups.values(), key=lambda rows: (
+        rank.get(str(rows[0]["severity"]), len(rank)), not any(r["critical_asset"] for r in rows), -len(rows),
+        str(rows[0]["detector"]), str(rows[0]["subject_key"])))
+    summary = TableBlock(
+        title=tr(lang, "rpt_det_tbl_grouped"),
+        columns=(Column(key="severity", label=tr(lang, "rpt_col_severity")),
+                 Column(key="kind", label=tr(lang, "rpt_col_detector")),
+                 Column(key="host", label=tr(lang, "rpt_col_subject"), kind="host"),
+                 Column(key="n", label=tr(lang, "rpt_det_col_new"), kind="number"),
+                 Column(key="last", label=tr(lang, "rpt_col_last_seen_so_far"), kind="time"),
+                 Column(key="what", label=tr(lang, "rpt_det_col_example")),
+                 Column(key="critical", label=tr(lang, "rpt_det_col_critical_assets"))),
+        rows=tuple((severity_name(lang, str(rows[0]["severity"])), detector_name(lang, str(rows[0]["detector"])),
+                    shown(str(rows[0]["subject_key"])), len(rows), max(str(r["last_seen"]) for r in rows),
+                    detection_sentence(lang, str(rows[0]["detector"]), str(rows[0]["summary_json"]),
+                                       shown(str(rows[0]["subject_key"]))),
+                    tr(lang, "rpt_yes") if any(r["critical_asset"] for r in rows) else "") for rows in grouped),
+        total_rows=len(grouped), empty_text=none_text,
+        limit_note=tr(lang, "rpt_det_grouped_read", shown=f"{len(detection_rows):,}", total=f"{detection_total:,}")
+        if detection_total > len(detection_rows) else None,
+        host_keys=host_keys(host=(host_key({}, str(rows[0]["subject_key"])) for rows in grouped)),
         host_section="connections")
 
     host_ranked = sorted(host_kinds.items(), key=lambda item: (-sum(item[1].values()), item[0]))[:TOP_HOSTS]
@@ -222,11 +244,14 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
         total_rows=len(host_kinds), empty_text=tr(lang, "rpt_det_hosts_none"),
         limit_note=tr(lang, "rpt_limit_top", shown=len(host_ranked), total=len(host_kinds))
         if len(host_kinds) > len(host_ranked) else None,
-        host_keys=host_keys(host=(host_key({}, key) for key, _ in host_ranked)), host_section="connections")
+        host_keys=host_keys(host=(host_key({}, key) for key, _ in host_ranked)), host_section="connections",
+        xlsx_only=True)
 
     alert_rows = []
     same_name = Counter(str(stats["name"]) for stats in rule_stats.values())
-    for rule_id, stats in sorted(rule_stats.items(), key=lambda item: (str(item[1]["name"]).casefold(), item[0])):
+    # the rules that fired first: the page prints those and counts the others
+    for rule_id, stats in sorted(rule_stats.items(), key=lambda item: (
+            -int(item[1]["fired"]), str(item[1]["name"]).casefold(), item[0])):
         severity_counts = stats["severity"]
         # a rule's id only tells apart two rules of the same name: otherwise it is noise beside the name
         label = str(stats["name"]) if same_name[str(stats["name"])] == 1 else f"{stats['name']} (…{rule_id[-6:]})"
@@ -234,6 +259,7 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
                                                for s in _SEVERITIES if severity_counts.get(s.value))
         alert_rows.append((label, stats["fired"], spread or "—", stats["known"],
                            stats["sent"], stats["failed"], stats["not_notified"], stats["pending"]))
+    fired_rules = sum(1 for r in alert_rows if r[1])
     history = TableBlock(
         title=tr(lang, "rpt_det_tbl_rules"),
         columns=(Column(key="rule", label=tr(lang, "rpt_det_col_rule")),
@@ -244,7 +270,10 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
                  Column(key="failed", label=tr(lang, "rpt_det_col_failed"), kind="number"),
                  Column(key="not_notified", label=tr(lang, "rpt_det_col_not_notified"), kind="number"),
                  Column(key="pending", label=tr(lang, "rpt_det_col_pending"), kind="number")),
-        rows=tuple(alert_rows), total_rows=len(alert_rows), empty_text=tr(lang, "rpt_det_rules_none"))
+        rows=tuple(alert_rows), total_rows=len(alert_rows), empty_text=tr(lang, "rpt_det_rules_none"),
+        html_rows=fired_rules if fired_rules < len(alert_rows) else None, html_rows_always=True,
+        html_note=(tr(lang, "rpt_det_rules_quiet" if fired_rules else "rpt_det_rules_all_quiet",
+                      n=len(alert_rows) - fired_rules) if fired_rules < len(alert_rows) else None))
 
     local_start = inp.start.astimezone(inp.tz).date()
     local_end = inp.end.astimezone(inp.tz).date()
@@ -254,8 +283,11 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
     while day < local_end:
         days.append((day.isoformat(), by_day.get(day, 0)))
         day += timedelta(days=1)
-    day_spread = BarBlock(title=tr(lang, "rpt_det_chart_days"), points=tuple(days),
-                          empty_text=tr(lang, "rpt_det_alerts_none"))
+    day_spread = TableBlock(
+        title=tr(lang, "rpt_det_chart_days"), columns=(
+            Column(key="day", label=tr(lang, "rpt_det_col_day")),
+            Column(key="n", label=tr(lang, "rpt_det_col_fired"), kind="number")),
+        rows=tuple(days), total_rows=len(days), empty_text=tr(lang, "rpt_det_alerts_none"), xlsx_only=True)
 
     channel_settings = settings.alerts.channels
     failed_rows = []
@@ -319,13 +351,17 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
     # than kept empty (an empty chapter is listed as "computed, nothing this period"). The report's first page says
     # once why (rpt_lat_caveat_no_detections); the alerts and their deliveries were measured and stay.
     measured_sections = () if unmeasured else (
-        Section(id="by_kind", title=tr(lang, "rpt_det_sec_by_kind"),
-                blocks=tuple(b for b in (none_line, by_kind) if b is not None)),
-        Section(id="detection_list", title=tr(lang, "rpt_det_sec_list"), blocks=(detail,)),
-        Section(id="how_judged", title=tr(lang, "rpt_det_sec_how"), intro=tr(lang, "rpt_det_how_intro"),
-                blocks=(how_judged(lang, [k for k in all_kinds if kind_counts.get(k, (0, 0))[0]]),)),
-        Section(id="hosts", title=tr(lang, "rpt_det_sec_hosts"), blocks=(host_table,)),
+        Section(id="detection_list", title=tr(lang, "rpt_det_sec_list"),
+                blocks=(summary, *((none_line,) if none_line is not None and detection_total else ()), detail, by_kind,
+                        host_table)),
     )
+    # How each kind is judged explains the report: with the closing part. The kinds seen; every kind while the baseline
+    # fills, for the data note then sends the reader here to find the ones that do not judge yet.
+    waiting = detection_mode and (lateral.baseline_backfilling or not lateral.baseline_full())
+    explained = [k for k in all_kinds if waiting or kind_counts.get(k, (0, 0))[0]]
+    closing = () if unmeasured or not explained else (
+        Section(id="how", title=tr(lang, "rpt_det_sec_how"), intro=tr(lang, "rpt_det_how_intro"),
+                blocks=(how_judged(lang, explained),)),)
 
     return ReportDocument(
         report_type=ReportType.LATERAL_POSTURE, lang=lang, title=tr(lang, "rpt_title_lateral_posture"),
@@ -338,4 +374,5 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
             Section(id="alert_history", title=tr(lang, "rpt_det_sec_alerts"),
                     blocks=(history, day_spread, TextBlock(paragraphs=(tr(lang, "rpt_det_delivery_unit"),)))),
             Section(id="failed_deliveries", title=tr(lang, "rpt_det_sec_failed"), blocks=(failed_table,)),
+            *closing,
         ))

@@ -689,6 +689,7 @@ enabled: boolean
 href: string
 providers: ActorRef[]
 rule_type: RuleAction
+ruleset_enabled?: boolean
 ruleset_href: string
 ruleset_name: string
 services: ServiceRef[]

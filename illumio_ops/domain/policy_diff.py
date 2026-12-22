@@ -35,6 +35,7 @@ class Change(BaseModel):
     active: str
     rule_type: str = ""  # rules: allow | deny | override_deny
     rule_count: int | None = None  # an added or removed rule set: how many rules it brings or takes
+    deny_count: int = 0  # an added rule set, or one the draft enables: the Deny Rules it puts in force
     scope_expanded: bool = False
     risk: Risk = ""
 
@@ -122,6 +123,11 @@ def _rule_set_view(rs: Mapping[str, Any]) -> dict[str, str]:
             "description": str(rs.get("description") or ""), "rule_count": str(sum(1 for _ in _rules(rs)))}
 
 
+def _denies(rs: Mapping[str, Any]) -> int:
+    """The Deny Rules the rule set has in force."""
+    return sum(1 for r, kind, _ in _rules(rs) if kind != "allow" and r.get("enabled", True)) if rs.get("enabled", True) else 0
+
+
 def _by_id(items: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     return {_id(x["href"]): x for x in items or [] if isinstance(x, dict) and x.get("href")}
 
@@ -134,7 +140,8 @@ def diff_rule_sets(draft: Sequence[Mapping[str, Any]], active: Sequence[Mapping[
         rs = d_idx[rid]
         out.append(Change(kind="rule_set", change="added", ruleset=str(rs.get("name") or ""),
                           name=str(rs.get("name") or ""), ref=rid, href=rs["href"], field="*",
-                          draft=str(rs.get("name") or ""), active="", rule_count=sum(1 for _ in _rules(rs))))
+                          draft=str(rs.get("name") or ""), active="", rule_count=sum(1 for _ in _rules(rs)),
+                          deny_count=_denies(rs)))
     for rid in sorted(a_idx.keys() - d_idx.keys()):
         rs = a_idx[rid]
         out.append(Change(kind="rule_set", change="removed", ruleset=str(rs.get("name") or ""),
@@ -145,7 +152,8 @@ def diff_rule_sets(draft: Sequence[Mapping[str, Any]], active: Sequence[Mapping[
         rs_name = str(d_rs.get("name") or a_rs.get("name") or "")
         dv, av = _rule_set_view(d_rs), _rule_set_view(a_rs)
         out.extend(Change(kind="rule_set", change="modified", ruleset=rs_name, name=rs_name, ref=rid,
-                          href=d_rs["href"], field=f, draft=dv[f], active=av[f])
+                          href=d_rs["href"], field=f, draft=dv[f], active=av[f],
+                          deny_count=_denies(d_rs) if f == "enabled" else 0)
                    for f in _RULE_SET_FIELDS if dv[f] != av[f])
         d_rules = {k: (r, t) for r, t, k in _rules(d_rs)}
         a_rules = {k: (r, t) for r, t, k in _rules(a_rs)}
@@ -155,7 +163,8 @@ def diff_rule_sets(draft: Sequence[Mapping[str, Any]], active: Sequence[Mapping[
         for k in sorted(d_rules.keys() - a_rules.keys()):
             r, t = d_rules[k]
             out.append(Change(kind="rule", change="added", ruleset=rs_name, name=label(r, k), ref=k, href=r["href"],
-                              field="*", draft=t, active="", rule_type=t))
+                              field="*", draft=t, active="", rule_type=t,
+                              deny_count=int(t != "allow" and r.get("enabled", True) and d_rs.get("enabled", True))))
         for k in sorted(a_rules.keys() - d_rules.keys()):
             r, t = a_rules[k]
             out.append(Change(kind="rule", change="removed", ruleset=rs_name, name=label(r, k), ref=k,
@@ -164,7 +173,9 @@ def diff_rule_sets(draft: Sequence[Mapping[str, Any]], active: Sequence[Mapping[
             (dr, dt), (ar, at) = d_rules[k], a_rules[k]
             dv2, av2 = _rule_view(dr, dt, names), _rule_view(ar, at, names)
             out.extend(Change(kind="rule", change="modified", ruleset=rs_name, name=label(dr, k), ref=k,
-                              href=dr["href"], field=f, draft=dv2[f], active=av2[f], rule_type=dt)
+                              href=dr["href"], field=f, draft=dv2[f], active=av2[f], rule_type=dt,
+                              deny_count=int(f == "enabled" and dt != "allow" and dv2[f] == "True"
+                                             and bool(d_rs.get("enabled", True))))
                        for f in _RULE_FIELDS if dv2[f] != av2[f])
     return out
 
@@ -256,6 +267,8 @@ def object_refs(active_rule_sets: Sequence[Mapping[str, Any]]) -> dict[str, int]
 
 
 def _risk(c: Change, refs: Mapping[str, int]) -> Risk:
+    if c.deny_count:
+        return "high"  # connections that pass now are blocked once it is provisioned
     if c.kind in ("rule_set", "rule"):
         if c.change == "modified" and c.field == "enabled":
             if c.draft == "False" and c.active == "True":

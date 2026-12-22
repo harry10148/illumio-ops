@@ -74,7 +74,6 @@ from illumio_ops.store.flowdb.db import db_day
 TOP = 20
 APP = "app"  # the app label key
 UNCOVERED = (PolicyDecision.POTENTIALLY_BLOCKED, PolicyDecision.BLOCKED)
-PB_ONLY = (PolicyDecision.POTENTIALLY_BLOCKED,)
 MODES = ("full", "selective", "visibility_only", "idle")
 _CATEGORY_ORDER = {c: i for i, c in enumerate(CATEGORY_KEYS)}
 _PART_KEYS = {"enforcement": "rpt_sec_part_enforcement", "policy": "rpt_sec_part_policy",
@@ -92,12 +91,12 @@ _GRADE_KEYS = {"A": ("rpt_rdy_range_a", "rpt_sec_means_a"), "B": ("rpt_rdy_range
                "F": ("rpt_rdy_range_f", "rpt_sec_means_f")}
 _KPI_KEYS = {
     "maturity": "rpt_sec_kpi_maturity", "enforced_hosts_pct": "rpt_sec_kpi_enforced_hosts",
-    "allowed_pct": "rpt_sec_kpi_allowed_pct", "pb_flows": "rpt_sec_kpi_pb_flows",
-    "blocked_flows": "rpt_sec_kpi_blocked_flows", "unmanaged_connections": "rpt_sec_kpi_unmanaged_connections",
+    "allowed_pct": "rpt_sec_kpi_allowed_pct", "pb_connections": "rpt_wk_kpi_pb_connections",
+    "blocked_connections": "rpt_sec_kpi_blocked", "unmanaged_connections": "rpt_sec_kpi_unmanaged_connections",
     "admin_open_connections": "rpt_sec_kpi_admin_open", "critical_high_findings": "rpt_sec_kpi_critical_high",
     "ransomware_protected_pct": "rpt_sec_kpi_ransomware_protected",
 }
-_FLOW_KPIS = ("allowed_pct", "pb_flows", "blocked_flows", "unmanaged_connections", "admin_open_connections")
+_FLOW_KPIS = ("allowed_pct", "pb_connections", "blocked_connections", "unmanaged_connections", "admin_open_connections")
 
 
 def points(part: str, share: float) -> str:
@@ -117,8 +116,8 @@ def _flow_kpis(t: FlowTotals) -> dict[str, float | int | None]:
     by = {d.decision: d for d in t.by_decision}
     allowed = by["allowed"].connections if "allowed" in by else 0
     return {"allowed_pct": round(100 * allowed / t.decided_connections, 1) if t.decided_connections else None,
-            "pb_flows": by["potentially_blocked"].flows if "potentially_blocked" in by else 0,
-            "blocked_flows": by["blocked"].flows if "blocked" in by else 0,
+            "pb_connections": by["potentially_blocked"].connections if "potentially_blocked" in by else 0,
+            "blocked_connections": by["blocked"].connections if "blocked" in by else 0,
             "unmanaged_connections": t.from_unmanaged_connections, "admin_open_connections": t.admin_open_connections}
 
 
@@ -255,15 +254,16 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
                  fixed=f"{fixed:.0f}" if fixed is not None else "—")
     # Why a number is not there: no traffic at all, or traffic of which none carries a decision.
     no_decided = t("rpt_no_decided_flows")
+    listed_in = t("rpt_title_traffic")  # the report that lists the flows without a decision
     notes: dict[str, str | None] = {k: (None if values[k] is not None else no_decided if totals.flows else no_flows)
                                     for k in _FLOW_KPIS}
     if totals.undecided.flows:  # these two count decided connections: say where the others are
-        notes.update(dict.fromkeys(("unmanaged_connections", "admin_open_connections"), t("rpt_kpi_decided_only")))
+        notes.update(dict.fromkeys(("unmanaged_connections", "admin_open_connections"), t("rpt_kpi_decided_only_elsewhere", report=listed_in)))
     # of the Potentially Blocked flows, the ones the PCE said a Deny Rule decided: beside the number, and beside the
     # chapter's suggested rules, which do not fit them (a rule already says to block them)
     pb_totals = next((d for d in totals.by_decision if d.decision == "potentially_blocked"), None)
-    if pb_totals is not None and notes.get("pb_flows") is None:
-        notes["pb_flows"] = pb_deny_sentence(lang, pb_totals.deny_flows, pb_totals.unsure_flows, connections=False)
+    if pb_totals is not None and notes.get("pb_connections") is None:
+        notes["pb_connections"] = pb_deny_sentence(lang, pb_totals.deny_connections, pb_totals.unsure_connections, connections=True)
     pb_deny_said = (pb_deny_sentence(lang, pb_totals.deny_connections, pb_totals.unsure_connections, connections=True)
                     if pb_totals is not None else None)
     maturity_said = no_flows if not totals.flows else maturity_note() if score.grade else t("rpt_sec_maturity_none")
@@ -280,7 +280,7 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     higher = {"maturity", "enforced_hosts_pct", "allowed_pct", "ransomware_protected_pct"}
     # more connections blocked is no worse: hosts moved to Full block what no rule allows, as they should (6.19.1;
     # the score no longer counts blocked connections against the policy part either)
-    neutral = {"blocked_flows"}
+    neutral = {"blocked_connections"}
     previous: dict[str, float | int | None] = dict(before or {})
     if hosts_before is not None:
         previous["enforced_hosts_pct"] = _full_pct(hosts_before.modes.get("full", 0), hosts_before.hosts)
@@ -336,21 +336,24 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
                  Column(key="share_connections", label=t("rpt_col_share_connections"))),
         rows=tuple((t(DECISION_KEYS[d.decision]), d.flows, pct(d.flows, totals.decided_flows), d.connections,
                     pct(d.connections, totals.decided_connections)) for d in decided),
-        total_rows=len(decided), empty_text=no_decided if totals.flows else no_flows)
+        total_rows=len(decided), empty_text=no_decided if totals.flows else no_flows,
+        xlsx_only=bool(decided))  # the bar above says the same numbers
     # Lateral movement has its own report: one sentence here names it. It stands with a chapter that has something
     # to show; in a period without traffic the chapter stays what it was, a table with no rows (finish folds it).
     see_lateral = TextBlock(paragraphs=(t("rpt_sec_see_lateral", report=t("rpt_title_lateral_posture")),))
     decisions_bar = decisions_share(lang, t("rpt_wk_chart_decisions"), ((d.decision, d.connections) for d in decided),
                                     totals.undecided.connections if totals.flows else 0, no_flows)
     coverage_blocks: tuple[TableBlock | TextBlock | ShareBlock, ...] = (
-        *((see_lateral,) if totals.flows else ()), decisions_bar, coverage)
+        decisions_bar, coverage)
     if decided:  # both shares are of decided flows; without one there is no share to say
         into = sum(d.into_managed for d in decided)
         out = sum(d.from_managed for d in decided)
         coverage_blocks += (TextBlock(paragraphs=(t(
             "rpt_sec_direction_coverage", inbound=pct(by["allowed"].into_managed if "allowed" in by else 0, into),
             outbound=pct(by["allowed"].from_managed if "allowed" in by else 0, out)),)),)
-    coverage_blocks += flowsections.decided_note(lang, totals.undecided)
+    coverage_blocks += flowsections.decided_note(lang, totals.undecided, elsewhere=listed_in)
+    if totals.flows:
+        coverage_blocks += (see_lateral,)
 
     # ── traffic no rule covers ──────────────────────────────────────────────
     def two_labels(title: str, decisions: tuple[PolicyDecision, ...], second: GroupBy,
@@ -366,7 +369,6 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
              metric: SegmentMetric = SegmentMetric.CONNECTIONS) -> str | None:
         """A section's ranking opened in the workbench: the segment flowsections.ranking runs for it."""
         return flowsections.link(inp, decisions=decisions, metric=metric, limit=TOP, group_by=group_by)
-    by_app_src = GroupBy(dimension=SegmentDimension.SRC_LABEL, label_key=APP)
     by_app_dst = GroupBy(dimension=SegmentDimension.DST_LABEL, label_key=APP)
     by_service = GroupBy(dimension=SegmentDimension.SERVICE)
     no_label = t("rpt_no_label")
@@ -382,12 +384,24 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         return t("rpt_sec_advice_same_app") if src == dst else t("rpt_sec_advice_cross_app")
     uncovered = uncovered_base.model_copy(update={
         "columns": (*uncovered_base.columns, Column(key="advice", label=t("rpt_col_action"))),
-        "rows": tuple((*r, advice(r[0], r[1])) for r in uncovered_base.rows)})
+        "rows": tuple((*r, advice(r[0], r[1])) for r in uncovered_base.rows), "xlsx_only": True})
     port_gaps = flowsections.ranking(
         inp, title=t("rpt_sec_tbl_port_gaps"), decisions=UNCOVERED, metric=SegmentMetric.CONNECTIONS, limit=TOP,
         group_by=(GroupBy(dimension=SegmentDimension.SERVICE),),
         columns=(Column(key="service", label=t("rpt_col_service")),
+                 Column(key="n", label=t("rpt_col_connections"), kind="number"))).model_copy(update={"xlsx_only": True})
+    # The one the page prints: where the connections go and on which service is what a rule is written from. The same
+    # connections by pair of apps and by port are in the XLSX (three tables of one set of connections until 6.21.0).
+    needed_base = flowsections.ranking(
+        inp, title=t("rpt_sec_tbl_needed"), decisions=UNCOVERED, metric=SegmentMetric.CONNECTIONS, limit=TOP,
+        group_by=(by_app_dst, by_service),
+        columns=(Column(key="dst", label=t("rpt_col_dst_label", key="app")),
+                 Column(key="service", label=t("rpt_col_service")),
                  Column(key="n", label=t("rpt_col_connections"), kind="number")))
+    needed = needed_base.model_copy(update={
+        "columns": (*needed_base.columns, Column(key="rule", label=t("rpt_col_suggested_rule"))),
+        "rows": tuple((*r, t("rpt_sec_pb_rule", app=r[0], service=r[1]) if r[0] != no_label
+                       else t("rpt_sec_pb_rule_unlabeled", service=r[1])) for r in needed_base.rows)})
 
     # ── enforcement progress ────────────────────────────────────────────────
     env_key = lc.settings.environment_label_key
@@ -405,19 +419,6 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         rows=tuple((name, sum(c.values()), *(c[m] for m in MODES), pct(c["full"], sum(c.values())))
                    for name, c in ordered),
         total_rows=len(ordered), empty_text=t("rpt_sec_no_hosts"))
-
-    # ── potentially blocked ─────────────────────────────────────────────────
-    pb_base = flowsections.ranking(
-        inp, title=t("rpt_sec_tbl_pb"), decisions=PB_ONLY, metric=SegmentMetric.CONNECTIONS, limit=TOP,
-        group_by=(GroupBy(dimension=SegmentDimension.DST_LABEL, label_key=APP),
-                  GroupBy(dimension=SegmentDimension.SERVICE)),
-        columns=(Column(key="dst", label=t("rpt_col_dst_label", key="app")),
-                 Column(key="service", label=t("rpt_col_service")),
-                 Column(key="n", label=t("rpt_col_connections"), kind="number")))
-    pb = pb_base.model_copy(update={
-        "columns": (*pb_base.columns, Column(key="rule", label=t("rpt_col_suggested_rule"))),
-        "rows": tuple((*r, t("rpt_sec_pb_rule", app=r[0], service=r[1]) if r[0] != no_label
-                       else t("rpt_sec_pb_rule_unlabeled", service=r[1])) for r in pb_base.rows)})
 
     # ── what is not there ───────────────────────────────────────────────────
     # The ransomware number rests on another analysis: it is left out until that analysis has a result, and one
@@ -450,26 +451,22 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
         period_end=inp.end, generated_at=inp.now, pce_label=inp.pce_label,
         kpis=(*kpis, *(rw_doc.kpis if rw_doc is not None else ())),
         findings=(*findings.as_findings(outcomes, lang), *(rw_doc.findings if rw_doc is not None else ())),
-        caveats=caveats_in_order(gaps=cov.caveats, undecided=flowsections.undecided_caveat(lang, saw)),
+        caveats=caveats_in_order(gaps=cov.caveats, undecided=flowsections.undecided_caveat(
+            lang, saw, elsewhere=listed_in)),
         sections=(
             Section(id="how", title=t("rpt_sec_sec_how"), intro=t("rpt_sec_how_intro"),
                     blocks=(parts_table, parts_rule, grades_table, *(rw_how.blocks if rw_how else ()))),
             Section(id="coverage", title=t("rpt_sec_sec_coverage"), intro=t("rpt_sec_coverage_intro"),
                     blocks=coverage_blocks),
-            # by app pair, then the same connections by port (its own chapter, "Ports with gaps", until 6.10.0);
-            # the chapter opens its first ranking in the workbench
-            Section(id="uncovered", title=t("rpt_sec_sec_uncovered"),
-                    intro=t("rpt_sec_uncovered_intro", section=t("rpt_sec_sec_pb")),
-                    blocks=(uncovered, port_gaps), workbench_link=link(UNCOVERED, by_app_src, by_app_dst)),
+            Section(id="uncovered", title=t("rpt_sec_sec_uncovered"), intro=t("rpt_sec_uncovered_intro"),
+                    blocks=(needed, *((TextBlock(paragraphs=(pb_deny_said,)),) if pb_deny_said else ()),
+                            uncovered, port_gaps),
+                    workbench_link=link(UNCOVERED, by_app_dst, by_service)),
             Section(id="enforcement", title=t("rpt_sec_sec_enforcement"), intro=t("rpt_sec_enforcement_intro"),
                     blocks=(modes_share(lang, t("rpt_wk_chart_modes"), Counter(
                         h.enforcement_mode if h.enforcement_mode in MODES else "unknown" for h in hosts),
                         t("rpt_sec_no_hosts")), enforcement)),
             *rw_sections,
-            Section(id="pb", title=t("rpt_sec_sec_pb"), intro=t("rpt_sec_pb_intro"),
-                    blocks=(pb, *((TextBlock(paragraphs=(pb_deny_said,)),) if pb_deny_said else ())),
-                    workbench_link=link(PB_ONLY, by_app_dst, by_service)),
-            *flowsections.monitor_only_section(inp, spec, saw, hosts=lc.hosts),
             *findings.unevaluated_section(_by_category(outcomes), lang,
                                           title=t("rpt_rules_sec_unevaluated"), intro=t("rpt_trf_findings_intro"),
                                           table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(totals.flows)),

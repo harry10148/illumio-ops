@@ -145,13 +145,23 @@ def test_percent_and_thousands_formatted():
     assert "45.2%" in text and "1,234" in text and "0.4525" not in text
 
 
-def test_mail_subject_carries_conclusion_and_caps_200():
+def test_a_mail_subject_is_a_title_dates_and_two_numbers():
+    """6.22.0: with the opening sentence in it the weekly subject was 183 characters. Every type has a brief whose
+    numbers it has; in Chinese, with numbers under a thousand, 45 at most (the longest title
+    alone is 16)."""
+    from illumio_ops.domain.conclusion import BRIEFS, REPORT_TITLE_KEYS
     from illumio_ops.services.reports.render_email import SUBJECT_MAX, render_email
-    doc = _doc([]).model_copy(update={"conclusion": "x" * 500})
-    subject = render_email(doc, tz=UTC).subject
-    assert len(subject) <= SUBJECT_MAX and subject.endswith("…")
-    short = render_email(_doc([]).model_copy(update={"conclusion": "Seven new connections"}), tz=UTC)
-    assert "Seven new connections" in short.subject and "Seven new connections" in short.text
+    assert set(BRIEFS) == set(CONCLUSION_KEYS) - {ReportType.CUSTOM}
+    for rt, forms in BRIEFS.items():
+        for keys, _ in forms:
+            doc = _doc([Kpi(key=k, label=k, value=123, previous=None) for k in keys], rt).model_copy(update={
+                "lang": Language.ZH_TW, "title": _tr(Language.ZH_TW)(REPORT_TITLE_KEYS[rt], {}), "conclusion": "x" * 500})
+            subject = render_email(doc, tz=UTC).subject
+            assert "123" in subject and "xx" not in subject and "{" not in subject, subject
+            assert len(subject) <= 45, (len(subject), subject)
+    long = _doc([]).model_copy(update={"title": "t" * 500})  # an operator's own title is the one part without a limit
+    subject = render_email(long, tz=UTC).subject
+    assert len(subject) == SUBJECT_MAX and subject.endswith("…")
 
 
 
@@ -224,37 +234,16 @@ def test_the_first_page_says_what_got_worse_and_what_better():
         "Compared with the previous period — No previous number to compare: Critical and high findings.")
 
 
-def test_the_first_page_opens_with_the_judgement_and_the_most_serious_finding():
-    """6.19.2: the 6.19.1 reader test read "maturity 47, unchanged" as "risk unchanged" and the traffic report as
-    totals with nothing to start from, in all three runs. The first page opens with what got worse and the most
-    serious finding, then the numbers and what to do; the words explained come last."""
+def test_the_first_page_opens_with_the_judgement_then_the_numbers_then_what_to_do():
+    """6.19.2: the 6.19.1 reader test read "maturity 47, unchanged" as "risk unchanged": what got worse comes first."""
     from illumio_ops.domain.report import Finding
     from illumio_ops.domain.values import Severity
-    from illumio_ops.services.reports.render_email import render_email
-    from illumio_ops.services.reports.render_html import render_html, worst_finding
-    kpis = [Kpi(key="critical_high_findings", label="Critical and high findings", value=3, previous=None,
-                better="lower"),
-            Kpi(key="pb_connections", label="Potentially Blocked connections", value=30, previous=10, better="lower")]
-    findings = (Finding(severity=Severity.HIGH, title="High one", why="w", action="a"),
-                Finding(severity=Severity.CRITICAL, title="Critical one", why="w", action="a", action_code="enforce",
-                        action_short="Move hosts to Full.", action_focus="Critical one: dc has the most."),
-                Finding(severity=Severity.CRITICAL, title="Second critical", why="w", action="a"))
-    doc = _doc(kpis, ReportType.WEEKLY_OVERVIEW).model_copy(update={"findings": findings})
-    assert worst_finding(doc) == "The most serious finding (Critical): Critical one: dc has the most."
+    from illumio_ops.services.reports.render_html import render_html
+    doc = _doc([Kpi(key="pb_connections", label="Potentially Blocked connections", value=30, previous=10, better="lower")],
+               ReportType.WEEKLY_OVERVIEW).model_copy(update={"findings": (
+                   Finding(severity=Severity.CRITICAL, title="Critical one", why="w", action="a", action_code="enforce",
+                           action_short="Move hosts to Full.", action_focus="Start with dc."),)})
     html = render_html(doc, tz=UTC)
-    at = [html.index(role) for role in ('data-role="verdict"', 'data-role="lead-kpis"', 'data-role="terms-box"')]
-    assert at == sorted(at)
-    verdict = html[at[0]:at[1]]
-    assert "Potentially Blocked connections up 20" in verdict and "Critical one: dc has the most." in verdict
-    assert "The most serious finding (Critical)" in render_email(doc, tz=UTC).text
-    # several high findings: the one named is the lead of the first thing to do, not the first in the list — the
-    # .135 preview named "nagios" above a first action on other hosts (6.19.2)
-    highs = (Finding(severity=Severity.HIGH, title="Accounts", why="w", action="a", action_code="accounts",
-                     action_short="Ask owners.", action_focus="Accounts: nagios has the most."),
-             *(Finding(severity=Severity.HIGH, title=f"Gap {i}", why="w", action="a", action_code="enforce",
-                       action_short="Move hosts to Full.", action_focus=f"Gap {i}: infra has the most.")
-               for i in (1, 2)))
-    assert worst_finding(doc.model_copy(update={"findings": highs})) == (
-        "The most serious finding (High): Gap 1: infra has the most.")
-    medium = doc.model_copy(update={"findings": (Finding(severity=Severity.MEDIUM, title="m", why="w", action="a"),)})
-    assert worst_finding(medium) == "" and worst_finding(doc.model_copy(update={"report_type": ReportType.AUDIT})) == ""
+    at = [html.index(role) for role in ('data-role="verdict"', 'data-role="lead-kpis"', 'data-role="top-actions"')]
+    assert at == sorted(at) and "Potentially Blocked connections up 20" in html[at[0]:at[1]]
+    assert "Start with dc." in html[at[2]:]

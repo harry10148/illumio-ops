@@ -15,6 +15,7 @@ from illumio_ops.domain.report import (
     Kpi,
     ReportDocument,
     Section,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -32,6 +33,7 @@ from illumio_ops.services.flowsource import (
 from illumio_ops.services.reports import findings, flowsections
 from illumio_ops.services.reports.common import (
     DECISION_KEYS,
+    decisions_share,
     pb_deny_sentence,
     port_text,
     tr,
@@ -106,9 +108,12 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
         rows=tuple((t(DECISION_KEYS[d.decision]), d.flows, pct(d.flows, totals.decided_flows), d.connections,
                     pct(d.connections, totals.decided_connections), d.into_managed, pct(d.into_managed, d.flows))
                    for d in decided),
-        total_rows=len(decided), empty_text=t("rpt_no_decided_flows") if totals.flows else no_flows)
-    decision_blocks: tuple[TableBlock | TextBlock | BarBlock, ...] = (
-        decisions, *flowsections.decided_note(lang, totals.undecided))
+        total_rows=len(decided), empty_text=t("rpt_no_decided_flows") if totals.flows else no_flows,
+        xlsx_only=bool(decided))  # the bar says the same numbers
+    decisions_bar = decisions_share(lang, t("rpt_wk_chart_decisions"), ((d.decision, d.connections) for d in decided),
+                                    totals.undecided.connections if totals.flows else 0, no_flows)
+    decision_blocks: tuple[TableBlock | TextBlock | BarBlock | ShareBlock, ...] = (
+        decisions_bar, *flowsections.decided_note(lang, totals.undecided), decisions)
     by_day = connections_by_day(inp.ctx, spec) if totals.flows else {}
     if len(by_day) > 1:  # a period seen on one day only has no trend to draw
         decision_blocks += (BarBlock(title=t("rpt_trf_bar_daily"), points=tuple((d[5:], n) for d, n in by_day.items()),
@@ -126,7 +131,8 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
         return flowsections.link(inp, metric=metric, limit=TOP, group_by=tuple(
             GroupBy(dimension=d, label_key=label_key if d in (SegmentDimension.SRC_LABEL, SegmentDimension.DST_LABEL)
                     else None) for d in dims))
-    labels = tuple(ranking(t(title, key=k), dim, t(col, key=k), label_key=k) for title, col, dim, k in (
+    # one end's label alone: the pairs of apps are the page's table, these are in the XLSX
+    labels = tuple(ranking(t(title, key=k), dim, t(col, key=k), label_key=k).model_copy(update={"xlsx_only": True}) for title, col, dim, k in (
         ("rpt_trf_tbl_src_label", "rpt_col_src_label", SegmentDimension.SRC_LABEL, "app"),
         ("rpt_trf_tbl_dst_label", "rpt_col_dst_label", SegmentDimension.DST_LABEL, "app"),
         ("rpt_trf_tbl_src_label", "rpt_col_src_label", SegmentDimension.SRC_LABEL, env_key),
@@ -140,11 +146,12 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
                  Column(key="share", label=t("rpt_col_share_connections"))),
         rows=tuple((PROTOCOLS.get(p.proto) or t("rpt_trf_proto_n", n=p.proto), p.flows, p.connections,
                     pct(p.connections, totals.connections)) for p in vol.by_proto),
-        total_rows=len(vol.by_proto), empty_text=no_flows)
+        total_rows=len(vol.by_proto), empty_text=no_flows, xlsx_only=True)
 
     def volume_table(title: str, rows: list[VolumeRow], total: int, last: Column, value: Callable[[VolumeRow], Cell],
-                     empty: str) -> TableBlock:
+                     empty: str, note: str | None = None) -> TableBlock:
         return TableBlock(
+            xlsx_only=True,
             title=title,
             columns=(Column(key="src", label=t("rpt_col_source")), Column(key="dst", label=t("rpt_col_destination")),
                      Column(key="service", label=t("rpt_col_service")),
@@ -152,7 +159,7 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
                      Column(key="connections", label=t("rpt_col_connections"), kind="number"), last),
             rows=tuple((r.src, r.dst, port_text(r.port, r.proto), r.bytes, r.connections, value(r)) for r in rows),
             total_rows=total, empty_text=empty,
-            limit_note=t("rpt_limit_top_n", n=TOP) if total > len(rows) else None)
+            limit_note=" ".join(x for x in (t("rpt_limit_top_n", n=TOP) if total > len(rows) else None, note) if x) or None)
 
     fc = field_coverage(inp.ctx, spec)
     bytes_intro = t("rpt_trf_bytes_intro", pct=f"{100 * fc.bytes / fc.total:.1f}" if fc.total else "0.0")
@@ -170,13 +177,13 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
                          Column(key="bytes", label=t("rpt_col_bytes"), kind="number")),
                 rows=tuple((a or t("rpt_no_label"), d or t("rpt_no_label"), n) for a, d, n in vol.by_app),
                 total_rows=vol.app_pairs, empty_text=t("rpt_trf_no_bytes"),
-                limit_note=t("rpt_limit_top_n", n=TOP) if vol.app_pairs > TOP else None),
-            TextBlock(paragraphs=(t("rpt_trf_rate_note", rated=f"{vol.with_rate:,}", total=f"{vol.with_bytes:,}",
-                                    max=f"{vol.max_mbps:.3f}") if vol.max_mbps is not None
-                                  else t("rpt_trf_rate_none", total=f"{vol.with_bytes:,}"),)),
+                limit_note=t("rpt_limit_top_n", n=TOP) if vol.app_pairs > TOP else None, xlsx_only=True),
             volume_table(t("rpt_trf_tbl_rate"), vol.by_rate, vol.with_rate,
                          Column(key="mbps", label=t("rpt_col_mbps")), lambda r: f"{r.mbps or 0:.3f}",
-                         t("rpt_trf_no_rate")),
+                         t("rpt_trf_no_rate"),
+                         t("rpt_trf_rate_note", rated=f"{vol.with_rate:,}", total=f"{vol.with_bytes:,}",
+                           max=f"{vol.max_mbps:.3f}") if vol.max_mbps is not None
+                         else t("rpt_trf_rate_none", total=f"{vol.with_bytes:,}")),
             volume_table(t("rpt_trf_tbl_per_conn"), vol.by_per_conn, vol.multi_conn,
                          Column(key="per_conn", label=t("rpt_col_bytes_per_conn"), kind="number"),
                          lambda r: r.bytes // max(r.connections, 1), t("rpt_trf_no_multi_conn")))
@@ -208,12 +215,9 @@ def build_traffic(inp: BuildInput) -> ReportDocument:
         data_quality=(*quality, *flowsections.users_notes(lang, fc), *flowsections.no_links_note(inp)),
         sections=(Section(id="decisions", title=t("rpt_trf_sec_decisions"), intro=t("rpt_trf_decisions_intro"),
                           blocks=decision_blocks),
-                  Section(id="labels", title=t("rpt_trf_sec_labels"), blocks=labels,
-                          workbench_link=link(SegmentDimension.SRC_LABEL, label_key=APP)),
-                  inventory.dependencies,
+                  inventory.dependencies.model_copy(update={"blocks": (*inventory.dependencies.blocks, *labels)}),
                   Section(id="services", title=t("rpt_trf_sec_services"),
-                          blocks=(services, protocols, TextBlock(paragraphs=(t("rpt_inv_services_intro"),)),
-                                  inventory.services),
+                          blocks=(services, inventory.services, protocols),
                           workbench_link=link(SegmentDimension.SERVICE)),
                   Section(id="bytes", title=t("rpt_trf_sec_bytes"), intro=bytes_intro, blocks=bytes_blocks,
                           workbench_link=link(SegmentDimension.SRC_HOST, SegmentDimension.DST_HOST,

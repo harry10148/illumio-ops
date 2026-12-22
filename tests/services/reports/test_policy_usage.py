@@ -82,10 +82,10 @@ def test_sections_and_kpis(ctx):
     doc = _build(ctx)
     k = {x.key: x.value for x in doc.kpis}
     assert (k["rules"], k["used"], k["unused"], k["disabled"], k["deny_hit"], k["no_rule"]) == (3, 1, 1, 1, 1, 9)
-    used = _table(doc, "used")
+    used = _table(doc, "rules", 1)
     assert used.rows[0][0] == "Web" and used.rows[0][3:5] == (2, 7) and "Web → DB" in used.rows[0][5]
-    assert [r[0] for r in _table(doc, "unused").rows] == ["Web"] and IDLE.rsplit("/", 1)[-1] in _table(doc, "unused").rows[0][1]
-    assert _table(doc, "deny").rows[0][0] == "Guard"
+    assert [r[0] for r in _table(doc, "rules", 2).rows] == ["Web"] and IDLE.rsplit("/", 1)[-1] in _table(doc, "rules", 2).rows[0][1]
+    assert _table(doc, "rules", 4).rows[0][0] == "Guard"
     assert _table(doc, "no_rule").rows[0][:2] == ("Batch", "DB")
 
 
@@ -109,19 +109,30 @@ def test_pending_changes_said(ctx, monkeypatch):
 def test_unused_hedged_when_capped(ctx, monkeypatch):
     monkeypatch.setattr(policy_usage, "rule_usage", lambda ctx, **kw: usage(truncated=[(START, END)]))
     doc = _build(ctx)
-    assert _table(doc, "unused").limit_note and "read" in _table(doc, "unused").limit_note
+    assert _table(doc, "rules", 2).limit_note and "read" in _table(doc, "rules", 2).limit_note
 
 
 def test_disabled_rules_listed_apart(ctx):
     doc = _build(ctx)
-    assert OFF.rsplit("/", 1)[-1] in _table(doc, "disabled").rows[0][1]
-    assert all(OFF.rsplit("/", 1)[-1] not in r[1] for r in _table(doc, "unused").rows)
+    assert OFF.rsplit("/", 1)[-1] in _table(doc, "rules", 3).rows[0][1]
+    assert all(OFF.rsplit("/", 1)[-1] not in r[1] for r in _table(doc, "rules", 2).rows)
+
+
+def test_a_disabled_rulesets_rules_are_not_unused(ctx, monkeypatch):
+    """.106: seven rules of two disabled rulesets were "a path still open that nobody uses"."""
+    off = index_rules([{**SETS[0], "enabled": False}, SETS[1]])
+    monkeypatch.setattr(policy_usage, "rule_usage", lambda ctx, **kw: usage(rules=off, hits={}))
+    doc = _build(ctx)
+    values = {k.key: k.value for k in doc.kpis}
+    assert (values["unused"], values["disabled"]) == (0, 3) and not _table(doc, "rules", 2).rows
+    assert {r[-1] for r in _table(doc, "rules", 3).rows} == {"Its ruleset"}
+    assert not any(f.action_code == "unused_rules" for f in doc.findings)
 
 
 def test_unsupported_says_so(ctx, monkeypatch):
     monkeypatch.setattr(policy_usage, "rule_usage", lambda ctx, **kw: usage(unsupported=True, hits={}, no_rule=[]))
     doc = _build(ctx)
-    assert "does not recompute" in _text(doc, "used")
+    assert "does not recompute" in _text(doc, "rules")
     assert {x.key: x.value for x in doc.kpis}["used"] is None
 
 
@@ -130,7 +141,7 @@ def test_failure_report_still_built(ctx, monkeypatch):
         raise PceQueryError("poll", 500)
     monkeypatch.setattr(policy_usage, "rule_usage", boom)
     doc = _build(ctx)
-    assert "could not" in _text(doc, "used").lower() and {x.key: x.value for x in doc.kpis}["rules"] is None
+    assert "could not" in _text(doc, "rules").lower() and {x.key: x.value for x in doc.kpis}["rules"] is None
 
 
 def test_zh_tw_builds(ctx):
@@ -141,7 +152,10 @@ def test_unsupported_lists_no_rule_as_unused(ctx, monkeypatch):
     """Review #4: without a recompute nothing is known to be unused."""
     monkeypatch.setattr(policy_usage, "rule_usage", lambda ctx, **kw: usage(unsupported=True, hits={}, no_rule=[]))
     doc = _build(ctx)
-    assert _table(doc, "unused").rows == () and "does not recompute" in _table(doc, "unused").empty_text
+    assert "does not recompute" in _text(doc, "rules")
+    disabled, = [t for t in _section(doc, "rules").blocks if isinstance(t, TableBlock)]
+    assert disabled.xlsx_only and disabled.total_rows == 1
+    assert OFF.rsplit("/", 1)[-1] in disabled.rows[0][1]
     assert not any("not used" in f.title for f in doc.findings)
 
 

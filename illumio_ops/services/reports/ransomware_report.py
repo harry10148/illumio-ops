@@ -14,12 +14,16 @@ from loguru import logger
 from illumio_ops.domain.ransomware import UNENFORCED_MODES
 from illumio_ops.domain.report import (
     BarBlock,
+    ChartTone,
     Column,
     Finding,
     Kpi,
     ReportDocument,
     Section,
+    Share,
+    ShareBlock,
     TableBlock,
+    TextBlock,
 )
 from illumio_ops.domain.values import IngestSource, Severity
 from illumio_ops.services.analysis.ransomware import host_ransomware
@@ -52,14 +56,11 @@ _STATUS_KEYS = {"error": "rpt_rw_allow_error", "partial": "rpt_rw_allow_partial"
 _TERMS = (("rpt_rw_col_pce_percent", "rpt_rw_term_pce_means", "rpt_rw_term_pce_use"),
           ("rpt_rw_col_computed", "rpt_rw_term_computed_means", "rpt_rw_term_computed_use"),
           ("rpt_rw_col_exposure", "rpt_rw_term_exposure_means", "rpt_rw_term_exposure_use"),
-          ("rpt_rw_col_contradiction", "rpt_rw_term_contradiction_means", "rpt_rw_term_contradiction_use"),
-          ("rpt_rw_col_state", "rpt_rw_term_state_means", "rpt_rw_term_state_use"),
-          ("rpt_rw_sec_priority", "rpt_rw_priority_intro", "rpt_rw_term_priority_use"),
-          ("rpt_rw_sec_safe", "rpt_rw_safe_intro", "rpt_rw_term_safe_use"),
-          ("rpt_rw_sec_suspicious", "rpt_rw_suspicious_intro", "rpt_rw_term_suspicious_use"))
-
-
-_IDLE_TERM = ("rpt_rw_sec_idle", "rpt_rw_idle_intro", "rpt_rw_term_idle_use")
+          ("rpt_rw_col_contradiction", "rpt_rw_term_contradiction_means", "rpt_rw_term_contradiction_use"))
+# The groups the traffic sorts the open services into, as the page's one table names them: (list, its name).
+_GROUPS = tuple((key, title) for _, key, title, _, _ in _LISTS)
+_GROUP_PART: dict[str, ChartTone] = {"priority": "crit", "safe_to_block": "warn-soft", "suspicious": "warn",
+                                     "idle": "neutral"}
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 NAMES_SHOWN = 5  # service names in a host's explanation; the rest are counted
 _EXPOSURE_KEYS = {"fully_protected": "rpt_rw_exposure_fully_protected"}
@@ -169,10 +170,9 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
             rows=tuple((name(r), r.get("name"), port_text(r.get("port"), int(r["proto"]) if r.get("proto") is not None else None),
                         severity_name(lang, str(r.get("severity") or "").lower()), r.get("recent_sources"))
                        for r in items[:LIST_ROWS]),
-            total_rows=len(items), empty_text=t(empty),
+            total_rows=len(items), empty_text=t(empty), xlsx_only=True,
             limit_note=t("rpt_limit_top_n", n=LIST_ROWS) if len(items) > LIST_ROWS else None)
-    list_sections = tuple(Section(id=sid, title=t(title), intro=t(intro), blocks=(list_table(key, t(title), empty),))
-                          for sid, key, title, intro, empty in _LISTS)
+    list_tables = tuple(list_table(key, t(title), empty) for _, key, title, _, empty in _LISTS)
 
     # One row per service, the most severe first and then the one on the most hosts: a row per host and service was
     # 1,808 rows in host order on the NFR PCE. Which hosts is in the hosts chapter (6.6.1).
@@ -192,12 +192,37 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
                        for (svc_name, port, proto, sev), n in by_service[:LIST_ROWS]),
             total_rows=len(by_service), empty_text="",
             limit_note=t("rpt_limit_top_n", n=LIST_ROWS) if len(by_service) > LIST_ROWS else None)
+    # What to do with each open service, on the page once: one row per service and what it calls for, with the hosts
+    # it is open on (6.22.0: three lists by host and a fourth by service took five pages). The lists by host are in
+    # the XLSX.
+    def by_action_table() -> TableBlock:
+        rows: list[tuple[Any, ...]] = []
+        for key, group in _GROUPS:
+            found: dict[tuple[str, int | None, int, str], list[Mapping[str, Any]]] = {}
+            for r in lists[key]:
+                which = (str(r.get("name")), r.get("port"), int(r.get("proto") or 0), str(r.get("severity") or "").lower())
+                found.setdefault(which, []).append(r)
+            for (svc, port, proto, sev), on in sorted(found.items(), key=lambda kv: (
+                    _SEVERITY_RANK.get(kv[0][3], len(_SEVERITY_RANK)), -len(kv[1]), kv[0][0], str(kv[0][1]), kv[0][2])):
+                named = list(dict.fromkeys(name(r) for r in on))
+                hosts_said = ", ".join(named[:NAMES_SHOWN])
+                if len(named) > NAMES_SHOWN:
+                    hosts_said = t("rpt_rw_hosts_more", names=hosts_said, n=len(named) - NAMES_SHOWN)
+                rows.append((t(group), svc, port_text(port, proto), severity_name(lang, sev), len(named), hosts_said))
+        return TableBlock(
+            title=t("rpt_rw_tbl_actions"),
+            columns=(Column(key="action", label=t("rpt_rw_col_action")), Column(key="service", label=t("rpt_col_name")),
+                     Column(key="port", label=t("rpt_col_service")), Column(key="severity", label=t("rpt_col_severity")),
+                     Column(key="n", label=t("rpt_rw_col_on_hosts"), kind="number"),
+                     Column(key="hosts", label=t("rpt_rw_col_which_hosts"))),
+            rows=tuple(rows), total_rows=len(rows), empty_text=t("rpt_rw_none_actions"))
+    group_counts = {**{key: len(lists[key]) for key, _ in _GROUPS}, "idle": len(idle_rows)}
+    actions_share = ShareBlock(title=t("rpt_rw_chart_actions"), empty_text=t("rpt_rw_none_actions"), parts=tuple(
+        Share(label=t(label), value=group_counts[key], tone=_GROUP_PART[key])
+        for key, label in (*_GROUPS, ("idle", "rpt_rw_sec_idle"))))
     unprotected_section = Section(id="unprotected", title=t("rpt_rw_sec_unprotected"),
                                   intro=t("rpt_rw_unprotected_intro"),
                                   blocks=(by_service_table(unsorted_rows, t("rpt_rw_sec_unprotected")),))
-    idle_section = Section(id="idle", title=t("rpt_rw_sec_idle"), intro=t("rpt_rw_idle_intro"),
-                           blocks=(by_service_table(idle_rows, t("rpt_rw_sec_idle")),)) if idle_rows else None
-
     # ── hosts, ranked by the computed share; contradictions last and flagged ─────
     def pct(v: Any) -> str:
         return f"{float(v):.1f}%" if isinstance(v, (int, float)) else "—"
@@ -284,7 +309,7 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
                     f"{s['contribution']:.1f}" if isinstance(s.get("contribution"), (int, float)) else "—")
                    for h, s in services),
         total_rows=len(services), empty_text=t("rpt_rw_none_hosts"),
-        host_keys=host_keys(host=(host_of(h) for h, _ in services)), host_section="ransomware",
+        host_keys=host_keys(host=(host_of(h) for h, _ in services)), host_section="ransomware", xlsx_only=True,
         # the HTML prints the rows that lower a score; every row is in the XLSX
         html_rows=lowering if lowering < len(services) else None,
         html_note=(t("rpt_rw_services_rest", n=f"{len(services) - lowering:,}") if lowering
@@ -353,9 +378,7 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
         quality.append(t("rpt_quality_analysis_failed", error=run_error[:200]))
     if values["rw_contradictions"]:
         quality.append(t("rpt_rw_quality_contradictions", n=values["rw_contradictions"]))
-    # With one list there are no three lists to explain: their rows and every mention of them stay out (6.6.1).
-    shown_terms = (*_TERMS[:4], ("rpt_rw_col_state", "rpt_rw_term_state_means", "rpt_rw_term_state_use_one")) \
-        if one_list else (*_TERMS, *((_IDLE_TERM,) if idle_rows else ()))
+    shown_terms = _TERMS
     terms = TableBlock(
         title=t("rpt_rw_tbl_terms"),
         columns=(Column(key="term", label=t("rpt_rw_col_term")), Column(key="means", label=t("rpt_rdy_col_means")),
@@ -386,11 +409,12 @@ def ransomware_content(inp: BuildInput) -> ReportDocument:
         chapters.append(unprotected_section.model_copy(update={
             "id": "rw_unprotected", "intro": " ".join((part_intro, unprotected_section.intro or ""))}))
     else:
-        for section in list_sections:
-            intro = " ".join((part_intro, section.intro or "")) if section.id == "priority" else section.intro
-            chapters.append(section.model_copy(update={"id": f"rw_{section.id}", "intro": intro}))
-    if idle_section is not None and not one_list:
-        chapters.append(idle_section.model_copy(update={"id": "rw_idle"}))
+        idle_table = (by_service_table(idle_rows, t("rpt_rw_sec_idle")).model_copy(update={"xlsx_only": True}),) \
+            if idle_rows else ()
+        chapters.append(Section(
+            id="rw_services", title=t("rpt_rw_sec_services"), intro=part_intro,
+            blocks=(actions_share, TextBlock(paragraphs=(t("rpt_rw_actions_how"),)), by_action_table(),
+                    *list_tables, *idle_table)))
     chapters.extend((
         Section(id="rw_hosts", title=t("rpt_rw_sec_hosts"), intro=t("rpt_rw_hosts_intro"),
                 blocks=(host_table, service_table)),

@@ -18,6 +18,7 @@ from illumio_ops.domain.report import (
     Kpi,
     ReportDocument,
     Section,
+    ShareBlock,
     TableBlock,
     TextBlock,
 )
@@ -26,7 +27,13 @@ from illumio_ops.domain.values import PolicyDecision, SegmentDimension, SegmentM
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.flowsource import DECIDED, FlowTotals, flow_totals
 from illumio_ops.services.reports import findings, flowsections
-from illumio_ops.services.reports.common import DECISION_KEYS, host_keys, mode_word, tr
+from illumio_ops.services.reports.common import (
+    DECISION_KEYS,
+    decisions_share,
+    host_keys,
+    mode_word,
+    tr,
+)
 from illumio_ops.services.reports.generate import (
     caveats_in_order,
     coverage_text,
@@ -37,7 +44,7 @@ from illumio_ops.services.reports.hints import hint
 from illumio_ops.services.reports.registry import BuildInput
 
 TOP = 30
-UNCOVERED_TOP = 10
+UNCOVERED_TOP = 1000  # the not allowed pairs read, to be put beside the busiest ones and listed in the XLSX
 APP = "app"
 UNCOVERED = (PolicyDecision.POTENTIALLY_BLOCKED, PolicyDecision.BLOCKED)
 
@@ -127,10 +134,10 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
               previous=before[k] if before is not None else None,
               note=no_flows if not flows else no_decided if now_v[k] is None else None,
               unit="percent" if k == "allowed_pct" else "count",
-              better="higher" if k == "allowed_pct" else "lower" if k == "pb_flows" else "neutral")
+              better="higher" if k == "allowed_pct" else "lower" if k == "pb_connections" else "neutral")
           for k, label in (("inbound_connections", "rpt_app_kpi_inbound"), ("outbound_connections", "rpt_app_kpi_outbound"),
                            ("intra_connections", "rpt_app_kpi_intra"), ("allowed_pct", "rpt_sec_kpi_allowed_pct"),
-                           ("pb_flows", "rpt_sec_kpi_pb_flows"))),
+                           ("pb_connections", "rpt_wk_kpi_pb_connections"))),
         Kpi(key="hosts", label=t("rpt_app_kpi_hosts"), value=len(hosts), previous=None),
         # a share of no hosts is not a number: left out, and the data notes say the app has no managed host (6.6.0).
         # No previous period: the daily snapshot the security risk report compares with holds no labels, so the
@@ -150,10 +157,23 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
             columns=(Column(key="peer", label=t("rpt_col_peer_app")), Column(key="service", label=t("rpt_col_service")),
                      Column(key="n", label=t("rpt_col_connections"), kind="number")))
 
-    def peer_link(side: str, dim: SegmentDimension, *, uncovered: bool = False, limit: int = TOP) -> str | None:
+    def dependencies(title_key: str, uncovered_key: str, side: str, dim: SegmentDimension) -> tuple[TableBlock, TableBlock]:
+        """(who is on that side and how much of it nothing allows, the not allowed ones of the XLSX): two tables of
+        the same connections until 6.21.0."""
+        every = peer_ranking(title_key, side, dim)
+        open_ = peer_ranking(uncovered_key, side, dim, uncovered=True, limit=UNCOVERED_TOP)
+        not_allowed = {(r[0], r[1]): r[2] for r in open_.rows}
+        # past the pairs read, one that is not in them is not known to be allowed
+        missing = None if open_.limit_note else 0
+        return every.model_copy(update={
+            "columns": (*every.columns, Column(key="open", label=t("rpt_app_col_not_allowed"), kind="number")),
+            "rows": tuple((*r, not_allowed.get((r[0], r[1]), missing)) for r in every.rows)}), open_.model_copy(
+                update={"xlsx_only": True})
+
+    def peer_link(side: str, dim: SegmentDimension, *, limit: int = TOP) -> str | None:
         """peer_ranking's segment, opened in the workbench."""
         return flowsections.link(
-            inp, spec=sides[side], decisions=UNCOVERED if uncovered else (), metric=SegmentMetric.CONNECTIONS,
+            inp, spec=sides[side], metric=SegmentMetric.CONNECTIONS,
             limit=limit, group_by=(GroupBy(dimension=dim, label_key=APP), GroupBy(dimension=SegmentDimension.SERVICE)))
     intra = flowsections.ranking(
         inp, title=t("rpt_app_tbl_intra"), spec=sides["intra"], metric=SegmentMetric.CONNECTIONS, limit=TOP,
@@ -174,12 +194,14 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
                  Column(key="share", label=t("rpt_col_share_flows"))),
         rows=tuple((t(DECISION_KEYS[d]), decisions.get(d, (0, 0))[0], decisions.get(d, (0, 0))[1],
                     pct(decisions.get(d, (0, 0))[0], decided_flows)) for d in order),
-        total_rows=len(order), empty_text=no_decided if flows else no_flows)
-    impact_blocks: tuple[TableBlock | TextBlock, ...] = (impact,)
+        total_rows=len(order), empty_text=no_decided if flows else no_flows, xlsx_only=bool(order))
+    impact_blocks: tuple[TableBlock | TextBlock | ShareBlock, ...] = (decisions_share(
+        lang, t("rpt_app_chart_impact"), ((d, decisions.get(d, (0, 0))[1]) for d in order),
+        saw.undecided.connections if flows else 0, no_flows), impact)
     if decided_connections:  # a share of the decided connections; without one there is no share to say
         impact_blocks += (TextBlock(paragraphs=(t(
             "rpt_app_impact_text", allowed=pct(decisions.get("allowed", (0, 0))[1], decided_connections),
-            pb=f"{decisions.get('potentially_blocked', (0, 0))[0]:,}"),)),)
+            pb=f"{decisions.get('potentially_blocked', (0, 0))[1]:,}"),)),)
     impact_blocks += flowsections.decided_note(lang, saw.undecided)
 
     outcomes = findings.run_rules(inp.ctx, touching,
@@ -198,25 +220,19 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
         data_quality=(*quality, *(() if hosts else (hint(lang, "rpt_hint_pending_app_hosts", labels=", ".join(f"{k}={v}" for k, v in conds.items())),)),
                       *flowsections.no_links_note(inp)),
         sections=(
+            Section(id="impact", title=t("rpt_app_sec_impact"), blocks=impact_blocks),
             Section(id="inbound", title=t("rpt_app_sec_inbound"), intro=t("rpt_app_inbound_intro"),
-                    blocks=(peer_ranking("rpt_app_tbl_inbound", "inbound", SegmentDimension.SRC_LABEL),),
+                    blocks=dependencies("rpt_app_tbl_inbound", "rpt_app_tbl_uncovered_in", "inbound",
+                                        SegmentDimension.SRC_LABEL),
                     workbench_link=peer_link("inbound", SegmentDimension.SRC_LABEL)),
             Section(id="outbound", title=t("rpt_app_sec_outbound"), intro=t("rpt_app_outbound_intro"),
-                    blocks=(peer_ranking("rpt_app_tbl_outbound", "outbound", SegmentDimension.DST_LABEL),),
+                    blocks=dependencies("rpt_app_tbl_outbound", "rpt_app_tbl_uncovered_out", "outbound",
+                                        SegmentDimension.DST_LABEL),
                     workbench_link=peer_link("outbound", SegmentDimension.DST_LABEL)),
-            Section(id="intra", title=t("rpt_app_sec_intra"), blocks=(intra,),
+            Section(id="intra", title=t("rpt_app_sec_inside"), intro=t("rpt_app_hosts_intro"), blocks=(intra, host_table),
                     workbench_link=flowsections.link(inp, spec=sides["intra"], metric=SegmentMetric.CONNECTIONS,
                                                      limit=TOP, group_by=(GroupBy(dimension=SegmentDimension.SERVICE),))),
-            Section(id="impact", title=t("rpt_app_sec_impact"), blocks=impact_blocks),
-            Section(id="hosts", title=t("rpt_app_sec_hosts"), intro=t("rpt_app_hosts_intro"), blocks=(host_table,)),
-            Section(id="uncovered", title=t("rpt_sec_sec_uncovered"), blocks=(
-                peer_ranking("rpt_app_tbl_uncovered_in", "inbound", SegmentDimension.SRC_LABEL, uncovered=True,
-                             limit=UNCOVERED_TOP),
-                peer_ranking("rpt_app_tbl_uncovered_out", "outbound", SegmentDimension.DST_LABEL, uncovered=True,
-                             limit=UNCOVERED_TOP)),
-                    workbench_link=peer_link("inbound", SegmentDimension.SRC_LABEL, uncovered=True,
-                                             limit=UNCOVERED_TOP)),
-            *flowsections.monitor_only_section(inp, touching, saw, hosts=lc.hosts),
+            *flowsections.monitor_only_section(inp, touching, saw, hosts=lc.hosts, brief=True),
             *findings.unevaluated_section(outcomes, lang,
                                           title=t("rpt_rules_sec_unevaluated"), intro=t("rpt_app_findings_intro"),
                                           table_title=t("rpt_rules_tbl_unevaluated"), evaluated=bool(flows))))
@@ -230,4 +246,4 @@ def _kpi_values(parts: dict[str, FlowTotals],
     return {"inbound_connections": parts["inbound"].connections, "outbound_connections": parts["outbound"].connections,
             "intra_connections": parts["intra"].connections,
             "allowed_pct": round(100 * decisions.get("allowed", (0, 0))[1] / decided, 1) if decided else None,
-            "pb_flows": decisions.get("potentially_blocked", (0, 0))[0]}
+            "pb_connections": decisions.get("potentially_blocked", (0, 0))[1]}

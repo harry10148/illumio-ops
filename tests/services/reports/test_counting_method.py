@@ -141,7 +141,7 @@ def _kpi_report(ctx, report_type, start, end, counting):
 # 6.19.3's counts its numbers read as an improvement that is not one; "6.19.3": one made before 6.19.6 counted the old
 # pivot rule's chains
 @pytest.mark.parametrize(("counting", "compared"), [(None, False), ("6.18.0", False), ("6.19.3", False),
-                                                    ("6.19.6", True)])
+                                                    ("6.19.6", False), ("6.22.0", True)])
 def test_a_traffic_report_compares_only_with_numbers_counted_as_it_counts(ctx, counting, compared):
     """Clearing the collected data rebuilds the flow database, not the key numbers kept: the mark is on them."""
     from illumio_ops.domain.report import Kpi, ReportDocument

@@ -84,9 +84,9 @@ def _texts(doc):
 def test_three_lists_from_analysis(ctx):
     _std(ctx)
     doc = _build(ctx)
-    assert _tables(doc, "rw_priority")[0].rows[0][:3] == ("p0", "SMB", "445/TCP")
-    assert _tables(doc, "rw_safe")[0].rows[0][:2] == ("idle", "RDP")
-    assert _tables(doc, "rw_suspicious")[0].rows[0][:2] == ("odd", "WinRM")
+    assert _tables(doc, "rw_services")[1].rows[0][:3] == ("p0", "SMB", "445/TCP")
+    assert _tables(doc, "rw_services")[2].rows[0][:2] == ("idle", "RDP")
+    assert _tables(doc, "rw_services")[3].rows[0][:2] == ("odd", "WinRM")
     k = {x.key: x.value for x in doc.kpis}
     assert (k["rw_priority"], k["rw_safe_to_block"], k["rw_suspicious"], k["rw_contradictions"], k["rw_rated_hosts"]) == (1, 1, 1, 1, 3)
 
@@ -165,7 +165,7 @@ def test_without_kept_traffic_the_unprotected_services_are_one_list(ctx):
                             hostrow("b", computed=90.0, services=[svc("RDP", 3389, state="protected_closed", coverage=1.0)])]})
     doc = _build(ctx)
     ids = [s.id for s in doc.sections]
-    assert "rw_unprotected" in ids and not {"rw_priority", "rw_safe", "rw_suspicious"} & set(ids)
+    assert "rw_unprotected" in ids and not {"rw_services", "rw_priority", "rw_safe", "rw_suspicious"} & set(ids)
     assert "rw_allow" not in ids  # no fix-first list to look allow rules up for (6.20.0, .135)
     assert [r[:3] for r in _tables(doc, "rw_unprotected")[0].rows] == [("RDP", "3389/TCP", "Critical"),
                                                                     ("SMB", "445/TCP", "Critical")]
@@ -173,7 +173,7 @@ def test_without_kept_traffic_the_unprotected_services_are_one_list(ctx):
     assert keys["rw_unprotected"] == 2 and "rw_contradictions" in keys
     assert not {"rw_priority", "rw_safe_to_block", "rw_suspicious"} & set(keys)
     _std(ctx)
-    assert {"rw_priority", "rw_safe", "rw_suspicious"} <= {s.id for s in _build(ctx).sections}
+    assert "rw_services" in {s.id for s in _build(ctx).sections}
 
 
 def test_the_one_list_is_by_service_and_nothing_speaks_of_three_lists(ctx):
@@ -296,8 +296,7 @@ def test_full_host_gap_not_explained_as_selective(ctx):
 
 
 def test_services_that_take_nothing_off_a_score_are_left_to_the_xlsx(ctx):
-    """6.6.0 Task 5 (.106: 200 rows, every one 0.0): the HTML prints the services that lower a score; the table —
-    and so the XLSX — still holds every row."""
+    """The breakdown stays complete in the workbook. The page names it once."""
     from illumio_ops.services.reports.render_html import render_html
     lowering = {**svc("SMB", 445), "contribution": 12.5}
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("a", "SMB", 445)], "safe_to_block": [],
@@ -307,21 +306,20 @@ def test_services_that_take_nothing_off_a_score_are_left_to_the_xlsx(ctx):
     table = _tables(doc, "rw_hosts")[1]
     assert [r[1] for r in table.rows] == ["SMB", "RDP", "WinRM"] and table.html_rows == 1
     html = render_html(doc, tz=UTC)
-    assert "the other 2 contribute 0" in html and "5985/TCP" not in html  # the row is in the XLSX only
+    assert table.xlsx_only and "the other 2 contribute 0" in table.html_note
+    assert html.count("Each host&#x27;s score taken apart") == 1 and "5985/TCP" not in html
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("a", "SMB", 445)], "safe_to_block": [],
                   "suspicious": [], "hosts": [hostrow("a", computed=5.0, services=[svc("RDP", 3389)])]})
     doc = _build(ctx)
     table = _tables(doc, "rw_hosts")[1]
     assert len(table.rows) == 1 and table.html_rows == 0
     html = render_html(doc, tz=UTC)
-    assert "None of the 1 service takes" in html and 'data-role="xlsx-only"' in html
-    alone = render_html(doc, tz=UTC, xlsx=False)  # 6.20.1: no XLSX made, still only the count
-    assert "None of the 1 service takes" in alone and "3389/TCP" not in alone and 'data-role="rows-summarized"' in alone
+    assert "None of the 1 service takes" in table.html_note and 'data-role="tables-left-out"' in html
+    alone = render_html(doc, tz=UTC, xlsx=False)
+    assert "the XLSX format includes" in alone and "3389/TCP" not in alone and 'data-role="tables-left-out"' in alone
 
 
-def test_without_an_xlsx_the_services_that_take_nothing_off_a_score_are_still_only_counted(ctx):
-    """6.20.1 (an HTML-only security risk report on .106 printed 200 service rows, every one 0.0): with no XLSX made the
-    HTML lists the services that lower a score and counts the rest, and points at no sheet."""
+def test_without_an_xlsx_the_page_names_the_omitted_breakdown(ctx):
     from illumio_ops.services.reports.render_html import render_html
     lowering = {**svc("SMB", 445), "contribution": 12.5}
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("a", "SMB", 445)], "safe_to_block": [],
@@ -330,7 +328,7 @@ def test_without_an_xlsx_the_services_that_take_nothing_off_a_score_are_still_on
     html = render_html(_build(ctx), tz=UTC, xlsx=False)
     body = html.split("</style>")[-1]
     assert "445/TCP" in body and "3389/TCP" not in body and "5985/TCP" not in body
-    assert "the other 2 contribute 0" in body and "no XLSX was made" not in body
+    assert "the XLSX format includes" in body and "no XLSX was made" not in body
 
 
 def test_a_port_nothing_runs_on_and_nobody_reached_is_not_in_use_not_unknown(ctx):
@@ -351,15 +349,15 @@ def test_a_port_nothing_runs_on_and_nobody_reached_is_not_in_use_not_unknown(ctx
                                         "running on the port")
     assert by_code["rw_idle"].severity is Severity.LOW
     assert "1" in by_code["rw_unsorted"].title  # only the one with no port status cannot be told
-    assert [r[0] for r in _tables(doc, "rw_idle")[0].rows] == ["RDP", "SMB"]  # same severity and hosts: by name
+    assert [r[0] for r in _tables(doc, "rw_services")[4].rows] == ["RDP", "SMB"]  # same severity and hosts: by name
     explained = {r[0]: r[-1] for r in _tables(doc, "rw_hosts")[0].rows}
     assert "nothing runs on the ports" in explained["quiet"] and "no traffic kept" not in explained["quiet"]
     # still in no list, for the reason the data gives: no port status (6.18.3; 6.18.2 said "no traffic kept")
     assert "the PCE did not say whether anything runs on the ports" in explained["odd"]
     assert "no traffic kept" not in explained["odd"]
-    assert explained["busy"].startswith("1 ransomware-risk service unprotected (SSH)")
-    terms = [r[0] for r in _tables(doc, "how")[0].rows]
-    assert "Unprotected but not in use" in terms
+    assert explained["busy"] == "1 ransomware-risk service unprotected: SSH."
+    idle = _tables(doc, "rw_services")[4]
+    assert idle.title == "Unprotected but not in use" and idle.xlsx_only
 
 
 def test_a_host_with_some_idle_services_names_the_ones_in_use(ctx):
@@ -369,8 +367,7 @@ def test_a_host_with_some_idle_services_names_the_ones_in_use(ctx):
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [item("mixed", "SSH", 22)],
                   "safe_to_block": [], "suspicious": [], "hosts": [hostrow("mixed", services=services)]})
     text = _tables(_build(ctx), "rw_hosts")[0].rows[0][-1]
-    assert text == ("4 ransomware-risk services unprotected, 3 of them not in use (see “Unprotected but not in "
-                    "use”); find the others (SSH) for this host in “Fix first”, “Safe to block now” and “Suspicious”.")
+    assert text == "4 ransomware-risk services unprotected, 3 of them not in use; the others: SSH."
 
 
 def test_all_services_idle_on_a_full_install_is_not_the_lightweight_one_list(ctx):
@@ -380,7 +377,8 @@ def test_all_services_idle_on_a_full_install_is_not_the_lightweight_one_list(ctx
                   "hosts": [hostrow("quiet", services=[svc("SMB", 445, status="inactive", traffic="unknown",
                                                            sources=0)])]})
     doc = _build(ctx)
-    assert "unprotected" not in {s.id for s in doc.sections} and "rw_idle" in {s.id for s in doc.sections}
+    assert "rw_unprotected" not in {s.id for s in doc.sections} and "rw_services" in {s.id for s in doc.sections}
+    assert _tables(doc, "rw_services")[4].rows[0][:3] == ("SMB", "445/TCP", "Critical")
     assert [f.action_code for f in doc.findings] == ["rw_idle"]
     assert "keeps no traffic" not in " ".join(doc.data_quality)
 
@@ -446,12 +444,19 @@ def test_empty_allow_and_trend_say_what_the_data_shows(ctx):
     assert trend.empty_text == "No daily snapshot in this period."
 
 
-def test_the_row_counts_the_html_gives_for_a_long_table_have_thousands_separators(ctx):
-    """6.20.1 (.106): "1,122 services take nothing off a score ... 1122 rows, in the XLSX file's sheet": one note, two
-    ways of writing one number."""
-    from illumio_ops.services.reports.render_html import render_html
+def test_the_long_breakdown_keeps_the_formatted_count(ctx):
     _result(ctx, {"unsupported": False, "contradictions": 0, "priority": [], "safe_to_block": [], "suspicious": [],
                   "hosts": [hostrow("a", computed=5.0, services=[svc(f"S{i}", 1000 + i) for i in range(1122)])]})
-    body = render_html(_build(ctx), tz=UTC).split("</style>")[-1]
-    note = body.split('data-role="xlsx-only">')[1].split("</p>")[0]
-    assert "None of the 1,122 services" in note and "1,122 rows, in the XLSX" in note and "1122" not in note
+    table = _tables(_build(ctx), "rw_hosts")[1]
+    assert table.xlsx_only and table.total_rows == 1122
+    assert "None of the 1,122 services" in table.html_note and "1122" not in table.html_note
+
+
+def test_actions_group_the_hosts_by_service(ctx):
+    _std(ctx, n_priority=2)
+    actions, priority, safe, suspicious = _tables(_build(ctx), "rw_services")
+    assert not actions.xlsx_only and priority.xlsx_only and safe.xlsx_only and suspicious.xlsx_only
+    assert actions.rows == (("Fix first", "SMB", "445/TCP", "Critical", 2, "p0, p1"),
+                            ("Safe to block now", "RDP", "3389/TCP", "Critical", 1, "idle"),
+                            ("Suspicious", "WinRM", "5985/TCP", "Critical", 1, "odd"))
+    assert [r[0] for r in priority.rows] == ["p0", "p1"]

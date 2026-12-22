@@ -62,7 +62,7 @@ def test_traffic_sources_and_destinations():
     c = rec("10.0.0.2", "10.0.0.8", first=END + timedelta(hours=1))  # after the period: not counted
     d = rec("10.0.0.3", "10.0.0.7", first=START - timedelta(hours=1), last=START + timedelta(hours=1))  # reaches in
     e = rec("10.0.0.4", "10.0.0.6", first=START - timedelta(hours=2), last=START - timedelta(hours=1))  # before
-    prim = flows(a, b, c, d, e)
+    prim = kpis.pair(flows(a, b, c, d, e))
     assert kpis.traffic_values(prim, START, END, frozenset()) == {"sources": 3, "destinations": 2}
     assert kpis.traffic_values(prim, START, END, frozenset({"blocked"})) == {"sources": 1, "destinations": 1}
     assert kpis.traffic_values([], START, END, frozenset()) == {"sources": None, "destinations": None}
@@ -85,21 +85,33 @@ def test_rule_usage_from_the_draft():
              "deny_rules": [{"href": "/d/1"}, {"href": "/d/2"}]}]
     pairs = kpis.pair(flows(
         rec("10.0.0.1", "10.0.0.2", draft="allowed", allow=["/r/a"]),
-        rec("10.0.0.1", "10.0.0.3", draft="potentially_blocked", allow=["/r/b"]),  # not allowed: /r/b took no effect
+        rec("10.0.0.1", "10.0.0.3", src_wl="1", decision="potentially_blocked", draft="potentially_blocked",
+            allow=["/r/b"]),  # not allowed: /r/b took no effect
         rec("10.0.0.1", "10.0.0.4", draft="blocked_by_boundary", deny=["/d/1"]),
-        rec("10.0.0.1", "10.0.0.5", draft="blocked", conns=7),                     # nothing allows or denies it
+        rec("10.0.0.1", "10.0.0.5", src_wl="1", decision="potentially_blocked", draft="blocked", conns=7),  # no rule
+        rec("10.0.0.1", "10.0.0.8", src_wl="1", draft="potentially_blocked", conns=30),  # the VEN let it through
+        rec("10.0.0.6", "10.0.0.7", decision="unknown", draft="potentially_blocked", conns=40),  # no VEN at either end
         rec("10.0.0.1", "10.0.0.6", draft="unknown", conns=100), draft=True))
     hits = kpis.rule_hits(pairs)
     # the potentially blocked one names /r/b but nothing allowed it: a default block, its 1 connection counts too
     assert hits.hit == {"/r/a", "/d/1"} and hits.no_rule_connections == 8
     assert kpis.policy_usage_values(sets, hits) == {"used": 1, "unused": 1, "deny_hit": 1, "no_rule": 8}
+    assert kpis.policy_usage_values([{**sets[0], "enabled": False}], hits)["unused"] == 0  # a disabled ruleset's
+
+
+def test_a_connections_decision_is_the_stricter_ends():
+    pair = kpis.pair(flows(rec("10.0.0.1", "10.0.0.2"), rec("10.0.0.1", "10.0.0.2", direction="inbound",
+                                                            decision="potentially_blocked")))
+    assert [kpis.decision_of(p, q) for p, q in pair] == ["potentially_blocked"]
+    assert kpis.traffic_values(pair, START, END, frozenset({"allowed"}))["sources"] is None
+    assert kpis.asked_for(frozenset({"allowed"})) == {"allowed", "potentially_blocked", "blocked"}
 
 
 def test_predicted_blocks_into_managed_hosts():
     pairs = kpis.pair(flows(
         rec("10.0.0.1", "10.0.0.2", dst_wl="2", draft="blocked", conns=3),
         rec("10.0.0.1", "10.0.0.3", dst_wl="3", draft="blocked_by_boundary", conns=4),
-        rec("10.0.0.1", "10.0.0.4", dst_wl="4", dst_managed=False, draft="blocked", conns=50),  # not managed
+        rec("10.0.0.1", "10.0.0.4", dst_wl="4", dst_managed=False, draft="blocked", conns=50),  # no VEN there
         rec("10.0.0.1", "10.0.0.5", dst_wl="5", draft="allowed", conns=9), draft=True))
     p = kpis.predicted(pairs)
     assert (p.blocked_flows, p.blocked_connections, p.undetermined_flows) == (2, 7, 0) and p.value() == 7
@@ -367,7 +379,8 @@ def test_a_truncated_answer_leaves_the_numbers_unchecked(tmp_path, monkeypatch):
 def test_draft_numbers_and_a_leftover(tmp_path):
     t = datetime(2026, 11, 18, 3, tzinfo=UTC)
     records = [rec("10.0.0.1", "10.0.0.2", dst_wl="2", first=t, draft="allowed", allow=["/r/a"], conns=2),
-               rec("10.0.0.1", "10.0.0.3", dst_wl="3", first=t, draft="blocked", conns=5)]
+               rec("10.0.0.1", "10.0.0.3", dst_wl="3", decision="potentially_blocked", first=t, draft="blocked",
+                   conns=5)]
     sets = [{"href": "/orgs/3/sec_policy/draft/rule_sets/1", "rules": [{"href": "/r/a"}, {"href": "/r/b"}],
              "deny_rules": []}]
     pce = FakePce(records, rule_sets=sets, delete=500)

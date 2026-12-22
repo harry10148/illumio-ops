@@ -300,7 +300,7 @@ def test_potentially_blocked_is_written_one_way_in_both_languages():
         assert sorted(k for k, v in lang.items() if any(m != "Potentially Blocked" for m in other_case.findall(_words(v)))) == []
         assert sorted(k for k, v in lang.items() if re.search(r"Potentially Blocked ?[（(](?!Deny Rule|Override Deny)", v)) == []
         assert sorted(k for k, v in lang.items() if re.search(r"[（(]Potentially Blocked[）)]", v)) == []
-        assert {lang[k] for k in ("term_decision_potentially_blocked", "decision_potentially_blocked", "rpt_sec_sec_pb")} == {"Potentially Blocked"}
+        assert {lang[k] for k in ("term_decision_potentially_blocked", "decision_potentially_blocked")} == {"Potentially Blocked"}
     assert not [k for k, v in EN.items() if re.search(r"blocked once enforcement starts\)|enforcement would block:", v)]
 
 
@@ -315,7 +315,7 @@ def test_what_blocks_a_potentially_blocked_connection_is_full_not_enforcement_in
     assert sorted(k for k, v in EN.items() if vague_en.search(v)) == []
     for lang in (ZH, EN):
         assert "Full" in lang["rpt_sec_coverage_intro"] and "Full" in lang["rpt_act_enforce"]
-        assert "Selective" in lang["rpt_act_enforce"] and "Selective" in lang["rpt_sec_measures_enforcement"]
+        assert "Selective" in lang["rpt_rule_l008_rec"] and "Selective" in lang["rpt_sec_measures_enforcement"]
 
 
 # Built-in event rule names are in sentence case (6.20.11 changed 16 of them; two kept Title Case until 6.20.12).

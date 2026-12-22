@@ -188,3 +188,55 @@ def test_undetermined_not_no_rule(ctx, pce):
     pce.rows = [row(1, 25, decision="unknown", conns=6)]
     u = rule_usage.rule_usage(ctx, start=START, end=END, now=NOW)
     assert u.no_rule_connections == 0 and u.undetermined_connections == 6
+
+
+def test_what_no_rule_can_act_on_or_the_ven_lets_through_is_not_missing_a_rule(ctx, pce):
+    """.106, one day: of 5.5 million connections "no rule allows", 1.2 million were between two addresses without a VEN,
+    0.5 million the VENs let through by themselves, and 0.1 million were a firewall's records of replies."""
+    no_ven = row(5, 27, decision="potentially_blocked", conns=100, port=8443)
+    for end in ("src", "dst"):
+        no_ven[end]["workload"]["managed"] = False
+    no_ven |= {"client_type": "flowlink", "policy_decision": "unknown"}
+    built_in = row(6, 27, decision="potentially_blocked", conns=30, port=53) | {"policy_decision": "allowed"}
+    built_in_in = row(6, 27, decision="potentially_blocked", conns=30, port=53, direction="inbound") | {
+        "policy_decision": "allowed"}
+    one_end = row(7, 27, decision="potentially_blocked", conns=4, port=1521) | {"policy_decision": "allowed"}
+    out_only = row(8, 27, decision="potentially_blocked", conns=8, port=53) | {"policy_decision": "allowed"}
+    out_only["dst"]["workload"]["managed"] = False
+    pce.rows += [no_ven, built_in, built_in_in, one_end, out_only]
+    for r in pce.rows[:4]:
+        r["policy_decision"] = "potentially_blocked"
+    u = rule_usage.rule_usage(ctx, start=START, end=END, now=NOW)
+    assert (u.no_rule_connections, u.built_in_connections, u.no_ven_connections) == (9, 38, 100)
+    # 1521: the destination has a VEN that reported nothing, so nothing says it lets the connection in
+    assert {(g.src_app, g.port) for g in u.no_rule} == {("Batch", 1433), ("Web", 1521)}
+
+
+def test_a_network_devices_record_of_a_reply_is_no_connection(ctx, pce):
+    first = datetime(2026, 10, 27, 5, tzinfo=UTC)
+    asked = raw_flow(7, first, first + timedelta(minutes=1), direction="outbound", port=443) | {
+        "client_type": "server", "policy_decision": "potentially_blocked", "draft_policy_decision": "potentially_blocked",
+        "num_connections": 2}
+    reply = raw_flow(8, first, first + timedelta(minutes=1), direction="outbound", port=40123) | {
+        "client_type": "flowlink", "policy_decision": "unknown", "state": "snapshot",
+        "draft_policy_decision": "potentially_blocked", "num_connections": 50}
+    reply["src"], reply["dst"] = asked["dst"], asked["src"]
+    pce.rows[:] = [asked, reply]
+    assert rule_usage.rule_usage(ctx, start=START, end=END, now=NOW).no_rule_connections == 2
+
+
+def test_replies_are_judged_with_one_read_per_pair_of_hosts(ctx):
+    """.106: a read per candidate made a week of rule usage run past 20 minutes; its candidates are a few pairs' thousands."""
+    from illumio_ops.domain.flows import normalize_flow, record_key
+    from illumio_ops.services.flowsource import record_echoes
+    first = datetime(2026, 10, 27, 5, tzinfo=UTC)
+    records = {}
+    for i in range(50):
+        raw = raw_flow(1, first + timedelta(minutes=i), first + timedelta(minutes=i), direction="outbound", port=40000 + i)
+        r = normalize_flow(raw | {"client_type": "flowlink", "policy_decision": "unknown"})
+        records[record_key(r)] = r
+    reads = []
+    with ctx.flows().connect() as conn:
+        conn.set_trace_callback(lambda sql: reads.append(sql) if "FROM flows" in sql else None)
+        record_echoes(conn, records)
+    assert len(reads) == 2  # the two directions

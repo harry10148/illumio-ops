@@ -60,6 +60,11 @@ def test_decision_table_flows_and_connections(ctx):
     _write(ctx, [flow(port=443, conns=3), flow(port=443, conns=4), flow(port=22, decision="potentially_blocked", conns=5),
                  flow(port=23, decision="blocked", conns=1)])
     doc = _build(ctx)
+    assert _table(doc, "decisions").xlsx_only
+    assert _table(doc, "services", 2).xlsx_only
+    labels = [t for t in _section(doc, "dependencies").blocks if isinstance(t, TableBlock) and t.xlsx_only]
+    assert [t.title for t in labels] == [f"Connections by {side} {key} label"
+                                        for key in ("app", "env") for side in ("source", "destination")]
     rows = {r[0]: (r[1], r[3]) for r in _table(doc, "decisions").rows}
     assert rows["Allowed (a rule allows it)"] == (2, 7) and rows["Potentially Blocked"] == (1, 5) and rows["Blocked"] == (1, 1)
     kpis = {k.key: k.value for k in doc.kpis}
@@ -200,7 +205,8 @@ def test_bandwidth_and_bytes_per_connection(ctx):
     assert [r[1] for r in per_conn.rows] == ["big", "small"] and per_conn.rows[1][-1] == 1000
     apps = next(b for b in sec.blocks if isinstance(b, TableBlock) and b.columns[0].key == "src_app")
     assert [r[:2] for r in apps.rows] == [("Web", "DB"), ("Batch", "DB")]  # no row for a pair without byte data
-    text = " ".join(p for b in sec.blocks if isinstance(b, TextBlock) for p in b.paragraphs)
+    assert rate.xlsx_only and per_conn.xlsx_only and apps.xlsx_only
+    text = rate.limit_note
     assert "2 of 2" in text and "lower bound" in text and "highest here: 1.398 Mbps" in text
 
 

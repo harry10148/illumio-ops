@@ -49,6 +49,10 @@ _FIELD = {"*": "rpt_pdf_field_whole", "name": "rpt_pdf_field_name", "enabled": "
           "ip_ranges": "rpt_pdf_field_ip_ranges", "fqdns": "rpt_pdf_field_fqdns",
           "service_ports": "rpt_pdf_field_service_ports", "windows_services": "rpt_pdf_field_windows_services",
           "labels": "rpt_pdf_field_labels", "sub_groups": "rpt_pdf_field_sub_groups"}
+_FINDING_TITLES = {"deny": "rpt_pdf_finding_deny", "widened": "rpt_pdf_finding_widened",
+                   "disabled": "rpt_pdf_finding_disabled"}
+_FINDING_WHY = {"deny": "rpt_pdf_finding_deny_why", "widened": "rpt_pdf_finding_widened_why",
+                "disabled": "rpt_pdf_finding_disabled_why"}
 _OBJECT_KINDS = ("ip_list", "service", "label_group")
 
 
@@ -109,12 +113,12 @@ def build_policy_diff(inp: BuildInput) -> ReportDocument:
                                   label(_FIELD, c.field), value(c, c.draft), value(c, c.active), who(c)),
                        "rpt_pdf_none_risk")
     rs_table = table(t("rpt_pdf_tbl_rule_sets"), rule_sets,
-                     (Column(key="ruleset", label="Ruleset"), c_change, c_field, c_draft, c_active, c_risk, c_who),
+                     (Column(key="ruleset", label=t("rpt_gl_ruleset")), c_change, c_field, c_draft, c_active, c_risk, c_who),
                      lambda c: (c.name or c.ref, label(_CHANGE, c.change), label(_FIELD, c.field), value(c, c.draft),
                                 value(c, c.active), label(_RISK, c.risk) if c.risk else "—", who(c)),
                      "rpt_pdf_none_rule_sets")
     rule_table = table(t("rpt_pdf_tbl_rules"), rules,
-                       (Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
+                       (Column(key="ruleset", label=t("rpt_gl_ruleset")), Column(key="rule", label=t("rpt_pu_col_rule")),
                         Column(key="type", label=t("rpt_rhc_col_type")), c_change, c_field, c_draft, c_active, c_risk,
                         c_who),
                        lambda c: (c.ruleset, f"{c.name} ({c.ref})", label(_RULE_TYPE, c.rule_type),
@@ -146,13 +150,14 @@ def build_policy_diff(inp: BuildInput) -> ReportDocument:
                      better="neutral" if k != "high" else "lower") for k, lbl in _KPI_KEYS.items())
     findings: list[Finding] = []
     for c in [c for c in changes if c.risk == "high"][:HIGH_FINDINGS]:
-        widened = c.kind in _OBJECT_KINDS
+        form = "deny" if c.deny_count else "widened" if c.kind in _OBJECT_KINDS else "disabled"
         findings.append(Finding(
             severity=Severity.HIGH,
-            title=t("rpt_pdf_finding_widened" if widened else "rpt_pdf_finding_disabled", kind=label(_KIND, c.kind),
-                    name=where(c)),
-            why=t("rpt_pdf_finding_widened_why" if widened else "rpt_pdf_finding_disabled_why"),
-            action=t("rpt_pdf_finding_action"), action_code="risky_change", action_short=t("rpt_act_risky_change")))
+            title=t(_FINDING_TITLES[form], kind=label(_KIND, c.kind), name=where(c), n=c.deny_count),
+            why=t(_FINDING_WHY[form]),
+            action=t("rpt_pdf_finding_deny_action" if form == "deny" else "rpt_pdf_finding_action"), 
+            action_code="deny_takes_effect" if form == "deny" else "risky_change",
+            action_short=t("rpt_act_deny_takes_effect" if form == "deny" else "rpt_act_risky_change")))
     if other:
         findings.append(Finding(severity=Severity.LOW, title=t("rpt_pdf_finding_other", n=len(other)),
                                 why=t("rpt_pdf_finding_other_why"), action=t("rpt_pdf_finding_other_action"),

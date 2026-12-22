@@ -74,13 +74,6 @@ BY_ID = {t.id: t for t in TERMS}
 # The types whose pages explain their words (6.19.0: the four most read first; the rest after the reader test).
 GLOSSARY_TYPES = frozenset({ReportType.WEEKLY_OVERVIEW, ReportType.TRAFFIC, ReportType.SECURITY_RISK,
                             ReportType.LATERAL_POSTURE, ReportType.NEW_CONNECTIONS})
-# The words the first page's box explains when the first page uses them: those its sentences hang on (the cover
-# names the PCE on every report; the 6.19.0 baseline reader test stopped at it and at lateral movement). A word a
-# lead number is named by is left to that number's cell, which says what it counts (render_html._first_page).
-# Alerts and findings: the weekly overview leads with both, and readers took one for the other (6.19.0 reader test).
-FIRST_PAGE = ("ven", "pce", "port", "potentially_blocked", "full", "selective", "deny_rule", "provision", "lateral",
-              "pivot_host", "alert", "finding")
-
 _LATIN = re.compile(r"[A-Za-z]")
 
 
@@ -120,9 +113,9 @@ def name(tid: str, lang: Language) -> str:
     return translate(lang, BY_ID[tid].name, {})
 
 
-def explained(ids: Iterable[str], lang: Language, *, within: Iterable[str] | None = None) -> list[str]:
-    """`ids` and every word their meanings use (from `within` only, when given), in the list's order."""
-    allowed = set(BY_ID) if within is None else set(within)
+def explained(ids: Iterable[str], lang: Language) -> list[str]:
+    """`ids` and every word their meanings use, in the list's order."""
+    allowed = set(BY_ID)
     got = {i for i in ids if i in allowed}
     todo = list(got)
     while todo:

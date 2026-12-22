@@ -116,8 +116,8 @@ def test_a_finding_counting_potentially_blocked_flows_tells_the_deny_rule_ones_a
 def test_the_security_risk_report_says_it_beside_the_number_and_beside_the_suggested_rules(ctx):
     _write(ctx, [_pb(8000, "blocked", 3), _pb(8001, "", 5)])
     doc = _build(ctx, ReportType.SECURITY_RISK, Language.ZH_TW)
-    assert "有 1 筆 PCE 標出是 Deny Rule 要擋的" in (_note(doc, "pb_flows") or "")
-    pb = next(s for s in doc.sections if s.id == "pb")
+    assert "有 3 次 PCE 標出是 Deny Rule 要擋的" in (_note(doc, "pb_connections") or "")
+    pb = next(s for s in doc.sections if s.id == "uncovered")
     said = [p for b in pb.blocks if isinstance(b, TextBlock) for p in b.paragraphs]
     assert said and "有 3 次 PCE 標出是 Deny Rule 要擋的" in said[0]
 
@@ -125,8 +125,8 @@ def test_the_security_risk_report_says_it_beside_the_number_and_beside_the_sugge
 def test_the_security_risk_report_adds_nothing_where_the_pce_marked_none(ctx):
     _write(ctx, [_pb(8000, "", 3)])
     doc = _build(ctx, ReportType.SECURITY_RISK)
-    assert _note(doc, "pb_flows") is None
-    assert not [b for b in next(s for s in doc.sections if s.id == "pb").blocks if isinstance(b, TextBlock)]
+    assert _note(doc, "pb_connections") is None
+    assert not [b for b in next(s for s in doc.sections if s.id == "uncovered").blocks if isinstance(b, TextBlock)]
 
 
 def test_the_weekly_overview_says_it_beside_its_potentially_blocked_number(ctx):

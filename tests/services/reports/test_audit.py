@@ -78,9 +78,9 @@ def test_kpis_and_attention(ctx):
     assert (k["total"], k["high_risk"], k["auth_failed"], k["authz_denied"], k["policy_provisions"],
             k["draft_changes"], k["agent_security"], k["actors"], k["source_ips"]) == (7, 2, 1, 1, 2, 1, 1, 3, 1)
     attention = {r[0]: r for r in _tables(doc, "attention")[0].rows}
-    assert attention["agent.tampering"][1] == "Critical" and attention["sec_policy.create"][2] == 2
+    assert attention["An agent firewall is tampered (agent.tampering)"][1] == "High" and attention["Security policy created (sec_policy.create)"][2] == 2
     assert "user.sign_in" not in attention
-    assert doc.findings[0].severity is Severity.CRITICAL
+    assert doc.findings[0].severity is Severity.HIGH
 
 
 def test_system_actor_not_correlated(ctx):
@@ -174,7 +174,7 @@ def test_failed_sign_in_then_high_risk_change_same_user(ctx):
     assert first.action_code == "failed_then_change" and first.action_short
     # the event-type findings: the thing to do follows the sentence each severity carries
     by_code = {f.title.split(":")[0]: f.action_code for f in doc.findings[1:]}
-    assert by_code["workloads.unpair"] == "review_events" and by_code["api_key.create"] == "change_records"
+    assert by_code["Workloads are unpaired (workloads.unpair)"] == "review_events" and by_code["An API key is created (api_key.create)"] == "change_records"
     assert all(f.action_short and f.what.startswith("Users with the most of these events (up to 3): ") for f in doc.findings[1:])
 
 
@@ -244,7 +244,7 @@ def test_agent_event_status_reads_as_words(ctx):
     _write(ctx, [event("agent.tampering", at, system=True), event("agent.suspend", at, system=True, status="failure"),
                  event("agent.clone_detected", at, system=True, status="pending")])
     for lang, ok, failed in ((Language.EN, "Success", "Failure"), (Language.ZH_TW, "成功", "失敗")):
-        status = {r[1]: r[3] for r in _tables(_build(ctx, lang), "agent")[0].rows}
+        status = {r[1]: r[3] for r in _tables(_build(ctx, lang), "agent")[1].rows}
         assert status == {"agent.tampering": ok, "agent.suspend": failed, "agent.clone_detected": "pending"}
 
 
@@ -285,3 +285,19 @@ def test_an_event_gap_is_one_sentence_under_the_conclusion(ctx):
         ingest_state.record_gap(conn, IngestSource.EVENTS, D, D + timedelta(hours=1, minutes=30), kind="failed",
                                 detail="x", at=NOW)
     assert _build(ctx, Language.ZH_TW).caveats == ("期間內有 1 段、共 1.5 小時的資料不完整或沒有資料；明細在報表最後的「資料註記」。",)
+
+
+@pytest.mark.parametrize("lang,name,sentence", [
+    (Language.EN, "An agent firewall is tampered (agent.tampering)",
+     "Sign-in sessions starting and ending: 1 (user.create_session 1), of the events in all: 3. They are not in the table below."),
+    (Language.ZH_TW, "偵測到 VEN 主機的防火牆規則遭到竄改（agent.tampering）",
+     "3 筆事件中，1 筆是例行的登入工作階段建立與結束（user.create_session 1），不列在下表。")])
+def test_sessions_are_counted_apart_from_named_events(ctx, lang, name, sentence):
+    _write(ctx, [event("user.create_session", D, user="alice"), event("agent.tampering", D, system=True),
+                 event("agent.tampering", D + timedelta(minutes=1), system=True)])
+    doc = _build(ctx, lang)
+    assert _section(doc, "types").blocks[0].paragraphs == (sentence,)
+    assert [r[:2] for r in _tables(doc, "types")[0].rows] == [(name, 2)]
+    grouped, detail = _tables(doc, "agent")
+    assert [r[1:3] for r in grouped.rows] == [(name, 2)]
+    assert detail.xlsx_only and [r[1] for r in detail.rows] == ["agent.tampering", "agent.tampering"]

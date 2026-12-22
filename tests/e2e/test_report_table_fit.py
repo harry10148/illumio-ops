@@ -135,7 +135,7 @@ def test_no_printed_page_splits_a_card_or_stands_empty(context, tmp_path):
 
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="reads the printed PDF's pages with poppler's pdftotext")
 def test_a_short_report_prints_on_one_page(context, tmp_path):
-    """Nothing starts a page of its own: the cover, the first page's sentence, the contents, two sections and the
+    """Nothing starts a page of its own: the cover, the first page's sentence, two sections and the
     closing part of a short report are one printed page (the shell gave the cover, the contents and every section
     a page each)."""
     # a type whose page explains no words (glossary.GLOSSARY_TYPES, 6.19.0): this is about page breaks, and the four
@@ -150,7 +150,7 @@ def test_a_short_report_prints_on_one_page(context, tmp_path):
     assert page.evaluate("document.querySelector('.sheet').getBoundingClientRect().height") < PAPER_H - 100  # it fits
     pages = _pdf_pages(page, tmp_path)
     assert len(pages) == 1, [len(t) for t in pages]
-    for word in (doc.title.replace(" ", ""), "Nothinginthisreportneedsaction", "Contents", "QZROWA", "QZROWB",
+    for word in (doc.title.replace(" ", ""), "Nothinginthisreportneedsaction", "QZROWA", "QZROWB",
                  "Howtoreadthisreport", "QZNOTE"):
         assert word in pages[0], word
 
@@ -216,13 +216,14 @@ def test_a_wide_tables_title_prints_on_the_page_of_its_first_row(context, tmp_pa
     where = [(i, on(f"QZT{i:02d}Z"), on(f"QZR{i:02d}Z")) for i in range(7)]
     assert [w for w in where if w[1] != w[2]] == [], where
     assert on("QZN03Z") == on("QZR03Z")  # the note between a title and its rows
-    # a section's title and intro, when a wide table is its first (the title is in the contents too, on page 1)
-    assert [n for n, t in enumerate(pages) if "QZC04Z" in t] == [0, on("QZR04Z")] and on("QZI04Z") == on("QZR04Z")
+    assert not any("Contents" in t for t in pages)  # paper has no contents list (6.22.0)
+    # a section's title and intro, when a wide table is its first
+    assert on("QZC04Z") == on("QZR04Z") and on("QZI04Z") == on("QZR04Z")
     assert on("Printliststhefirst10rowsof30") == on("QZR05Z")  # what is said under a table cut on paper
     assert all(len(t) > 60 for t in pages), [len(t) for t in pages]  # no page holds a title alone, none is blank
 
 
-LONGEST = ("rpt_sec_kpi_pb_flows", "rpt_sec_kpi_allowed_pct", "rpt_sec_kpi_blocked_flows")
+LONGEST = ("rpt_wk_kpi_pb_connections", "rpt_sec_kpi_allowed_pct", "rpt_sec_kpi_blocked")
 
 
 @pytest.mark.parametrize("lang", [Language.EN, Language.ZH_TW])

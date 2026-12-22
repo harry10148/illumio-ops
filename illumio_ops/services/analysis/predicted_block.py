@@ -214,7 +214,10 @@ class _Tally:
 
     def add(self, rc: _Recompute, app_key: str) -> None:
         for row in rc.rows:
-            if not row.flow.dst_managed:  # what enforcement would block is traffic into managed hosts
+            # a Deny Rule acts at whichever end has a VEN: the source's stops a connection out to a switch as well
+            # (lab .106: 60 000 of the 64 000 a draft rule would block in a week were out to network devices)
+            # — to a workload: other addresses are not asked for (ALL_WORKLOADS), nor counted when a filter brings them.
+            if row.flow.dst_href is None or not (row.flow.dst_managed or row.flow.src_managed):
                 continue
             if row.draft_decision not in DECIDED:
                 self.undetermined += 1
