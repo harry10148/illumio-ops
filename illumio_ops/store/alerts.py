@@ -150,19 +150,14 @@ def set_grouped(conn: sqlite3.Connection, alert_id: int, annotation_id: int, *, 
 def withdraw_alerts(conn: sqlite3.Connection, detections: Sequence[tuple[int, str]], at: datetime, *, pce_url: str,
                     org_id: str) -> int:
     """Mark the alerts raised for these detections (id, fingerprint) withdrawn; one marked before keeps its time.
-    A message still waiting to be sent for one is not sent."""
+    A message already waiting to be sent is still sent: a withdrawal never holds a notification back."""
     n = 0
     with conn:
         for detection_id, fingerprint in detections:
-            found = [r[0] for r in conn.execute(
-                "SELECT id FROM alerts WHERE rule_type = 'lateral' AND subject_key = ? AND pce_url = ? AND org_id = ? "
-                "AND withdrawn_at IS NULL AND json_extract(facts_json, '$.detection_id') = ?",
-                (fingerprint, pce_url, org_id, detection_id))]
-            for alert_id in found:
-                conn.execute("UPDATE alerts SET withdrawn_at = ? WHERE id = ?", (_t(at), alert_id))
-                conn.execute("UPDATE alert_deliveries SET status = ?, next_attempt_at = NULL WHERE alert_id = ? "
-                             "AND status = ?", (DeliveryStatus.NOT_NOTIFIED.value, alert_id, DeliveryStatus.PENDING.value))
-            n += len(found)
+            n += conn.execute(
+                "UPDATE alerts SET withdrawn_at = ? WHERE rule_type = 'lateral' AND subject_key = ? AND pce_url = ? "
+                "AND org_id = ? AND withdrawn_at IS NULL AND json_extract(facts_json, '$.detection_id') = ?",
+                (_t(at), fingerprint, pce_url, org_id, detection_id)).rowcount
     return n
 
 
@@ -419,7 +414,7 @@ def rule_summaries(conn: sqlite3.Connection, *, pce_url: str, org_id: str, now: 
     fired = {r["rule_id"]: (r["last"], r["n"], r["k"]) for r in conn.execute(
         "SELECT rule_id, MAX(fired_at) AS last, SUM(fired_at >= ?) AS n, "
         "SUM(fired_at >= ? AND grouped_annotation IS NOT NULL) AS k FROM alerts WHERE pce_url = ? AND org_id = ? "
-        "GROUP BY rule_id", (week, week, pce_url, org_id))}
+        "AND withdrawn_at IS NULL GROUP BY rule_id", (week, week, pce_url, org_id))}
     held = {r["rule_id"]: (r["c"], r["t"]) for r in conn.execute(
         "SELECT rule_id, SUM(suppressed_cooldown) AS c, SUM(suppressed_throttle) AS t FROM alert_rule_state "
         "GROUP BY rule_id")}
@@ -493,7 +488,7 @@ def count_notified_alerts_before(conn: sqlite3.Connection, cutoff: datetime, *, 
                                 after_id: int) -> int:
     """Alerts the SIEM sends that delete_alerts_before would delete with an id above after_id (P7)."""
     return int(conn.execute("SELECT COUNT(*) FROM alerts WHERE id > ? AND notify = 1 AND pce_url = ? AND org_id = ? "
-                            "AND fired_at < ?", (after_id, pce_url, org_id, _t(cutoff))).fetchone()[0])
+                            "AND withdrawn_at IS NULL AND fired_at < ?", (after_id, pce_url, org_id, _t(cutoff))).fetchone()[0])
 
 
 def delete_alerts_before(conn: sqlite3.Connection, cutoff: datetime) -> int:

@@ -112,15 +112,15 @@ def judge(conn: sqlite3.Connection, spans: Mapping[tuple[str, str, int], tuple[s
     return out
 
 
-def reporters_between(conn: sqlite3.Connection, src_ip: str, dst_ip: str, ports: Iterable[int], since: str,
-                      until: str) -> set[tuple[bool, bool]]:
-    """The (echo, reported by flow ingest) kinds among the records from src_ip to dst_ip on these ports seen at some
-    time in [since, until] (stored times)."""
+def reporters_between(conn: sqlite3.Connection, src_ip: str, dst_ip: str, ports: Iterable[int], proto: int | None,
+                      since: str, until: str) -> set[tuple[bool, bool]]:
+    """The (echo, reported by flow ingest) kinds among the records from src_ip to dst_ip on these ports of this
+    protocol (None: any) seen at some time in [since, until] (stored times)."""
     wanted = sorted(ports)
     return {(bool(r["echo"]), bool(r["ingest"])) for r in conn.execute(
         "SELECT DISTINCT echo, ingest FROM flows WHERE src_ip = ? AND dst_ip = ? "
-        f"AND port IN ({','.join('?' * len(wanted))}) AND last_detected >= ? AND first_detected <= ?",
-        (src_ip, dst_ip, *wanted, since, until))}
+        f"AND port IN ({','.join('?' * len(wanted))}) AND (? IS NULL OR proto = ?) AND last_detected >= ? "
+        "AND first_detected <= ?", (src_ip, dst_ip, *wanted, proto, proto, since, until))}
 
 
 def backlog(conn: sqlite3.Connection, step: int, *, newest_first: bool) -> list[str]:

@@ -23,6 +23,7 @@ from illumio_ops.services.alerts.views import (
 from illumio_ops.services.analysis import settle as settling
 from illumio_ops.services.analysis.settle import SETTLE, settle
 from illumio_ops.services.siem import sources
+from illumio_ops.store import alerts as alert_store
 from illumio_ops.store.flowdb import analysis, ingest_state
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.collect.conftest import NOW, configured_ctx, minutes
@@ -31,10 +32,10 @@ GATEWAY, NODE = "192.168.10.254", "172.16.15.122"  # the node reads the gateway'
 FP = f"pairport|ip:{GATEWAY}|ip:{NODE}|32681|6"
 
 
-def _rec(src, dst, port, *, at, client="flowlink", decision="unknown", until=None):
+def _rec(src, dst, port, *, at, proto=6, client="flowlink", decision="unknown", until=None):
     return FlowRecord(direction=FlowDirection.OUTBOUND, src_ip=src, dst_ip=dst, src_href=None, dst_href=None,
                       src_hostname=None, dst_hostname=None, src_managed=False, dst_managed=False, src_mode=None,
-                      dst_mode=None, src_labels=(), dst_labels=(), port=port, proto=6, own_process=None, own_user=None,
+                      dst_mode=None, src_labels=(), dst_labels=(), port=port, proto=proto, own_process=None, own_user=None,
                       windows_service=None, policy_decision=decision, first_detected=at, last_detected=until or at,
                       num_connections=1, bytes_in=None, bytes_out=None, state="snapshot", transmission=None,
                       network_href=None, client_type=client)
@@ -214,3 +215,59 @@ def test_the_siem_waits_and_never_gets_a_withdrawn_one(ctx):
     _mirror_arrives(ctx)
     _settle(ctx, NOW + SETTLE)
     assert sent() == [2]
+
+
+def test_another_protocol_on_the_same_port_says_nothing(ctx):
+    _store(ctx, _rec(GATEWAY, NODE, 32681, at=NOW),
+           _rec(GATEWAY, NODE, 32681, at=NOW, proto=17, client="server", decision="potentially_blocked"))
+    _detect(ctx)
+    _mirror_arrives(ctx)
+    assert _settle(ctx, NOW) == 0 and _live(ctx) == []
+    assert _settle(ctx, NOW + SETTLE) == 1
+
+
+def test_many_waiting_do_not_strand_the_oldest(ctx, monkeypatch):
+    """Review: a cap on the newest would leave the oldest waiting for ever, and the SIEM behind it."""
+    monkeypatch.setattr(settling, "BATCH", 2)
+    for i in range(6):
+        _detect(ctx, at=NOW + minutes(3 * i), fp=f"pairport|ip:{GATEWAY}|ip:{NODE}|{20000 + i}|6", port=20000 + i)
+    _settle(ctx, NOW + SETTLE)
+    assert [r["fingerprint"].split("|")[3] for r in _live(ctx)] == ["20000"]
+
+
+def test_a_release_is_seen_past_a_mark_another_job_moved_on(ctx):
+    """Review: a run begun earlier and written later than another's must not release below the rules' last mark."""
+    _store(ctx, _rec(GATEWAY, NODE, 32681, at=NOW))
+    _detect(ctx)
+    later = NOW + SETTLE + minutes(1)
+    _detect(ctx, detector="fanout", fp=f"fanout|ip:{GATEWAY}", waits=False, at=later)
+    assert evaluate_lateral(ctx, now=later).fired == 1
+    _settle(ctx, NOW + SETTLE)
+    assert evaluate_lateral(ctx, now=later + minutes(1)).fired == 1
+
+
+def test_a_withdrawn_alert_is_out_of_the_rules_page_and_the_siems_loss_count(ctx):
+    alert_id = _alerted_before_the_upgrade(ctx)
+    pce = ctx.settings.current().pce
+
+    def counted():
+        with ctx.db() as conn:
+            rules = alert_store.rule_summaries(conn, pce_url=pce.url, org_id=pce.org_id, now=NOW + minutes(20))
+            return sum(r.fired_7d for r in rules.values()), alert_store.count_notified_alerts_before(
+                conn, NOW + timedelta(days=1), pce_url=pce.url, org_id=pce.org_id, after_id=0)
+    assert counted() == (1, 1)
+    _settle(ctx, NOW + SETTLE)
+    with ctx.db() as conn:
+        assert counted() == (0, 0) and alert_store.get_alert(conn, alert_id, pce_url=pce.url, org_id=pce.org_id)
+    with ctx.flows().connect() as conn:
+        assert analysis.count_detections_before(conn, NOW + timedelta(days=1), after_id=0) == 0
+
+
+def test_a_withdrawal_holds_no_notification_back(ctx):
+    alert_id = _alerted_before_the_upgrade(ctx)
+    with ctx.db() as conn:
+        conn.execute("UPDATE alert_deliveries SET status = 'pending' WHERE alert_id = ?", (alert_id,))
+        conn.commit()
+    _settle(ctx, NOW + SETTLE)
+    with ctx.db() as conn:
+        assert [d["status"] for d in alert_store.deliveries(conn, [alert_id])] == ["pending"]

@@ -116,9 +116,20 @@ def upsert_detections(conn: sqlite3.Connection, rows: Sequence[DetectionWrite], 
 LIVE = "available_at IS NOT NULL AND withdrawn_at IS NULL"
 
 
+def next_stamp(conn: sqlite3.Connection, at: datetime) -> datetime:
+    """The time to mark this run's changes with: `at`, or just after the newest mark when another job's run, begun
+    later, was written first — the rules read what is past their last mark, and would never see an earlier one."""
+    newest = conn.execute("SELECT MAX(updated_at) FROM detections").fetchone()[0]
+    last = datetime.fromisoformat(newest) if newest else at
+    return last + timedelta(milliseconds=1) if last > at else at
+
+
 def unsettled(conn: sqlite3.Connection, *, limit: int) -> list[sqlite3.Row]:
-    """The detections not judged for good yet, newest first (ix_detections_unsettled)."""
-    return conn.execute("SELECT * FROM detections WHERE settled = 0 ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    """The detections not judged for good yet (ix_detections_unsettled): every one still waiting — the SIEM waits for
+    the oldest of them — then the newest `limit` of those let through before they were judged."""
+    waiting = conn.execute("SELECT * FROM detections WHERE settled = 0 AND available_at IS NULL ORDER BY id").fetchall()
+    return waiting + conn.execute("SELECT * FROM detections WHERE settled = 0 AND available_at IS NOT NULL "
+                                  "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
 
 
 def let_through(conn: sqlite3.Connection, detection_id: int, *, at: datetime, for_good: bool) -> None:
@@ -357,7 +368,7 @@ def upsert_focus(conn: sqlite3.Connection, items: Sequence[FocusWrite], *, at: d
 
 def count_detections_before(conn: sqlite3.Connection, before: datetime, *, after_id: int) -> int:
     """Detections delete_expired would delete with an id above after_id (a SIEM cursor's, P7)."""
-    return int(conn.execute("SELECT COUNT(*) FROM detections WHERE id > ? AND last_seen < ?",
+    return int(conn.execute(f"SELECT COUNT(*) FROM detections WHERE id > ? AND last_seen < ? AND {LIVE}",
                             (after_id, db_time(before))).fetchone()[0])
 
 
