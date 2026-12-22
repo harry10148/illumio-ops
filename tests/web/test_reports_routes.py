@@ -228,15 +228,18 @@ def test_a_report_says_it_asks_the_pce_only_where_no_traffic_is_kept(client, ctx
     # a period from before the traffic kept is still pulled: the form says so from this day on
     days = ctx.settings.current().collection.retention.flow_days
     first = date.fromisoformat(keeps["traffic"][1])
-    assert timedelta(days=days - 2) <= datetime.now(UTC).date() - first <= timedelta(days=days)
+
+    def day(at):  # days are the display zone's: compared as UTC days this failed for the hours the two differ
+        return at.astimezone(ctx.settings.current().display.zone()).date()
+    assert timedelta(days=days - 2) <= day(datetime.now(UTC)) - first <= timedelta(days=days)
     # an archive reaching further back serves the reports whose traffic the generator fetches, less the baseline before
     # the period; the weekly overview and lateral posture fetch their own, and pull
     far = datetime.now(UTC) - timedelta(days=days + 60)
     monkeypatch.setattr(views, "reach", lambda *_: {"flows": far})
     archived = said()
-    assert date.fromisoformat(archived["traffic"][1]) - far.date() <= timedelta(days=1)
+    assert date.fromisoformat(archived["traffic"][1]) - day(far) <= timedelta(days=1)
     lead = timedelta(days=ctx.settings.current().collection.retention.baseline_days)
-    assert archived["new_connections"][1] == min(keeps["traffic"][1], (far + lead + timedelta(days=1)).date().isoformat())
+    assert archived["new_connections"][1] == min(keeps["traffic"][1], day(far + lead + timedelta(days=1)).isoformat())
     assert archived["weekly_overview"][1] == archived["lateral_posture"][1] == keeps["traffic"][1]
     _lightweight(ctx)
     assert said()["traffic"] == ("on_demand", None) and said()["audit"] == ("basic", None)
