@@ -189,8 +189,8 @@ export function AlertsHome() {
   );
   const status = useShellStatus();
   // counts are the period's before the filters: alerts that are there (illumio-ops's own) are never hidden by a filter
-  // that matches none, nor by a shorter period picked here
-  if (status && !status.pce_configured && c && !params.has("days") && Object.values(c).every((n) => n === 0)) {
+  // that matches none, and the period can still be widened from here
+  if (status && !status.pce_configured && c && Object.values(c).every((n) => n === 0)) {
     return (
       <section className="page" data-role="alerts-home">
         <PageHead title={t("nav_alerts")} purpose={t("purpose_alerts")}>{period}</PageHead>

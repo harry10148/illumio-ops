@@ -116,6 +116,20 @@ def test_an_older_alert_can_still_be_found_before_the_pce_is_set(context, live_a
     expect(page.locator("[data-role=setup]")).to_be_visible()
     page.select_option("select[name=days]", "30")
     expect(page.locator("[data-role=alert-list] tbody tr[data-row]")).to_have_count(1)
+    page.select_option("select[name=days]", "1")  # none in that period: what is not set up is said again
+    expect(page.locator("[data-role=setup]")).to_be_visible()
+
+
+def test_a_rule_whose_kind_could_not_be_read_opens_no_form(context, live_app):
+    from illumio_ops.domain.alertpack import pack_rule_id
+
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    asked = []
+    page.route("**/api/alert-rules", lambda r: (asked.append(1), r.abort() if len(asked) == 1 else r.continue_()))
+    page.goto(f"{live_app.url}/alerts/rules/{pack_rule_id('rule_agent_tampering')}")
+    expect(page.locator("main [role=alert]")).to_be_visible()
+    expect(page.locator("[data-role=rule-editor]")).to_have_count(0)
 
 
 def test_an_alert_of_a_deleted_rule_says_so(context, live_app):

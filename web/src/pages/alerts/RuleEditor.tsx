@@ -63,14 +63,16 @@ function ExistingRuleRoute({ id }: { id: string }) {
   // the address then took them back to the rule
   const navigate = useNavigateHere();
   const [form, setForm] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
   useEffect(() => {
     let active = true;
     void call("alert_rules.list").then((env) => {
       if (!active) return;
-      const rule = env.ok && env.data?.items.find((item) => item.rule.id === id)?.rule;
+      if (!env.ok) { setError(env.error); return; }  // the rule's kind is unknown: neither form is its own
+      const rule = env.data?.items.find((item) => item.rule.id === id)?.rule;
       if (rule && (rule.type === "event" || rule.type === "traffic" || rule.type === "bandwidth" || rule.type === "volume")) {
         navigate(`/alert-rules?rule=${id}`, { replace: true });
-      } else if (env.ok && !rule) {
+      } else if (!rule) {
         navigate(`/alert-rules?rule=${id}`, { replace: true });  // deleted: the rules page says so
       } else {
         setForm(true);
@@ -78,7 +80,8 @@ function ExistingRuleRoute({ id }: { id: string }) {
     });
     return () => { active = false; };
   }, [id, navigate]);
-  return form ? <RuleForm id={id} scenario={null} /> : <section className="page" />;
+  if (form) return <RuleForm id={id} scenario={null} />;
+  return <section className="page">{error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}</section>;
 }
 
 function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
