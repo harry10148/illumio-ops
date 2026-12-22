@@ -241,12 +241,36 @@ const PEER_STATE_KEYS: Record<string, string> = {
 };
 const PEER_ROW_KEYS: Record<string, string> = { no_group: "wb_peer_no_group", group_too_small: "wb_peer_group_too_small" };
 
-function Ranking({ result, heads, peer, dims }: {
+const RANKING_FIRST = 20;  // what is read first; the rest is one click away
+// A count of different things cannot be added up over the rows (two sources reach the same destination): no share.
+const ADDITIVE = new Set<string>(["flows", "connections", "bytes", "events"]);
+
+/** What the rows are a share of: every matching connection, or the sum of the rows when none was left out. */
+function rankingTotal(result: SegmentResult, metric: string): number | null {
+  if (!ADDITIVE.has(metric)) return null;
+  if (metric === "flows" && result.field_coverage) return result.field_coverage.total || null;
+  return result.limit_hit ? null : (result.ranking ?? []).reduce((sum, r) => sum + r.value, 0) || null;
+}
+
+function percent(value: number, total: number): string {
+  const p = (value / total) * 100;
+  return p > 0 && p < 0.1 ? "<0.1%" : `${p.toFixed(1)}%`;
+}
+
+function Ranking({ result, heads, peer, dims, metric }: {
   result: SegmentResult; heads: string[]; peer: PeerPrecedent | null; /** each level's dimension: a host level links to its host */ dims: string[];
+  metric: string;
 }) {
+  const [all, setAll] = useState(false);
+  const question = `${dims.join("|")}|${metric}`;
+  useEffect(() => setAll(false), [question]);  // another ranking is read from its top again
   const levels = heads.length - 1;
-  const rows = result.ranking ?? [];
-  if (rows.length === 0) return <p className="muted">{t("wb_empty")}</p>;
+  const every = result.ranking ?? [];
+  if (every.length === 0) return <p className="muted">{t("wb_empty")}</p>;
+  const rows = all ? every : every.slice(0, RANKING_FIRST);
+  const total = rankingTotal(result, metric);
+  const most = Math.max(...every.map((r) => r.value), 1);
+  const first20 = every.slice(0, RANKING_FIRST).reduce((sum, r) => sum + r.value, 0);
   const showPeer = peer?.state === "ok";
   const shownKey = (r: AggRow, i: number) => {
     const k = r.keys[i];
@@ -264,6 +288,7 @@ function Ranking({ result, heads, peer, dims }: {
       <table className="table" data-role="wb-ranking">
         <thead><tr>
           {heads.map((h, i) => <th key={i} className={i === heads.length - 1 ? "wb-num" : ""}>{h}</th>)}
+          <th className="wb-share">{total === null ? <span className="sr-only">{t("wb_share_bar")}</span> : t("wb_share")}</th>
           {showPeer && (
             <th className="wb-num" data-role="peer-head" title={t("wb_peer_hint")}>
               {peer.ports.length ? t("wb_peer_head_ports", { ports: peer.ports.join(", ") }) : t("wb_peer_head_any")}
@@ -279,6 +304,10 @@ function Ranking({ result, heads, peer, dims }: {
                 <td className={first ? "" : "muted"}>{first ? cell(r, 0) : ""}</td>
                 {levels === 2 && <td>{cell(r, 1)}</td>}
                 <td className="wb-num">{r.value.toLocaleString()}</td>
+                <td className="wb-share" data-role="share"><span>
+                  <span className="wb-bar" aria-hidden="true"><i style={{ width: `${(r.value / most) * 100}%` }} /></span>
+                  {total !== null && <span className="wb-num">{percent(r.value, total)}</span>}
+                </span></td>
                 {showPeer && (
                   <td className="wb-num" data-role="peer-cell">
                     {peer.values[i] === null || peer.values[i] === undefined
@@ -291,6 +320,14 @@ function Ranking({ result, heads, peer, dims }: {
           })}
         </tbody>
       </table>
+      {every.length > RANKING_FIRST && (
+        <p className="row wb-more" data-role="ranking-more">
+          <button type="button" className="btn-quiet" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? t("wb_ranking_first", { n: String(RANKING_FIRST) }) : t("wb_ranking_rest", { n: String(every.length - RANKING_FIRST) })}
+          </button>
+          {total !== null && <span className="hint">{t("wb_ranking_covers", { n: String(RANKING_FIRST), pct: percent(first20, total) })}</span>}
+        </p>
+      )}
       {peer && peer.state !== "ok" && (
         <p className="hint" data-role="peer-note">{t(PEER_STATE_KEYS[peer.state] ?? "value_not_computed")}</p>
       )}
@@ -520,7 +557,7 @@ export function Workbench() {
               <>
                 <Coverage result={result} bytes={req.mode === "flows" && req.metric === "bytes"} />
                 {result.view === "ranking"
-                  ? <Ranking result={result} peer={peer} dims={(req.group_by ?? []).map((g) => g.dimension)} heads={[...(req.group_by ?? []).map((g) => t(DIM_KEYS[g.dimension] ?? g.dimension)),
+                  ? <Ranking result={result} peer={peer} metric={req.mode === "events" ? "events" : (req.metric ?? "flows")} dims={(req.group_by ?? []).map((g) => g.dimension)} heads={[...(req.group_by ?? []).map((g) => t(DIM_KEYS[g.dimension] ?? g.dimension)),
                       t(METRIC_KEYS[req.mode === "events" ? "events" : (req.metric ?? "flows")] ?? "")]} />
                   : <Detail result={result} mode={req.mode} />}
               </>

@@ -108,12 +108,13 @@ def test_selecting_alert_scrolls_stacked_detail_into_content_view(browser, live_
 def test_host_name_breaks_only_after_dot_or_hyphen(browser, live_app):
     from tests.e2e.test_alerts_e2e import _about
 
-    _about(live_app.ctx, [(f"/orgs/1/workloads/{LONG_HOST}", "source")])
-    _seed_hostnames(live_app, [LONG_HOST])
+    longer = f"finance-reporting-{LONG_HOST}.branch-office.example"  # the row has the phone's full width
+    _about(live_app.ctx, [(f"/orgs/1/workloads/{longer}", "source")])
+    _seed_hostnames(live_app, [longer])
     context, page = _page(browser, live_app)
     try:
         link = page.locator("[data-role=alert-list] [data-role=host-link]").first
-        expect(link).to_contain_text(LONG_HOST)
+        expect(link).to_contain_text(longer)
         lines = link.evaluate("""(element) => {
           const lines = new Map();
           const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);

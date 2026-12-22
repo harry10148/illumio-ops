@@ -442,6 +442,22 @@ def test_detail_below_list_at_760(narrow_context, live_app):
     assert no_horizontal_overflow(page)
 
 
+def test_on_a_phone_neither_list_scrolls_sideways_and_every_part_shows(browser, live_app):
+    from tests.e2e.conftest import no_horizontal_overflow
+    seed(live_app.ctx)
+    c = browser.new_context(locale="en-US", viewport={"width": 390, "height": 844})
+    page = c.new_page()
+    sign_in(page, live_app.url)
+    for address, listed in (("/", "alert-list"), ("/?view=host", "alert-host-list")):
+        page.goto(f"{live_app.url}{address}")
+        rows = page.locator(f"[data-role={listed}] tr[data-row]")
+        rows.first.wait_for()
+        assert no_horizontal_overflow(page)
+        assert page.locator(f"[data-role={listed}] .table-wrap").evaluate("e => e.scrollWidth <= e.clientWidth")
+        assert rows.first.evaluate("r => [...r.children].every(td => td.textContent === '' || td.getClientRects().length === 1)")
+    c.close()
+
+
 # ── alert rules and notifications (UI redesign sample 10) ───────────────────
 
 def test_rules_tab_columns(context, live_app):

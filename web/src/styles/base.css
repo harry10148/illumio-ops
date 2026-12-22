@@ -168,6 +168,28 @@ p.badge, div.badge { display: block; padding: var(--space-2) var(--space-4); lin
 .data-table tr[aria-selected="true"] td:first-child { box-shadow: inset var(--rule-w) 0 0 var(--accent); }
 .data-table tr.clickable:focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-w)); }
 .table-empty { color: var(--text-3); text-align: center; padding: var(--space-7) var(--space-6); }
+/* on a phone an alert is its severity, time and delivery on one line and its sentence below, the full width: as four
+   columns the sentence had half the screen and the table scrolled sideways */
+@media (max-width: 720px) {
+  [data-role="alert-list"] thead { display: none; }
+  [data-role="alert-list"] .table, [data-role="alert-list"] tbody { display: block; }
+  [data-role="alert-list"] tr[data-row] { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center;
+    gap: var(--space-2) var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--line-soft); }
+  [data-role="alert-list"] tr[data-row] > td { display: block; padding: 0; border: 0; min-width: 0; }
+  [data-role="alert-list"] tr[data-row] > td:nth-child(2) { order: -1; }
+  [data-role="alert-list"] tr[data-row] > td:nth-child(3) { order: 1; grid-column: 1 / -1; }
+  [data-role="alert-list"] tr[data-row] > td:nth-child(4) { justify-self: end; }
+  [data-role="alert-list"] tr[aria-selected="true"] { background: var(--surface-active); box-shadow: inset var(--rule-w) 0 0 var(--accent); }
+  [data-role="alert-list"] tr[aria-selected="true"] > td:first-child { box-shadow: none; }
+  /* by host: the host and its highest severity, then its count and latest, then the rules */
+  [data-role="alert-host-list"] thead { display: none; }
+  [data-role="alert-host-list"] .table, [data-role="alert-host-list"] tbody { display: block; }
+  [data-role="alert-host-list"] tr[data-row] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;
+    gap: var(--space-2) var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--line-soft); }
+  [data-role="alert-host-list"] tr[data-row] > td { display: block; padding: 0; border: 0; min-width: 0; }
+  [data-role="alert-host-list"] tr[data-row] > td:nth-child(2), [data-role="alert-host-list"] tr[data-row] > td:nth-child(5) { justify-self: end; }
+  [data-role="alert-host-list"] tr[data-row] > td:nth-child(4) { order: 1; grid-column: 1 / -1; }
+}
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--space-6); align-items: start; }
 .detail-pane { position: relative; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-l);
                padding: var(--space-6); display: grid; gap: var(--space-5); min-width: 0; }
@@ -451,9 +473,16 @@ a.btn-primary, a.btn-quiet, a.btn-danger { text-decoration: none; }
    fit (title holds it), and the tag never: a cut tag would hide whether the host is managed */
 .wb-dim-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 100%; }
 .wb-dim-label .badge { flex: none; }
-.wb-dim-value, .wb-num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.wb-dim-value, .wb-num, .table th.wb-num, .table td.wb-num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .wb-main { min-width: 0; }
+/* a row's part of the whole: the bar is measured against the first row, the figure against everything */
+.wb-share { width: 11rem; }
+td.wb-share > span { display: grid; grid-template-columns: minmax(3rem, 1fr) 3.5rem; align-items: center; gap: var(--space-4); }
+.wb-bar { display: block; height: 8px; border-radius: var(--radius-s); background: var(--fill); overflow: hidden; }
+.wb-bar > i { display: block; height: 100%; min-width: 1px; background: var(--text-2); }
+.wb-more { padding: var(--space-4) 0; }
 @media (max-width: 900px) { .wb-body { grid-template-columns: 1fr; } .wb-dims { max-height: none; } }
+@media (max-width: 720px) { .wb-share { width: auto; } td.wb-share > span { grid-template-columns: 3.5rem; } .wb-bar { display: none; } }
 
 /* Home focus list (P6b) */
 .focus-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }

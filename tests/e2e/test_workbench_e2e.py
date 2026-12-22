@@ -67,7 +67,7 @@ def test_from_alert_dimensions_ranking_events(context, live_app):
     page.click("role=tab[name=/Ranking|排名/]")
     page.select_option("select[name=group_0]", "src_host")
     page.select_option("select[name=group_1]", "service")
-    page.wait_for_selector("[data-role=wb-ranking] tr td:nth-child(3)")
+    page.wait_for_selector("[data-role=wb-ranking] tr td:nth-child(4)")
     assert "adm" in page.inner_text("[data-role=wb-ranking]")
 
     # the conditions are in the address: a reload keeps them
@@ -191,7 +191,7 @@ def _ranking(page, live_app, alert_id, group_1):
     page.click("role=tab[name=/Ranking|排名/]")
     page.select_option("select[name=group_0]", "src_host")
     page.select_option("select[name=group_1]", group_1)
-    page.wait_for_selector("[data-role=wb-ranking] tr td:nth-child(3)")
+    page.wait_for_selector("[data-role=wb-ranking] tr td:nth-child(4)")
 
 
 def test_from_alert_back_link(context, live_app):
@@ -327,3 +327,29 @@ def test_a_rows_own_actions_show_when_the_row_is_in_hand(context, live_app):
     page.mouse.move(0, 0)
     mark.focus()
     expect(mark).to_have_css("opacity", "1")
+
+
+def test_a_long_ranking_opens_with_its_first_twenty_and_each_share(context, live_app):
+    alert_id = _seed(live_app)  # adm 2, bak 2
+    with live_app.ctx.flows().connect() as conn:
+        upsert_flows(conn, [flow(src=f"h{i:02}", dst="db", port=3389) for i in range(23)], origin=DataOrigin.INGEST, now=END)
+        conn.commit()
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    page.goto(f"{live_app.url}/alerts/{alert_id}")
+    page.click("[data-role=open-workbench]")
+    page.wait_for_selector("[data-role=wb-detail]")
+    page.click("role=tab[name=/Ranking|排名/]")
+    rows = page.locator("[data-role=wb-ranking] tbody tr")
+    expect(rows).to_have_count(20)
+    expect(rows.first.locator("[data-role=share]")).to_have_text("7.4%")  # 2 of 27 flows
+    more = page.locator("[data-role=ranking-more]")
+    expect(more).to_contain_text("The top 20: 81.5% of the total")  # 2 + 2 + 18
+    more.locator("button").click()
+    expect(rows).to_have_count(25)
+    more.locator("button").click()
+    expect(rows).to_have_count(20)
+    # different destinations do not add up over the sources: a bar, and no share
+    page.select_option("select[name=metric]", "distinct_dst")
+    expect(rows.first.locator("[data-role=share]")).to_have_text("")
+    expect(more).not_to_contain_text("%")
