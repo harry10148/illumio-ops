@@ -330,24 +330,14 @@ def test_b005_low_policy_coverage(ctx):
     assert o.severity is Severity.MEDIUM and o.params["coverage_pct"] == "25.0"
 
 
-def test_b005_says_the_share_by_connections_too(ctx):
-    """6.19.1: the report's other numbers are by connections and one record can hold many, so the finding gives
-    both shares (.106: 0.2% of the records, 16.9% of the connections, and a reader saw a contradiction)."""
-    _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)] + [flow(port=443, conns=9)])
+def test_b005_is_a_share_of_the_connections(ctx):
+    """6.22.0: as every other number of the reports; one record can hold many (.106: 0.6% of the records and 13.3% of
+    the connections, in one sentence)."""
+    _write(ctx, [flow(port=443, decision="potentially_blocked", conns=9) for _ in range(1)] + [flow(port=443)])
     o = run(ctx)["B005"]
-    assert o.params["coverage_pct"] == "25.0" and o.params["coverage_conn_pct"] == "75.0"
+    assert o.params["coverage_pct"] == "10.0" and o.params["n"] == "10"
     for lang in Language:
-        assert "75.0%" in tr(lang, o.desc_key, **o.params)
-
-
-def test_b005_does_not_say_the_two_shares_differ_when_they_do_not(ctx):
-    """6.19.3 acceptance, .135: "0.0% ... by connections 0.0% (so the two shares differ)" read as two different
-    shares rounded alike."""
-    _write(ctx, [flow(port=443, decision="potentially_blocked") for _ in range(3)])
-    o = run(ctx)["B005"]
-    said = tr(Language.EN, o.desc_key, **o.params)
-    assert o.params["coverage_pct"] == o.params["coverage_conn_pct"] == "0.0"
-    assert "differ" not in said and said.endswith("by connections it is 0.0% too.")
+        assert "10.0%" in tr(lang, o.desc_key, **o.params)
 
 
 def test_b006_fanout_on_management_ports(ctx):
@@ -793,11 +783,10 @@ def test_b005_coverage_is_a_share_of_the_decided_flows(ctx):
     _write(ctx, [flow(port=443)] + [flow(port=443, decision="potentially_blocked") for _ in range(3)] +
            [flow(port=443, decision="unknown") for _ in range(6)])
     o = run(ctx)["B005"]
-    assert o.params["coverage_pct"] == "25.0" and o.params["n_flows"] == 4  # 1 of 4, not 1 of 10
-    assert findings.as_findings([o], Language.EN)[0].what.startswith(
-        "By flow records, only 25.0% of 4 flow records with a decision")
-    assert findings.as_findings([o], Language.ZH_TW)[0].what.startswith(
-        "依流量紀錄筆數計算，4 筆有判定的流量紀錄中只有 25.0%")
+    assert o.params["coverage_pct"] == "25.0" and o.params["n"] == "4"  # 1 of 4, not 1 of 10
+    assert findings.as_findings([o], Language.EN)[0].what == (
+        "A rule allows only 25.0% of the 4 connections with a decision (threshold 30%).")
+    assert findings.as_findings([o], Language.ZH_TW)[0].what == "4 次有判定的連線中只有 25.0% 有規則允許（門檻 30%）。"
 
 
 def test_b005_does_not_fire_without_a_decided_flow(ctx):

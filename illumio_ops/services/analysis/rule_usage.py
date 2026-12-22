@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from illumio_ops.domain.flows import group_pairs, record_key
+from illumio_ops.domain.flows import FlowRecord, group_pairs, record_key
 from illumio_ops.domain.policy import RuleRef, index_rules
 from illumio_ops.domain.values import CapabilityState
 from illumio_ops.pce.async_query import (
@@ -33,7 +34,7 @@ from illumio_ops.pce.policy import (
 from illumio_ops.services.analysis.predicted_block import draft_records
 from illumio_ops.services.collect.windows import asked_end, day_end
 from illumio_ops.services.context import AppContext
-from illumio_ops.services.flowsource import pair_row
+from illumio_ops.services.flowsource import pair_row, record_echoes
 from illumio_ops.store.flowdb import capabilities
 
 PER_QUERY = 50_000
@@ -68,6 +69,10 @@ class RuleUsage(BaseModel):
     no_rule_total: int  # groups, before the top NO_RULE_TOP
     no_rule_connections: int  # every group's connections, not only the top NO_RULE_TOP
     undetermined_connections: int  # the PCE gave no draft decision: neither a rule's nor "no rule"
+    # no rule matches, and none is missing: let through by the VEN itself (both ends reported it allowed), or between
+    # two addresses without a VEN, where no rule can act
+    built_in_connections: int = 0
+    no_ven_connections: int = 0
     windows: int
     truncated: list[tuple[datetime, datetime]]
     unsupported: bool
@@ -81,7 +86,7 @@ class _Counts:
         self.connections: Counter[str] = Counter()
         self.pairs: Counter[tuple[str, str | None, str | None]] = Counter()
         self.no_rule: Counter[tuple[str | None, str | None, int | None, int]] = Counter()
-        self.undetermined = 0
+        self.undetermined = self.built_in = self.no_ven = 0
         self.windows = 0
         self.truncated: list[tuple[datetime, datetime]] = []
 
@@ -94,10 +99,14 @@ _BY_OVERRIDE = frozenset({"blocked_by_override_deny", "potentially_blocked_by_ov
 _NO_RULE = frozenset({"potentially_blocked", "blocked"})  # default deny: nothing allows it, nothing denies it
 
 
-def _count(raws: list[dict[str, Any]], c: _Counts, own_from: datetime | None) -> None:
+def _count(raws: list[dict[str, Any]], c: _Counts, own_from: datetime | None,
+           echo_keys: Callable[[dict[str, FlowRecord]], set[str]]) -> None:
     """own_from: a connection belongs to the window holding its first sighting (review #1: a day-long PCE record
     comes back from both halves of a split day, and a record overlapping midnight from both days)."""
     records, views = draft_records(raws)
+    # a network device's record of a reply is no connection (domain/echo.py), as in every report that reads the store
+    gone = echo_keys({record_key(r): r for r in records})
+    records = [r for r in records if record_key(r) not in gone]
     for primary, partner in group_pairs(records):
         first = min(primary.first_detected, partner.first_detected) if partner is not None else primary.first_detected
         if own_from is not None and first < own_from:
@@ -117,25 +126,30 @@ def _count(raws: list[dict[str, Any]], c: _Counts, own_from: datetime | None) ->
         decisions = {v.draft_decision for v in ends}
         if allows or denies:
             continue
-        if decisions <= _NO_RULE:
+        if decisions <= _NO_RULE and not (flow.src_managed or flow.dst_managed):
+            c.no_ven += n
+        elif decisions <= _NO_RULE and flow.policy_decision == "allowed":
+            c.built_in += n
+        elif decisions <= _NO_RULE:
             c.no_rule[(sa, da, flow.port, flow.proto)] += n
         elif not decisions & (_ALLOWED | _BY_DENY | _BY_OVERRIDE | _NO_RULE):  # review #3: unknown says nothing
             c.undetermined += n
 
 
-def _walk(client: PceClient, a: datetime, b: datetime, depth: int, c: _Counts, own_from: datetime | None) -> None:
+def _walk(client: PceClient, a: datetime, b: datetime, depth: int, c: _Counts, own_from: datetime | None,
+          echo_keys: Callable[[dict[str, FlowRecord]], set[str]]) -> None:
     result = run_traffic_query(client, traffic_payload(a, asked_end(a, b), max_results=PER_QUERY, query_name="illumio-ops rule usage"),
                                deadline=time.monotonic() + QUERY_DEADLINE_SECONDS, compute_draft=True)
     c.windows += 1
     if result.capped and depth < MAX_SPLITS:
         del result  # not held while the halves are read
         mid = a + (b - a) / 2
-        _walk(client, a, mid, depth + 1, c, own_from)
-        _walk(client, mid, b, depth + 1, c, mid)
+        _walk(client, a, mid, depth + 1, c, own_from, echo_keys)
+        _walk(client, mid, b, depth + 1, c, mid, echo_keys)
         return
     if result.capped:
         c.truncated.append((a, b))
-    _count(result.rows, c, own_from)
+    _count(result.rows, c, own_from, echo_keys)
 
 
 def rule_usage(ctx: AppContext, *, start: datetime, end: datetime, now: datetime | None = None) -> RuleUsage:
@@ -144,6 +158,10 @@ def rule_usage(ctx: AppContext, *, start: datetime, end: datetime, now: datetime
     at = (now or datetime.now(UTC)).astimezone(UTC)
     settings = ctx.settings.current()
     c = _Counts()
+
+    def echo_keys(records: dict[str, FlowRecord]) -> set[str]:
+        with ctx.flows().connect() as conn:
+            return record_echoes(conn, records)
     deadline = time.monotonic() + QUERY_DEADLINE_SECONDS
     with ctx.pce_client(settings.pce) as client:
         pending = fetch_pending(client, deadline=deadline)
@@ -153,7 +171,7 @@ def rule_usage(ctx: AppContext, *, start: datetime, end: datetime, now: datetime
         try:
             while cur < end:
                 nxt = min(day_end(cur), end)  # a UTC day (collect/windows.py): its records are that day's alone
-                _walk(client, cur, nxt, 0, c, None if cur == start else cur)
+                _walk(client, cur, nxt, 0, c, None if cur == start else cur, echo_keys)
                 cur = nxt
         except PceQueryError as exc:
             if exc.stage == "update_rules" and exc.status == 404:
@@ -175,5 +193,6 @@ def rule_usage(ctx: AppContext, *, start: datetime, end: datetime, now: datetime
                      no_rule=[NoRuleGroup(src_app=k[0], dst_app=k[1], port=k[2], proto=k[3], connections=n)
                               for k, n in groups[:NO_RULE_TOP]],
                      no_rule_total=len(groups), no_rule_connections=sum(c.no_rule.values()),
-                     undetermined_connections=c.undetermined, windows=c.windows, truncated=c.truncated, unsupported=False,
+                     undetermined_connections=c.undetermined, built_in_connections=c.built_in,
+                     no_ven_connections=c.no_ven, windows=c.windows, truncated=c.truncated, unsupported=False,
                      pending=pending, computed_at=at)

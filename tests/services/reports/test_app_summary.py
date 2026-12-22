@@ -71,7 +71,7 @@ def test_intra_app_counted_once(ctx):
                     "Blocked": 0}  # the three decisions, always (stage 3b)
     kpi = {k.key: k.value for k in doc.kpis}
     assert kpi["inbound_connections"] == 1 and kpi["outbound_connections"] == 1 and kpi["intra_connections"] == 1
-    assert kpi["pb_flows"] == 1
+    assert kpi["pb_connections"] == 1
 
 
 def test_app_match_is_exact_everywhere(ctx):
@@ -211,7 +211,7 @@ def test_an_app_with_no_decided_flow_has_no_share_and_still_an_opening_sentence(
     doc = finish(_build(ctx, _app("Finance")))
     kpi = {k.key: k for k in doc.kpis}
     assert kpi["allowed_pct"].value is None and kpi["allowed_pct"].note == NO_DECIDED
-    assert kpi["inbound_connections"].value == 7 and kpi["pb_flows"].value == 0
+    assert kpi["inbound_connections"].value == 7 and kpi["pb_connections"].value == 0
     assert not incomplete(doc)
     assert conclusion(doc, lambda key, p: translate(doc.lang, key, p), tz=UTC) == (
         "Connections inbound: 7, outbound: 0, within the app: 0.")

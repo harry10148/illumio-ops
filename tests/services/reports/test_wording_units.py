@@ -7,19 +7,17 @@ EN = json.loads((ROOT / "illumio_ops/i18n/en.json").read_text())
 ZH = json.loads((ROOT / "illumio_ops/i18n/zh_TW.json").read_text())
 
 
-def test_connection_and_flow_record_ratios_name_their_denominators():
+def test_shares_name_what_they_are_a_share_of():
     """A share says what it is a share of where its number is given: the Allowed share and the score's measures are
-    of connections; B005's coverage (and its 30% threshold) is of flow records. Said once there, not in every
+    of connections, and so is B005's coverage and its 30% threshold (of flow records until 6.22.0). Said once there, not in every
     sentence about it (6.19.0 reader test: the units were what made the two disagree)."""
-    for lang, connection_unit, record_unit in (
-        (EN, "connections", "flow records"),
-        (ZH, "依連線次數", "流量紀錄"),
-    ):
+    for lang, connection_unit in ((EN, "connections"), (ZH, "依連線次數")):
         assert connection_unit.casefold() in lang["rpt_sec_kpi_allowed_pct"].casefold()
         for key in ("rpt_sec_measures_policy", "rpt_sec_measures_lateral", "rpt_sec_measures_managed"):
             assert connection_unit.casefold() in lang[key].casefold()
+        assert connection_unit.casefold() in lang["rpt_rule_b005_how"].casefold()
         for key in ("rpt_rule_b005_how", "rpt_rule_b005_desc", "rpt_rule_b005_rec"):
-            assert record_unit.casefold() in lang[key].casefold()
+            assert "flow record" not in lang[key].casefold() and "流量紀錄" not in lang[key]
         assert "30%" in lang["rpt_rule_b005_how"]
 
 

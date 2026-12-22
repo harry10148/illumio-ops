@@ -23,20 +23,20 @@ KPI_KEYS: dict[str, tuple[str, ...]] = {
                         "unm_admin_sources", "unm_public"),
     "traffic": ("critical_high_findings", "flows", "connections", "pb_connections", "sources", "destinations",
                 "managed_hosts", "hosts_missing_labels", "apps", "cross_env_connections"),
-    "security_risk": ("maturity", "enforced_hosts_pct", "allowed_pct", "pb_flows", "blocked_flows",
+    "security_risk": ("maturity", "enforced_hosts_pct", "allowed_pct", "pb_connections", "blocked_connections",
                       "unmanaged_connections", "admin_open_connections", "critical_high_findings",
                       "ransomware_protected_pct", "rw_rated_hosts", "rw_priority", "rw_safe_to_block",
                       "rw_suspicious", "rw_contradictions", "rw_unprotected"),
-    "app_summary": ("inbound_connections", "outbound_connections", "intra_connections", "allowed_pct", "pb_flows",
+    "app_summary": ("inbound_connections", "outbound_connections", "intra_connections", "allowed_pct", "pb_connections",
                     "hosts", "enforced_hosts_pct"),
-    "ven_status": ("managed", "online", "lost_24h", "lost_48h", "long_offline", "status_unknown", "sync_problems",
+    "ven_status": ("managed", "online", "not_online", "lost_24h", "lost_48h", "long_offline", "status_unknown", "sync_problems",
                    "unexplained_tamper"),
     "audit": ("total", "high_risk", "auth_failed", "authz_denied", "policy_provisions", "draft_changes",
               "agent_security", "actors", "source_ips"),
     "policy_usage": ("rules", "used", "unused", "disabled", "deny_hit", "no_rule", "rhc_hit", "rhc_zero",
                      "rhc_no_record"),
     "policy_diff": ("total", "high", "rule_sets", "rules", "objects", "other_pending"),
-    "readiness": ("apps", "ready", "held_back", "overall", "predicted_blocked"),
+    "readiness": ("apps", "ready", "near", "partly", "held_back", "overall", "predicted_blocked"),
     "custom": (),
 }
 
@@ -83,8 +83,8 @@ REASONS: dict[tuple[str, str], str] = {
     ("security_risk", "enforced_hosts_pct"): _NOW,
     ("security_risk", "ransomware_protected_pct"): _NOW,
     ("security_risk", "allowed_pct"): _PAIR,
-    ("security_risk", "pb_flows"): _PAIR,
-    ("security_risk", "blocked_flows"): _PAIR,
+    ("security_risk", "pb_connections"): _PAIR,
+    ("security_risk", "blocked_connections"): _PAIR,
     ("security_risk", "unmanaged_connections"): _PAIR,
     ("security_risk", "admin_open_connections"): _ADMIN,
     ("security_risk", "rw_rated_hosts"): _NOW,
@@ -95,7 +95,7 @@ REASONS: dict[tuple[str, str], str] = {
     ("traffic", "apps"): _PAIR,
     ("traffic", "cross_env_connections"): _PAIR,
     **{("app_summary", k): _PAIR for k in ("inbound_connections", "outbound_connections", "intra_connections",
-                                            "allowed_pct", "pb_flows")},
+                                            "allowed_pct", "pb_connections")},
     ("app_summary", "hosts"): _NOW,
     ("app_summary", "enforced_hosts_pct"): _NOW,
     **{("ven_status", k): _NOW for k in KPI_KEYS["ven_status"] if k != "unexplained_tamper"},
@@ -109,7 +109,7 @@ REASONS: dict[tuple[str, str], str] = {
     ("policy_diff", "high"): _NO + "this system's risk rules",
     **{("policy_diff", k): _POLICY_NOW for k in ("total", "rule_sets", "rules", "objects", "other_pending")},
     ("readiness", "apps"): _PAIR,
-    **{("readiness", k): _NO + "this system's readiness score" for k in ("ready", "held_back", "overall")},
+    **{("readiness", k): _NO + "this system's readiness score" for k in ("ready", "near", "partly", "held_back", "overall")},
 }
 
 
@@ -306,17 +306,36 @@ def pair(flows: Iterable[Flow]) -> list[tuple[Flow, Flow | None]]:
     return out
 
 
+STRICT = ("unknown", "allowed", "potentially_blocked", "blocked")
+
+
+def decision_of(primary: Flow, partner: Flow | None) -> str:
+    """The connection's reported decision: the stricter of its two VENs' (a network device's record says none)."""
+    said = [f.decision for f in (primary, partner) if f is not None and (f is primary or not f.ingest)]
+    return max(said, key=lambda d: STRICT.index(d) if d in STRICT else 0)
+
+
+def asked_for(decisions: frozenset[str]) -> frozenset[str]:
+    """The records to ask the PCE for to know the connections of these decisions: a stricter one at the other end
+    makes a connection another decision's."""
+    if not decisions:
+        return decisions
+    low = min(STRICT.index(d) for d in decisions if d in STRICT)
+    return frozenset(STRICT[low:])
+
+
 def long_records(flows: Iterable[Flow]) -> int:
     return sum(1 for f in flows if f.last - f.first > LONG_RECORD)
 
 
 # ── traffic: distinct sources and destinations ───────────────────────────────
 
-def traffic_values(primaries: Sequence[Flow], start: datetime, end: datetime,
+def traffic_values(pairs: Sequence[tuple[Flow, Flow | None]], start: datetime, end: datetime,
                    decisions: frozenset[str]) -> dict[str, int | None]:
-    """Over the primary records overlapping [start, end] (last seen at or after start, first seen at or before end)
+    """Over the connections' primary records overlapping [start, end] (last seen at or after start, first seen at or before end)
     and, with a decision filter, of those decisions. None when there is no such record (the report gives none)."""
-    rows = [f for f in primaries if f.last >= start and f.first <= end and (not decisions or f.decision in decisions)]
+    rows = [f for f, q in pairs if f.last >= start and f.first <= end
+            and (not decisions or decision_of(f, q) in decisions)]
     if not rows:
         return {"sources": None, "destinations": None}
     return {"sources": len({f.src_key for f in rows}), "destinations": len({f.dst_key for f in rows})}
@@ -373,7 +392,8 @@ class RuleHits:
 def rule_hits(pairs: Iterable[tuple[Flow, Flow | None]]) -> RuleHits:
     """An allow rule takes effect when its end's draft decision allows the connection; a Deny Rule (or an override
     deny) when it blocks it, or would once enforced. A connection with neither, whose decisions are all a default
-    block, counts its connections as 'no rule'."""
+    block, counts its connections as 'no rule' — unless neither end has a VEN (no rule can act) or the VENs reported it
+    allowed (they let it through by themselves)."""
     hit: set[str] = set()
     no_rule = 0
     for primary, partner in pairs:
@@ -382,15 +402,17 @@ def rule_hits(pairs: Iterable[tuple[Flow, Flow | None]]) -> RuleHits:
         named |= {h for v in ends for h in (v.deny if v.decision in BY_DENY
                                             else v.override if v.decision in BY_OVERRIDE else ())}
         hit |= named
-        if not named and ends and {v.decision for v in ends} <= NO_RULE:
+        if not named and ends and {v.decision for v in ends} <= NO_RULE \
+                and (primary.src_managed or primary.dst_managed) and decision_of(primary, partner) != "allowed":
             no_rule += primary.connections
     return RuleHits(frozenset(hit), no_rule)
 
 
 def policy_usage_values(rule_sets: Sequence[Mapping[str, Any]], hits: RuleHits) -> dict[str, int | None]:
-    """used: allow rules of the draft that took effect; unused: enabled allow rules that did not; deny_hit: Deny and
+    """used: allow rules of the draft that took effect; unused: allow rules in effect (enabled, in
+    an enabled ruleset) that did not; deny_hit: Deny and
     override-deny rules that took effect; no_rule: connections no rule allowed or denied."""
-    allow = {str(r["href"]): bool(r.get("enabled", True)) for rs in rule_sets for r in rs.get("rules") or ()
+    allow = {str(r["href"]): bool(r.get("enabled", True) and rs.get("enabled", True)) for rs in rule_sets for r in rs.get("rules") or ()
              if isinstance(r, Mapping) and r.get("href")}
     deny = {str(r["href"]) for rs in rule_sets for r in rs.get("deny_rules") or ()
             if isinstance(r, Mapping) and r.get("href")}
@@ -413,11 +435,11 @@ class Predicted:
 
 
 def predicted(pairs: Iterable[tuple[Flow, Flow | None]]) -> Predicted:
-    """Connections into managed hosts the draft would block: a connection's decision is the first of its ends that
+    """Connections to a workload, with a VEN at one end, the draft would block: a connection's decision is the first of its ends that
     is a block, else the primary's; a decision the PCE did not give (or one not known) is undetermined."""
     flows = conns = undetermined = 0
     for primary, partner in pairs:
-        if not primary.dst_managed:
+        if primary.dst_href is None or not (primary.dst_managed or primary.src_managed):
             continue
         ends = [e.draft for e in (primary, partner) if e is not None and e.draft is not None]
         if not ends:

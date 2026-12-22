@@ -62,8 +62,8 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
     ok = usage is not None and not usage.unsupported
     used = sorted((r for r in allow if r.href in hits), key=lambda r: -hits[r.href].connections)
     # Without a recompute nothing is known to be unused (review #4).
-    unused = [r for r in allow if r.enabled and r.href not in hits] if ok else []
-    disabled = [r for r in allow if not r.enabled]
+    unused = [r for r in allow if r.in_effect and r.href not in hits] if ok else []
+    disabled = [r for r in allow if not r.in_effect]
     deny_hit = sorted((r for r in deny if r.href in hits), key=lambda r: -hits[r.href].connections)
     missing = (t("rpt_pu_failed", error=failure or "") if usage is None else t("rpt_pu_unsupported"))
 
@@ -103,17 +103,21 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
 
     hedge = (t("rpt_pu_unused_hedge", n=len(usage.truncated)) if usage and usage.truncated else None)
 
-    def rule_table(title: str, items: list[RuleRef], empty: str, *, counts: bool, note: str | None = None) -> TableBlock:
+    def rule_table(title: str, items: list[RuleRef], empty: str, *, counts: bool, note: str | None = None,
+                   why_off: bool = False) -> TableBlock:
         cols = [Column(key="ruleset", label="Ruleset"), Column(key="rule", label=t("rpt_pu_col_rule")),
                 Column(key="scope", label=t("rpt_pu_col_scope"))]
         if counts:
             cols += [Column(key="flows", label=t("rpt_col_flows"), kind="number"),
                      Column(key="connections", label=t("rpt_col_connections"), kind="number"),
                      Column(key="pairs", label=t("rpt_pu_col_pairs"))]
+        if why_off:
+            cols.append(Column(key="off", label=t("rpt_pu_col_off")))
         rows = tuple(
             (*rule_cells(r), *((hits[r.href].flows, hits[r.href].connections,
                                 "; ".join(f"{a or no_label} → {b or no_label}（{n:,}）"
-                                          for a, b, n in hits[r.href].top_pairs) or "—") if counts else ()))
+                                          for a, b, n in hits[r.href].top_pairs) or "—") if counts else ()),
+             *((t("rpt_pu_off_ruleset" if not r.ruleset_enabled else "rpt_pu_off_rule"),) if why_off else ()))
             for r in items[:ROWS])
         return TableBlock(title=title, columns=tuple(cols), rows=rows, total_rows=len(items),
                           empty_text=t(empty) if ok else missing,
@@ -124,7 +128,8 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
         (rule_table(t("rpt_pu_tbl_used"), used, "rpt_pu_none_used", counts=True, note=hedge),) if ok
         else (TextBlock(paragraphs=(missing,)),))
     unused_table = rule_table(t("rpt_pu_tbl_unused"), unused, "rpt_pu_none_unused", counts=False, note=hedge)
-    disabled_table = rule_table(t("rpt_pu_tbl_disabled"), disabled, "rpt_pu_none_disabled", counts=False)
+    disabled_table = rule_table(t("rpt_pu_tbl_disabled"), disabled, "rpt_pu_none_disabled", counts=False,
+                                why_off=True)
     deny_table = rule_table(t("rpt_pu_tbl_deny"), deny_hit, "rpt_pu_none_deny", counts=True, note=hedge)
     no_rule = usage.no_rule if ok and usage else []
     no_rule_table = TableBlock(
@@ -157,6 +162,10 @@ def build_policy_usage(inp: BuildInput) -> ReportDocument:
         part_missing()  # counts of a part of the traffic: not the next period's "previous"
     if usage and usage.undetermined_connections:
         quality.append(t("rpt_pu_quality_undetermined", n=f"{usage.undetermined_connections:,}"))
+    if usage and usage.built_in_connections:
+        quality.append(t("rpt_pu_quality_built_in", n=f"{usage.built_in_connections:,}"))
+    if usage and usage.no_ven_connections:
+        quality.append(t("rpt_pu_quality_no_ven", n=f"{usage.no_ven_connections:,}"))
     quality.extend(hits_chapter.data_quality)
     if usage:
         quality.append(t("rpt_quality_analysis_at", at=fmt_time(usage.computed_at.isoformat(), inp.tz)))

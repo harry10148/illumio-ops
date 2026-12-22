@@ -188,3 +188,32 @@ def test_undetermined_not_no_rule(ctx, pce):
     pce.rows = [row(1, 25, decision="unknown", conns=6)]
     u = rule_usage.rule_usage(ctx, start=START, end=END, now=NOW)
     assert u.no_rule_connections == 0 and u.undetermined_connections == 6
+
+
+def test_what_no_rule_can_act_on_or_the_ven_lets_through_is_not_missing_a_rule(ctx, pce):
+    """.106, one day: of 5.5 million connections "no rule allows", 1.2 million were between two addresses without a VEN,
+    0.5 million the VENs let through by themselves, and 0.1 million were a firewall's records of replies."""
+    no_ven = row(5, 27, decision="potentially_blocked", conns=100, port=8443)
+    for end in ("src", "dst"):
+        no_ven[end]["workload"]["managed"] = False
+    no_ven |= {"client_type": "flowlink", "policy_decision": "unknown"}
+    built_in = row(6, 27, decision="potentially_blocked", conns=30, port=53) | {"policy_decision": "allowed"}
+    pce.rows += [no_ven, built_in]
+    for r in pce.rows[:4]:
+        r["policy_decision"] = "potentially_blocked"
+    u = rule_usage.rule_usage(ctx, start=START, end=END, now=NOW)
+    assert (u.no_rule_connections, u.built_in_connections, u.no_ven_connections) == (5, 30, 100)
+    assert [(g.src_app, g.port) for g in u.no_rule] == [("Batch", 1433)]
+
+
+def test_a_network_devices_record_of_a_reply_is_no_connection(ctx, pce):
+    first = datetime(2026, 10, 27, 5, tzinfo=UTC)
+    asked = raw_flow(7, first, first + timedelta(minutes=1), direction="outbound", port=443) | {
+        "client_type": "server", "policy_decision": "potentially_blocked", "draft_policy_decision": "potentially_blocked",
+        "num_connections": 2}
+    reply = raw_flow(8, first, first + timedelta(minutes=1), direction="outbound", port=40123) | {
+        "client_type": "flowlink", "policy_decision": "unknown", "state": "snapshot",
+        "draft_policy_decision": "potentially_blocked", "num_connections": 50}
+    reply["src"], reply["dst"] = asked["dst"], asked["src"]
+    pce.rows[:] = [asked, reply]
+    assert rule_usage.rule_usage(ctx, start=START, end=END, now=NOW).no_rule_connections == 2

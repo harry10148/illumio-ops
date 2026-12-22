@@ -19,7 +19,13 @@ from typing import Literal
 
 from illumio_ops.domain.anomaly import is_public
 from illumio_ops.domain.echo import MIRROR_WINDOW
-from illumio_ops.domain.flows import INGEST_CLIENT, FlowRecord, connections, record_key
+from illumio_ops.domain.flows import (
+    INGEST_CLIENT,
+    FlowRecord,
+    connections,
+    record_key,
+    strictest,
+)
 from illumio_ops.domain.identity import account_key, endpoint_key
 from illumio_ops.domain.netaddr import outside
 from illumio_ops.domain.values import (
@@ -64,6 +70,7 @@ _REFRESH = (
     "service_user = CASE WHEN direction = 'inbound' THEN COALESCE(service_user, ?) ELSE service_user END, "
     "origin = CASE WHEN origin = 'ingest' THEN 'ingest' ELSE ? END, "
     "ingested_at = CASE WHEN ? = 'ingest' THEN ? ELSE ingested_at END, "
+    "own_boundary = CASE WHEN own_decision IS NULL THEN NULL ELSE COALESCE(own_boundary, ?) END, "
     "client_type = COALESCE(client_type, ?), "  # once said, kept: one record has one reporter
     "boundary_decision = COALESCE(boundary_decision, ?) "  # a row stored before 6.19.8 learns it when pulled again
     "WHERE id = ?"
@@ -110,7 +117,7 @@ def _refresh(conn: sqlite3.Connection, row_id: int, r: FlowRecord, origin: DataO
         r.bytes_in, r.bytes_in, r.bytes_in, r.bytes_out, r.bytes_out, r.bytes_out,
         last, r.state,
         r.own_process, r.own_user, r.own_process, r.own_user,
-        origin.value, origin.value, stamp, r.client_type, r.boundary_decision, row_id,
+        origin.value, origin.value, stamp, r.boundary_decision, r.client_type, r.boundary_decision, row_id,
     ))
     conn.execute(f"UPDATE flows SET ingest = {INGEST_SQL} WHERE id = ?", (row_id,))
 
@@ -133,7 +140,7 @@ _OVERWRITE = (
     "service_user = CASE WHEN direction = 'inbound' THEN ? ELSE service_user END, "
     "windows_service = ?, policy_decision = ?, last_detected = ?, num_connections = ?, bytes_in = ?, bytes_out = ?, "
     "own_bytes_in = ?, own_bytes_out = ?, state = ?, transmission = ?, network_href = ?, client_type = ?, ingest = 0, "
-    "boundary_decision = ?, "
+    "boundary_decision = ?, own_decision = NULL, own_boundary = NULL, "
     "origin = CASE WHEN origin = 'ingest' THEN 'ingest' ELSE ? END, "
     "ingested_at = CASE WHEN ? = 'ingest' THEN ? ELSE ingested_at END WHERE id = ?")
 
@@ -172,11 +179,12 @@ def _first(values: list[str | None]) -> str | None:
 def _merge_connection(conn: sqlite3.Connection, conn_key: str) -> None:
     """Pick the primary row of one connection (a VEN's record over an ingested copy) and complete each row with
     the other side's attributes (a lone row has nothing from the other side). The primary row's bytes are the largest
-    own count among the connection's records, recomputed every time: a record re-paired into another
+    own count among the connection's records, and its decision the stricter its VENs reported, recomputed every time: a record re-paired into another
     connection takes its bytes along (F10). Every other row shows its own count."""
     rows = conn.execute(
         "SELECT id, direction, initiator_process, initiator_user, service_process, service_user, "
-        "bytes_in, bytes_out, own_bytes_in, own_bytes_out, echo, ingest FROM flows WHERE conn_key = ? ORDER BY id",
+        "bytes_in, bytes_out, own_bytes_in, own_bytes_out, echo, ingest, policy_decision, boundary_decision, "
+        "own_decision, own_boundary FROM flows WHERE conn_key = ? ORDER BY id",
         (conn_key,)).fetchall()
     if not rows:
         return
@@ -202,6 +210,15 @@ def _merge_connection(conn: sqlite3.Connection, conn_key: str) -> None:
         want = total if primary is not None and row["id"] == primary["id"] else own[row["id"]]
         if (row["bytes_in"], row["bytes_out"]) != want:
             conn.execute("UPDATE flows SET bytes_in = ?, bytes_out = ? WHERE id = ?", (*want, row["id"]))
+    said = {row["id"]: ((row["policy_decision"], row["boundary_decision"]) if row["own_decision"] is None
+                        else (row["own_decision"], row["own_boundary"])) for row in rows}
+    ends = [r for r in live if not r["ingest"]] or live[:1]
+    for row in rows:
+        want_decision = (strictest([said[r["id"]] for r in ends]) if primary is not None and row["id"] == primary["id"]
+                         else said[row["id"]])
+        if (row["policy_decision"], row["boundary_decision"]) != want_decision:
+            conn.execute("UPDATE flows SET policy_decision = ?, boundary_decision = ?, own_decision = ?, "
+                         "own_boundary = ? WHERE id = ?", (*want_decision, *said[row["id"]], row["id"]))
 
 
 def _own(row: sqlite3.Row, side: str) -> int | None:
@@ -861,5 +878,14 @@ def mark_loaded_days(conn: sqlite3.Connection, days: Sequence[str]) -> None:
         start = datetime.fromisoformat(f"{d}T00:00:00+00:00")
         conn.execute(f"UPDATE flows SET ingest = {INGEST_SQL} WHERE client_type IS NULL AND last_detected >= ? "
                      "AND last_detected < ?", (db_time(start), db_time(start + timedelta(days=1))))
+        # archived before 6.22.0: an open connection's added-up bytes, and one end's decision (flow db 0025)
+        conn.execute("UPDATE flows SET bytes_in = NULL, bytes_out = NULL, own_bytes_in = NULL, own_bytes_out = NULL "
+                     "WHERE state = 'snapshot' AND last_detected >= ? AND last_detected < ?",
+                     (db_time(start), db_time(start + timedelta(days=1))))
+        for (key,) in conn.execute(
+                "SELECT DISTINCT conn_key FROM flows WHERE is_primary = 0 AND ingest = 0 AND own_decision IS NULL "
+                "AND last_detected >= ? AND last_detected < ?",
+                (db_time(start), db_time(start + timedelta(days=1)))).fetchall():
+            _merge_connection(conn, key)
     echo_store.enqueue(conn, days)
     mark_rollup_days(conn, days)

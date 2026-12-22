@@ -60,10 +60,19 @@ def test_user_and_process_go_to_residual():
     s = spec(initiator_user="alice", service_process="sql*", text="db", exclude_system_accounts=True,
              decisions=(PolicyDecision.ALLOWED,), ports=(PortProto(port=445, proto=6),))
     payload, residual = to_pce_payload(s, max_results=10, query_name="q", label_hrefs={})
-    assert payload["policy_decisions"] == ["allowed"]
+    # a connection's decision is the stricter of its two ends': the stricter records are asked for too, and the
+    # connection is checked once they are paired
+    assert payload["policy_decisions"] == ["allowed", "potentially_blocked", "blocked"]
+    assert residual.decisions == (PolicyDecision.ALLOWED,)
     assert payload["services"]["include"] == [{"port": 445, "proto": 6}]
     assert (residual.initiator_user, residual.service_process, residual.text) == ("alice", "sql*", "db")
-    assert residual.exclude_system_accounts is True and residual.decisions == () and residual.ports == ()
+    assert residual.exclude_system_accounts is True and residual.ports == ()
+
+
+def test_the_strictest_decision_and_every_decision_are_the_pces_to_answer():
+    for asked, pushed in (((PolicyDecision.BLOCKED,), ["blocked"]), ((), [])):
+        payload, residual = to_pce_payload(spec(decisions=asked), max_results=1, query_name="q", label_hrefs={})
+        assert payload["policy_decisions"] == pushed and residual.decisions == ()
 
 
 def test_cidr_stays_local_exact_ip_goes_to_pce():

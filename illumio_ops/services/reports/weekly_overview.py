@@ -95,6 +95,7 @@ from illumio_ops.services.reports.ven_status import (
     _BUCKET_KEYS,
     _KPI_KEYS,
     MODES,
+    OUT_OF_CONTACT,
     read_fleet,
     ven_findings,
 )
@@ -108,7 +109,6 @@ PROVISION_USERS = 3  # eventsource.audit_counts keeps an event type's first thre
 DETAIL_MAX = 300  # characters of the PCE's own error the data notes keep; a longer one ends with an ellipsis
 NEW_KINDS = ("new", "admin")
 BUCKETS = ("online", "lost_24h", "lost_48h", "long_offline", "unknown")
-OUT_OF_CONTACT = ("lost_24h", "lost_48h", "long_offline")
 _BUCKET_LABELS = {**{b: _KPI_KEYS[b] for b in BUCKETS if b in _KPI_KEYS}, "unknown": _KPI_KEYS["status_unknown"]}
 _CATEGORY_KEYS = {"lateral": "alert_cat_lateral", "anomaly": "alert_cat_anomaly", "traffic": "alert_cat_traffic",
                   "event": "alert_cat_event", "system": "alert_cat_system"}

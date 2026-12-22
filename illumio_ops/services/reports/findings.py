@@ -197,21 +197,16 @@ def _b004(r: _Run) -> RuleOutcome | None:
 
 
 def _b005(r: _Run) -> RuleOutcome | None:
-    total = r.sum(DECIDED, [])
+    """By connections, as every other number of the reports (until 6.22.0 by records, one of which can hold many:
+    the same period read 0.6% here and 13.3% beside it)."""
+    total = r.sum(DECIDED, [], column="connections")
     if not total:  # no flow carries a decision: there is nothing to take a share of
         return None
-    pct = 100 * r.sum("decision = 'allowed'", []) / total
+    pct = 100 * r.sum("decision = 'allowed'", [], column="connections") / total
     if pct >= r.t.min_policy_coverage_pct:
         return None
-    # the share by connections too: the report's other numbers are by connections, and one record can hold many,
-    # so the two differ a lot (.106: 0.2% of the records, 16.9% of the connections) and a reader saw a contradiction
-    connections = r.sum(DECIDED, [], column="connections")
-    conn_pct = 100 * r.sum("decision = 'allowed'", [], column="connections") / connections if connections else 0.0
-    # the same share both ways says so, not "the two differ" (.135: 0.0% and 0.0%, 6.19.3 acceptance)
-    desc = "rpt_rule_b005_desc_same" if f"{pct:.1f}" == f"{conn_pct:.1f}" else "rpt_rule_b005_desc"
-    return RuleOutcome("B005", Severity.MEDIUM, desc, "rpt_rule_b005_rec", {
-        "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n_flows": total,
-        "coverage_conn_pct": f"{conn_pct:.1f}"})
+    return RuleOutcome("B005", Severity.MEDIUM, "rpt_rule_b005_desc", "rpt_rule_b005_rec", {
+        "coverage_pct": f"{pct:.1f}", "threshold": f"{r.t.min_policy_coverage_pct:g}", "n": f"{total:,}"})
 
 
 def _fanout(r: _Run, cond: str, params: list[Any], key: str, limit: int) -> list[tuple[str, int]]:

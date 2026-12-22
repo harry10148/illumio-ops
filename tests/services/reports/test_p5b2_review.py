@@ -111,7 +111,7 @@ def test_readiness_says_undetermined(ctx, monkeypatch):
 
 # 5: an app without traffic in the period is not scored
 def test_no_traffic_not_scored(ctx):
-    _inventory(ctx, [("d1", "DB", "full")])
+    _inventory(ctx, [("d1", "DB", "full"), ("w1", "Web", "full")])
     write_flows(ctx, [flow(src_app="Web", dst_app="Web", port=443)])
     doc = _build(ctx, ReportType.READINESS)
     db = {r[0]: r for r in _tables(doc, "scores")[0].rows}["DB (Dev)"]
@@ -143,11 +143,12 @@ def test_readiness_source_filter_keeps_destination_hosts(ctx):
     assert basis["DB (Dev)"][3] == "100.0%" and rows["Web (Dev)"][1] is None  # Web has no traffic into it here
 
 
-# 9: the predicted blocks counted are the ones into managed hosts, as the scores
-def test_summary_into_managed_only(tmp_path, fake, monkeypatch):  # noqa: F811
+# 9: the predicted blocks counted are the ones a VEN would make: at either end, not between two addresses
+def test_summary_needs_a_ven_at_one_end(tmp_path, fake, monkeypatch):  # noqa: F811
     rows = copy.deepcopy(ROWS)
     for r in rows:
-        r["dst"].pop("workload", None)  # every destination unmanaged
+        r["dst"].pop("workload", None)
+        r["src"].pop("workload", None)
     monkeypatch.setattr(predicted_block, "run_traffic_query", lambda client, payload, **kw: AsyncQueryResult(
         rows=rows, matches_count=len(rows), flows_count=len(rows), capped=False))
     assert predicted_summary(configured_ctx(tmp_path), SPEC).blocked_flows == 0
@@ -267,7 +268,7 @@ def test_unscored_app_gets_no_advice_and_is_not_counted(ctx):
     _inventory(ctx, [("d1", "DB", "full")])
     doc = _build(ctx, ReportType.READINESS)
     row = _tables(doc, "scores")[0].rows[0]
-    assert "not assessed" in row[-1].lower() and _kpi(doc)["apps"].value == 0
+    assert "not assessed" in row[3].lower() and row[-1] == "—" and _kpi(doc)["apps"].value == 0
 
 
 def test_empty_predicted_table_not_claimed_with_undetermined(ctx, monkeypatch):

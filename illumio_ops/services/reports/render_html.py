@@ -293,7 +293,7 @@ _MEANING_KEYS: dict[tuple[ReportType, str], str] = {
     (ReportType.WEEKLY_OVERVIEW, "pb_connections"): "rpt_kpi_meaning_wk_pb",
     (ReportType.SECURITY_RISK, "maturity"): "rpt_kpi_meaning_sec_maturity",
     (ReportType.SECURITY_RISK, "enforced_hosts_pct"): "rpt_kpi_meaning_sec_enforced",
-    (ReportType.SECURITY_RISK, "pb_flows"): "rpt_kpi_meaning_sec_pb",
+    (ReportType.SECURITY_RISK, "pb_connections"): "rpt_kpi_meaning_wk_pb",
     (ReportType.TRAFFIC, "critical_high_findings"): "rpt_kpi_meaning_tr_findings",
     (ReportType.TRAFFIC, "connections"): "rpt_kpi_meaning_tr_connections",
     (ReportType.TRAFFIC, "pb_connections"): "rpt_kpi_meaning_wk_pb",

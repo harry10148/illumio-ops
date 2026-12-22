@@ -7,7 +7,7 @@ reporting side (F10): outbound = the initiator, inbound = the serving process.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, TypeVar
@@ -112,7 +112,19 @@ def _labels(wl: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(out))
 
 
+# A decision's weight, the stricter the higher: a connection's is the stricter of its two VENs' (flow db 0025).
+STRICTNESS = {"unknown": 0, "allowed": 1, "potentially_blocked": 2, "blocked": 3}
+
+
+def strictest(decisions: Iterable[tuple[str, str | None]]) -> tuple[str, str | None]:
+    """The (policy decision, boundary decision) of a connection from those its records carry; the first of equals."""
+    return max(decisions, key=lambda d: STRICTNESS.get(d[0], 0))
+
+
 def _bytes(raw: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    # An open connection's snapshots each carry the bytes since it opened, added up: no amount (flow db 0025).
+    if raw.get("state") == "snapshot":
+        return None, None
     bi, bo = raw.get("dst_bi"), raw.get("dst_bo")
     bi = bi if isinstance(bi, int) and not isinstance(bi, bool) else None
     bo = bo if isinstance(bo, int) and not isinstance(bo, bool) else None

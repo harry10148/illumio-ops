@@ -51,7 +51,9 @@ ONLINE_WITHIN = timedelta(hours=1)
 DAY = timedelta(hours=24)
 IN_SYNC = frozenset({"applied", "synced"})
 MODES = ("full", "selective", "visibility_only", "idle")
-_KPI_KEYS = {"managed": "rpt_ven_kpi_managed", "online": "rpt_ven_kpi_online", "lost_24h": "rpt_ven_kpi_lost_24h",
+OUT_OF_CONTACT = ("lost_24h", "lost_48h", "long_offline")
+_KPI_KEYS = {"managed": "rpt_ven_kpi_managed", "online": "rpt_ven_kpi_online",
+             "not_online": "rpt_ven_kpi_not_online", "lost_24h": "rpt_ven_kpi_lost_24h",
              "lost_48h": "rpt_ven_kpi_lost_48h", "long_offline": "rpt_ven_kpi_long_offline",
              "status_unknown": "rpt_ven_kpi_status_unknown", "sync_problems": "rpt_ven_kpi_sync_problems",
              "unexplained_tamper": "rpt_ven_kpi_unexplained_tamper"}
@@ -224,7 +226,8 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
     report_of, compat, compat_counts = state.report_of, state.compat, state.compat_counts
     computed_at, run_error = state.computed_at, state.run_error
     values: dict[str, int | None] = {
-        "managed": len(fleet), "online": counts["online"], "lost_24h": counts["lost_24h"],
+        "managed": len(fleet), "online": counts["online"],
+        "not_online": sum(counts[b] for b in OUT_OF_CONTACT), "lost_24h": counts["lost_24h"],
         "lost_48h": counts["lost_48h"], "long_offline": counts["long_offline"], "status_unknown": counts["unknown"],
         "sync_problems": len(trouble), "unexplained_tamper": unexplained if tamper is not None else None}
     before = previous_values(inp)

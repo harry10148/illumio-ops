@@ -44,7 +44,7 @@ from pydantic import (
     model_validator,
 )
 
-from illumio_ops.domain.flows import FlowRecord
+from illumio_ops.domain.flows import STRICTNESS, FlowRecord
 from illumio_ops.domain.identity import is_system_account, normalize_process
 from illumio_ops.domain.netaddr import outside, parse_ip_token
 from illumio_ops.domain.timefmt import pce_time, store_time
@@ -350,11 +350,15 @@ def to_pce_payload(spec: FilterSpec, *, max_results: int, query_name: str,
     # nor do named services: the listed ports and the services are one set, so neither half is pushed alone
     noport_in = any(p.port == -1 for p in spec.ports) or bool(spec.services)
     noport_ex = any(p.port == -1 for p in spec.exclude_ports)
+    # A connection's decision is the stricter of its two records' (domain/flows.py): the PCE is asked for every record
+    # that could make it stricter as well, and what comes back is checked once the records are paired.
+    asked = [d.value for d in PolicyDecision if any(STRICTNESS[d.value] >= STRICTNESS[w.value] for w in spec.decisions)]
+    wider = set(asked) != {d.value for d in spec.decisions}
     payload = {
         "query_name": query_name,
         "start_date": pce_time(spec.start),
         "end_date": pce_time(spec.end),
-        "policy_decisions": [d.value for d in spec.decisions],
+        "policy_decisions": asked,
         "max_results": max_results,
         "sources": {"include": src_inc if src_inc is not None else [[]],
                     "exclude": _pce_exclude(spec.src_exclude, label_hrefs)},
@@ -368,7 +372,7 @@ def to_pce_payload(spec: FilterSpec, *, max_results: int, query_name: str,
         "src": spec.src if src_inc is None else None,
         "dst": spec.dst if dst_inc is None else None,
         "ports": spec.ports if noport_in else (), "exclude_ports": spec.exclude_ports if noport_ex else (),
-        "decisions": (),
+        "decisions": spec.decisions if wider else (),
     })
     return payload, residual
 

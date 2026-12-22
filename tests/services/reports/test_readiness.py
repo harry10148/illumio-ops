@@ -76,12 +76,13 @@ def _texts(doc, sid):
 
 def test_inbound_only(ctx):
     # DB's inbound: two allowed from Web, one potentially blocked from DB itself; DB -> Web counts for Web only.
+    _inventory(ctx, [("d1", "DB", "idle"), ("w1", "Web", "idle")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, conns=2),
                  flow(src_app="DB", dst_app="DB", port=5432, decision="potentially_blocked", conns=2),
                  flow(src_app="DB", dst_app="Web", port=443, conns=10)])
     rows = {r[0]: r for r in _joined(_build(ctx))}
     db = rows["DB (Dev)"]
-    assert db[4:8] == ("50.0%", "50.0%", "—", "50.0%")  # policy, ringfence, enforcement (no hosts), staged
+    assert db[4:8] == ("50.0%", "50.0%", "0.0%", "50.0%")  # policy, ringfence, enforcement, staged
 
 
 def test_enforcement_from_inventory_exact_labels(ctx):
@@ -200,6 +201,7 @@ def test_zh_tw_builds(ctx):
 def test_unknown_decisions_left_out(ctx):
     """Lab, 2026-10-28: 84% of the traffic had no reported decision and every app scored F on "allowed by a rule".
     A connection without a decision says nothing about policy: it is left out of policy and staged, and said."""
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, conns=2),
                  flow(src_app="Web", dst_app="DB", port=5432, decision="unknown", conns=8)])
     covered(ctx)
@@ -231,6 +233,7 @@ def test_remote_factor_is_a_share_of_the_remote_connections_with_a_decision(ctx)
     not 6 of 20)."""
     from illumio_ops.services.flowsource import readiness_rows
     from illumio_ops.services.reports import flowsections
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=22, conns=6),
                  flow(src_app="Web", dst_app="DB", port=22, decision="potentially_blocked", conns=2),
                  flow(src_app="Web", dst_app="DB", port=22, decision="unknown", conns=12)])
@@ -244,13 +247,14 @@ def test_remote_factor_is_a_share_of_the_remote_connections_with_a_decision(ctx)
 def test_remote_connections_all_without_a_decision_leave_the_factor_out(ctx):
     """Remote-access connections that all lack a decision say nothing about rules: the factor has no data and is
     not scored — never 0%, which would cost the app its 10 points."""
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432, conns=3),
                  flow(src_app="Web", dst_app="DB", port=22, decision="unknown", conns=12)])
     row = {r[0]: r for r in _joined(_build(ctx))}["DB (Dev)"]
     assert row[8] == "—"
-    # policy 3 of 3, from the app itself 0 of 15, no hosts, staged 3 of 3: 50 of the 70 points that have data
-    # (with the remote factor at 0 it would be 50 of 80: 63)
-    assert row[1] == 71
+    # policy 3 of 3, from the app itself 0 of 15, its host in Full, staged 3 of 3: 70 of the 90 points that have data
+    # (with the remote factor at 0 it would be 70 of 100)
+    assert row[1] == 78
 
 
 def test_how_to_read_says_which_factors_count_every_connection(ctx):
@@ -338,7 +342,29 @@ def test_the_finding_names_a_held_back_app_not_the_best_app(ctx):
     assert f.what.startswith("The highest-scoring D or F app is DB (Dev): ")
 
 
+def test_an_app_without_a_host_with_a_ven_is_not_scored(ctx):
+    """.106: five Kubernetes apps without a managed host led "closest to Full" — the enforcement factor had no data
+    and was left out, which raised their scores — and the one "ready" app was one of them."""
+    _inventory(ctx, [("d1", "DB", "selective")])
+    _write(ctx, [flow(src_app="Web", dst_app="Shop", port=443, conns=9), flow(src_app="Web", dst_app="DB", port=5432)])
+    doc = _build(ctx)
+    rows = {r[0]: r for r in _table(doc, "scores").rows}
+    assert rows["Shop (Dev)"][1] is None and "no host with a VEN" in rows["Shop (Dev)"][3]
+    assert [r[0] for r in _table(doc, "next").rows] == ["DB (Dev)"]
+    assert {k.key: k.value for k in doc.kpis}["apps"] == 1
+
+
+def test_the_grades_counted_add_up_to_the_apps(ctx):
+    _inventory(ctx, [("a1", "A1", "full"), ("d1", "DB", "idle"), ("w1", "Web", "selective")])
+    _write(ctx, [flow(src_app="A1", dst_app="A1", port=443), flow(src_app="Web", dst_app="DB", port=5432,
+                                                                    decision="potentially_blocked"),
+                 flow(src_app="DB", dst_app="Web", port=443)])
+    k = {k.key: k.value for k in _build(ctx).kpis}
+    assert k["apps"] == 3 == k["ready"] + k["near"] + k["partly"] + k["held_back"] and k["ready"] == 1
+
+
 def test_average_score_in_points(ctx):
+    _inventory(ctx, [("d1", "DB", "full")])
     _write(ctx, [flow(src_app="Web", dst_app="DB", port=5432)])
     k = {k.key: k for k in _build(ctx).kpis}["overall"]
     assert k.unit == "count" and isinstance(k.value, int)

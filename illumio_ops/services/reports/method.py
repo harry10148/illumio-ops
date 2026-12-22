@@ -27,7 +27,8 @@ from illumio_ops.store.flowdb.echo import Accounting, CountingChange
 # a service keep to the estate, and the old rules' detections are left out (store/flowdb/analysis.CURRENT): a count
 # made before would read as an improvement it is not. 6.19.6: a pivot chain needs a new leg, and the old rule's chains
 # are left out (detector_change).
-COUNTING = "6.19.6"
+# 6.22.0: a connection's decision is the stricter of its two ends' (flow db 0025).
+COUNTING = "6.22.0"
 
 
 def change(ctx: AppContext) -> CountingChange | None:

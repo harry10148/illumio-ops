@@ -222,7 +222,7 @@ def test_a_wide_tables_title_prints_on_the_page_of_its_first_row(context, tmp_pa
     assert all(len(t) > 60 for t in pages), [len(t) for t in pages]  # no page holds a title alone, none is blank
 
 
-LONGEST = ("rpt_sec_kpi_pb_flows", "rpt_sec_kpi_allowed_pct", "rpt_sec_kpi_blocked_flows")
+LONGEST = ("rpt_wk_kpi_pb_connections", "rpt_sec_kpi_allowed_pct", "rpt_sec_kpi_blocked")
 
 
 @pytest.mark.parametrize("lang", [Language.EN, Language.ZH_TW])

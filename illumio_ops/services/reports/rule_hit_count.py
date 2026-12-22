@@ -144,11 +144,12 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
     # A rule created after the period ended had no count in it either (final review #2).
     later = {h for h, at in _created(sets).items() if at is not None and at >= inp.end}
     counted = {h for h in rules if h not in later}
-    zero = sorted((r for r in pull.rows if r.hit_count == 0 and r.rule_href in counted), key=lambda r: r.rule_href)
+    off = {h for h, r in rules.items() if not r.in_effect}  # a rule or its ruleset is disabled: 0 is all it can be
+    zero = sorted((r for r in pull.rows if r.hit_count == 0 and r.rule_href in counted - off), key=lambda r: r.rule_href)
     unprovisioned = sorted((r for r in pull.rows if r.hit_count == 0 and r.rule_href not in counted),
                            key=lambda r: (r.ruleset_name, r.rule_href))
     # Enabled provisioned rules the PCE has no count for; a disabled rule is not expected to have one.
-    no_record = sorted((r for r in rules.values() if r.enabled and r.href not in by_href),
+    no_record = sorted((r for r in rules.values() if r.in_effect and r.href not in by_href),
                        key=lambda r: (r.ruleset_name, r.href))
 
     def cells(row: RhcRow) -> tuple[str, str, str, str]:
@@ -204,6 +205,8 @@ def rhc_chapter(inp: BuildInput) -> RhcChapter:
                                 action_code="unused_rules", action_short=t("rpt_act_unused_rules")))
     title = t("rpt_rhc_sec")
     quality = [t("rpt_rhc_quality_source", chapter=title)]
+    if off:
+        quality.append(t("rpt_rhc_quality_off", n=len(off), chapter=title))
     if pull.unparsed:
         quality.append(t("rpt_rhc_quality_unparsed", n=pull.unparsed))
     gone = sum(1 for r in pull.rows if r.rule_href not in rules and r.hit_count > 0)

@@ -127,10 +127,10 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
               previous=before[k] if before is not None else None,
               note=no_flows if not flows else no_decided if now_v[k] is None else None,
               unit="percent" if k == "allowed_pct" else "count",
-              better="higher" if k == "allowed_pct" else "lower" if k == "pb_flows" else "neutral")
+              better="higher" if k == "allowed_pct" else "lower" if k == "pb_connections" else "neutral")
           for k, label in (("inbound_connections", "rpt_app_kpi_inbound"), ("outbound_connections", "rpt_app_kpi_outbound"),
                            ("intra_connections", "rpt_app_kpi_intra"), ("allowed_pct", "rpt_sec_kpi_allowed_pct"),
-                           ("pb_flows", "rpt_sec_kpi_pb_flows"))),
+                           ("pb_connections", "rpt_wk_kpi_pb_connections"))),
         Kpi(key="hosts", label=t("rpt_app_kpi_hosts"), value=len(hosts), previous=None),
         # a share of no hosts is not a number: left out, and the data notes say the app has no managed host (6.6.0).
         # No previous period: the daily snapshot the security risk report compares with holds no labels, so the
@@ -179,7 +179,7 @@ def build_app_summary(inp: BuildInput) -> ReportDocument:
     if decided_connections:  # a share of the decided connections; without one there is no share to say
         impact_blocks += (TextBlock(paragraphs=(t(
             "rpt_app_impact_text", allowed=pct(decisions.get("allowed", (0, 0))[1], decided_connections),
-            pb=f"{decisions.get('potentially_blocked', (0, 0))[0]:,}"),)),)
+            pb=f"{decisions.get('potentially_blocked', (0, 0))[1]:,}"),)),)
     impact_blocks += flowsections.decided_note(lang, saw.undecided)
 
     outcomes = findings.run_rules(inp.ctx, touching,
@@ -230,4 +230,4 @@ def _kpi_values(parts: dict[str, FlowTotals],
     return {"inbound_connections": parts["inbound"].connections, "outbound_connections": parts["outbound"].connections,
             "intra_connections": parts["intra"].connections,
             "allowed_pct": round(100 * decisions.get("allowed", (0, 0))[1] / decided, 1) if decided else None,
-            "pb_flows": decisions.get("potentially_blocked", (0, 0))[0]}
+            "pb_connections": decisions.get("potentially_blocked", (0, 0))[1]}

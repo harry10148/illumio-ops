@@ -159,6 +159,21 @@ def test_disabling_is_high_risk():
     assert [c.risk for c in ch] == ["high"]
 
 
+def test_a_deny_rule_coming_into_force_is_high_risk():
+    """.106: the draft's new ruleset would block 64 000 connections of a week, and the report said "high risk: 0"."""
+    deny = [rule(D, 3, coll="deny_rules"), rule(D, 4, coll="deny_rules", enabled=False)]
+    [new] = grade(diff_rule_sets([rs(D, 2, rules=[rule(D, 1)], deny=deny)], [], NAMES), {})
+    assert (new.risk, new.deny_count) == ("high", 1)
+    [off] = grade(diff_rule_sets([rs(D, 2, enabled=False, deny=deny)], [], NAMES), {})  # brought in switched off
+    [allow] = grade(diff_rule_sets([rs(D, 2, rules=[rule(D, 1)])], [], NAMES), {})
+    assert off.risk == allow.risk == ""
+    added = grade(diff_rule_sets([rs(D, deny=deny[:1])], [rs(A)], NAMES), {})
+    on = grade(diff_rule_sets([rs(D, deny=deny[:1])], [rs(A, deny=[rule(A, 3, coll="deny_rules", enabled=False)])], NAMES), {})
+    turned = grade(diff_rule_sets([rs(D, deny=deny[:1])], [rs(A, enabled=False, deny=[rule(A, 3, coll="deny_rules")])], NAMES), {})
+    assert [c.risk for c in added if c.kind == "rule"] == [c.risk for c in on if c.kind == "rule"] == ["high"]
+    assert [c.risk for c in turned if c.kind == "rule_set"] == ["high"]
+
+
 def test_reenabling_and_removed_are_medium():
     on = grade(diff_rule_sets([rs(D, rules=[rule(D, 1)])], [rs(A, rules=[rule(A, 1, enabled=False)])], NAMES), {})
     gone = grade(diff_rule_sets([rs(D)], [rs(A, rules=[rule(A, 1)])], NAMES), {})

@@ -44,6 +44,7 @@ from illumio_ops.domain.flows import (
     merge_sightings,
     normalize_flow,
     record_key,
+    strictest,
 )
 from illumio_ops.domain.identity import endpoint_key
 from illumio_ops.domain.lateral import AdminPortSet
@@ -244,6 +245,8 @@ def _row_from_pce(primary: FlowRecord, partner: FlowRecord | None) -> FlowRow:
     inn = partner if partner is not None else (primary if primary.direction is FlowDirection.INBOUND else None)
     known_in = [v for v in (primary.bytes_in, partner.bytes_in if partner else None) if v is not None]
     known_out = [v for v in (primary.bytes_out, partner.bytes_out if partner else None) if v is not None]
+    decision, _ = strictest((r.policy_decision, r.boundary_decision) for r in (primary, partner)
+                            if r is not None and (r is primary or not r.ingest))
     return FlowRow(
         record_key=record_key(primary), conn_key=record_key(primary), direction=primary.direction.value,
         src_ip=primary.src_ip, dst_ip=primary.dst_ip,
@@ -255,7 +258,7 @@ def _row_from_pce(primary: FlowRecord, partner: FlowRecord | None) -> FlowRow:
         initiator_process=out.own_process if out else None, initiator_user=out.own_user if out else None,
         service_process=inn.own_process if inn else None, service_user=inn.own_user if inn else None,
         windows_service=primary.windows_service, transmission=primary.transmission,
-        policy_decision=primary.policy_decision,
+        policy_decision=decision,
         first_detected=primary.first_detected, last_detected=primary.last_detected,
         num_connections=primary.num_connections, bytes_in=max(known_in) if known_in else None,
         bytes_out=max(known_out) if known_out else None, state=primary.state, origin="pce",
@@ -282,9 +285,10 @@ def _fetch(ctx: AppContext, pce: PceSettings, spec: FilterSpec,
 _RECORD_COLUMNS = ("record_key, direction, src_ip, dst_ip, src_href, dst_href, src_hostname, dst_hostname, "
                    "src_managed, dst_managed, src_mode, dst_mode, src_label_set, dst_label_set, port, proto, "
                    "initiator_process, initiator_user, service_process, service_user, windows_service, "
-                   "policy_decision, first_detected, last_detected, num_connections, "
-                   "own_bytes_in AS own_in, own_bytes_out AS own_out, "
-                   "state, transmission, network_href, client_type, boundary_decision")
+                   "COALESCE(own_decision, policy_decision) AS policy_decision, first_detected, last_detected, "
+                   "num_connections, own_bytes_in AS own_in, own_bytes_out AS own_out, "
+                   "state, transmission, network_href, client_type, "
+                   "CASE WHEN own_decision IS NULL THEN boundary_decision ELSE own_boundary END AS boundary_decision")
 
 
 def _stored_records(conn: Any, tuples: set[tuple[str, str, int | None, int]]) -> dict[str, FlowRecord]:
@@ -317,7 +321,7 @@ def _echo_row(key: object, r: FlowRecord) -> EchoRow:
                    blocked=r.policy_decision == BLOCKED, first=r.first_detected, last=r.last_detected)
 
 
-def _echo_keys(conn: Any, records: dict[str, FlowRecord]) -> set[str]:
+def record_echoes(conn: Any, records: dict[str, FlowRecord]) -> set[str]:
     """The record keys among `records` that are echoes, read against these records and the stored records between
     the same two addresses (either way: a VEN's record of the same port makes a candidate a copy) within the mirror
     window, as the store judges its own."""
@@ -357,7 +361,7 @@ def _live_rows(conn: Any, spec: FilterSpec, fetched: list[FlowRecord]) -> tuple[
     stored = _stored_records(conn, {(r.src_ip, r.dst_ip, r.port, r.proto) for r in merged.values()})
     for k, rec in stored.items():
         merged[k] = merge_sightings(rec, merged[k]) if k in merged else rec
-    gone = _echo_keys(conn, merged)  # an echo is no connection, read live or stored (domain/echo.py)
+    gone = record_echoes(conn, merged)  # an echo is no connection, read live or stored (domain/echo.py)
     merged = {k: r for k, r in merged.items() if k not in gone}
     # A tuple where the PCE brought a record the store lacks, or more about a stored one, is paired anew as a
     # whole: a new record can take a stored record's partner, and the pair it leaves must be rebuilt too

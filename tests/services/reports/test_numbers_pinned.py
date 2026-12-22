@@ -57,18 +57,18 @@ PINNED: dict[str, dict[str, Numbers]] = {
         },
         "security_risk": {
             "maturity": (66, None), "enforced_hosts_pct": (0.0, None), "allowed_pct": (94.6, None),
-            "pb_flows": (1, None), "blocked_flows": (1, None), "unmanaged_connections": (2, None),
+            "pb_connections": (1, None), "blocked_connections": (1, None), "unmanaged_connections": (2, None),
             "admin_open_connections": (5, None), "critical_high_findings": (12, None),
             "ransomware_protected_pct": (50.0, None), "rw_rated_hosts": (2, None), "rw_priority": (1, None),
             "rw_safe_to_block": (1, None), "rw_suspicious": (1, None), "rw_contradictions": (1, None),
         },
         "app_summary": {
             "inbound_connections": (36, None), "outbound_connections": (0, None), "intra_connections": (0, None),
-            "allowed_pct": (94.4, None), "pb_flows": (1, None), "hosts": (0, None),
+            "allowed_pct": (94.4, None), "pb_connections": (1, None), "hosts": (0, None),
         },
         "ven_status": {
             "managed": (3, None), "online": (2, None), "lost_24h": (1, None), "lost_48h": (0, None),
-            "long_offline": (0, None), "status_unknown": (0, None), "sync_problems": (2, None),
+            "long_offline": (0, None), "not_online": (1, None), "status_unknown": (0, None), "sync_problems": (2, None),
             "unexplained_tamper": (1, None),
         },
         "audit": {
@@ -77,7 +77,7 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "actors": (2, None), "source_ips": (1, None),
         },
         "readiness": {
-            "apps": (2, None), "ready": (1, None), "held_back": (0, None), "overall": (71, None),
+            "apps": (0, None), "ready": (0, None), "near": (0, None), "partly": (0, None), "held_back": (0, None),
             "predicted_blocked": (7, None),
         },
         "policy_usage": {
@@ -113,16 +113,16 @@ PINNED: dict[str, dict[str, Numbers]] = {
         },
         "security_risk": {
             "maturity": (68, None), "enforced_hosts_pct": (0.0, None), "allowed_pct": (94.6, None),
-            "pb_flows": (1, None), "blocked_flows": (1, None), "unmanaged_connections": (2, None),
+            "pb_connections": (1, None), "blocked_connections": (1, None), "unmanaged_connections": (2, None),
             "admin_open_connections": (5, None), "critical_high_findings": (11, None),
         },
         "app_summary": {
             "inbound_connections": (36, None), "outbound_connections": (0, None), "intra_connections": (0, None),
-            "allowed_pct": (94.4, None), "pb_flows": (1, None), "hosts": (0, None),
+            "allowed_pct": (94.4, None), "pb_connections": (1, None), "hosts": (0, None),
         },
         "ven_status": {
             "managed": (3, None), "online": (2, None), "lost_24h": (1, None), "lost_48h": (0, None),
-            "long_offline": (0, None), "status_unknown": (0, None), "sync_problems": (2, None),
+            "long_offline": (0, None), "not_online": (1, None), "status_unknown": (0, None), "sync_problems": (2, None),
         },
         "audit": {
             "total": (9, None), "high_risk": (1, None), "auth_failed": (5, None), "authz_denied": (0, None),
@@ -130,7 +130,7 @@ PINNED: dict[str, dict[str, Numbers]] = {
             "actors": (2, None), "source_ips": (1, None),
         },
         "readiness": {
-            "apps": (2, None), "ready": (1, None), "held_back": (0, None), "overall": (71, None),
+            "apps": (0, None), "ready": (0, None), "near": (0, None), "partly": (0, None), "held_back": (0, None),
             "predicted_blocked": (0, None),
         },
         "policy_usage": {

@@ -109,7 +109,7 @@ def test_filter_with_no_flows_says_so(ctx):
     _write(ctx, [flow(port=443)])
     cond = FlowCondition(dst=EndpointFilter(labels=(LabelCond(key="app", values=("Nope",)),)))
     doc = _build(ctx, cond=cond)
-    flow_kpis = [k for k in doc.kpis if k.key in ("allowed_pct", "pb_flows", "blocked_flows", "unmanaged_connections",
+    flow_kpis = [k for k in doc.kpis if k.key in ("allowed_pct", "pb_connections", "blocked_connections", "unmanaged_connections",
                                                   "admin_open_connections")]
     assert flow_kpis and all(k.value is None and k.note for k in flow_kpis)
     assert any("Destination app = Nope" in q for q in doc.data_quality)
@@ -365,7 +365,7 @@ def test_shares_and_counts_rest_on_the_decided_flows(ctx):
     assert kpi["unmanaged_connections"].label == "Connections with a decision from unmanaged sources"
     assert kpi["unmanaged_connections"].note == kpi["admin_open_connections"].note == (
         "Counts only connections with a decision; the ones without are in “Traffic with no decision reported”.")
-    assert (kpi["pb_flows"].value, kpi["blocked_flows"].value) == (1, 0)
+    assert (kpi["pb_connections"].value, kpi["blocked_connections"].value) == (30, 0)  # connections, as beside them
 
 
 def test_coverage_table_is_the_three_decisions_and_says_how_many_flows_have_none(ctx):
@@ -396,7 +396,7 @@ def test_no_decided_flow_is_no_share_and_never_zero_percent(ctx):
     kpi = {k.key: k for k in doc.kpis}
     assert kpi["allowed_pct"].value is None and kpi["allowed_pct"].note == NO_DECIDED
     # counts of decided flows are counts: there are none
-    assert (kpi["pb_flows"].value, kpi["unmanaged_connections"].value, kpi["admin_open_connections"].value) == (0, 0, 0)
+    assert (kpi["pb_connections"].value, kpi["unmanaged_connections"].value, kpi["admin_open_connections"].value) == (0, 0, 0)
     table = _tables(doc, "coverage")[0]
     assert table.rows == () and table.empty_text == NO_DECIDED
     assert "into managed hosts" not in _texts(doc, "coverage")  # no share of nothing in a sentence either
@@ -567,7 +567,7 @@ def test_a_filtered_report_does_not_compare_the_two(ctx):
     maturity, enforced = _compared(doc)
     assert (maturity.previous, enforced.previous) == (None, None)
     # the numbers read from the flows are compared as before: both periods are filtered alike
-    assert {k.key: k.previous for k in doc.kpis}["pb_flows"] == 1
+    assert {k.key: k.previous for k in doc.kpis}["pb_connections"] == 1
     # ...and a ransomware snapshot of that day changes nothing: it holds no labels either
     _ransomware_snapshot(ctx, PREVIOUS_DAY, RANSOMWARE_BEFORE)
     _ransomware_result(ctx)

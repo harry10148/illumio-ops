@@ -88,7 +88,8 @@ _FULL_KEYS = {"policy": "rpt_rdy_full_policy", "ringfence": "rpt_rdy_full_ringfe
 _GRADE_KEYS = {"A": ("rpt_rdy_range_a", "rpt_rdy_means_a"), "B": ("rpt_rdy_range_b", "rpt_rdy_means_b"),
                "C": ("rpt_rdy_range_c", "rpt_rdy_means_c"), "D": ("rpt_rdy_range_d", "rpt_rdy_means_d"),
                "F": ("rpt_rdy_range_f", "rpt_rdy_means_f")}
-_KPI_KEYS = {"apps": "rpt_rdy_kpi_apps", "ready": "rpt_rdy_kpi_ready", "held_back": "rpt_rdy_kpi_held_back",
+_KPI_KEYS = {"apps": "rpt_rdy_kpi_apps", "ready": "rpt_rdy_kpi_ready", "near": "rpt_rdy_kpi_near",
+             "partly": "rpt_rdy_kpi_partly", "held_back": "rpt_rdy_kpi_held_back",
              "overall": "rpt_rdy_kpi_overall", "predicted_blocked": "rpt_rdy_kpi_predicted"}
 
 
@@ -120,7 +121,9 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
     scored: list[tuple[tuple[str | None, str | None], Readiness, Counter[str]]] = []
     for key in sorted(set(flows) | set(hosts), key=lambda k: (k[0] or "", k[1] or "")):
         f, m = flows.get(key), hosts.get(key, Counter())
-        if f is None or not f.connections:  # no traffic into it in the period: not assessed (Review Focus 1)
+        # No traffic into it in the period, or no host with a VEN of its own (a Kubernetes app: its mode is set in the
+        # PCE's container settings, and without that factor such apps scored highest): not assessed (Review Focus 1).
+        if f is None or not f.connections or not sum(m.values()):
             scored.append((key, Readiness(score=None, grade=None, parts=dict.fromkeys(WEIGHTS), blocking=None), m))
             continue
         scored.append((key, readiness(ReadinessInputs(
@@ -149,7 +152,8 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
 
     rated = [r.score for _, r, _ in scored if r.score is not None]
     values: dict[str, float | int | None] = {
-        "apps": sum(1 for _, r, _ in scored if r.score is not None), "ready": sum(1 for _, r, _ in scored if r.grade in ("A", "B")),
+        "apps": sum(1 for _, r, _ in scored if r.score is not None), "ready": sum(1 for _, r, _ in scored if r.grade == "A"),
+        "near": sum(1 for _, r, _ in scored if r.grade == "B"), "partly": sum(1 for _, r, _ in scored if r.grade == "C"),
         "held_back": sum(1 for _, r, _ in scored if r.grade in ("D", "F")),
         "overall": round(sum(rated) / len(rated)) if rated else None,  # points, as each app's score
         "predicted_blocked": predicted.blocked_connections if usable and predicted else None}
@@ -166,16 +170,16 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
             part_missing()
         if predicted.undetermined_flows:
             predicted_notes.append(t("rpt_rdy_predicted_undetermined", n=f"{predicted.undetermined_flows:,}"))
-    notes = {"overall": None if rated else no_data,
-             "predicted_blocked": (
+    notes = {"predicted_blocked": (
                  t("rpt_rdy_predicted_failed", error=failure or "") if predicted is None
                  else t("rpt_rdy_predicted_unsupported") if predicted.unsupported
                  else " ".join(predicted_notes) or None)}
     before = previous_values(inp)
     kpis = tuple(Kpi(key=k, label=t(label), value=values[k], previous=before.get(k) if before else None,
                      unit="count",
-                     better="higher" if k in ("ready", "overall") else "lower" if k != "apps" else "neutral",
-                     note=notes.get(k)) for k, label in _KPI_KEYS.items())
+                     better="higher" if k in ("ready", "overall") else "neutral" if k in ("apps", "near", "partly") else "lower",
+                     note=notes.get(k)) for k, label in _KPI_KEYS.items()
+                 if k != "overall" or rated)  # an average of no score is no number
 
     def pct(v: float | None) -> str:
         return f"{100 * v:.1f}%" if v is not None else "—"
@@ -186,15 +190,15 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                  visibility_word=mode_word(lang, "visibility_only"),
                  idle_word=mode_word(lang, "idle")) if m else t("rpt_rdy_no_hosts")
 
-    def advice(r: Readiness) -> str:
+    def advice(r: Readiness, m: Counter[str]) -> str:
         if r.score is None:
-            return t("rpt_rdy_advice_not_assessed")
+            return t("rpt_rdy_advice_not_assessed" if sum(m.values()) else "rpt_rdy_advice_no_hosts")
         return t(_ADVICE_KEYS[r.blocking]) if r.blocking else t("rpt_rdy_advice_ready")
 
-    def explain(r: Readiness) -> str:
+    def explain(r: Readiness, m: Counter[str]) -> str:
         """Why the score is what it is, in words: the factor costing most, its points, and the score without it."""
         if r.score is None or r.grade is None:
-            return t("rpt_rdy_advice_not_assessed")
+            return t("rpt_rdy_advice_not_assessed" if sum(m.values()) else "rpt_rdy_advice_no_hosts")
         if r.blocking is None:
             return t("rpt_rdy_explain_ready", score=f"{r.score:.0f}", grade=r.grade)
         part = r.parts[r.blocking] or 0.0
@@ -219,7 +223,8 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
                  Column(key="explain", label=t("rpt_rdy_col_explain")),
                  Column(key="advice", label=t("rpt_col_action"))),
         # whole points, as the explanation says them
-        rows=tuple((name(k), round(r.score) if r.score is not None else None, r.grade or "—", explain(r), advice(r))
+        rows=tuple((name(k), round(r.score) if r.score is not None else None, r.grade or "—", explain(r, m),
+                    advice(r, m) if r.score is not None else "—")
                    for k, r, m in scored),
         total_rows=len(scored), empty_text=no_data)
     graded = Counter(r.grade for _, r, _ in scored)
@@ -286,9 +291,8 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
         # the next step and the rules to write in one column: at 1280 px a fourth column was past the edge
         columns=(Column(key="app", label=t("rpt_col_app_env")), Column(key="where", label=t("rpt_rdy_col_where")),
                  Column(key="next", label=t("rpt_rdy_col_next"))),
-        rows=tuple((name(k), explain(r), advice(r) if links(k) == "—" else t("rpt_rdy_next_with_links",
-                                                                                advice=advice(r), links=links(k)))
-                   for k, r, _ in closest),
+        rows=tuple((name(k), explain(r, m), advice(r, m) if links(k) == "—" else t(
+            "rpt_rdy_next_with_links", advice=advice(r, m), links=links(k))) for k, r, m in closest),
         total_rows=len(closest), empty_text=no_data)
     factors = TableBlock(
         title=t("rpt_rdy_tbl_factors"),
@@ -308,10 +312,10 @@ def build_readiness(inp: BuildInput) -> ReportDocument:
     # the finding is about the D and F apps: it names the highest-scoring of those, not of every app
     held = sorted((x for x in scored if x[1].grade in ("D", "F")), key=lambda x: (-(x[1].score or 0), name(x[0])))
     if held:
-        first_key, first, _ = held[0]
+        first_key, first, first_modes = held[0]
         findings = (Finding(severity=Severity.MEDIUM,
                             title=t("rpt_rdy_finding_title", n=values["held_back"], total=values["apps"]),
-                            what=t("rpt_rdy_finding_what", app=name(first_key), explain=explain(first)),
+                            what=t("rpt_rdy_finding_what", app=name(first_key), explain=explain(first, first_modes)),
                             why=t("rpt_rdy_finding_why"), action=t("rpt_rdy_finding_action"),
                             action_code="write_rules", action_short=t("rpt_act_write_rules")),)
 

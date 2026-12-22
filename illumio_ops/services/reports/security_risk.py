@@ -92,12 +92,12 @@ _GRADE_KEYS = {"A": ("rpt_rdy_range_a", "rpt_sec_means_a"), "B": ("rpt_rdy_range
                "F": ("rpt_rdy_range_f", "rpt_sec_means_f")}
 _KPI_KEYS = {
     "maturity": "rpt_sec_kpi_maturity", "enforced_hosts_pct": "rpt_sec_kpi_enforced_hosts",
-    "allowed_pct": "rpt_sec_kpi_allowed_pct", "pb_flows": "rpt_sec_kpi_pb_flows",
-    "blocked_flows": "rpt_sec_kpi_blocked_flows", "unmanaged_connections": "rpt_sec_kpi_unmanaged_connections",
+    "allowed_pct": "rpt_sec_kpi_allowed_pct", "pb_connections": "rpt_wk_kpi_pb_connections",
+    "blocked_connections": "rpt_sec_kpi_blocked", "unmanaged_connections": "rpt_sec_kpi_unmanaged_connections",
     "admin_open_connections": "rpt_sec_kpi_admin_open", "critical_high_findings": "rpt_sec_kpi_critical_high",
     "ransomware_protected_pct": "rpt_sec_kpi_ransomware_protected",
 }
-_FLOW_KPIS = ("allowed_pct", "pb_flows", "blocked_flows", "unmanaged_connections", "admin_open_connections")
+_FLOW_KPIS = ("allowed_pct", "pb_connections", "blocked_connections", "unmanaged_connections", "admin_open_connections")
 
 
 def points(part: str, share: float) -> str:
@@ -117,8 +117,8 @@ def _flow_kpis(t: FlowTotals) -> dict[str, float | int | None]:
     by = {d.decision: d for d in t.by_decision}
     allowed = by["allowed"].connections if "allowed" in by else 0
     return {"allowed_pct": round(100 * allowed / t.decided_connections, 1) if t.decided_connections else None,
-            "pb_flows": by["potentially_blocked"].flows if "potentially_blocked" in by else 0,
-            "blocked_flows": by["blocked"].flows if "blocked" in by else 0,
+            "pb_connections": by["potentially_blocked"].connections if "potentially_blocked" in by else 0,
+            "blocked_connections": by["blocked"].connections if "blocked" in by else 0,
             "unmanaged_connections": t.from_unmanaged_connections, "admin_open_connections": t.admin_open_connections}
 
 
@@ -262,8 +262,8 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     # of the Potentially Blocked flows, the ones the PCE said a Deny Rule decided: beside the number, and beside the
     # chapter's suggested rules, which do not fit them (a rule already says to block them)
     pb_totals = next((d for d in totals.by_decision if d.decision == "potentially_blocked"), None)
-    if pb_totals is not None and notes.get("pb_flows") is None:
-        notes["pb_flows"] = pb_deny_sentence(lang, pb_totals.deny_flows, pb_totals.unsure_flows, connections=False)
+    if pb_totals is not None and notes.get("pb_connections") is None:
+        notes["pb_connections"] = pb_deny_sentence(lang, pb_totals.deny_connections, pb_totals.unsure_connections, connections=True)
     pb_deny_said = (pb_deny_sentence(lang, pb_totals.deny_connections, pb_totals.unsure_connections, connections=True)
                     if pb_totals is not None else None)
     maturity_said = no_flows if not totals.flows else maturity_note() if score.grade else t("rpt_sec_maturity_none")
@@ -280,7 +280,7 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     higher = {"maturity", "enforced_hosts_pct", "allowed_pct", "ransomware_protected_pct"}
     # more connections blocked is no worse: hosts moved to Full block what no rule allows, as they should (6.19.1;
     # the score no longer counts blocked connections against the policy part either)
-    neutral = {"blocked_flows"}
+    neutral = {"blocked_connections"}
     previous: dict[str, float | int | None] = dict(before or {})
     if hosts_before is not None:
         previous["enforced_hosts_pct"] = _full_pct(hosts_before.modes.get("full", 0), hosts_before.hosts)

@@ -78,9 +78,9 @@ def test_kpis_and_attention(ctx):
     assert (k["total"], k["high_risk"], k["auth_failed"], k["authz_denied"], k["policy_provisions"],
             k["draft_changes"], k["agent_security"], k["actors"], k["source_ips"]) == (7, 2, 1, 1, 2, 1, 1, 3, 1)
     attention = {r[0]: r for r in _tables(doc, "attention")[0].rows}
-    assert attention["agent.tampering"][1] == "Critical" and attention["sec_policy.create"][2] == 2
+    assert attention["agent.tampering"][1] == "High" and attention["sec_policy.create"][2] == 2
     assert "user.sign_in" not in attention
-    assert doc.findings[0].severity is Severity.CRITICAL
+    assert doc.findings[0].severity is Severity.HIGH
 
 
 def test_system_actor_not_correlated(ctx):

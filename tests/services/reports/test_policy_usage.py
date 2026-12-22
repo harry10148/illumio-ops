@@ -118,6 +118,17 @@ def test_disabled_rules_listed_apart(ctx):
     assert all(OFF.rsplit("/", 1)[-1] not in r[1] for r in _table(doc, "unused").rows)
 
 
+def test_a_disabled_rulesets_rules_are_not_unused(ctx, monkeypatch):
+    """.106: seven rules of two disabled rulesets were "a path still open that nobody uses"."""
+    off = index_rules([{**SETS[0], "enabled": False}, SETS[1]])
+    monkeypatch.setattr(policy_usage, "rule_usage", lambda ctx, **kw: usage(rules=off, hits={}))
+    doc = _build(ctx)
+    values = {k.key: k.value for k in doc.kpis}
+    assert (values["unused"], values["disabled"]) == (0, 3) and not _table(doc, "unused").rows
+    assert {r[-1] for r in _table(doc, "disabled").rows} == {"Its ruleset"}
+    assert not any(f.action_code == "unused_rules" for f in doc.findings)
+
+
 def test_unsupported_says_so(ctx, monkeypatch):
     monkeypatch.setattr(policy_usage, "rule_usage", lambda ctx, **kw: usage(unsupported=True, hits={}, no_rule=[]))
     doc = _build(ctx)
