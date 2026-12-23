@@ -208,3 +208,47 @@ def test_tcp_octet_counting_on_the_wire():
     th.join(timeout=5)
     ls.close()
     assert got == [b"11 hello\nworld"]
+
+
+def test_a_receiver_that_restarts_during_a_batch_gets_all_of_it_again():
+    """It had 60 records it never read; the other 40 went over a new connection and all 100 counted as sent (6.27.0)."""
+    import struct
+
+    import pytest
+
+    from illumio_ops.siem.transports.syslog_tcp import SyslogTCPTransport
+
+    ls, port = _listen()
+    go, gone, got = threading.Event(), threading.Event(), []
+
+    def serve():
+        c1, _ = ls.accept()
+        go.wait(5)
+        c1.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        c1.close()  # unread data: the peer gets a reset
+        gone.set()
+        c2, _ = ls.accept()
+        buf = b""
+        while d := c2.recv(65536):
+            buf += d
+        got.extend(buf.decode().split())
+        c2.close()
+
+    th = threading.Thread(target=serve, daemon=True)
+    th.start()
+    tr = SyslogTCPTransport("127.0.0.1", port)
+    with pytest.raises(OSError):
+        for i in range(100):
+            if i == 60:
+                go.set()
+                gone.wait(5)
+                time.sleep(0.1)
+            tr.send(f"m{i}")
+    with pytest.raises(OSError, match="during the batch"):
+        tr.finish_batch()  # what the dispatcher asks before it counts the 60 as sent
+    for i in range(100):  # the next run
+        tr.send(f"m{i}")
+    tr.finish_batch()
+    th.join(5)
+    ls.close()
+    assert got == [f"m{i}" for i in range(100)]

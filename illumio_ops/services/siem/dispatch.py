@@ -9,8 +9,10 @@ through, the first is what fails and goes to the DLQ, so one record a peer alway
 forever; if it fails too, the destination is down and nothing goes to the DLQ (5.x moved a record there every
 max_retries ticks of an outage). A record nothing comes after goes anyway once it has failed STUCK_FACTOR times that
 often while the destination took something else within the hour. A record the destination refuses for good (HTTP
-4xx other than 408/429, a datagram too large) goes to the DLQ at once and the batch goes on. A full DLQ holds the
-source where it is (an expired HEC token refuses every line: passing them over would lose all of them): nothing is
+4xx other than those below, a datagram too large) goes to the DLQ at once and the batch goes on. A destination that
+does not let us in or has no such endpoint (HTTP 401, 403, 404: an expired HEC token) refuses every record alike: it is
+held like one that cannot be reached and nothing goes to the DLQ (until 6.27.0 every record did, and the page called the
+source up to date). A full DLQ holds the source where it is (passing records over would lose all of them): nothing is
 dropped, nothing after the held record is sent ahead of it (a probe would send it again once the cursor moves), the
 status page shows the source as held by a full DLQ, the log says so and the SIEM backlog system alert fires; it goes
 on by itself once the DLQ has room (a resend, a purge, or its retention). Each line sent and each failed attempt is
@@ -71,11 +73,21 @@ class SiemRun(BaseModel):
     skipped: bool = False       # another run was still going
 
 
+def _status(exc: BaseException) -> int | None:
+    return exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
+
+
+def shut_out(exc: BaseException) -> bool:
+    """The destination refuses us, whatever the record: not signed in, not allowed, no such endpoint."""
+    return _status(exc) in (401, 403, 404)
+
+
 def permanent(exc: BaseException) -> bool:
-    """A refusal sending again will not change: HTTP 4xx (not 408 timeout or 429 rate limit), a datagram too large."""
-    if isinstance(exc, requests.HTTPError) and exc.response is not None:
-        code = exc.response.status_code
-        return 400 <= code < 500 and code not in (408, 429)
+    """A refusal of this record sending again will not change: HTTP 4xx (not 408 timeout, 429 rate limit or a refusal
+    of every record alike), a datagram too large."""
+    code = _status(exc)
+    if code is not None:
+        return 400 <= code < 500 and code not in (408, 429) and not shut_out(exc)
     return isinstance(exc, OSError) and exc.errno == errno.EMSGSIZE
 
 
@@ -194,6 +206,8 @@ def _quarantine(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
         store.quarantine(conn, destination_id=dest.id, source=source, record_id=rec.record_id,
                          external_id=rec.external_id, event_time=rec.time, payload=payload, sent_as=sent_as(dest),
                          error=error, attempts=attempts, at=at)
+        # Said on the source too: with nothing sent after it, "up to date" would be the page's word for all refused.
+        store.note_error(conn, dest.id, source, error, at)
     logger.warning("SIEM destination {}: {} moved to the DLQ ({})", dest.name, rec.external_id, error)
     return True
 
@@ -256,6 +270,7 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
             return run
         at = (now or datetime.now(UTC)).astimezone(UTC)
         consumed, sent, failure = last, 0, None
+        refuses_all = False
         payloads: dict[int, str] = {}
         for rec in records:
             if clock() >= deadline:  # out of time mid-batch: what went out is advanced, the rest waits
@@ -285,7 +300,7 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
                     run.quarantined += 1
                     consumed = rec.record_id
                     continue
-                failure = (rec, str(exc) or type(exc).__name__)
+                failure, refuses_all = (rec, str(exc) or type(exc).__name__), shut_out(exc)
                 break
             sent += 1
             consumed = rec.record_id
@@ -313,6 +328,8 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
             run.error, run.unreachable = error, True
             logger.warning("SIEM destination {} ({}): send failed at {} (attempt {}): {}", dest.name, source,
                            head.external_id, attempts, error)
+            if refuses_all:
+                return run  # no record is at fault: it waits here until the token or the address is put right
             # The cap only for a record nothing comes after, at a destination that took something within the hour:
             # with a later record the probe decides, and with no recent success it may as well be an outage.
             stuck = attempts >= dest.max_retries * HARD_FACTOR or (

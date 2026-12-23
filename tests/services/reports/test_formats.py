@@ -5,6 +5,7 @@ import pytest
 
 from illumio_ops.domain.report import ReportDocument
 from illumio_ops.domain.values import ReportFormat, ReportStatus, ReportType
+from illumio_ops.services.alerts.channels import SendResult
 from illumio_ops.services.reports import deliver, generate, registry
 from illumio_ops.services.reports.registry import (
     BuildInput,
@@ -60,7 +61,7 @@ def test_mail_large_files_not_attached(ctx, monkeypatch, tmp_path):
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["alerts"]["channels"]["smtp"].update(
         enabled=True, host="smtp.example.com", sender="ops@example.com", recipients=["a@example.com"]))
     sent = {}
-    monkeypatch.setattr(deliver, "send_mail", lambda smtp, **kw: sent.update(kw) or (True, None))
+    monkeypatch.setattr(deliver, "send_mail", lambda smtp, **kw: sent.update(kw) or SendResult(True, None))
     monkeypatch.setattr(deliver, "MAX_ATTACHMENTS_BYTES", 10)
     big = tmp_path / "x.xlsx"
     big.write_bytes(b"0" * 100)

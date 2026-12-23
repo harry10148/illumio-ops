@@ -50,6 +50,12 @@ from illumio_ops.tls import ensure_self_signed
 PCE_PROBE_SECONDS = 300
 TLS_RENEW_SECONDS = 86400
 DAILY_SECONDS = 86400
+# A daily job that failed tries again this soon: until 6.27.0 the next try was the next day, and the alert about a
+# failing job (three in a row) came on the third.
+DAILY_RETRY = timedelta(hours=1)
+# How late a run may start before APScheduler skips it. Its default is one second, and 15 jobs share the first moment
+# after a start: a daily one skipped then waited a day.
+MISFIRE_GRACE_SECONDS = 3600
 # Checks whether a first backfill (or an interrupted one) or the nightly re-read needs to run;
 # cheap when nothing is due.
 BACKFILL_CHECK_SECONDS = 600
@@ -107,9 +113,17 @@ def instrument(job_id: str, fn: Callable[[], None], ctx: AppContext) -> Callable
             error = f"{type(exc).__name__}: {exc}"[:500]
         with ctx.db() as conn:
             record_finish(conn, job_id, datetime.now(UTC), error)
+        if error is not None:
+            _retry_sooner(ctx, job_id)
 
     run.__name__ = f"job_{job_id}"
     return run
+
+
+def _retry_sooner(ctx: AppContext, job_id: str) -> None:
+    job = ctx.scheduler.get_job(job_id) if ctx.scheduler is not None else None
+    if job is not None and job.trigger.interval >= timedelta(seconds=DAILY_SECONDS):
+        job.modify(next_run_time=datetime.now(UTC) + DAILY_RETRY)
 
 
 def run_steps(*steps: Callable[[], object]) -> None:
@@ -237,16 +251,16 @@ def build_scheduler(ctx: AppContext) -> BackgroundScheduler:
     # scheduler starts, and a job must never pile up behind a slow previous run.
     sched.add_job(instrument("pce_probe", _probe_job(ctx), ctx), "interval", id="pce_probe",
                   seconds=intervals["pce_probe"], next_run_time=datetime.now(UTC),
-                  coalesce=True, max_instances=1)
+                  coalesce=True, max_instances=1, misfire_grace_time=MISFIRE_GRACE_SECONDS)
     sched.add_job(instrument("tls_renew_check", _tls_renew_job(ctx), ctx), "interval", id="tls_renew_check",
-                  seconds=intervals["tls_renew_check"], coalesce=True, max_instances=1)
+                  seconds=intervals["tls_renew_check"], coalesce=True, max_instances=1, misfire_grace_time=MISFIRE_GRACE_SECONDS)
     sched.add_job(instrument("rule_schedules_tick", _rule_schedules_job(ctx), ctx), "interval", id="rule_schedules_tick",
                   seconds=intervals["rule_schedules_tick"], next_run_time=datetime.now(UTC) + RULE_SCHEDULES_FIRST_RUN_DELAY,
-                  coalesce=True, max_instances=1)
+                  coalesce=True, max_instances=1, misfire_grace_time=MISFIRE_GRACE_SECONDS)
     first = datetime.now(UTC) + COLLECTOR_FIRST_RUN_DELAY
     for job_id, fn in _collector_jobs(ctx).items():
         sched.add_job(instrument(job_id, fn, ctx), "interval", id=job_id, seconds=intervals[job_id],
-                      next_run_time=first, coalesce=True, max_instances=1)
+                      next_run_time=first, coalesce=True, max_instances=1, misfire_grace_time=MISFIRE_GRACE_SECONDS)
     return sched
 
 

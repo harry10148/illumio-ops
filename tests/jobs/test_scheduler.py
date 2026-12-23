@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import responses
 
 from illumio_ops.jobs.scheduler import (
@@ -207,3 +209,22 @@ def test_failed_late_pass_is_retried_on_the_next_run(tmp_path, monkeypatch):
     assert calls[1] == {"window": (start, datetime(2026, 10, 25, tzinfo=UTC)), "late": True}
     job()
     assert len(calls) == 2  # cleared once it succeeded
+
+
+def test_a_daily_job_that_fails_is_tried_again_within_the_hour(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.scheduler = sched = build_scheduler(ctx)
+    sched.start(paused=True)
+    try:
+        def boom():
+            raise RuntimeError("disk")
+        now = datetime.now(UTC)
+        for job_id in ("collect_archive", "collect_events"):
+            sched.modify_job(job_id, next_run_time=now + timedelta(hours=20))
+            instrument(job_id, boom, ctx)()
+        soon, unchanged = (sched.get_job(j).next_run_time for j in ("collect_archive", "collect_events"))
+        assert timedelta(minutes=59) < soon - now < timedelta(minutes=61)
+        assert unchanged == now + timedelta(hours=20)  # comes round by itself
+        assert all(j.misfire_grace_time >= 60 for j in sched.get_jobs())  # one second late is not missed
+    finally:
+        sched.shutdown(wait=False)

@@ -27,6 +27,7 @@ from illumio_ops.domain.alerting import (
     IncrementTopFact,
     ReportFact,
     Trigger,
+    busiest_window,
     evaluate_bandwidth_rule,
     evaluate_event_rule,
     evaluate_lateral_rule,
@@ -163,8 +164,8 @@ class _Recorder:
         with self.ctx.db() as conn:
             for rule, triggers in self.pending:
                 for t in triggers:
-                    g = gate(rule, store.rule_state(conn, rule.id, t.subject_key), self.now)
-                    store.save_rule_state(conn, rule.id, t.subject_key, g.state,
+                    g = gate(rule, store.rule_state(conn, rule.id, t.gate_key), self.now)
+                    store.save_rule_state(conn, rule.id, t.gate_key, g.state,
                                           suppressed=None if g.allowed else g.reason)  # type: ignore[arg-type]
                     if not g.allowed:
                         suppressed += 1
@@ -220,10 +221,13 @@ def event_fact(e: NewEvent) -> EventFact:
                      host_key=e.host_key, hostname=e.hostname, raw=e.raw, actor=e.actor, hosts=e.hosts)
 
 
-def _window_matches(ctx: AppContext, rule: EventRule, at: datetime) -> int:
+def _window_matches(ctx: AppContext, rule: EventRule, new: Sequence[EventFact]) -> tuple[int, datetime | None]:
+    """The most matches in any period of the rule's length around the new ones, and when it ends."""
     types = None if uses_regex(rule) else exact_types(rule)
-    found = events_in_window(ctx, start=at - timedelta(minutes=rule.window_minutes), end=at, exact_types=types)
-    return sum(1 for e in found if event_matches(rule, e.raw))
+    width, times = timedelta(minutes=rule.window_minutes), [f.timestamp for f in new]
+    found = events_in_window(ctx, start=min(times) - width, end=max(times) + width, exact_types=types)
+    best = busiest_window([e.timestamp for e in found if event_matches(rule, e.raw)], times, width)
+    return best or (0, None)
 
 
 def _tamper_context(ctx: AppContext) -> tuple[dict[str, TamperPattern], list[Any]]:
@@ -286,8 +290,8 @@ def evaluate_events(ctx: AppContext, *, now: datetime | None = None) -> EvalRun:
             matched = [f for f in facts if event_matches(rule, f.raw)]
             if not matched:
                 continue
-            count = _window_matches(ctx, rule, at) if rule.threshold is ThresholdType.COUNT else 0
-            triggers = evaluate_event_rule(rule, matched, count, now=at)
+            count, end = _window_matches(ctx, rule, matched) if rule.threshold is ThresholdType.COUNT else (0, None)
+            triggers = evaluate_event_rule(rule, matched, count, now=at, window_end=end)
             rec.record(rule, [_tamper(t, matched, cache, ctx) for t in triggers])
         run.evaluated += len(facts)
         after = rows[-1].id

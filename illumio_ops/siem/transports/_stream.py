@@ -15,11 +15,22 @@ from __future__ import annotations
 import select
 import socket
 import ssl
+import threading
 import time
+from abc import abstractmethod
+
+from loguru import logger
+
+from illumio_ops.siem.transports.base import Transport
 
 
 def peer_closed(sock: socket.socket) -> bool:
-    """對端是否已關閉連線（收到 FIN／RST）。不阻塞。
+    """對端是否已關閉連線（收到 FIN／RST）。不阻塞。"""
+    return peer_state(sock) != "open"
+
+
+def peer_state(sock: socket.socket) -> str:
+    """"open"、"closed"（對端送 FIN：它關閉前收到的都讀完了）或 "reset"（有資料沒被讀走就關了）。不阻塞。
 
     可讀時把對端送來的資料讀掉（syslog server 不會送應用資料；TLS 的
     session ticket 由 ssl 模組在 recv 內部消化）。讀到 EOF 代表對端已關閉。
@@ -31,21 +42,21 @@ def peer_closed(sock: socket.socket) -> bool:
         poller.register(sock, select.POLLIN)
         readable = poller.poll(0)
     except (OSError, ValueError):  # the socket is already closed on our side (fileno() is -1)
-        return True
+        return "reset"
     pending = sock.pending() if isinstance(sock, ssl.SSLSocket) else 0
     if not readable and not pending:
-        return False
+        return "open"
     previous_timeout = sock.gettimeout()
     sock.setblocking(False)
     try:
         while True:
             chunk = sock.recv(4096)
             if not chunk:
-                return True
+                return "closed"
     except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
-        return False
+        return "open"
     except (ssl.SSLError, OSError):
-        return True
+        return "reset"
     finally:
         try:
             sock.settimeout(previous_timeout)
@@ -93,3 +104,83 @@ def frame_payload(payload: str, framing: str = "lf") -> bytes:
     if framing == "octet_counting":
         return str(len(data)).encode("ascii") + b" " + data
     return data + b"\n"
+
+
+class StreamTransport(Transport):
+    """Syslog over a connection (TCP, TLS). One connection carries a batch, and finish_batch confirms it with a graceful
+    close. A connection lost in the middle takes what it had not delivered with it: the batch is then reported as not
+    confirmed, so that all of it is sent again (at least once). Until 6.27.0 the rest went over a new connection and the
+    whole batch counted as sent: a receiver restarting during a batch of 100 kept 40."""
+
+    def __init__(self, host: str, port: int, timeout: float, framing: str) -> None:
+        self._host, self._port, self._timeout, self._framing = host, port, timeout, framing
+        self._sock: socket.socket | None = None
+        self._unconfirmed = 0  # records this connection carried
+        self._lost: str | None = None  # a connection of this batch went with records it may not have delivered
+        self._lock = threading.Lock()
+
+    @abstractmethod
+    def _open(self) -> socket.socket:
+        """A connected socket, or an exception with nothing left open."""
+
+    def _connect(self) -> socket.socket:
+        self._sock, self._unconfirmed = self._open(), 0
+        return self._sock
+
+    def send(self, payload: str) -> None:
+        data = frame_payload(payload, self._framing)
+        with self._lock:
+            if self._sock is not None and (state := peer_state(self._sock)) != "open":
+                # After the peer closed, the first sendall() still "succeeds" and the data is lost: reconnect first.
+                logger.info("syslog peer {}:{} closed the connection ({}), reconnecting", self._host, self._port, state)
+                if state == "closed" and self._unconfirmed:
+                    try:  # closed after reading: what it had been sent before is confirmed the way a batch's end is
+                        sock, self._sock = self._sock, None
+                        graceful_close(sock)
+                    except OSError as exc:
+                        self._lose(f"{type(exc).__name__}: {exc}")
+                else:
+                    self._drop("the peer reset the connection")
+            sock = self._sock or self._connect()
+            try:
+                sock.sendall(data)
+            except OSError as exc:  # ssl.SSLError is one
+                logger.warning("syslog connection to {}:{} lost, reconnecting", self._host, self._port)
+                self._drop(f"{type(exc).__name__}: {exc}")
+                self._connect().sendall(data)
+            self._unconfirmed += 1
+
+    def _drop(self, why: str) -> None:
+        """Close a broken connection; what it carried may not have arrived (raises then)."""
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+        self._sock = None
+        if self._unconfirmed:
+            self._lose(why)
+
+    def _lose(self, why: str) -> None:
+        self._unconfirmed = 0
+        self._lost = f"connection lost during the batch ({why})"
+        raise ConnectionResetError(self._lost)
+
+    def finish_batch(self) -> None:
+        """Confirm the batch reached the peer: graceful close, OSError when the peer resets or did during the batch."""
+        with self._lock:
+            lost, self._lost, self._unconfirmed = self._lost, None, 0
+            sock, self._sock = self._sock, None
+            if sock is not None:
+                graceful_close(sock)
+            if lost is not None:
+                raise ConnectionResetError(lost)
+
+    def close(self) -> None:
+        with self._lock:
+            sock, self._sock = self._sock, None
+            if sock is not None:
+                try:
+                    graceful_close(sock)
+                except OSError as exc:
+                    logger.warning("syslog close was not graceful: {}", exc)

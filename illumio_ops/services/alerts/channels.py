@@ -15,6 +15,7 @@ from email import encoders
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formatdate, make_msgid
 from urllib.parse import urlsplit
 
 from illumio_ops.domain.values import ChannelKind
@@ -25,13 +26,16 @@ from illumio_ops.settings.secrets import CredentialsRequired
 LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
 TELEGRAM_API = "https://api.telegram.org"
 _OK = {200, 201, 202, 204}
+# What the receiver says of the message itself, not of the sender or the address: sending the same again changes nothing.
+_REFUSED = {400, 413, 422}
 _ERROR_BODY = 300  # characters of a receiver's error body kept in the record
 
 
 @dataclass(frozen=True)
 class SendResult:
     ok: bool
-    error: str | None  # already scrubbed
+    error: str | None      # already scrubbed; with ok: who did not get it (a recipient the mail server refused)
+    refused: bool = False  # the receiver answered and would not take this message (not: unreachable, not signed in)
 
 
 def enabled_channels(cfg: AlertChannels) -> list[str]:
@@ -66,20 +70,20 @@ def _https_only(url: str) -> None:
         raise ValueError("only https:// URLs are sent to")
 
 
-def _post(url: str, body: dict[str, object], *, headers: dict[str, str], timeout: float) -> tuple[bool, str | None]:
+def _post(url: str, body: dict[str, object], *, headers: dict[str, str], timeout: float) -> SendResult:
     data = json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method="POST", headers={"Content-Type": "application/json", **headers})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return (True, None) if resp.status in _OK else (False, f"status={resp.status}")
+            return SendResult(True, None) if resp.status in _OK else SendResult(False, f"status={resp.status}")
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8", "replace")
         except Exception:  # noqa: BLE001 - an unreadable error body must not hide the status
             detail = ""
-        return False, f"status={exc.code} {detail}".strip()
+        return SendResult(False, f"status={exc.code} {detail}".strip(), refused=exc.code in _REFUSED)
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError) as exc:
-        return False, f"{type(exc).__name__}: {exc}"
+        return SendResult(False, f"{type(exc).__name__}: {exc}")
 
 
 def _header(value: str) -> str:
@@ -89,9 +93,10 @@ def _header(value: str) -> str:
 
 def send_mail(cfg: SmtpChannel, *, subject: str, text: str, html: str | None,
               attachments: Sequence[tuple[str, str, bytes]] = (), recipients: Sequence[str] | None = None,
-              timeout: float) -> tuple[bool, str | None]:
+              timeout: float) -> SendResult:
     """The one SMTP sender (alerts and reports; 5.x had three). attachments: (file name, MIME type, bytes);
-    recipients: None = the channel's own."""
+    recipients: None = the channel's own. Sent when at least one recipient got it: sending again for the one the server
+    refused gave everybody else the same message three times; who was refused is said in the result's error."""
     body = MIMEMultipart("alternative")
     body.attach(MIMEText(text, "plain", "utf-8"))  # plain first: clients show the last part they can
     if html:
@@ -110,6 +115,14 @@ def send_mail(cfg: SmtpChannel, *, subject: str, text: str, html: str | None,
     sender = _header(cfg.sender)
     to = [_header(r).strip() for r in (cfg.recipients if recipients is None else recipients)]
     msg["Subject"], msg["From"], msg["To"] = _header(subject), sender, ", ".join(to)
+    # Not every relay adds these when they are missing, and a message without them is more likely taken for spam.
+    domain = sender.rpartition("@")[2].strip(" >")
+    msg["Date"] = formatdate()
+    msg["Message-ID"] = make_msgid(domain=domain if domain and domain.isascii() else "illumio-ops")
+    # SMTP commands are ASCII: an address that is not stops nobody else's message.
+    good, refused = [a for a in to if a.isascii()], [a for a in to if not a.isascii()]
+    if not good:
+        return SendResult(False, "refused: " + ", ".join(refused))
     try:
         context = ssl.create_default_context()
         if cfg.security == "tls":
@@ -123,28 +136,28 @@ def send_mail(cfg: SmtpChannel, *, subject: str, text: str, html: str | None,
                 server.ehlo()
             if cfg.username:
                 server.login(cfg.username, cfg.password)
-            refused = server.sendmail(sender, to, msg.as_string())
-    except (smtplib.SMTPException, OSError) as exc:
-        return False, f"{type(exc).__name__}: {exc}"
-    if refused:
-        return False, "refused: " + ", ".join(sorted(refused))
-    return True, None
+            refused += server.sendmail(sender, good, msg.as_string())
+    except smtplib.SMTPDataError as exc:  # the server read the message and would not take it
+        return SendResult(False, f"{type(exc).__name__}: {exc}", refused=500 <= exc.smtp_code < 600)
+    except (smtplib.SMTPException, OSError, ValueError) as exc:  # ValueError: a sender or account that is not ASCII
+        return SendResult(False, f"{type(exc).__name__}: {exc}")
+    return SendResult(True, "refused: " + ", ".join(sorted(refused)) if refused else None)
 
 
-def _smtp(cfg: SmtpChannel, rendered: Rendered, *, timeout: float) -> tuple[bool, str | None]:
+def _smtp(cfg: SmtpChannel, rendered: Rendered, *, timeout: float) -> SendResult:
     return send_mail(cfg, subject=rendered.subject, text=rendered.text, html=rendered.html, timeout=timeout)
 
 
 def send(channel: ChannelKind, cfg: AlertChannels, rendered: Rendered, *, timeout: float = 10.0) -> SendResult:
     if channel is ChannelKind.SMTP:
-        ok, error = _smtp(cfg.smtp, rendered, timeout=timeout)
+        r = _smtp(cfg.smtp, rendered, timeout=timeout)
     elif channel is ChannelKind.LINE:
-        ok, error = _post(LINE_PUSH_URL, {"to": cfg.line.target_id, "messages": [{"type": "text", "text": rendered.text}]},
-                          headers={"Authorization": f"Bearer {cfg.line.access_token}"}, timeout=timeout)
+        r = _post(LINE_PUSH_URL, {"to": cfg.line.target_id, "messages": [{"type": "text", "text": rendered.text}]},
+                  headers={"Authorization": f"Bearer {cfg.line.access_token}"}, timeout=timeout)
     elif channel is ChannelKind.TELEGRAM:
-        ok, error = _post(f"{TELEGRAM_API}/bot{cfg.telegram.bot_token}/sendMessage",
-                          {"chat_id": cfg.telegram.chat_id, "text": rendered.text, "parse_mode": "HTML",
-                           "disable_web_page_preview": True}, headers={}, timeout=timeout)
+        r = _post(f"{TELEGRAM_API}/bot{cfg.telegram.bot_token}/sendMessage",
+                  {"chat_id": cfg.telegram.chat_id, "text": rendered.text, "parse_mode": "HTML",
+                   "disable_web_page_preview": True}, headers={}, timeout=timeout)
     else:
         url = cfg.teams.webhook_url if channel is ChannelKind.TEAMS else cfg.webhook.url
         body = rendered.card if channel is ChannelKind.TEAMS else rendered.payload
@@ -152,9 +165,10 @@ def send(channel: ChannelKind, cfg: AlertChannels, rendered: Rendered, *, timeou
             _https_only(url)
         except ValueError as exc:
             return SendResult(ok=False, error=str(exc))
-        ok, error = _post(url, body or {}, headers={}, timeout=timeout)
+        r = _post(url, body or {}, headers={}, timeout=timeout)
+    error = r.error if r.ok else r.error or "failed"
     # Scrubbed before it is cut: a secret straddling the cut would otherwise survive as a prefix.
-    return SendResult(ok=ok, error=None if ok else scrub(error or "failed", cfg)[:_ERROR_BODY])
+    return SendResult(ok=r.ok, error=scrub(error, cfg)[:_ERROR_BODY] if error else None, refused=r.refused)
 
 
 # ── saving and testing channel settings from the settings page ───────────────

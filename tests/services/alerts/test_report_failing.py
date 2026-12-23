@@ -73,7 +73,7 @@ def test_the_upgrade_marks_what_was_over_and_leaves_what_was_not(tmp_path, monke
                      "'p', '2026-10-20', '2026-10-27', '2026-10-27', ?)", (status, SID, email))
     conn.commit()
     monkeypatch.undo()
-    assert db.migrate(conn) == 24
+    assert db.migrate(conn) == 25
     rows = [tuple(r) for r in conn.execute("SELECT status, email_status, alert_checked, attempts FROM reports ORDER BY id")]
     assert rows == [("failed", None, 1, 0), ("done", "failed", 1, 0), ("done", "sending", 0, 0),
                     ("running", None, 0, 1), ("queued", None, 0, 0)]
@@ -124,7 +124,10 @@ def test_a_report_made_and_emailed_says_nothing_and_one_not_emailed_does(ctx):
     assert evaluate_system(ctx, now=NOW + timedelta(hours=4)).fired == 1
     _done(ctx, _report(ctx), email="interrupted")
     assert evaluate_system(ctx, now=NOW + timedelta(hours=6)).fired == 1
-    assert {a["params"]["problem"] for a in _alerts(ctx)} == {"mail_failed", "mail_no_smtp", "mail_interrupted"}
+    _done(ctx, _report(ctx), email="sent", detail="refused: left@example.com")  # a reader did not get it (6.27.0)
+    assert evaluate_system(ctx, now=NOW + timedelta(hours=8)).fired == 1
+    assert {a["params"]["problem"] for a in _alerts(ctx)} == {"mail_failed", "mail_no_smtp", "mail_interrupted",
+                                                              "mail_partial"}
 
 
 def test_a_report_that_is_not_over_is_waited_for_not_skipped(ctx):

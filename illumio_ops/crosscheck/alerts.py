@@ -9,7 +9,7 @@ Every matching PCE event must be explained: inside one of the rule's alerts ([fi
 cooldown or throttle of an earlier alert of the same rule; before evaluation started; or one the product never
 evaluates (not evaluated yet, backfilled history, below a count rule's threshold at its time). Otherwise it is a
 possible missed alert. Every alert needs a matching PCE event within its [first_seen, last_seen], and a count
-rule's alert needs threshold_count matches in [fired_at − window, fired_at].
+rule's alert needs threshold_count matches within some period of the rule's length around it.
 """
 from __future__ import annotations
 
@@ -339,11 +339,12 @@ def _rule(rule: Rule, evs: Sequence[events.PceEvent], all_alerts: Sequence[Alert
             unsupported_alerts.append({"fired_at": a.fired_at.isoformat(), "first_seen": a.first_seen.isoformat(),
                                        "last_seen": a.last_seen.isoformat(), "subject_key": a.subject_key})
         if rule.count:
-            lo, hi = a.fired_at - rule.window, a.fired_at
+            lo, hi = a.first_seen - rule.window, a.last_seen + rule.window
             if lo < run.start or hi >= run.end or cx.unread_overlaps(lo, hi):
                 not_judged += 1
                 continue
-            n = sum(1 for e in matched if lo <= e.timestamp <= hi)
+            near = [e.timestamp for e in matched if lo <= e.timestamp <= hi]
+            n = max((sum(1 for t in near if end - rule.window <= t <= end) for end in near), default=0)
             if n < rule.threshold_count:
                 short.append({"fired_at": a.fired_at.isoformat(), "matches": n, "threshold": rule.threshold_count})
 
@@ -374,8 +375,8 @@ def _rule(rule: Rule, evs: Sequence[events.PceEvent], all_alerts: Sequence[Alert
                            f"seen{_first(len(unsupported_alerts))}. {totals}", sample=unsupported_alerts[:SAMPLE_MAX]))
     if short:
         out.append(Finding(AREA, f"{item}: below threshold", "inconsistent",
-                           f"{len(short)} alerts with fewer than {rule.threshold_count} matching PCE events in the "
-                           f"{int(rule.window.total_seconds() // 60)} minutes before they fired{_first(len(short))}. "
+                           f"{len(short)} alerts with fewer than {rule.threshold_count} matching PCE events in any "
+                           f"{int(rule.window.total_seconds() // 60)} minutes around them{_first(len(short))}. "
                            f"{totals}", sample=short[:SAMPLE_MAX]))
     if not any(f.status == "inconsistent" for f in out):
         out.append(Finding(AREA, item, "consistent", totals))

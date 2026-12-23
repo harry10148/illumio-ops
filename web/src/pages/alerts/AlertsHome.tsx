@@ -12,7 +12,7 @@ import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { notifyShellStatus, useBasicMode, useShellStatus } from "../../shell/status";
 import { AlertBody, AlertHosts, categoryWord } from "./AlertBody";
-import { deliveryText } from "./common";
+import { CHANNEL_KEYS, deliveryText, word } from "./common";
 
 const NO_HOST = "none";  // the server's word for "about no host"
 const PERIODS = ["1", "7", "30"];
@@ -282,6 +282,14 @@ export function AlertsHome() {
       {status && status.pce_configured && !status.channels_on && (
         <p className="notice" data-role="no-channel">{t("alerts_no_channel")} <Link to="/alert-rules?tab=channels">{t("alerts_no_channel_link")}</Link></p>
       )}
+      {status && (["failing", "partial"] as const).map((how) => {
+        const channels = how === "failing" ? status.channels_failing : status.channels_partial;
+        return channels.length > 0 && (
+          <p key={how} className="notice" data-role={`channels-${how}`}>
+            {t(how === "failing" ? "alerts_channels_failing" : "alerts_channels_partial", { channels: channels.map((c) => word(CHANNEL_KEYS, c)).join(t("list_separator")) })}
+            {" "}<Link to="/alert-rules?tab=channels">{t("alerts_channels_link")}</Link>
+          </p>);
+      })}
       {basic && (
         <div className="needs-advanced" data-role="basic-mode-box">
           <p><Tag tone="muted">● {t("mode_basic")}</Tag> {t("home_basic_now")}</p>

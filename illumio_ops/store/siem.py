@@ -29,6 +29,7 @@ class Cursor:
     last_sent_at: datetime | None
     last_error: str | None
     last_error_at: datetime | None
+    failing_since: datetime | None = None  # the first failure since the last send; None: the last send went through
     floor_time: datetime | None = None  # a destination carried over from 5.x: what 5.x already sent is at or before
 
 
@@ -39,6 +40,7 @@ def _cursor(row: sqlite3.Row) -> Cursor:
                   last_sent_at=datetime.fromisoformat(row["last_sent_at"]) if row["last_sent_at"] else None,
                   last_error=row["last_error"],
                   last_error_at=datetime.fromisoformat(row["last_error_at"]) if row["last_error_at"] else None,
+                  failing_since=datetime.fromisoformat(row["failing_since"]) if row["failing_since"] else None,
                   floor_time=datetime.fromisoformat(row["floor_time"]) if row["floor_time"] else None)
 
 
@@ -59,7 +61,7 @@ def start_cursor(conn: sqlite3.Connection, destination_id: str, source: str, *, 
         conn.execute(
             "INSERT INTO siem_cursor (destination_id, source, pce_url, org_id, last_id) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(destination_id, source) DO UPDATE SET pce_url = excluded.pce_url, org_id = excluded.org_id, "
-            "last_id = excluded.last_id, head_id = NULL, head_attempts = 0",
+            "last_id = excluded.last_id, head_id = NULL, head_attempts = 0, failing_since = NULL",
             (destination_id, source, pce_url, org_id, last_id))
 
 
@@ -78,6 +80,7 @@ def advance(conn: sqlite3.Connection, destination_id: str, source: str, *, pce_u
         moved = conn.execute(
             "UPDATE siem_cursor SET last_id = MAX(last_id, :last), sent = sent + :sent, "
             "last_sent_at = COALESCE(:at, last_sent_at), "
+            "failing_since = CASE WHEN :at IS NULL THEN failing_since ELSE NULL END, "
             # the failing record's count is kept until the cursor is past it (a batch that sent nothing moves nothing)
             "head_attempts = CASE WHEN head_id IS NULL OR :last >= head_id THEN 0 ELSE head_attempts END, "
             "head_id = CASE WHEN head_id IS NULL OR :last >= head_id THEN NULL ELSE head_id END "
@@ -96,8 +99,9 @@ def record_failure(conn: sqlite3.Connection, destination_id: str, source: str, *
     with conn:
         conn.execute(
             "UPDATE siem_cursor SET head_attempts = CASE WHEN head_id IS ? THEN head_attempts + 1 ELSE 1 END, "
-            "head_id = ?, last_error = ?, last_error_at = ? WHERE destination_id = ? AND source = ?",
-            (head_id, head_id, error[:2000], _t(at), destination_id, source))
+            "head_id = ?, last_error = ?, last_error_at = ?, failing_since = COALESCE(failing_since, ?) "
+            "WHERE destination_id = ? AND source = ?",
+            (head_id, head_id, error[:2000], _t(at), _t(at), destination_id, source))
         _count(conn, destination_id, at, sent=0, failed=1)
         row = conn.execute("SELECT head_attempts FROM siem_cursor WHERE destination_id = ? AND source = ?",
                            (destination_id, source)).fetchone()
@@ -106,8 +110,9 @@ def record_failure(conn: sqlite3.Connection, destination_id: str, source: str, *
 
 def note_error(conn: sqlite3.Connection, destination_id: str, source: str, error: str, at: datetime) -> None:
     with conn:
-        conn.execute("UPDATE siem_cursor SET last_error = ?, last_error_at = ? WHERE destination_id = ? AND source = ?",
-                     (error[:2000], _t(at), destination_id, source))
+        conn.execute("UPDATE siem_cursor SET last_error = ?, last_error_at = ?, "
+                     "failing_since = COALESCE(failing_since, ?) WHERE destination_id = ? AND source = ?",
+                     (error[:2000], _t(at), _t(at), destination_id, source))
 
 
 def add_dropped(conn: sqlite3.Connection, counts: dict[tuple[str, str], int]) -> None:
@@ -120,8 +125,8 @@ def restart_flow_cursors(conn: sqlite3.Connection, *, pce_url: str, org_id: str)
     """A PCE switch recreates the flow store: its sources start again at its beginning, for the new PCE — what is
     collected for it before the next SIEM run is sent (a backfill's history is not: audit sends live events only)."""
     with conn:
-        conn.execute(f"UPDATE siem_cursor SET last_id = 0, pce_url = ?, org_id = ?, head_id = NULL, head_attempts = 0 "
-                     f"WHERE source IN ({','.join('?' * len(FLOW_SOURCES))})", (pce_url, org_id, *FLOW_SOURCES))
+        conn.execute(f"UPDATE siem_cursor SET last_id = 0, pce_url = ?, org_id = ?, head_id = NULL, head_attempts = 0, "
+                     f"failing_since = NULL WHERE source IN ({','.join('?' * len(FLOW_SOURCES))})", (pce_url, org_id, *FLOW_SOURCES))
 
 
 def forget_destination(conn: sqlite3.Connection, destination_id: str, keep_sources: Sequence[str]) -> None:

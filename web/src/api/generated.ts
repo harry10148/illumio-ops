@@ -31,7 +31,7 @@ export type ThresholdType = ("immediate" | "count")
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "SystemCheck".
  */
-export type SystemCheck = ("pce_health" | "collection_failing" | "data_loss" | "job_failing" | "disk_low" | "siem_backlog" | "report_failing")
+export type SystemCheck = ("pce_health" | "collection_failing" | "data_loss" | "job_failing" | "disk_low" | "siem_backlog" | "report_failing" | "channel_failing")
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "RuleAction".
@@ -128,6 +128,11 @@ export type ReportStatus = ("queued" | "running" | "done" | "failed")
  */
 export type RhcState = ("enabled" | "partial" | "disabled" | "unsupported" | "unknown")
 /**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "ChannelKind".
+ */
+export type ChannelKind = ("smtp" | "line" | "telegram" | "teams" | "webhook")
+/**
  * What data collection reads (spec §6.4): everything; events plus short-lived traffic for
  * alerts; or no traffic at all (lightweight, the new-install default: flow reports query the PCE on demand).
  *
@@ -155,11 +160,6 @@ export type SiemSource = ("audit" | "findings" | "new_connections")
  * via the `definition` "SiemTransport".
  */
 export type SiemTransport = ("udp" | "tcp" | "tls" | "hec")
-/**
- * This interface was referenced by `ContractRoot`'s JSON-Schema
- * via the `definition` "ChannelKind".
- */
-export type ChannelKind = ("smtp" | "line" | "telegram" | "teams" | "webhook")
 /**
  * What data collection reads (spec §6.4): everything; events plus short-lived traffic for
  * alerts; or no traffic at all (lightweight, the new-install default: flow reports query the PCE on demand).
@@ -2654,7 +2654,9 @@ provision: boolean
  * via the `definition` "ShellStatus".
  */
 export interface ShellStatus {
+channels_failing: ChannelKind[]
 channels_on: boolean
+channels_partial: ChannelKind[]
 collection: ("ok" | "degraded" | "failing" | "not_started")
 collection_mode: CollectionMode
 mode: ("basic" | "advanced")
@@ -2847,6 +2849,7 @@ sent: number
  */
 export interface SiemSourceStatus {
 dropped: number
+failing_since: (string | null)
 head_attempts: number
 last_error: (string | null)
 last_error_at: (string | null)
@@ -4379,6 +4382,7 @@ export const VALUES = {
     "udp"
   ],
   "SystemCheck": [
+    "channel_failing",
     "collection_failing",
     "data_loss",
     "disk_low",

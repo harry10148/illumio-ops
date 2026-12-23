@@ -173,10 +173,28 @@ def test_smtp_auth_when_username_set(smtp):
     assert any(line.upper().startswith("AUTH") for kind, line in _Smtp.log if kind == "CMD")
 
 
-def test_smtp_refused_recipient_is_failure(smtp):
+def test_a_refused_recipient_is_said_and_the_others_are_not_sent_it_again(smtp):
+    """Counted as a failure, the message was sent three times to everybody else (6.27.0)."""
     _Smtp.refuse = True
     r = send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["sec@example.com", "bad@example.com"]), RENDERED)
+    assert r.ok and r.error == "refused: bad@example.com"
+    r = send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["bad@example.com"]), RENDERED)
     assert not r.ok and "bad@example.com" in r.error
+
+
+def test_an_address_that_is_not_ascii_stops_only_itself(smtp):
+    r = send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["資安@example.com", "sec@example.com"]), RENDERED)
+    assert r.ok and r.error == "refused: 資安@example.com"
+    assert ("CMD", "rcpt TO:<sec@example.com>") in [(k, v.replace("RCPT", "rcpt")) for k, v in _Smtp.log]
+    assert not send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["資安@example.com"]), RENDERED).ok
+    assert not send(ChannelKind.SMTP, smtp_cfg(smtp, sender="維運@example.com"), RENDERED).ok  # said, never raised
+
+
+def test_a_mail_has_a_date_and_an_id_of_the_senders_domain(smtp):
+    assert send(ChannelKind.SMTP, smtp_cfg(smtp), RENDERED).ok
+    heads = [line for kind, line in _Smtp.log if kind == "DATA"]
+    assert any(line.startswith("Date: ") for line in heads)
+    assert any(line.startswith("Message-ID: <") and line.endswith("@example.com>") for line in heads)
 
 
 def test_header_injection_sanitized(smtp):

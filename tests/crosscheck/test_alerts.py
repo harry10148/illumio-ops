@@ -377,3 +377,11 @@ def test_reads_both_databases_read_only(tmp_path, monkeypatch):
     alerts.check(run)
     assert set(seen) == {run.paths.app_db, run.paths.flows_db}
     assert json  # module used
+
+
+def test_a_count_alert_raised_long_after_its_events_is_supported(tmp_path):
+    """Collected after an outage: the threshold was reached around the events, not before the alert (6.27.0)."""
+    r = rule(threshold="count", threshold_count=3, window_minutes=10)
+    burst = [ev(10 + i, T + timedelta(minutes=i)) for i in range(3)]
+    run = _setup(tmp_path, burst, [r], [(r["id"], T + timedelta(hours=2), T, T + timedelta(minutes=2))])
+    assert _by(alerts.check(run), "inconsistent") == []

@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from illumio_ops.domain.alerting import gate, lateral_rule_reason
+from illumio_ops.domain.alerting import event_cooldown_key, gate, lateral_rule_reason
 from illumio_ops.domain.alertrules import (
     EventRule,
     LateralRule,
@@ -124,7 +124,7 @@ def _event(ctx: AppContext, record_id: int, now: datetime) -> RuleTestResult:
     fact = event_fact(found[0])
     items = []
     for rule in (r for r in s.alerts.rules if isinstance(r, EventRule)):
-        subject = rule.id if rule.threshold is ThresholdType.COUNT else (fact.host_key or fact.event_type)
+        subject = rule.id if rule.threshold is ThresholdType.COUNT else event_cooldown_key(rule, fact)
         if not event_matches(rule, fact.raw):
             items.append(_result(ctx, rule, subject, "rule_test_no_match", now=now))
         elif rule.threshold is ThresholdType.COUNT or rule.threshold_count > 1:

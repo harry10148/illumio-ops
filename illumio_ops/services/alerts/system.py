@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from illumio_ops.domain.alerting import (
+    ChannelFact,
     GapFact,
     JobFact,
     ProbeFact,
@@ -15,9 +16,11 @@ from illumio_ops.domain.alerting import (
 )
 from illumio_ops.domain.values import ReportStatus
 from illumio_ops.services import pce_health
+from illumio_ops.services.alerts.channels import enabled_channels
 from illumio_ops.services.collect.status import collection_status
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.siem.status import siem_status
+from illumio_ops.store import alerts as alert_store
 from illumio_ops.store import reports as report_store
 from illumio_ops.store.flowdb import ingest_state
 from illumio_ops.store.job_health import list_health
@@ -25,6 +28,8 @@ from illumio_ops.store.job_health import list_health
 # A probe older than this is not news: the probe job runs every 5 minutes.
 PROBE_FRESH = timedelta(minutes=15)
 _GIB = 1024 ** 3
+# A SIEM failure older than this is not going on: a source with nothing left to send does not try.
+SIEM_TRYING = timedelta(minutes=30)
 
 
 def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[SystemFacts, int]:
@@ -43,6 +48,8 @@ def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[
         newest = max([since_gap_id, *(g.id for g in gaps)])
     with ctx.db() as conn:
         jobs = list_health(conn)
+        states = alert_store.channel_state(conn)
+    on = enabled_channels(ctx.settings.current().alerts.channels)
     warn = ctx.settings.current().collection.disk_free_warn_gb * _GIB
     return SystemFacts(
         probe=probe,
@@ -50,11 +57,14 @@ def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[
                       for s in status.sources if s.collected),
         new_gaps=tuple(GapFact(g.id, g.source, g.kind, g.window_start, g.window_end) for g in gaps),
         jobs=tuple(JobFact(j.job_id, j.consecutive_failures, j.last_error) for j in jobs),
-        disk_free_bytes=status.disk_free_bytes, disk_warn_bytes=warn, siem=_siem_facts(ctx),
+        disk_free_bytes=status.disk_free_bytes, disk_warn_bytes=warn, siem=_siem_facts(ctx, now),
+        channels=tuple(ChannelFact(c, st["consecutive_failures"], st["last_error"],
+                                   datetime.fromisoformat(st["last_ok_at"]) if st["last_ok_at"] else None)
+                       for c in on if (st := states.get(c)) is not None and st["consecutive_failures"]),
     ), newest
 
 
-def _siem_facts(ctx: AppContext) -> tuple[SiemFact, ...]:
+def _siem_facts(ctx: AppContext, now: datetime) -> tuple[SiemFact, ...]:
     if not ctx.settings.current().siem.enabled:
         return ()
     out = []
@@ -62,10 +72,13 @@ def _siem_facts(ctx: AppContext) -> tuple[SiemFact, ...]:
         if not d.enabled:
             continue
         failing = [x for x in d.sources if x.state == "failing"]
+        down = [now - x.failing_since for x in d.sources
+                if x.failing_since and x.last_error_at and x.last_error_at >= now - SIEM_TRYING]
         out.append(SiemFact(destination_id=d.id, destination=d.name,
                             pending=sum(x.pending or 0 for x in d.sources),
                             warn=ctx.settings.current().siem.backlog_warn_rows, dlq_full=d.dlq >= d.dlq_max,
-                            failing=bool(failing), error=failing[0].last_error if failing else None))
+                            failing=bool(failing), error=failing[0].last_error if failing else None,
+                            down_minutes=int(max(down, default=timedelta(0)).total_seconds() // 60)))
     return tuple(out)
 
 
@@ -86,6 +99,8 @@ def report_facts(ctx: AppContext) -> tuple[tuple[ReportFact, ...], list[tuple[in
             problem, key, detail = "not_made", r.error_key or "", r.error_detail or ""
         elif r.email_status in _MAIL_PROBLEMS:
             problem, key, detail = _MAIL_PROBLEMS[r.email_status], "", r.email_detail or ""
+        elif r.email_status == "sent" and r.email_detail:  # sent, but not to a recipient the server refused
+            problem, key, detail = "mail_partial", "", r.email_detail
         else:
             continue
         out.append(ReportFact(report_id=r.id, schedule_id=sid, schedule=names.get(sid, sid),

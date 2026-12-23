@@ -942,7 +942,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -2249,7 +2250,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -3556,7 +3558,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -4960,7 +4963,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -6276,7 +6280,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -7467,7 +7472,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -8594,7 +8600,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -9951,7 +9958,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -11264,7 +11272,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -12571,7 +12580,8 @@
               "job_failing",
               "disk_low",
               "siem_backlog",
-              "report_failing"
+              "report_failing",
+              "channel_failing"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -39199,6 +39209,17 @@
       "request_schema": null,
       "response_schema": {
         "$defs": {
+          "ChannelKind": {
+            "enum": [
+              "smtp",
+              "line",
+              "telegram",
+              "teams",
+              "webhook"
+            ],
+            "title": "ChannelKind",
+            "type": "string"
+          },
           "CollectionMode": {
             "description": "What data collection reads (spec §6.4): everything; events plus short-lived traffic for\nalerts; or no traffic at all (lightweight, the new-install default: flow reports query the PCE on demand).",
             "enum": [
@@ -39211,9 +39232,23 @@
           }
         },
         "properties": {
+          "channels_failing": {
+            "items": {
+              "$ref": "#/$defs/ChannelKind"
+            },
+            "title": "Channels Failing",
+            "type": "array"
+          },
           "channels_on": {
             "title": "Channels On",
             "type": "boolean"
+          },
+          "channels_partial": {
+            "items": {
+              "$ref": "#/$defs/ChannelKind"
+            },
+            "title": "Channels Partial",
+            "type": "array"
           },
           "collection": {
             "enum": [
@@ -39261,6 +39296,8 @@
           "write_key",
           "pce_configured",
           "channels_on",
+          "channels_failing",
+          "channels_partial",
           "version"
         ],
         "title": "ShellStatus",
@@ -40608,6 +40645,18 @@
                 "title": "Dropped",
                 "type": "integer"
               },
+              "failing_since": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Failing Since"
+              },
               "head_attempts": {
                 "title": "Head Attempts",
                 "type": "integer"
@@ -40696,6 +40745,7 @@
               "last_sent_at",
               "last_error",
               "last_error_at",
+              "failing_since",
               "head_attempts"
             ],
             "title": "SiemSourceStatus",
@@ -52418,6 +52468,7 @@
       "udp"
     ],
     "SystemCheck": [
+      "channel_failing",
       "collection_failing",
       "data_loss",
       "disk_low",

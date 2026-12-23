@@ -56,6 +56,9 @@ FAILURES_TO_REPORT = 3
 # The PCE health probe (every 5 minutes) failing this many times in a row is reported: a PCE reporting itself
 # unhealthy for a minute or two (lab 2026-11-08: a service restarting) is not.
 PROBE_FAILURES_TO_REPORT = 2
+# A SIEM destination that has taken nothing for this long is reported, however little waits for it: on .106 the backlog
+# warning (50,000 records) is two months of its events.
+SIEM_DOWN_MINUTES = 30
 
 EVENT_MESSAGE_KEYS: Mapping[ThresholdType, str] = {
     ThresholdType.IMMEDIATE: "alert_event_immediate", ThresholdType.COUNT: "alert_event_count",
@@ -73,6 +76,7 @@ SYSTEM_MESSAGE_KEYS: Mapping[SystemCheck, str] = {
     SystemCheck.DATA_LOSS: "alert_system_data_loss", SystemCheck.JOB_FAILING: "alert_system_job_failing",
     SystemCheck.DISK_LOW: "alert_system_disk_low", SystemCheck.SIEM_BACKLOG: "alert_system_siem_backlog",
     SystemCheck.REPORT_FAILING: "alert_system_report_failing",
+    SystemCheck.CHANNEL_FAILING: "alert_system_channel_failing",
 }
 
 
@@ -105,6 +109,11 @@ class Trigger:
     grouped_annotation: int | None = None
     devices: tuple[Device, ...] = ()  # the hosts the alert is about (domain/alert_devices), at most MAX_DEVICES
     devices_more: int = 0             # how many more there were
+    cooldown_key: str | None = None   # what the cooldown and throttle count by, when finer than the subject
+
+    @property
+    def gate_key(self) -> str:
+        return self.cooldown_key or self.subject_key
 
 
 @dataclass(frozen=True)
@@ -251,12 +260,23 @@ class SiemFact:
     dlq_full: bool
     failing: bool       # its last send failed
     error: str | None
+    down_minutes: int = 0  # how long a source has got nothing through, while it keeps trying
+
+
+@dataclass(frozen=True)
+class ChannelFact:
+    """An enabled notification channel whose sends fail in a row."""
+    channel: str
+    consecutive_failures: int
+    error: str | None
+    since: datetime | None  # when it last took a message
 
 
 # What went wrong with a schedule's report -> the sentence saying so (services.alerts.messages.report_reading).
 REPORT_PROBLEM_KEYS: Mapping[str, str] = {
     "not_made": "alert_report_not_made", "mail_failed": "alert_report_mail_failed",
-    "mail_no_smtp": "alert_report_mail_no_smtp", "mail_interrupted": "alert_report_mail_interrupted",
+    "mail_partial": "alert_report_mail_partial", "mail_no_smtp": "alert_report_mail_no_smtp",
+    "mail_interrupted": "alert_report_mail_interrupted",
 }
 
 
@@ -282,6 +302,7 @@ class SystemFacts:
     disk_warn_bytes: int | None = None
     siem: tuple[SiemFact, ...] = ()
     reports: tuple[ReportFact, ...] = ()  # the schedules' reports not looked at yet that went wrong
+    channels: tuple[ChannelFact, ...] = ()
 
 
 # ── events ───────────────────────────────────────────────────────────────────
@@ -291,7 +312,8 @@ def _highest(severities: Sequence[Severity]) -> Severity:
 
 
 def _event_trigger(rule: EventRule, matched: Sequence[EventFact], subject: str, *, now: datetime,
-                   facts: Mapping[str, Any], window: tuple[datetime, datetime], host: str | None) -> Trigger:
+                   facts: Mapping[str, Any], window: tuple[datetime, datetime], host: str | None,
+                   cooldown_key: str | None = None) -> Trigger:
     severity = rule.severity or _highest([alert_severity_of_event(e.severity) for e in matched])
     types = tuple(sorted({e.event_type for e in matched}))
     evidence = EventSegment(filter=EventFilter(start=window[0], end=window[1], event_types=types,
@@ -307,7 +329,7 @@ def _event_trigger(rule: EventRule, matched: Sequence[EventFact], subject: str, 
     # only: they are not read again for their hosts)
     devices, more = capped(devices_of_events(h for e in matched for h in (e.hosts or (e.host_key,))))
     return Trigger(
-        devices=devices, devices_more=more,
+        devices=devices, devices_more=more, cooldown_key=cooldown_key,
         rule_id=rule.id, rule_type=AlertRuleType.EVENT, subject_key=subject, severity=severity, first_seen=first,
         last_seen=last, late=all(e.timestamp < now - LATE_AFTER for e in matched),
         message_key=key, params={"event_types": list(types), "hosts": names[:10], "hosts_total": len(names),
@@ -315,31 +337,59 @@ def _event_trigger(rule: EventRule, matched: Sequence[EventFact], subject: str, 
         facts=facts, evidence=evidence, confidence=Confidence(window=window))
 
 
+def busiest_window(times: Sequence[datetime], new: Sequence[datetime], width: timedelta) -> tuple[int, datetime] | None:
+    """The most matches any period of this width holds, among those with a new match in them, and when that period
+    ends. The periods follow the events, not the evaluation: counted back from the evaluation, five failed sign-ins
+    in nine minutes were split between two collections, and everything collected after an outage was too old."""
+    fresh, ordered = sorted(new), sorted(times)
+    best: tuple[int, datetime] | None = None
+    first = held = 0  # ordered[first:i + 1] is within width of ordered[i]; fresh[:held] ended before it
+    for i, end in enumerate(ordered):
+        while ordered[first] <= end - width:
+            first += 1
+        while held < len(fresh) and fresh[held] <= end - width:
+            held += 1
+        if held < len(fresh) and fresh[held] <= end and (best is None or i + 1 - first > best[0]):
+            best = (i + 1 - first, end)
+    return best
+
+
+def event_cooldown_key(rule: EventRule, e: EventFact) -> str:
+    """What one alert of an immediate rule is about, for its cooldown: the host; without one, the event type and who
+    did it — a second administrator's change within the hour is not the first one's again."""
+    if e.host_key:
+        return e.host_key
+    return f"{e.event_type}|{e.actor}" if e.actor and rule.threshold_count == 1 else e.event_type
+
+
 def evaluate_event_rule(rule: EventRule, new: Sequence[EventFact], window_matches: int, *,
-                        now: datetime) -> list[Trigger]:
-    """immediate: this evaluation's new matches, per host (per event type when the event names no host), each
-    group with at least threshold_count. count: window_matches (the matches within the rule's window, counted by
-    the caller) reaches threshold_count and at least one of them is new (5.x semantics)."""
+                        now: datetime, window_end: datetime | None = None) -> list[Trigger]:
+    """immediate: this evaluation's new matches, per host (per event type and actor when the event names no host),
+    each group with at least threshold_count. count: window_matches (the most matches a period of the rule's length
+    holds, found by the caller with busiest_window, ending at window_end) reaches threshold_count and at least one of
+    them is new (5.x semantics)."""
     matched = [e for e in new if event_matches(rule, e.raw)]
     if not matched:
         return []
     if rule.threshold is ThresholdType.COUNT:
         if window_matches < rule.threshold_count:
             return []
-        window = (now - timedelta(minutes=rule.window_minutes), now)
+        end = window_end or now
+        window = (end - timedelta(minutes=rule.window_minutes), end)
         return [_event_trigger(rule, matched, rule.id, now=now, window=window, host=None,
                                facts={"matches": window_matches, "new_matches": len(matched),
                                       "threshold": rule.threshold_count, "window_minutes": rule.window_minutes})]
     groups: dict[str, list[EventFact]] = {}
     for e in matched:
-        groups.setdefault(e.host_key or e.event_type, []).append(e)
+        groups.setdefault(event_cooldown_key(rule, e), []).append(e)
     out = []
-    for subject, events in groups.items():
+    for key, events in groups.items():
+        subject = events[0].host_key or events[0].event_type
         if len(events) < rule.threshold_count:
             continue
         first, last = min(e.timestamp for e in events), max(e.timestamp for e in events)
         host = events[0].host_key
-        out.append(_event_trigger(rule, events, subject, now=now, host=host,
+        out.append(_event_trigger(rule, events, subject, now=now, host=host, cooldown_key=key,
                                   window=(first, last + timedelta(seconds=1)),
                                   facts={"matches": len(events), "threshold": rule.threshold_count}))
     return out
@@ -508,8 +558,13 @@ def evaluate_system(rule: SystemRule, facts: SystemFacts, *, now: datetime) -> l
     if check is SystemCheck.SIEM_BACKLOG:
         return [_system(rule, f"{check.value}:{f.destination_id}", now,
                         {"destination": f.destination, "pending": f.pending, "warn": f.warn,
-                         "dlq_full": f.dlq_full, "error": f.error or ""})
-                for f in facts.siem if f.dlq_full or f.pending > f.warn]
+                         "dlq_full": f.dlq_full, "error": f.error or "", "down_minutes": f.down_minutes})
+                for f in facts.siem if f.dlq_full or f.pending > f.warn or f.down_minutes >= SIEM_DOWN_MINUTES]
+    if check is SystemCheck.CHANNEL_FAILING:
+        return [_system(rule, f"{check.value}:{c.channel}", now,
+                        {"channel": c.channel, "failures": c.consecutive_failures, "error": c.error or "",
+                         "since": c.since.isoformat() if c.since else None})
+                for c in facts.channels if c.consecutive_failures >= FAILURES_TO_REPORT]
     if check is SystemCheck.REPORT_FAILING:
         return [_system(rule, f"{check.value}:{r.schedule_id}", now,
                         {"schedule": r.schedule, "schedule_id": r.schedule_id, "report_id": r.report_id,

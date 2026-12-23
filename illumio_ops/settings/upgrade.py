@@ -384,6 +384,17 @@ def _v17_to_v18(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _v18_to_v19(data: dict[str, Any]) -> dict[str, Any]:
+    # The check on the notification channels joins the pack like the other system checks (6.27.0): it says nothing
+    # while every channel takes the alerts.
+    alerts = data.get("alerts")
+    if isinstance(alerts, dict) and isinstance(alerts.get("rules"), list):
+        have = {r.get("pack_key") for r in alerts["rules"] if isinstance(r, dict)}
+        if "rule_system_channel_failing" not in have:
+            alerts["rules"].append(system_rule("rule_system_channel_failing").model_dump(mode="json"))
+    return data
+
+
 # source version -> function producing source version + 1
 UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _v1_to_v2,
@@ -403,6 +414,7 @@ UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     15: _v15_to_v16,
     16: _v16_to_v17,
     17: _v17_to_v18,
+    18: _v18_to_v19,
 }
 
 

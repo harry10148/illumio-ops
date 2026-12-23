@@ -693,3 +693,63 @@ def test_an_upgrade_floor_waits_for_the_first_events(ctx, pce):
     assert evaluate_events(ctx, now=NOW).evaluated == 0  # nothing collected yet: the floor stays
     with ctx.db() as conn:
         assert store.eval_watermark(conn, "events", pce_url=PCE["url"], org_id=PCE["org_id"]).startswith("t:")
+
+
+# ── what the collection's rhythm must not hide (6.27.0) ──
+
+@pytest.mark.parametrize("times,cycles", [
+    ([1, 3, 5, 8, 10.5], [5, 10, 15, 20]),                    # five in nine and a half minutes, over three collections
+    ([5, 5.2, 5.4, 5.6, 5.8, 6, 6.5, 7], [30, 35]),           # all collected after a half-hour outage
+])
+def test_a_count_rule_follows_the_events_not_the_collections(ctx, pce, times, cycles):
+    _collect_and_evaluate(ctx, pce, NOW)
+    left = list(enumerate(times, 1))
+    for c in cycles:
+        for i, t in [x for x in left if x[1] <= c]:
+            pce.event(i, "user.sign_in", NOW + timedelta(minutes=t), status="failure")
+            left.remove((i, t))
+        _collect_and_evaluate(ctx, pce, NOW + minutes(c))
+    [a] = [a for a in _alerts(ctx) if a["pack_key"] == "rule_login_failed"]
+    assert json.loads(a["facts_json"])["matches"] >= 5
+
+
+def test_a_count_rule_does_not_add_up_what_lies_further_apart(ctx, pce):
+    _collect_and_evaluate(ctx, pce, NOW)
+    for i, t in enumerate([1, 4, 8, 12, 16, 20], 1):  # six, never five within ten minutes
+        pce.event(i, "user.sign_in", NOW + minutes(t), status="failure")
+    _collect_and_evaluate(ctx, pce, NOW + minutes(30))
+    assert _alerts(ctx) == []
+
+
+def test_a_second_persons_change_is_not_held_back_by_the_firsts(ctx, pce):
+    _collect_and_evaluate(ctx, pce, NOW)
+    for i, (t, who) in enumerate([(1, "alice"), (20, "mallory"), (30, "alice")], 1):
+        pce.event(i, "sec_policy.create", NOW + minutes(t), created_by={"user": {"username": who}})
+        _collect_and_evaluate(ctx, pce, NOW + minutes(t + 4))
+    said = [(a["subject_key"], json.loads(a["params_json"])["actors"]) for a in reversed(_alerts(ctx))]
+    assert said == [("sec_policy.create", ["alice"]), ("sec_policy.create", ["mallory"])]  # her second is within the hour
+
+
+def _strikes(ctx, channel, n, error="timed out"):
+    with ctx.db() as conn:
+        store.save_channel_state(conn, channel, consecutive_failures=n, cooldown_until=None, last_error=error, last_ok_at=NOW)
+
+
+def test_a_channel_that_does_not_send_is_reported_through_the_others(ctx):
+    def on(d):
+        d["alerts"]["channels"]["line"].update(enabled=True, access_token="t", target_id="U1")
+        d["alerts"]["channels"]["webhook"].update(enabled=True, url="https://hook.example/x")
+    ctx.settings.update(ctx.settings.current().revision, on)
+    evaluate_system(ctx, now=NOW)
+    _strikes(ctx, "line", 2)
+    _strikes(ctx, "telegram", 9)  # not on
+    assert evaluate_system(ctx, now=NOW + minutes(1)).fired == 0
+    _strikes(ctx, "line", 3)
+    assert evaluate_system(ctx, now=NOW + minutes(2)).fired == 1
+    assert evaluate_system(ctx, now=NOW + timedelta(hours=3)).fired == 0  # every four hours
+    [a] = _alerts(ctx)
+    assert (a["pack_key"], a["subject_key"]) == ("rule_system_channel_failing", "channel_failing:line")
+    from illumio_ops.domain.values import Language
+    from illumio_ops.services.alerts.messages import alert_view, summary
+    text = summary(alert_view(a), Language.EN)
+    assert "LINE" in text and "3 times in a row: timed out" in text

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from illumio_ops.domain.alerting import (
     RuleState,
     Trigger,
+    busiest_window,
     evaluate_bandwidth_rule,
     evaluate_event_rule,
     evaluate_lateral_rule,
@@ -59,8 +60,8 @@ def _gated(rule: AlertRule, triggers: Sequence[tuple[datetime, Trigger]]) -> lis
     states: dict[str, RuleState] = {}
     out = []
     for at, t in triggers:
-        g = gate(rule, states.get(t.subject_key), at)
-        states[t.subject_key] = g.state
+        g = gate(rule, states.get(t.gate_key), at)
+        states[t.gate_key] = g.state
         if g.allowed:
             out.append(t)
     return out
@@ -76,8 +77,9 @@ def _preview_events(ctx: AppContext, rule: EventRule, start: datetime, now: date
     while at <= now + every:  # the collection cycles that would have run
         batch = [event_fact(e) for e in matched if at - every < e.timestamp <= at]
         if batch:
-            count = sum(1 for e in matched if at - window < e.timestamp <= at)
-            out += [(at, t) for t in evaluate_event_rule(rule, batch, count, now=at)]
+            count, end = busiest_window([e.timestamp for e in matched if at - every - window < e.timestamp <= at],
+                                        [e.timestamp for e in batch], window) or (0, None)
+            out += [(at, t) for t in evaluate_event_rule(rule, batch, count, now=at, window_end=end)]
         at += every
     return out
 

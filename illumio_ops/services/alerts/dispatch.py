@@ -1,17 +1,26 @@
-"""Sending alerts: every minute, the deliveries that are due, one message per channel. A failure is retried after
-1 and then 5 minutes and is final after the third attempt; a channel that failed three times in a row rests for
-5 minutes, and resting costs no attempt (5.x LINE, 2026-07-24 review B2). Every outcome stays on the alert —
-5.x's alert retry queue had no reader at all."""
+"""Sending alerts: every minute, the deliveries that are due, one message per channel. A failure is retried after 1,
+5 and then every 15 minutes until the alert is GIVE_UP_AFTER old (until 6.27.0 the third failure was final: a mail
+server down for eight minutes lost every alert of those minutes); a channel that failed three times in a row rests for
+5 minutes, and resting costs no attempt (5.x LINE, 2026-07-24 review B2). Once a channel takes a message again, what
+waits for it goes with the next run. A message the receiver will not take is sent again alert by alert, so one alert
+it objects to does not hold back the others. No channel's trouble stops the ones after it. Every outcome stays on the
+alert — 5.x's alert retry queue had no reader at all."""
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from loguru import logger
 from pydantic import BaseModel
 
 from illumio_ops.domain.values import ChannelKind, DeliveryStatus, Language, Severity
-from illumio_ops.services.alerts.channels import SendResult, enabled_channels, send
+from illumio_ops.services.alerts.channels import (
+    SendResult,
+    enabled_channels,
+    scrub,
+    send,
+)
 from illumio_ops.services.alerts.messages import (
     AlertView,
     alert_view,
@@ -24,10 +33,14 @@ from illumio_ops.settings.schema import AlertChannels
 from illumio_ops.store import alerts as store
 
 DUE_LIMIT = 200
-ATTEMPTS = 3
-BACKOFF = (timedelta(minutes=1), timedelta(minutes=5))
+BACKOFF = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))  # the last one repeats
+GIVE_UP_AFTER = timedelta(hours=24)  # an alert a day old is history: it stays on the alerts page, marked failed
+SPLIT_AFTER = 3   # a refused message is taken apart once an alert in it has failed this often
+SPLIT_MAX = 20    # alerts sent one by one in a run
 CHANNEL_STRIKES = 3
 CHANNEL_REST = timedelta(minutes=5)
+
+Item = tuple[int, int, int]  # delivery, alert, attempts so far
 
 
 class DispatchRun(BaseModel):
@@ -43,7 +56,7 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
     with ctx.db() as conn:
         due = store.due_deliveries(conn, at, limit=DUE_LIMIT)
         states = store.channel_state(conn)
-        by_channel: dict[str, list[tuple[int, int, int]]] = defaultdict(list)  # channel -> (delivery, alert, attempts)
+        by_channel: dict[str, list[Item]] = defaultdict(list)
         for d in due:
             by_channel[d["channel"]].append((d["id"], d["alert_id"], d["attempts"]))
         rows = {r["id"]: r for r in store.alerts_by_id(conn, sorted({d["alert_id"] for d in due}))}
@@ -62,34 +75,69 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
         if state is not None and state["cooldown_until"] and datetime.fromisoformat(state["cooldown_until"]) > at:
             out.waiting += len(ids)
             continue
-        views = [alert_view(rows[a]) for _, a, _ in items]
-        rendered = render(views, ChannelKind(channel), lang=lang, tz=tz, tz_label=label, console_url=link)
-        result = send(ChannelKind(channel), s.alerts.channels, rendered)
-        _record(ctx, channel, items, result, at, state["consecutive_failures"] if state is not None else 0)
-        if result.ok:
-            out.sent += len(ids)
+        strikes, kind = state["consecutive_failures"] if state is not None else 0, ChannelKind(channel)
+
+        def attempt(some: Sequence[Item], kind: ChannelKind = kind) -> SendResult:
+            try:
+                views = [alert_view(rows[a]) for _, a, _ in some]
+                return send(kind, s.alerts.channels,
+                            render(views, kind, lang=lang, tz=tz, tz_label=label, console_url=link))
+            except Exception as exc:  # noqa: BLE001 — one alert or channel must not stop the ones after it; logged below
+                return SendResult(ok=False, error=scrub(f"{type(exc).__name__}: {exc}", s.alerts.channels)[:300],
+                                  refused=True)
+
+        fired = {i: datetime.fromisoformat(rows[a]["fired_at"]) if a in rows else at for i, a, _ in items}
+        result = attempt(items)
+        if result.refused and len(items) > 1 and max(n for _, _, n in items) + 1 >= SPLIT_AFTER:
+            sent, failed = _one_by_one(ctx, channel, items, attempt, fired, at, strikes)
         else:
+            _record(ctx, channel, items, result, fired, at, strikes)
+            sent, failed = (len(ids), 0) if result.ok else (0, len(ids))
+        if failed:
             logger.warning("alert channel {} failed: {}", channel, result.error)
-            out.failed += len(ids)
+        elif result.error:
+            logger.warning("alert channel {}: sent, but {}", channel, result.error)
+        out.sent += sent
+        out.failed += failed
     return out
 
 
-def _record(ctx: AppContext, channel: str, items: list[tuple[int, int, int]], result: SendResult, at: datetime,
-            strikes: int) -> None:
+def _one_by_one(ctx: AppContext, channel: str, items: Sequence[Item], attempt: Callable[[Sequence[Item]], SendResult],
+                fired: dict[int, datetime], at: datetime, strikes: int) -> tuple[int, int]:
+    """The receiver would not take the message: each alert (the oldest SPLIT_MAX) on its own. When it takes some, the
+    ones it refuses are what it objects to and are final; when it takes none, it is the channel (a wrong target), and
+    all of them wait. (sent, failed)"""
+    tried = [(item, attempt([item])) for item in items[:SPLIT_MAX]]
+    taken = [item for item, r in tried if r.ok]
+    if not taken:
+        _record(ctx, channel, items, tried[0][1], fired, at, strikes)
+        return 0, len(items)
+    refused = [(item, r) for item, r in tried if r.refused]
+    for item, r in refused:
+        with ctx.db() as conn:
+            store.mark_deliveries(conn, [item[0]], status=DeliveryStatus.FAILED, attempts_add=1, next_attempt_at=None,
+                                  sent_at=None, error=r.error)
+    _record(ctx, channel, taken, SendResult(ok=True, error=None), fired, at, strikes)
+    return len(taken), len(refused)  # the rest is still due: the next run
+
+
+def _record(ctx: AppContext, channel: str, items: Sequence[Item], result: SendResult, fired: dict[int, datetime],
+            at: datetime, strikes: int) -> None:
     with ctx.db() as conn:
-        if result.ok:
+        if result.ok:  # with an error: a recipient the mail server refused, kept on the delivery and the channel
             store.mark_deliveries(conn, [i for i, _, _ in items], status=DeliveryStatus.SENT, attempts_add=1,
-                                  next_attempt_at=None, sent_at=at, error=None)
-            store.save_channel_state(conn, channel, consecutive_failures=0, cooldown_until=None, last_error=None,
-                                     last_ok_at=at)
+                                  next_attempt_at=None, sent_at=at, error=result.error)
+            store.save_channel_state(conn, channel, consecutive_failures=0, cooldown_until=None,
+                                     last_error=result.error, last_ok_at=at)
+            store.make_due(conn, channel, at)
             return
-        by_attempts: dict[int, list[int]] = defaultdict(list)
+        by_next: dict[tuple[bool, int], list[int]] = defaultdict(list)
         for delivery, _, attempts in items:
-            by_attempts[attempts + 1].append(delivery)
-        for attempts, ids in by_attempts.items():
-            final = attempts >= ATTEMPTS
+            wait = min(attempts, len(BACKOFF) - 1)
+            by_next[(at + BACKOFF[wait] - fired[delivery] > GIVE_UP_AFTER, wait)].append(delivery)
+        for (final, wait), ids in by_next.items():
             store.mark_deliveries(conn, ids, status=DeliveryStatus.FAILED if final else DeliveryStatus.PENDING,
-                                  attempts_add=1, next_attempt_at=None if final else at + BACKOFF[attempts - 1],
+                                  attempts_add=1, next_attempt_at=None if final else at + BACKOFF[wait],
                                   sent_at=None, error=result.error)
         strikes += 1
         store.save_channel_state(conn, channel, consecutive_failures=strikes,
@@ -98,7 +146,8 @@ def _record(ctx: AppContext, channel: str, items: list[tuple[int, int, int]], re
 
 
 def send_test(ctx: AppContext, channel: ChannelKind, *, cfg: AlertChannels | None = None) -> SendResult:
-    """A fixed test message to one channel, with these (possibly unsaved) settings; nothing is recorded."""
+    """A fixed test message to one channel, with these (possibly unsaved) settings. No alert or delivery is recorded;
+    one that goes through with the saved settings ends the channel's rest."""
     s = ctx.settings.current()
     channels = cfg or s.alerts.channels
     lang: Language = s.display.language
@@ -106,4 +155,8 @@ def send_test(ctx: AppContext, channel: ChannelKind, *, cfg: AlertChannels | Non
                      fired_at=datetime.now(UTC), late=False, message_key="alert_test_message", params={}, facts={},
                      confidence={})
     tz, label = display_zone(s.display)
-    return send(channel, channels, render([view], channel, lang=lang, tz=tz, tz_label=label, console_url=None))
+    result = send(channel, channels, render([view], channel, lang=lang, tz=tz, tz_label=label, console_url=None))
+    if result.ok and getattr(channels, channel.value) == getattr(s.alerts.channels, channel.value):
+        with ctx.db() as conn:
+            store.channel_put_right(conn, channel.value, datetime.now(UTC))
+    return result

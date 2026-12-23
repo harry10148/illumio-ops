@@ -187,7 +187,7 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
               {result && ("message_key" in result
                 ? <p className="form-error" data-role="test-result" role="status">{t(result.message_key, result.params)}</p>
                 : <p className={result.ok ? "form-ok" : "form-error"} data-role="test-result" role="status">
-                    {result.ok ? t("channel_test_ok") : t("channel_test_failed", { error: result.error ?? "" })}
+                    {result.ok ? (result.error ? t("channel_test_partial", { error: result.error }) : t("channel_test_ok")) : t("channel_test_failed", { error: result.error ?? "" })}
                   </p>)}
               {error && errorKind === kind && <p className="form-error" data-field={error.field ?? ""} role="alert">{said(error)}</p>}
               {state?.last_error && (

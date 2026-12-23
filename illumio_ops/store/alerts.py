@@ -473,9 +473,11 @@ def clear_eval_state(conn: sqlite3.Connection) -> None:
 # ── deliveries and channels ──────────────────────────────────────────────────
 
 def due_deliveries(conn: sqlite3.Connection, now: datetime, *, limit: int) -> list[sqlite3.Row]:
-    return conn.execute("SELECT * FROM alert_deliveries WHERE status = ? AND next_attempt_at <= ? "
-                        "ORDER BY next_attempt_at, id LIMIT ?",
-                        (DeliveryStatus.PENDING.value, _t(now), limit)).fetchall()
+    """The oldest `limit` of each channel: what waits for a channel that is down does not crowd out the others'."""
+    return conn.execute(
+        "SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY channel ORDER BY next_attempt_at, id) AS n "
+        "FROM alert_deliveries WHERE status = ? AND next_attempt_at <= ?) WHERE n <= ? ORDER BY next_attempt_at, id",
+        (DeliveryStatus.PENDING.value, _t(now), limit)).fetchall()
 
 
 def mark_deliveries(conn: sqlite3.Connection, ids: Sequence[int], *, status: DeliveryStatus, attempts_add: int,
@@ -487,6 +489,13 @@ def mark_deliveries(conn: sqlite3.Connection, ids: Sequence[int], *, status: Del
                      f"sent_at = COALESCE(?, sent_at), last_error = ? WHERE id IN ({','.join('?' * len(ids))})",
                      [status.value, attempts_add, _t(next_attempt_at) if next_attempt_at else None,
                       _t(sent_at) if sent_at else None, error, *ids])
+
+
+def make_due(conn: sqlite3.Connection, channel: str, at: datetime) -> None:
+    """The channel works again: what waits for its next attempt is tried with the next run."""
+    with conn:
+        conn.execute("UPDATE alert_deliveries SET next_attempt_at = ? WHERE channel = ? AND status = ? "
+                     "AND next_attempt_at > ?", (_t(at), channel, DeliveryStatus.PENDING.value, _t(at)))
 
 
 def channel_state(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
@@ -502,6 +511,15 @@ def save_channel_state(conn: sqlite3.Connection, channel: str, *, consecutive_fa
                      "last_error = excluded.last_error, last_ok_at = COALESCE(excluded.last_ok_at, last_ok_at)",
                      (channel, consecutive_failures, _t(cooldown_until) if cooldown_until else None, last_error,
                       _t(last_ok_at) if last_ok_at else None))
+
+
+def channel_put_right(conn: sqlite3.Connection, channel: str, at: datetime) -> None:
+    """The channel's settings changed, or a test with them went through: it does not rest any more, what waits for it
+    goes with the next run, and it is failing again only when that says so."""
+    with conn:
+        conn.execute("UPDATE channel_state SET consecutive_failures = 0, cooldown_until = NULL, last_error = NULL "
+                     "WHERE channel = ?", (channel,))
+    make_due(conn, channel, at)
 
 
 def count_notified_alerts_before(conn: sqlite3.Connection, cutoff: datetime, *, pce_url: str, org_id: str,

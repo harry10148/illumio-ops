@@ -103,7 +103,7 @@ def test_route_requires_login_and_answers(client):
     login(client)
     data = client.get("/api/shell/status", environ_overrides=LOCAL).get_json()["data"]
     assert set(data) == {"mode", "collection_mode", "collection", "new_alerts", "write_key", "pce_configured",
-                         "channels_on", "version"}
+                         "channels_on", "channels_failing", "channels_partial", "version"}
 
 
 def test_rule_summary_counts_known(ctx):

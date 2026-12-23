@@ -9,6 +9,7 @@ from illumio_ops.domain.values import AlertRuleType, ChannelKind, Severity
 from illumio_ops.services.alerts import dispatch
 from illumio_ops.services.alerts.channels import SendResult
 from illumio_ops.services.alerts.dispatch import run_dispatch, send_test
+from illumio_ops.services.shell import status as shell_status
 from illumio_ops.store import alerts as store
 from tests.services.collect.conftest import NOW, PCE, configured_ctx, minutes
 
@@ -67,7 +68,7 @@ def test_batches_per_channel(ctx, fake):
     assert all(s == ("line", "sent", 1) or s == ("webhook", "sent", 1) for i in ids for s in statuses(ctx, i))
 
 
-def test_failed_delivery_retried_then_final(ctx, fake):
+def test_a_failed_delivery_is_retried_for_a_day(ctx, fake):
     enable(ctx, "line")
     a = alert(ctx)
     fake.result = SendResult(ok=False, error="status=500")
@@ -78,9 +79,123 @@ def test_failed_delivery_retried_then_final(ctx, fake):
     run_dispatch(ctx, now=NOW + minutes(1))
     assert statuses(ctx, a) == [("line", "pending", 2)]
     run_dispatch(ctx, now=NOW + minutes(6))
-    assert statuses(ctx, a) == [("line", "failed", 3)]
+    assert statuses(ctx, a) == [("line", "pending", 3)]  # final until 6.27.0
+    for m in range(7, 24 * 60 + 30):
+        run_dispatch(ctx, now=NOW + minutes(m))
+    [(_, status, attempts)] = statuses(ctx, a)
+    assert status == "failed" and 90 < attempts < 100  # every 15 minutes, no storm
     with ctx.db() as conn:
         assert store.deliveries(conn, [a])[0]["last_error"] == "status=500"
+
+
+@pytest.mark.parametrize("down", [8, 60, 600])
+def test_alerts_of_an_outage_are_sent_soon_after_it(ctx, fake, down):
+    enable(ctx, "line")
+    ids = [alert(ctx, i) for i in range(3)]
+    for m in range(down + 20):
+        fake.result = SendResult(ok=m >= down, error=None if m >= down else "timeout")
+        run_dispatch(ctx, now=NOW + minutes(m))
+    assert all(statuses(ctx, i)[0][1] == "sent" for i in ids)
+
+
+def test_what_waits_goes_as_soon_as_the_channel_takes_a_message(ctx, fake):
+    enable(ctx, "line")
+    old = alert(ctx, 1)
+    fake.result = SendResult(ok=False, error="timeout")
+    for m in (0, 1, 6):
+        run_dispatch(ctx, now=NOW + minutes(m))  # the next try of `old` is at 21
+    new = alert(ctx, 2)
+    fake.result = SendResult(ok=True, error=None)
+    run_dispatch(ctx, now=NOW + minutes(11))
+    assert statuses(ctx, new)[0][1] == "sent" and statuses(ctx, old)[0][1] == "pending"
+    run_dispatch(ctx, now=NOW + minutes(12))
+    assert statuses(ctx, old)[0][1] == "sent"
+
+
+def _refuses(fake, monkeypatch, bad):
+    def send(kind, cfg, rendered, *, timeout=10.0):
+        fake.calls.append((kind, rendered.text))
+        no = bad(rendered.text)
+        return SendResult(ok=not no, error="status=400" if no else None, refused=no)
+    monkeypatch.setattr(dispatch, "send", send)
+
+
+def _disk(ctx, i, free):
+    with ctx.db() as conn:
+        conn.execute("UPDATE alerts SET params_json = json_set(params_json, '$.free', ?) WHERE id = ?", (free, i))
+        conn.commit()
+
+
+def test_one_alert_the_receiver_will_not_take_does_not_hold_the_others(ctx, fake, monkeypatch):
+    enable(ctx, "line")
+    ids = [alert(ctx, i) for i in range(4)]
+    _disk(ctx, ids[2], "POISON")
+    _refuses(fake, monkeypatch, lambda text: "POISON" in text)
+    for m in (0, 1, 6):
+        run_dispatch(ctx, now=NOW + minutes(m))
+    assert [statuses(ctx, i)[0][1] for i in ids] == ["sent", "sent", "failed", "sent"]
+
+
+def test_a_channel_that_refuses_everything_is_wrong_itself_and_all_wait(ctx, fake, monkeypatch):
+    enable(ctx, "line")
+    ids = [alert(ctx, i) for i in range(3)]
+    _refuses(fake, monkeypatch, lambda text: True)
+    for m in range(30):
+        run_dispatch(ctx, now=NOW + minutes(m))
+    assert {statuses(ctx, i)[0][1] for i in ids} == {"pending"}
+
+
+def test_an_error_in_one_channel_does_not_stop_the_next(ctx, fake, monkeypatch):
+    enable(ctx, "line", "webhook")
+    a = alert(ctx, channels=("line", "webhook"))
+
+    def send(kind, cfg, rendered, *, timeout=10.0):
+        if kind is ChannelKind.LINE:
+            raise UnicodeEncodeError("ascii", "x", 0, 1, "no")
+        return SendResult(ok=True, error=None)
+    monkeypatch.setattr(dispatch, "send", send)
+    run_dispatch(ctx, now=NOW)
+    assert statuses(ctx, a) == [("line", "pending", 1), ("webhook", "sent", 1)]
+
+
+def test_what_waits_for_a_channel_that_is_down_does_not_crowd_out_the_others(ctx, fake, monkeypatch):
+    monkeypatch.setattr(dispatch, "DUE_LIMIT", 5)
+    enable(ctx, "line", "webhook")
+    for i in range(8):
+        alert(ctx, i, channels=("line",))
+    with ctx.db() as conn:
+        store.save_channel_state(conn, "line", consecutive_failures=3, cooldown_until=NOW + minutes(5), last_error="x",
+                                 last_ok_at=None)
+    b = alert(ctx, 9, channels=("webhook",))
+    run_dispatch(ctx, now=NOW)
+    assert statuses(ctx, b) == [("webhook", "sent", 1)]
+
+
+def test_a_recipient_refused_is_kept_on_the_delivery_and_the_channel(ctx, fake):
+    enable(ctx, "line")
+    a = alert(ctx)
+    fake.result = SendResult(ok=True, error="refused: bad@example.com")
+    run_dispatch(ctx, now=NOW)
+    with ctx.db() as conn:
+        d, state = store.deliveries(conn, [a])[0], store.channel_state(conn)["line"]
+    assert (d["status"], d["last_error"]) == ("sent", "refused: bad@example.com")
+    assert (state["consecutive_failures"], state["last_error"]) == (0, "refused: bad@example.com")
+    shell = shell_status(ctx)
+    assert shell.channels_partial == [ChannelKind.LINE] and shell.channels_failing == []
+
+
+def test_a_test_with_the_saved_settings_ends_the_channels_rest(ctx, fake):
+    enable(ctx, "line")
+    a = alert(ctx)
+    fake.result = SendResult(ok=False, error="down")
+    for m in (0, 1, 6):
+        run_dispatch(ctx, now=NOW + minutes(m))
+    assert shell_status(ctx).channels_failing == [ChannelKind.LINE]
+    fake.result = SendResult(ok=True, error=None)
+    assert send_test(ctx, ChannelKind.LINE).ok
+    assert shell_status(ctx).channels_failing == []
+    run_dispatch(ctx)
+    assert statuses(ctx, a)[0][1] == "sent"
 
 
 def test_channel_cooldown_does_not_consume_attempts(ctx, fake):

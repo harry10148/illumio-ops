@@ -2,7 +2,7 @@
 page, saved or not (spec §6.5 告警: per-channel test)."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from flask import Blueprint
@@ -140,8 +140,14 @@ def get_channels() -> ChannelsView:
 
 @api_route(bp, OP_UPDATE)
 def update_channels(body: ChannelsUpdate) -> ChannelsView:
-    merged = _merged(body.channels)
-    get_ctx().settings.update(body.revision, lambda d: d["alerts"].__setitem__("channels", merged))
+    ctx, merged = get_ctx(), _merged(body.channels)
+    before = ctx.settings.current().alerts.channels
+    ctx.settings.update(body.revision, lambda d: d["alerts"].__setitem__("channels", merged))
+    after = ctx.settings.current().alerts.channels
+    with ctx.db() as conn:
+        for kind in ChannelKind:
+            if getattr(before, kind.value) != getattr(after, kind.value):
+                store.channel_put_right(conn, kind.value, datetime.now(UTC))
     return _view()
 
 

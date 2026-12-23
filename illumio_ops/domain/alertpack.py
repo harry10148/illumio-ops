@@ -59,7 +59,11 @@ _SYSTEM: tuple[tuple[str, SystemCheck, Severity], ...] = (
     ("rule_system_disk_low", SystemCheck.DISK_LOW, Severity.MEDIUM),
     ("rule_system_siem_backlog", SystemCheck.SIEM_BACKLOG, Severity.MEDIUM),
     ("rule_system_report_failing", SystemCheck.REPORT_FAILING, Severity.MEDIUM),
+    ("rule_system_channel_failing", SystemCheck.CHANNEL_FAILING, Severity.HIGH),
 )
+# Minutes between two alerts about the same thing. A broken channel's own are kept for it too: hourly, a day's outage
+# would hand it 24 of them once it works again.
+_SYSTEM_COOLDOWN = {"rule_system_channel_failing": 240}
 # Lateral rules leave out detections with a source, or only targets, outside the estate: internet scans of a firewall's
 # public address and connections out are not lateral movement (user 2026-10-31; the lateral page still shows them).
 NORTH_SOUTH = EndpointFilter(public=True)
@@ -122,9 +126,8 @@ def best_practice_rules(*, notify_new_defaults: bool) -> tuple[AlertRule, ...]:
         type="traffic", id=pack_rule_id(HIGH_BLOCKED), name="", pack_key=HIGH_BLOCKED, enabled=True, notify=True,
         severity=Severity.MEDIUM, cooldown_minutes=30, throttle=Throttle(count=1, period_minutes=15),
         condition=FlowCondition(decisions=(PolicyDecision.BLOCKED,)), threshold_connections=25, window_minutes=10))
-    for key, check, severity in _SYSTEM:
-        out.append(SystemRule(type="system", id=pack_rule_id(key), name="", pack_key=key, enabled=True, notify=True,
-                              severity=severity, cooldown_minutes=60, throttle=None, check=check))
+    for key, *_ in _SYSTEM:
+        out.append(system_rule(key))
     for key, detector in _LATERAL:
         out.append(LateralRule(type="lateral", id=pack_rule_id(key), name="", pack_key=key, enabled=True,
                                notify=notify_new_defaults, severity=None, cooldown_minutes=0, throttle=None,
@@ -157,5 +160,6 @@ def system_rule(key: str) -> AlertRule:
     for k, check, severity in _SYSTEM:
         if k == key:
             return SystemRule(type="system", id=pack_rule_id(k), name="", pack_key=k, enabled=True, notify=True,
-                              severity=severity, cooldown_minutes=60, throttle=None, check=check)
+                              severity=severity, cooldown_minutes=_SYSTEM_COOLDOWN.get(k, 60), throttle=None,
+                              check=check)
     raise KeyError(key)

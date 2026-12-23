@@ -161,9 +161,28 @@ def report_reading(v: AlertView, lang: Language) -> str | None:
     return translate(lang, key, {"reason": " ".join(x for x in (reason, detail) if x) or "?"})
 
 
+def siem_reading(v: AlertView, lang: Language) -> str | None:
+    """Why a SIEM destination is reported: it takes nothing, its DLQ is full, or it is too far behind."""
+    p = v.params
+    if v.message_key != "alert_system_siem_backlog":
+        return None
+    said = []
+    if p.get("down_minutes"):
+        said.append(translate(lang, "alert_siem_down", {"minutes": str(p["down_minutes"]),
+                                                        "error": str(p.get("error") or "?")}))
+    if p.get("dlq_full"):
+        said.append(translate(lang, "alert_siem_dlq_full"))
+    if (p.get("pending") or 0) > (p.get("warn") or 0):
+        said.append(translate(lang, "alert_siem_behind", {"warn": str(p.get("warn"))}))
+    return " ".join(said) or None
+
+
 SOURCE_KEYS: Mapping[str, str] = {
     "traffic": "source_traffic", "events": "source_events", "inventory": "source_inventory",
     "ransomware": "source_ransomware", "backfill": "source_backfill"}
+CHANNEL_NAME_KEYS: Mapping[str, str] = {
+    "smtp": "channel_smtp", "line": "channel_line", "telegram": "channel_telegram", "teams": "channel_teams",
+    "webhook": "channel_webhook"}
 GAP_KEYS: Mapping[str, str] = {"failed": "gap_kind_failed", "truncated": "gap_kind_truncated"}
 
 
@@ -171,6 +190,8 @@ def _system_words(v: AlertView, lang: Language, zone: Zone) -> dict[str, str]:
     """A system alert's parameters that are stored as codes and UTC times, as the reader is shown them."""
     p = v.params
     out = {}
+    if v.message_key == "alert_system_channel_failing" and p.get("channel") in CHANNEL_NAME_KEYS:
+        out["channel"] = translate(lang, CHANNEL_NAME_KEYS[p["channel"]])
     if p.get("source") in SOURCE_KEYS:
         out["source"] = translate(lang, SOURCE_KEYS[p["source"]])
     if v.message_key != "alert_system_data_loss":
@@ -200,7 +221,8 @@ def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
         values["failures"] = ", ".join(translate(lang, PROBE_NAME_KEYS[f]) if f in PROBE_NAME_KEYS else str(f)
                                        for f in v.params["failures"])
     values |= _system_words(v, lang, zone)
-    reading = tamper_reading(v, lang) or pce_health_reading(v, lang) or report_reading(v, lang)
+    reading = tamper_reading(v, lang) or pce_health_reading(v, lang) or report_reading(v, lang) \
+        or siem_reading(v, lang)
     text = translate(lang, v.message_key, values)
     return f"{text} {reading}" if reading else text
 

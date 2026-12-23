@@ -6,7 +6,9 @@ from datetime import timedelta
 from illumio_ops.domain.alerting import SiemFact, SystemFacts, evaluate_system
 from illumio_ops.domain.alertpack import system_rule
 from illumio_ops.domain.flows import normalize_flow
-from illumio_ops.domain.values import DataOrigin
+from illumio_ops.domain.values import DataOrigin, Language
+from illumio_ops.services.alerts.evaluate import evaluate_system as evaluate_stored
+from illumio_ops.services.alerts.messages import alert_view, summary
 from illumio_ops.services.siem.dispatch import run_siem
 from illumio_ops.services.siem.status import siem_status
 from illumio_ops.services.siem.tester import send_test
@@ -18,7 +20,16 @@ from tests.store.test_alert_store import insert as insert_alert
 from tests.store.test_analysis_store import DEDUP, _det
 from tests.store.test_siem_sources import FIXTURE
 
-from .conftest import DEST, NOW, REFUSED, FakeTransport, configure, destination
+from .conftest import (
+    DEST,
+    NOW,
+    REFUSED,
+    FakeTransport,
+    add_events,
+    configure,
+    destination,
+    http_error,
+)
 
 
 def run(ctx, transport):
@@ -189,3 +200,52 @@ def test_an_unmasked_destination_keeps_the_account(ctx):
     t = FakeTransport()
     run(ctx, t)
     assert "alice" in t.lines[0]
+
+
+# ── a destination that is down is said, however little waits for it (6.27.0) ──
+
+def _system_alerts(ctx, at):
+    return evaluate_stored(ctx, now=at).fired
+
+
+def test_a_quiet_destination_that_is_down_is_reported_after_half_an_hour(ctx):
+    run_siem(ctx, now=NOW, transport_factory=lambda d: FakeTransport())
+    _system_alerts(ctx, NOW)
+    add_events(ctx, [1, 2])
+    fired = []
+    for m in range(0, 40, 5):
+        at = NOW + timedelta(minutes=m)
+        run_siem(ctx, now=at, transport_factory=lambda d: FakeTransport(lambda n, line: REFUSED))
+        if _system_alerts(ctx, at):
+            fired.append(m)
+    assert fired == [30]
+    with ctx.db() as conn:
+        row = conn.execute("SELECT * FROM alerts").fetchone()
+    text = summary(alert_view(row), Language.EN)
+    assert "2 records not sent" in text and "30 minutes" in text and "refused" in text and "warning" not in text
+    # it takes them again: nothing is said an hour later, though the last error is still there to read
+    later = NOW + timedelta(minutes=45)
+    run_siem(ctx, now=later, transport_factory=lambda d: FakeTransport())
+    s = siem_status(ctx, now=later).destinations[0].sources[0]
+    assert (s.state, s.failing_since) == ("ok", None) and s.last_error
+    assert _system_alerts(ctx, NOW + timedelta(hours=3)) == 0
+
+
+def test_an_expired_token_holds_the_records_and_says_failing(ctx):
+    run_siem(ctx, now=NOW, transport_factory=lambda d: FakeTransport())
+    add_events(ctx, range(1, 21))
+    for i in range(400):  # past every limit that sends a record nobody takes to the DLQ
+        run_siem(ctx, now=NOW + timedelta(seconds=10 * i), transport_factory=lambda d: FakeTransport(lambda n, line: http_error(403)))
+    d = siem_status(ctx, now=NOW + timedelta(hours=1)).destinations[0]
+    assert (d.dlq, d.sources[0].state, d.sources[0].pending) == (0, "failing", 20)
+    ok = FakeTransport()
+    run_siem(ctx, now=NOW + timedelta(hours=2), transport_factory=lambda d: ok)
+    assert len(ok.lines) == 20
+
+
+def test_every_record_refused_reads_failing_not_up_to_date(ctx):
+    run_siem(ctx, now=NOW, transport_factory=lambda d: FakeTransport())
+    add_events(ctx, [1, 2, 3])
+    run_siem(ctx, now=NOW, transport_factory=lambda d: FakeTransport(lambda n, line: http_error(400)))
+    d = siem_status(ctx, now=NOW).destinations[0]
+    assert d.dlq == 3 and d.sources[0].state == "failing" and "400" in d.sources[0].last_error

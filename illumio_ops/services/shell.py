@@ -8,7 +8,9 @@ from typing import Literal
 from pydantic import BaseModel
 
 import illumio_ops
-from illumio_ops.domain.values import CollectionMode
+from illumio_ops.domain.alerting import FAILURES_TO_REPORT
+from illumio_ops.domain.values import ChannelKind, CollectionMode
+from illumio_ops.services.alerts.channels import enabled_channels
 from illumio_ops.services.context import AppContext
 from illumio_ops.store import alerts as alert_store
 from illumio_ops.store.flowdb import ingest_state
@@ -28,6 +30,8 @@ class ShellStatus(BaseModel):
     write_key: bool
     pce_configured: bool     # the address, organization, API key and secret are set: until then nothing can be collected
     channels_on: bool        # at least one notification channel is turned on
+    channels_failing: list[ChannelKind]  # enabled channels that did not take the last messages
+    channels_partial: list[ChannelKind]  # enabled channels whose last message a recipient did not get
     version: str  # the product version (5.x showed it in /api/status)
 
 
@@ -63,9 +67,13 @@ def status(ctx: AppContext, *, now: datetime | None = None) -> ShellStatus:
     mode = s.collection.mode
     with ctx.db() as conn:
         new = alert_store.count_new(conn, pce_url=s.pce.url, org_id=s.pce.org_id, after=alert_store.seen_at(conn))
+        channels = alert_store.channel_state(conn)
+    trouble = [(ChannelKind(c), channels[c]) for c in enabled_channels(s.alerts.channels) if c in channels]
     return ShellStatus(mode="basic" if mode is CollectionMode.LIGHTWEIGHT else "advanced", collection_mode=mode,
                        collection=_collection(ctx, mode), new_alerts=new,
                        write_key=bool(s.pce.write_api_key and s.pce.write_api_secret),
                        pce_configured=s.pce.configured,
                        channels_on=any(c.enabled for _, c in s.alerts.channels),
+                       channels_failing=[c for c, st in trouble if st["consecutive_failures"] >= FAILURES_TO_REPORT],
+                       channels_partial=[c for c, st in trouble if not st["consecutive_failures"] and st["last_error"]],
                        version=illumio_ops.__version__)

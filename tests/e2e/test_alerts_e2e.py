@@ -913,3 +913,23 @@ def test_a_click_as_the_list_arrives_is_not_written_over(context, live_app):
     sign_in(page, live_app.url)
     expect(page.locator("[data-role=alert-host-list]")).to_be_visible()
     assert page.evaluate("window.clicked") is True
+
+
+def test_a_channel_in_trouble_is_said_on_the_alerts_page(context, live_app):
+    ctx = live_app.ctx
+    seed(ctx)
+
+    def on(d):
+        d["alerts"]["channels"]["line"].update(enabled=True, access_token="t", target_id="U1")
+        d["alerts"]["channels"]["webhook"].update(enabled=True, url="https://hook.example/x")
+    ctx.settings.update(ctx.settings.current().revision, on)
+    with ctx.db() as conn:
+        store.save_channel_state(conn, "line", consecutive_failures=3, cooldown_until=None, last_error="timed out", last_ok_at=None)
+        store.save_channel_state(conn, "webhook", consecutive_failures=0, cooldown_until=None, last_error=None, last_ok_at=None)
+    page = context.new_page()
+    sign_in(page, live_app.url)
+    said = page.locator("[data-role=channels-failing]")
+    expect(said).to_contain_text("not sending: LINE.")
+    expect(page.locator("[data-role=channels-partial]")).to_have_count(0)
+    said.locator("a").click()
+    expect(page.locator("[data-role=channel-last-error]")).to_contain_text("timed out")

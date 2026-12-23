@@ -52,6 +52,7 @@ SYSTEM_GUIDE_KEYS: Mapping[SystemCheck, str] = {
     SystemCheck.DISK_LOW: "guide_sys_disk_low",
     SystemCheck.SIEM_BACKLOG: "guide_sys_siem_backlog",
     SystemCheck.REPORT_FAILING: "guide_sys_report_failing",
+    SystemCheck.CHANNEL_FAILING: "guide_sys_channel_failing",
 }
 DETECTOR_GUIDE_KEYS: Mapping[DetectorKind, str] = {
     DetectorKind.FANOUT: "guide_det_fanout",

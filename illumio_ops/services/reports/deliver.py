@@ -40,11 +40,12 @@ def deliver(ctx: AppContext, report_id: int, doc: ReportDocument, params: Report
             note = tr(doc.lang, "rpt_mail_xlsx_too_large" if attachments else "rpt_mail_files_too_large",
                       mb=MAX_ATTACHMENTS_BYTES // (1024 * 1024))
         rendered = render_email(doc, tz=tz, note=note, attached=bool(attachments))
-        ok, error = send_mail(smtp, subject=rendered.subject, text=rendered.text, html=rendered.html,
-                              attachments=attachments, recipients=list(params.recipients) or None,
-                              timeout=TIMEOUT_SECONDS)
-        status = "sent" if ok else "failed"
-        detail = None if ok else scrub(error or "failed", settings.alerts.channels)[:DETAIL_MAX]
+        r = send_mail(smtp, subject=rendered.subject, text=rendered.text, html=rendered.html,
+                      attachments=attachments, recipients=list(params.recipients) or None,
+                      timeout=TIMEOUT_SECONDS)
+        status = "sent" if r.ok else "failed"
+        said = r.error if r.ok else r.error or "failed"  # sent, but a recipient was refused: who
+        detail = scrub(said, settings.alerts.channels)[:DETAIL_MAX] if said else None
     with ctx.db() as conn:
         store.set_email(conn, report_id, status=status, detail=detail)
     return status

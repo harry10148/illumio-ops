@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from illumio_ops.domain.values import ReportType
+from illumio_ops.services.alerts.channels import SendResult
 from illumio_ops.services.reports import deliver, generate
 from illumio_ops.services.reports.registry import ReportParams
 from illumio_ops.store import reports as store
@@ -63,7 +64,7 @@ def test_size_fallback_drops_xlsx(tmp_path, monkeypatch):
 
     def fake_send(cfg, **kw):
         sent.update(kw)
-        return True, None
+        return SendResult(True, None)
     monkeypatch.setattr(deliver, "send_mail", fake_send)
     monkeypatch.setattr(deliver, "MAX_ATTACHMENTS_BYTES", 1)
     assert _run(ctx, email=True).email_status == "sent"
@@ -135,7 +136,7 @@ def _mail(tmp_path, monkeypatch, *, cap=None, **params):
 
     def fake_send(cfg, **kw):
         sent.update(kw)
-        return True, None
+        return SendResult(True, None)
     monkeypatch.setattr(deliver, "send_mail", fake_send)
     if cap is not None:
         monkeypatch.setattr(deliver, "MAX_ATTACHMENTS_BYTES", cap)
