@@ -2671,6 +2671,8 @@
   "siem_cursor_audit": "稽核事件",
   "siem_cursor_alerts": "告警",
   "siem_cursor_detections": "偵測",
+  "siem_detection_rose": "嚴重度由{from}升為{to}：{detection}",
+  "siem_cursor_detection_updates": "偵測嚴重度升高",
   "siem_cursor_new_connections": "新連線",
   "siem_state_ok": "已送出到最新",
   "siem_state_behind": "落後",

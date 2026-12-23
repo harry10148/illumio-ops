@@ -51,23 +51,32 @@ illumio-ops 送的「新連線」事件**不帶連線次數或位元組**，只�
 
 | 欄位 | 內容 |
 |---|---|
-| Signature ID | `detection.<偵測器>`、`alert.<規則型別>`、`new_connection.<判定>` |
+| Signature ID | `detection.<偵測器>`、`detection_update.<偵測器>`、`alert.<規則型別>`、`new_connection.<判定>`。不隨顯示語言改變：規則請比對這個，不要比對名稱或 `msg` |
 | 嚴重度 | low 3、medium 5、high 8、critical 10（新連線為 1） |
 | `rt` | 事件發生時間，epoch 毫秒（不帶時區：Graylog 7.1 會整行丟棄帶 `+0000` 的 rt） |
 | `externalId` | `<種類>:<編號>`，重送時相同，可用來排除重複 |
-| `cat` | `illumio_ops_detection`、`illumio_ops_alert`、`illumio_ops_new_connection` |
+| `cat` | `illumio_ops_detection`、`illumio_ops_detection_update`、`illumio_ops_alert`、`illumio_ops_new_connection` |
 | `msg` | 一句話說明（顯示語言） |
-| `src` / `shost` | 來源 IP／主機名稱（偵測與告警：主體主機） |
-| `dst` / `dhost` | 目的 IP／主機名稱（新連線） |
+| `src` / `shost` | 來源 IP／主機名稱。有多個來源時省略，位址在 `cs5` 的 `source_ips`（最多 50 個，總數在 `source_count`） |
+| `dst` / `dhost` | 目的 IP／主機名稱。有多個目的時省略，位址在 `cs5` 的 `target_ips`、總數在 `target_count` |
+| `suser` | 相關帳號，或做這項變更的人（只有一個時） |
+| `sproc` | 發起連線的程式 |
 | `dpt` / `proto` | port／協定（tcp、udp、icmp） |
 | `act` | 判定：allowed、potentially_blocked、blocked、unknown |
 | `start` / `end` | 首次／最後觀察時間，epoch 毫秒 |
 | `dvchost` | 所屬 PCE |
 | `cs1`／`cs2` | 來源／目的 labels（JSON） |
 | `cs3`／`cs4` | 來源／目的 Workload href |
-| `cs5` | 其他事實（JSON，例如偵測次數、目標清單）；超過 3,995 字截斷並在 `cs6=true`（`facts_truncated`）說明 |
+| `cs5` | 其他事實（JSON，例如偵測次數、目標清單）。告警有 `rule_id` 與 `rule_key`（內建規則的固定代號） |
+| `cs6` | `true` 表示 `cs5` 太長，有項目沒放進來（`facts_truncated`） |
+| `flexString1` | 這一筆有哪些欄位太長被縮短（`truncated_fields`） |
+| `flexString2` | 在本產品開啟這一筆的網址（`product_link`）；「報表 › 設定」填了對外網址才有 |
 
-值依 CEF 規格跳脫 `\` 與 `=`：值裡的 ` act=blocked` 不會被當成另一個欄位。
+值依 CEF 規格跳脫 `\` 與 `=`：值裡的 ` act=blocked` 不會被當成另一個欄位。控制字元換成 `�`，不會把一筆切成兩行。
+
+每個欄位都有長度上限：名稱 512 字、一般文字 1,023 字、`cs1` 到 `cs5` 各 3,995 字。JSON 欄位太長時整項省略，留下的一定是完整 JSON。每一筆送出前會用另一支解析器讀回來檢查；不合格的進 DLQ 並寫明原因，不會送出。
+
+偵測首次出現時送一筆（`detection`）。之後嚴重度升高時另送一筆 `detection_update`，嚴重度是新的，`cs5` 的 `detection` 指回原來那筆的 `externalId`、`severity_from` 是原本的嚴重度。計算偵測數量時只算 `cat=illumio_ops_detection`。
 
 ### 轉送的 PCE 稽核事件（CEF）
 
@@ -81,7 +90,7 @@ illumio-ops 送的「新連線」事件**不帶連線次數或位元組**，只�
 
 ### JSON（`json`、`syslog_json`、Splunk HEC）
 
-一行一個物件、省略空值：`source`（固定 `illumio-ops`）、`kind`、`id`、`external_id`、`time`（ISO 8601 UTC）、`signature`、`name`、`severity`、`summary`、`src_ip`／`src_host`／`src_href`／`src_labels`、`dst_*`、`port`、`proto`、`decision`、`first_seen`、`last_seen`、`facts`、`pce_fqdn`。
+一行一個物件、省略空值：`source`（固定 `illumio-ops`）、`kind`、`id`、`external_id`、`time`（ISO 8601 UTC）、`signature`、`name`、`severity`、`summary`、`src_ip`／`src_host`／`src_href`／`src_labels`、`dst_*`、`port`、`proto`、`decision`、`user`、`process_name`、`link`、`first_seen`、`last_seen`、`facts`、`pce_fqdn`、`truncated_fields`。意義與上表相同；`facts` 上限 16,000 字。
 
 ### 送達語意
 

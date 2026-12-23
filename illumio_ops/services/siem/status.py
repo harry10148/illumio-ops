@@ -16,10 +16,10 @@ from illumio_ops.services.siem import sources
 from illumio_ops.settings.schema import SiemDestination
 from illumio_ops.store import siem as store
 
-SourceName = Literal["audit", "alerts", "detections", "new_connections"]
+SourceName = Literal["audit", "alerts", "detections", "detection_updates", "new_connections"]
 SourceState = Literal["ok", "behind", "failing", "dlq_full", "waiting", "needs_alert_mode", "baseline_building",
                       "off"]
-NEEDS_TRAFFIC = ("detections", "new_connections")
+NEEDS_TRAFFIC = ("detections", "detection_updates", "new_connections")
 TLS_TRANSPORTS = (SiemTransport.TLS, SiemTransport.HEC)
 
 

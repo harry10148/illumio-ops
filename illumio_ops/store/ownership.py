@@ -70,6 +70,7 @@ TABLE_OWNERS: dict[str, str] = {
     "pce_capabilities": "illumio_ops.store.flowdb.capabilities",
     "archive_log": "illumio_ops.store.flowdb.archive",
     "detections": "illumio_ops.store.flowdb.analysis",
+    "detection_rises": "illumio_ops.store.flowdb.analysis",
     "analysis_runs": "illumio_ops.store.flowdb.analysis",
     "analysis_results": "illumio_ops.store.flowdb.analysis",
     "lateral_snapshot_daily": "illumio_ops.store.flowdb.analysis",

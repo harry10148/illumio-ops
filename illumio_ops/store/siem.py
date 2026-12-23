@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-FLOW_SOURCES = ("audit", "detections", "new_connections")  # their ids live in the flow store a PCE switch recreates
+FLOW_SOURCES = ("audit", "detections", "detection_updates", "new_connections")  # their ids live in the flow store a PCE switch recreates
 
 
 def _t(value: datetime | None) -> str | None:

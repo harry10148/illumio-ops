@@ -1,13 +1,13 @@
-"""The four record sources a SIEM destination reads after its cursor (P7): PCE audit events (live ones only: a
+"""The record sources a SIEM destination reads after its cursor (P7): PCE audit events (live ones only: a
 backfilled event is history, spec §7), this product's alerts (those that notify, of the configured PCE: an alert the
-rule only records is not sent anywhere, spec §7) and detections, and the new-connection log. Each read opens and closes
+rule only records is not sent anywhere, spec §7) and detections (and their rises in severity), and the new-connection log. Each read opens and closes
 its own connection: the dispatcher sends with none open, so a PCE switch never waits for a slow SIEM."""
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -22,6 +22,7 @@ from illumio_ops.domain.values import (
 )
 from illumio_ops.i18n import translate
 from illumio_ops.services.alerts.messages import (
+    SEVERITY_KEYS,
     alert_view,
     caveats,
     display_zone,
@@ -38,6 +39,7 @@ from illumio_ops.services.hosts import display_names
 from illumio_ops.services.reports.common import (
     DECISION_IN_SENTENCE_KEYS,
     DETECTOR_NAME_KEYS,
+    unnamed_host,
 )
 from illumio_ops.settings.schema import Settings, SiemDestination
 from illumio_ops.siem.mask import (
@@ -49,13 +51,15 @@ from illumio_ops.siem.mask import (
     people_in,
 )
 from illumio_ops.siem.records import Endpoint, SiemRecord
+from illumio_ops.store import alerts as alert_store
 from illumio_ops.store.flowdb.analysis import LIVE
 from illumio_ops.store.flowdb.labels import label_sets
 from illumio_ops.store.siem import FLOW_SOURCES
 
 AUDIT, ALERTS, DETECTIONS, NEW_CONNECTIONS = "audit", "alerts", "detections", "new_connections"
+DETECTION_UPDATES = "detection_updates"
 CURSOR_SOURCES: Mapping[SiemSource, tuple[str, ...]] = {
-    SiemSource.AUDIT: (AUDIT,), SiemSource.FINDINGS: (ALERTS, DETECTIONS),
+    SiemSource.AUDIT: (AUDIT,), SiemSource.FINDINGS: (ALERTS, DETECTIONS, DETECTION_UPDATES),
     SiemSource.NEW_CONNECTIONS: (NEW_CONNECTIONS,)}
 _PROTO = {6: "TCP", 17: "UDP", 1: "ICMP"}
 
@@ -84,10 +88,69 @@ def _endpoint(key: str, names: Mapping[str, str], **extra: Any) -> Endpoint:
     return Endpoint(host=key, **extra)
 
 
+def _names(ctx: AppContext, lang: Language, keys: set[str]) -> dict[str, str]:
+    """The hosts' names. One nobody knows has none: the pages say so in words, which a SIEM would take for its name."""
+    return {k: n for k, n in display_names(ctx, keys, lang=lang).items()
+            if n not in {unnamed_host(k, lang, managed=m) for m in (None, True, False)}}
+
+
 def _text(value: Any) -> str:
     if isinstance(value, list | tuple):
         return ", ".join(_text(x) for x in value)
     return "" if value is None else str(value)
+
+
+ENDS_SHOWN = 50  # addresses a line lists; how many there were is said with them
+
+
+@dataclass(frozen=True)
+class _Ends:
+    """A finding's hosts: the source and the target when there is exactly one of each, and else their addresses."""
+    src: Endpoint | None = None
+    dst: Endpoint | None = None
+    facts: Mapping[str, Any] = field(default_factory=dict)
+
+
+def _hosts(ends: Sequence[tuple[str, str, str | None]], role: str) -> dict[str, str | None]:
+    """key -> address of the hosts of a role. An address that is also a Workload's is that Workload."""
+    found: dict[str, str | None] = {}
+    for r, key, ip in ends:
+        if r == role:
+            found[key] = found.get(key) or ip
+    held = {ip for key, ip in found.items() if not key.startswith("ip:")}
+    return {k: ip for k, ip in found.items() if not (k.startswith("ip:") and k[3:] in held)}
+
+
+def _ends(ends: Sequence[tuple[str, str, str | None]], names: Mapping[str, str], *, subject: str,
+          target: str | None) -> _Ends:
+    """subject: the finding's own host, the source when several are recorded. target: what its summary calls the host
+    it reached (a pivot chain records the one in the middle too)."""
+    sources, targets = _hosts(ends, "s"), _hosts(ends, "t")
+
+    def end(hosts: Mapping[str, str | None], key: str) -> Endpoint:
+        e = _endpoint(key, names)
+        return Endpoint(ip=e.ip or hosts[key], host=e.host, href=e.href)
+
+    src = subject if subject in sources else next(iter(sources)) if len(sources) == 1 else None
+    called = [k for k, ip in targets.items() if target and target in (names.get(k), ip)]
+    dst = next(iter(targets)) if len(targets) == 1 else called[0] if len(called) == 1 else None
+    facts: dict[str, Any] = {}
+    for label, hosts in (("source", sources), ("target", targets)):
+        if len(hosts) > 1:
+            facts |= {f"{label}_ips": [ip for ip in list(hosts.values())[:ENDS_SHOWN] if ip], f"{label}_count": len(hosts)}
+    return _Ends(end(sources, src) if src else None, end(targets, dst) if dst else None, facts)
+
+
+def _one(value: Any) -> str | None:
+    """The value when it is one name (an event can have several actors: the facts list them)."""
+    if isinstance(value, list | tuple):
+        value = value[0] if len(value) == 1 else None
+    return str(value) if value else None
+
+
+def _link(s: Settings, path: str) -> str | None:
+    base = s.reports.gui_external_url
+    return f"{base.rstrip('/')}{path}" if base else None
 
 
 # ── audit ────────────────────────────────────────────────────────────────────
@@ -104,69 +167,132 @@ def _alerts(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDest
     with ctx.db() as conn:
         rows = conn.execute("SELECT * FROM alerts WHERE id > ? AND notify = 1 AND withdrawn_at IS NULL "
                             "AND pce_url = ? AND org_id = ? ORDER BY id LIMIT ?", (after, pce.url, pce.org_id, limit)).fetchall()
+        devices = alert_store.devices(conn, [int(r["id"]) for r in rows])
     if not rows:
         return []
     lang = _lang(s)
-    names = display_names(ctx, {str(r["subject_key"]) for r in rows if str(r["subject_key"]).startswith("/orgs/")})
+    views = [alert_view(r) for r in rows]
+    found = _detection_ends(ctx, {int(v.facts["detection_id"]) for v in views if v.facts.get("detection_id")})
+    ends = {}
+    for v in views:
+        ends[v.id] = found.get(int(v.facts.get("detection_id") or 0)) or [
+            ("t" if d.role == "destination" else "s", d.key, d.key[3:] if d.key.startswith("ip:") else None)
+            for d in devices.get(v.id, [])]
+    names = _names(ctx, lang, {key for e in ends.values() for _, key, _ in e if key.startswith("/orgs/")})
     fqdn = _pce_fqdn(s)
     out = []
-    for r in rows:
-        v = alert_view(r)
+    for r, v in zip(rows, views, strict=True):
         text = " ".join([summary(v, lang, display_zone(s.display)), *caveats(v, lang)])
-        subject = v.subject_key
-        facts: dict[str, Any] = {"rule_id": r["rule_id"], "subject": subject, "late": v.late, **dict(v.facts)}
+        p = v.params
+        subject = str(p.get("account") or v.subject_key)
+        user = _one(p.get("user") or p.get("actors")) or (subject if p.get("detector") and is_person(subject) else None)
+        hosts = _ends(ends[v.id], names, subject=subject, target=_one(p.get("target")))
+        facts: dict[str, Any] = {"rule_id": r["rule_id"], "rule_key": r["pack_key"], "subject": v.subject_key,
+                                 "late": v.late, **dict(v.facts), **_said(p), **hosts.facts}
         if dest.mask_pii:
-            people = [*people_in(dict(v.params)), *people_in(dict(v.facts)), *([subject] if is_person(subject) else [])]
+            people = [*people_in(dict(p)), *people_in(dict(v.facts)), *([user] if user else [])]
             text, facts = mask_text(text, people), mask_facts(facts)
-            if is_person(subject):
-                subject = facts["subject"] = REDACTED
+            facts["subject"] = mask_text(v.subject_key, people)
+            user = REDACTED if user else None
         out.append(SiemRecord(
             kind="alert", record_id=v.id, time=v.fired_at, signature=f"alert.{r['rule_type']}",
-            name=rule_title(v, lang), severity=v.severity, summary=text,
-            src=_endpoint(subject, names), first_seen=_t(r["first_seen"]), last_seen=_t(r["last_seen"]),
-            facts=facts, pce_fqdn=fqdn))
+            name=rule_title(v, lang), severity=v.severity, summary=text, src=hosts.src, dst=hosts.dst,
+            port=_int(p.get("port")), proto=_int(p.get("proto")), decision=_one(p.get("decision")), user=user,
+            process=_one(p.get("process")), link=_link(s, f"/alerts/{v.id}"),
+            first_seen=_t(r["first_seen"]), last_seen=_t(r["last_seen"]), facts=facts, pce_fqdn=fqdn))
     return out
 
 
+# An alert's parameters that are the same under another name, or only words for the page.
+_NOT_FACTS = frozenset({"host", "account", "minutes", "known_reason"})
+
+
+def _said(params: Mapping[str, Any]) -> dict[str, Any]:
+    """The alert's parameters as facts: what its sentence says, for a rule to read (the sentence is in the display
+    language)."""
+    return {k: v for k, v in params.items() if k not in _NOT_FACTS and v not in (None, "", [], {})}
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _detection_ends(ctx: AppContext, ids: set[int]) -> dict[int, list[tuple[str, str, str | None]]]:
+    if not ids:
+        return {}
+    with ctx.flows().connect() as conn:
+        rows = conn.execute(f"SELECT id, ends_json FROM detections WHERE id IN ({','.join('?' * len(ids))}) "
+                            "AND ends_json IS NOT NULL", sorted(ids)).fetchall()
+    return {int(r["id"]): [(e[0], e[1], e[2]) for e in json.loads(r["ends_json"])] for r in rows}
+
+
 # ── detections ───────────────────────────────────────────────────────────────
+
+def _detection_records(ctx: AppContext, s: Settings, rows: Sequence[sqlite3.Row],
+                       dest: SiemDestination) -> list[SiemRecord]:
+    """rows: of detections, each with its rise's id, severity_from, severity_to and time when it is one of those."""
+    if not rows:
+        return []
+    lang = _lang(s)
+    ends = [[(e[0], e[1], e[2]) for e in json.loads(r["ends_json"] or "[]")] for r in rows]
+    keys = {key for e in ends for _, key, _ in e} | {str(r["subject_key"]) for r in rows}
+    names = _names(ctx, lang, {k for k in keys if k.startswith("/orgs/")})
+    fqdn = _pce_fqdn(s)
+    out = []
+    for r, e in zip(rows, ends, strict=True):
+        kind = DetectorKind(r["detector"])
+        rise = r["rise_id"] is not None
+        found = json.loads(r["summary_json"] or "{}")
+        subject = str(r["subject_key"])
+        values = {k: _text(x) for k, x in found.items()}
+        values.update(host=names.get(subject, subject), account=subject, minutes=_text(found.get("window_minutes")))
+        text = translate(lang, DETECTION_TITLE_KEYS[kind], values)
+        if rise:
+            text = translate(lang, "siem_detection_rose", {
+                "from": translate(lang, SEVERITY_KEYS[Severity(r["severity_from"])]),
+                "to": translate(lang, SEVERITY_KEYS[Severity(r["severity_to"])]), "detection": text})
+        hosts = _ends(e, names, subject=subject, target=_one(found.get("target")))
+        src = hosts.src or (_endpoint(subject, names) if not is_person(subject) else None)
+        user = _one(found.get("user")) or (subject if is_person(subject) else None)
+        facts = {"detector": kind.value, "detection": f"detection:{int(r['id'])}", "occurrences": int(r["occurrences"]),
+                 "critical_asset": bool(r["critical_asset"]), "late": bool(r["late"]), **found, **hosts.facts,
+                 **({"severity_from": r["severity_from"]} if rise else {})}
+        if dest.mask_pii:
+            people = [*people_in(found), *([user] if user else []), *([subject] if is_person(subject) else [])]
+            text, facts = mask_text(text, people), mask_facts(facts)
+            user = REDACTED if user else None
+        out.append(SiemRecord(
+            kind="detection_update" if rise else "detection", record_id=int(r["rise_id"] if rise else r["id"]),
+            time=_t(r["rise_at"] if rise else r["last_seen"]) or datetime.now(UTC),
+            signature=f"{'detection_update' if rise else 'detection'}.{kind.value}",
+            name=translate(lang, DETECTOR_NAME_KEYS[kind]), severity=Severity(r["severity_to"] if rise else r["severity"]),
+            summary=text, src=src, dst=hosts.dst, port=_int(found.get("port")), proto=_int(found.get("proto")),
+            decision=found.get("decision") if isinstance(found.get("decision"), str) else None, user=user,
+            process=_one(found.get("process")), link=_link(s, "/detect"),
+            first_seen=_t(r["first_seen"]), last_seen=_t(r["last_seen"]), facts=facts, pce_fqdn=fqdn))
+    return out
+
 
 def _detections(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
     with ctx.flows().connect() as conn:
         # In id order, up to the first one still waiting to be let through (services/analysis/settle.py): the cursor
         # must not pass it. One withdrawn is not sent.
         rows = conn.execute(
-            f"SELECT * FROM detections WHERE id > ? AND {LIVE} AND id < COALESCE((SELECT MIN(id) FROM detections "
+            "SELECT *, NULL AS rise_id, NULL AS rise_at, NULL AS severity_from, NULL AS severity_to FROM detections "
+            f"WHERE id > ? AND {LIVE} AND id < COALESCE((SELECT MIN(id) FROM detections "
             "WHERE settled = 0 AND available_at IS NULL), 9223372036854775807) ORDER BY id LIMIT ?",
             (after, limit)).fetchall()
-    if not rows:
-        return []
-    lang = _lang(s)
-    names = display_names(ctx, {str(r["subject_key"]) for r in rows if str(r["subject_key"]).startswith("/orgs/")})
-    fqdn = _pce_fqdn(s)
-    out = []
-    for r in rows:
-        kind = DetectorKind(r["detector"])
-        found = json.loads(r["summary_json"] or "{}")
-        subject = str(r["subject_key"])
-        values = {k: _text(x) for k, x in found.items()}
-        values.update(host=names.get(subject, subject), account=subject, minutes=_text(found.get("window_minutes")))
-        port = found.get("port") if isinstance(found.get("port"), int) else None
-        proto = found.get("proto") if isinstance(found.get("proto"), int) else None
-        text = translate(lang, DETECTION_TITLE_KEYS[kind], values)
-        facts = {"detector": kind.value, "occurrences": int(r["occurrences"]),
-                 "critical_asset": bool(r["critical_asset"]), "late": bool(r["late"]), **found}
-        if dest.mask_pii:
-            people = [*people_in(found), *([subject] if is_person(subject) else [])]
-            text, facts = mask_text(text, people), mask_facts(facts)
-            if is_person(subject):
-                subject = REDACTED
-        out.append(SiemRecord(
-            kind="detection", record_id=int(r["id"]), time=_t(r["last_seen"]) or datetime.now(UTC),
-            signature=f"detection.{kind.value}", name=translate(lang, DETECTOR_NAME_KEYS[kind]),
-            severity=Severity(r["severity"]), summary=text, src=_endpoint(subject, names), port=port, proto=proto,
-            decision=found.get("decision") if isinstance(found.get("decision"), str) else None,
-            first_seen=_t(r["first_seen"]), last_seen=_t(r["last_seen"]), facts=facts, pce_fqdn=fqdn))
-    return out
+    return _detection_records(ctx, s, rows, dest)
+
+
+def _detection_updates(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
+    """A detection sent before that rose in severity: a line of its own, so a count of detections stays one."""
+    with ctx.flows().connect() as conn:
+        rows = conn.execute(
+            "SELECT d.*, r.id AS rise_id, r.at AS rise_at, r.severity_from, r.severity_to FROM detection_rises r "
+            f"JOIN detections d ON d.id = r.detection_id WHERE r.id > ? AND {LIVE} ORDER BY r.id LIMIT ?",
+            (after, limit)).fetchall()
+    return _detection_records(ctx, s, rows, dest)
 
 
 # ── new connections ──────────────────────────────────────────────────────────
@@ -231,6 +357,9 @@ SOURCES: Mapping[str, Source] = {
                    "AND org_id = ?", False),
     DETECTIONS: Source(DETECTIONS, _detections, "SELECT COALESCE(MAX(id), 0) FROM detections",
                        f"SELECT COUNT(*) FROM detections WHERE id > ? AND {LIVE}", True),
+    DETECTION_UPDATES: Source(DETECTION_UPDATES, _detection_updates, "SELECT COALESCE(MAX(id), 0) FROM detection_rises",
+                              "SELECT COUNT(*) FROM detection_rises r JOIN detections d ON d.id = r.detection_id "
+                              f"WHERE r.id > ? AND {LIVE}", True),
     NEW_CONNECTIONS: Source(NEW_CONNECTIONS, _new_connections, "SELECT COALESCE(MAX(id), 0) FROM new_connection_log",
                             "SELECT COUNT(*) FROM new_connection_log WHERE id > ?", True),
 }

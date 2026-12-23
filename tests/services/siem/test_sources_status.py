@@ -52,7 +52,7 @@ def test_only_alerts_that_notify_of_this_pce_are_sent(ctx):
     assert lines[0]["signature"] == "alert.system" and lines[0]["severity"] == "high" and lines[0]["summary"]
 
 
-def test_a_detection_is_sent_once_with_its_text_and_host(ctx):
+def test_a_detection_is_sent_once_and_its_rise_in_severity_as_a_line_of_its_own(ctx):
     configure(ctx, destination(sources=["findings"], format="cef"))
     run(ctx, FakeTransport())
     with ctx.flows().connect() as conn:
@@ -62,12 +62,20 @@ def test_a_detection_is_sent_once_with_its_text_and_host(ctx):
     run(ctx, t)
     [line] = t.lines
     assert "|detection.fanout|" in line and "cat=illumio_ops_detection" in line and "externalId=detection:" in line
-    with ctx.flows().connect() as conn:  # the same detection seen again updates its row: not sent again
-        analysis.upsert_detections(conn, [_det("fanout|w1", seen=NOW + timedelta(minutes=5), severity="high")],
-                                   dedup=DEDUP, late=False, at=NOW + timedelta(minutes=5))
-        conn.commit()
-    run(ctx, t)
-    assert len(t.lines) == 1
+    def again(minutes, severity):  # the same detection seen again updates its row
+        with ctx.flows().connect() as conn:
+            analysis.upsert_detections(conn, [_det("fanout|w1", seen=NOW + timedelta(minutes=minutes), severity=severity)],
+                                       dedup=DEDUP, late=False, at=NOW + timedelta(minutes=minutes))
+            conn.commit()
+        run(ctx, t)
+    again(5, "medium")
+    assert len(t.lines) == 1  # no worse than before: not sent again
+    again(10, "high")
+    again(15, "high")
+    [_, rise] = t.lines
+    assert "|detection_update.fanout|" in rise and "|8|rt=" in rise and "externalId=detection_update:1 " in rise
+    assert "cat=illumio_ops_detection_update" in rise  # a count of cat=illumio_ops_detection stays the detections
+    assert "Severity rose from Medium to High" in rise and '"detection":"detection:1"' in rise
 
 
 def _log_flows(ctx):
@@ -98,7 +106,7 @@ def test_lightweight_says_the_traffic_sources_need_alert_mode(ctx):
     states = {s.source: s.state for s in view.destinations[0].sources}
     assert view.lightweight
     assert states == {"audit": "ok", "alerts": "ok", "detections": "needs_alert_mode",
-                      "new_connections": "needs_alert_mode"}
+                      "detection_updates": "needs_alert_mode", "new_connections": "needs_alert_mode"}
 
 
 def test_new_connections_wait_for_a_full_baseline(ctx):
@@ -273,3 +281,100 @@ def test_every_record_refused_reads_failing_not_up_to_date(ctx):
     run_siem(ctx, now=NOW, transport_factory=lambda d: FakeTransport(lambda n, line: http_error(400)))
     d = siem_status(ctx, now=NOW).destinations[0]
     assert d.dlq == 3 and d.sources[0].state == "failing" and "400" in d.sources[0].last_error
+
+
+# ── who, from where, to where, as fields (6.28.0) ──
+
+def _found(detector, fingerprint, subject, summary, ends, *, seen=NOW, severity="high"):
+    from illumio_ops.store.flowdb.analysis import DetectionWrite
+    return DetectionWrite(detector=detector, fingerprint=fingerprint, subject_key=subject, severity=severity,
+                          first_seen=seen - timedelta(minutes=5), last_seen=seen, critical_asset=False,
+                          summary_json=json.dumps(summary), segment_json="{}", confidence_json="{}",
+                          ends_json=json.dumps(ends))
+
+
+def _sent(ctx, *found, **dest):
+    configure(ctx, destination(sources=["findings"], format="json", **dest))
+    run(ctx, FakeTransport())
+    with ctx.flows().connect() as conn:
+        analysis.upsert_detections(conn, found, dedup={d.detector: timedelta(minutes=60) for d in found}, late=False, at=NOW)
+        conn.commit()
+    t = FakeTransport()
+    run(ctx, t)
+    return [json.loads(x) for x in t.lines]
+
+
+W1, W2, W3 = (f"/orgs/1/workloads/w{i}" for i in (1, 2, 3))
+
+
+def test_a_detection_names_both_ends_the_account_and_the_program(ctx):
+    [d] = _sent(ctx, _found("suspicious_tool", f"tool|{W1}|x", W1, {"process": "rubeus.exe", "port": 88, "target": "10.0.0.2"},
+                            [["s", W1, "10.0.0.1"], ["t", W2, "10.0.0.2"], ["t", "ip:10.0.0.2", "10.0.0.2"]]))
+    assert (d["src_ip"], d["src_href"], d["dst_ip"], d["dst_href"]) == ("10.0.0.1", W1, "10.0.0.2", W2)
+    assert (d["process_name"], d["port"]) == ("rubeus.exe", 88) and "user" not in d
+    assert "src_host" not in d  # nobody knows its name: no words in place of one
+    assert d["facts"]["detection"] == "detection:1"
+
+
+def test_several_targets_are_listed_and_the_one_the_finding_names_is_the_destination(ctx):
+    many = [["t", f"ip:10.0.1.{i}", f"10.0.1.{i}"] for i in range(1, 61)]
+    fan, chain = _sent(ctx, _found("fanout", f"fanout|{W1}", W1, {"targets": 60}, [["s", W1, "10.0.0.1"], *many]),
+                       _found("pivot_chain", f"chain|{W1}|{W2}|{W3}", W1, {"via": "10.0.0.2", "target": "10.0.0.3"},
+                              [["s", W1, "10.0.0.1"], ["t", W2, "10.0.0.2"], ["t", W3, "10.0.0.3"]]))
+    assert "dst_ip" not in fan and fan["facts"]["target_count"] == 60 and len(fan["facts"]["target_ips"]) == 50
+    assert (chain["dst_ip"], chain["facts"]["target_ips"]) == ("10.0.0.3", ["10.0.0.2", "10.0.0.3"])
+
+
+def test_an_account_is_the_user_never_the_host_and_is_masked(ctx):
+    found = _found("account_new_source", "acctsrc|lab\\adm", "lab\\adm", {"user": "LAB\\adm", "source": "ca"},
+                   [["s", W1, "10.0.0.1"], ["t", W2, "10.0.0.2"]])
+    [d] = _sent(ctx, found)
+    assert d["user"] == "LAB\\adm" and d["src_ip"] == "10.0.0.1" and "src_host" not in d
+
+
+def test_a_masked_account_leaves_no_trace_in_any_field(ctx):
+    found = _found("account_new_source", "acctsrc|lab\\adm", "lab\\adm", {"user": "LAB\\adm", "source": "ca"},
+                   [["s", W1, "10.0.0.1"], ["t", W2, "10.0.0.2"]])
+    [d] = _sent(ctx, found, mask_pii=True)
+    assert d["user"] == "[REDACTED]" and "adm" not in json.dumps(d).lower()
+
+
+def test_an_alert_carries_its_detections_ends_its_rule_and_its_link(ctx):
+    from illumio_ops.services.alerts.evaluate import evaluate_lateral
+    from illumio_ops.store.flowdb import ingest_state
+    configure(ctx, destination(sources=["findings"], format="json"))
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["reports"].update(gui_external_url="https://ops.example:5001/"))
+    with ctx.flows().connect() as conn:
+        ingest_state.mark_ok(conn, "traffic", NOW, watermark=NOW, rows=0)
+        conn.commit()
+    evaluate_lateral(ctx, now=NOW)
+    run(ctx, FakeTransport())
+    seg = {"filter": {"start": NOW.isoformat(), "end": (NOW + timedelta(hours=1)).isoformat()}, "view": "detail", "limit": 10}
+    with ctx.flows().connect() as conn:
+        d = _found("new_admin_connection", f"new|{W1}|{W2}|445|6", W1, {"target": "10.0.0.2", "port": 445, "proto": 6,
+                   "decision": "allowed"}, [["s", W1, "10.0.0.1"], ["t", W2, "10.0.0.2"]], seen=NOW + timedelta(minutes=1))
+        analysis.upsert_detections(conn, [replace(d, segment_json=json.dumps(seg))], dedup={"new_admin_connection": timedelta(hours=1)},
+                                   late=False, at=NOW + timedelta(minutes=1))
+        conn.commit()
+    assert evaluate_lateral(ctx, now=NOW + timedelta(minutes=2)).fired == 1
+    t = FakeTransport()
+    run(ctx, t)
+    [a] = [x for x in map(json.loads, t.lines) if x["kind"] == "alert"]
+    assert (a["src_ip"], a["dst_ip"], a["port"], a["proto"], a["decision"]) == ("10.0.0.1", "10.0.0.2", 445, "tcp", "allowed")
+    assert a["facts"]["rule_key"] == "rule_lateral_new_admin" and a["facts"]["detector"] == "new_admin_connection"
+    assert a["link"] == f"https://ops.example:5001/alerts/{a['id']}"
+
+
+def test_a_line_that_does_not_hold_to_the_contract_goes_to_the_dlq_with_the_reason(ctx, monkeypatch):
+    from illumio_ops.siem.formatters.normalized_json import NormalizedJSONFormatter
+    run_siem(ctx, now=NOW, transport_factory=lambda d: FakeTransport())
+    add_events(ctx, [1, 2])
+    real = NormalizedJSONFormatter.format_event
+    monkeypatch.setattr(NormalizedJSONFormatter, "format_event",
+                        lambda self, e: real(self, e).replace('"suser"', '"sUser"') if "e1" in e["href"] else real(self, e))
+    t = FakeTransport()
+    run(ctx, t)
+    assert len(t.lines) == 1
+    with ctx.db() as conn:
+        [dead] = store.dlq_page(conn, destination_id=DEST, limit=10, offset=0)
+    assert dead.error == "format: unknown field sUser"

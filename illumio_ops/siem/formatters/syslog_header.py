@@ -1,6 +1,7 @@
 """RFC 5424 framing for the syslog_* formats (recycled from 5.x)."""
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,6 +12,11 @@ def _escape_sd_param(value: str) -> str:
     value = value.replace('"', '\\"')
     value = value.replace("]", "\\]")
     return value
+
+
+def _token(value: str, limit: int) -> str:
+    """A header field as RFC 5424 has it: printable ASCII with no space, so a value cannot start the next field."""
+    return re.sub(r"[^\x21-\x7e]+", "-", value)[:limit] or "-"
 
 
 def parse_record_time(value: object) -> datetime | None:
@@ -55,5 +61,5 @@ def wrap_rfc5424(
     pri = facility * 8 + severity
     when = timestamp.astimezone(UTC) if timestamp else datetime.now(UTC)
     ts = when.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-    header = f"<{pri}>1 {ts} {hostname} {app_name} {proc_id} {msg_id} -"
+    header = f"<{pri}>1 {ts} {_token(hostname, 255)} {app_name} {proc_id} {msg_id} -"
     return f"{header} {payload}"

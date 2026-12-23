@@ -2856,7 +2856,7 @@ last_error_at: (string | null)
 last_sent_at: (string | null)
 pending: (number | null)
 sent: number
-source: ("audit" | "alerts" | "detections" | "new_connections")
+source: ("audit" | "alerts" | "detections" | "detection_updates" | "new_connections")
 state: ("ok" | "behind" | "failing" | "dlq_full" | "waiting" | "needs_alert_mode" | "baseline_building" | "off")
 }
 /**

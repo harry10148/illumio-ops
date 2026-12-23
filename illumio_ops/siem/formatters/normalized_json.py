@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from illumio_ops.siem.fit import CS_LIMIT, clean, cut
 from illumio_ops.siem.formatters.base import Formatter
 from illumio_ops.siem.formatters.cef import _extract_actor, _format_resource_changes
 from illumio_ops.siem.formatters.ops import ops_json
@@ -54,7 +55,15 @@ class NormalizedJSONFormatter(Formatter):
             msg = _format_resource_changes(rc)
             if msg:
                 out["resource_changes"] = msg
+                out["resource_changes_total"] = len(rc)  # the text names the first five
 
+        short = []
+        for key, value in out.items():
+            if isinstance(value, str):
+                out[key], was = cut(clean(value), CS_LIMIT)
+                short += [key] if was else []
+        if short:
+            out["truncated_fields"] = short
         return dumps(_omit_none(out))
 
     def format_ops(self, rec: SiemRecord) -> str:

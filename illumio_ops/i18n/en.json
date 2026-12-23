@@ -2671,6 +2671,8 @@
   "siem_cursor_audit": "Audit events",
   "siem_cursor_alerts": "Alerts",
   "siem_cursor_detections": "Detections",
+  "siem_detection_rose": "Severity rose from {from} to {to}: {detection}",
+  "siem_cursor_detection_updates": "Detections that rose in severity",
   "siem_cursor_new_connections": "New connections",
   "siem_state_ok": "Up to date",
   "siem_state_behind": "Behind",

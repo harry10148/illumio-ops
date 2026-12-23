@@ -2,8 +2,8 @@
 
 CEF: the device is illumio-ops, never the PCE — a SOC must not attribute a detection to the PCE (the cef_pce header
 names the PCE only for the audit events it relays). Always the ArcSight dialect (escaped values, rt in epoch
-milliseconds: Graylog drops an rt with a zone suffix, 5.x 2026-09-12). Labels and facts go as JSON in cs fields, each
-held to 3,995 characters like the PCE's own chunking (ArcSight's cs limit is 4,000); a cut is said in cs6."""
+milliseconds: Graylog drops an rt with a zone suffix, 5.x 2026-09-12). Labels and facts go as whole JSON in cs fields.
+Every field has a limit (siem.fit): what was cut is named in flexString1 (truncated_fields), the facts in cs6 too."""
 from __future__ import annotations
 
 import json
@@ -12,15 +12,20 @@ from typing import Any
 
 from illumio_ops import __version__
 from illumio_ops.domain.values import Severity
+from illumio_ops.siem.fit import (
+    CS_LIMIT,
+    NAME_LIMIT,
+    TEXT_LIMIT,
+    clean,
+    compact,
+    cut,
+    fit_json,
+)
 from illumio_ops.siem.records import Endpoint, SiemRecord
 
-CS_LIMIT = 3995
+JSON_FACTS_LIMIT = 16_000  # JSON has no field size of its own; the line keeps an end
 CEF_SEVERITY = {None: 1, Severity.LOW: 3, Severity.MEDIUM: 5, Severity.HIGH: 8, Severity.CRITICAL: 10}
 PROTO_NAMES = {6: "tcp", 17: "udp", 1: "icmp"}
-
-
-def _compact(obj: object) -> str:
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _ms(value: datetime | None) -> str:
@@ -43,22 +48,28 @@ def proto_name(proto: int | None) -> str:
     return "" if proto is None else PROTO_NAMES.get(proto, str(proto))
 
 
-def facts_text(rec: SiemRecord) -> tuple[str, bool]:
-    """The facts as compact JSON, cut to CS_LIMIT (and whether it was)."""
-    text = _compact(dict(rec.facts)) if rec.facts else ""
-    return (text[:CS_LIMIT], True) if len(text) > CS_LIMIT else (text, False)
-
-
 def ops_cef(rec: SiemRecord) -> str:
     sev = CEF_SEVERITY.get(rec.severity, 1)
-    head = f"CEF:0|Illumio|illumio-ops|{_head(__version__)}|{_head(rec.signature)}|{_head(rec.name or rec.signature)}|{sev}|"
     ext: list[str] = []
+    short: list[str] = []  # what was cut
 
-    def kv(key: str, value: object) -> None:
-        text = "" if value is None else str(value)
+    def kv(key: str, value: object, limit: int = TEXT_LIMIT) -> None:
+        text, was = cut(clean("" if value is None else value), limit)
         if text:
             ext.append(f"{key}={_escape(text)}")
+        if was:
+            short.append(key)
 
+    def labelled(key: str, label: str, text: str, was: bool = False) -> None:
+        if text:
+            ext.extend((f"{key}={_escape(text)}", f"{key}Label={label}"))
+        if was:
+            short.append(label)
+
+    name, was_cut = cut(clean(rec.name or rec.signature), NAME_LIMIT)
+    if was_cut:
+        short.append("name")
+    head = f"CEF:0|Illumio|illumio-ops|{_head(__version__)}|{_head(clean(rec.signature))}|{_head(name)}|{sev}|"
     kv("rt", _ms(rec.time))
     kv("externalId", rec.external_id)
     kv("cat", f"illumio_ops_{rec.kind}")
@@ -71,39 +82,62 @@ def ops_cef(rec: SiemRecord) -> str:
     kv("dpt", rec.port)
     kv("proto", proto_name(rec.proto))
     kv("act", rec.decision)
+    kv("suser", rec.user)
+    kv("sproc", rec.process)
     kv("start", _ms(rec.first_seen))
     kv("end", _ms(rec.last_seen))
     kv("dvchost", rec.pce_fqdn)
-    for n, (label, value) in enumerate((("src_labels", _compact(dict(src.labels)) if src.labels else ""),
-                                        ("dst_labels", _compact(dict(dst.labels)) if dst.labels else ""),
-                                        ("src_href", src.href or ""), ("dst_href", dst.href or "")), start=1):
-        if value:
-            kv(f"cs{n}", value[:CS_LIMIT])
-            ext.append(f"cs{n}Label={label}")
-    facts, cut = facts_text(rec)
-    if facts:
-        kv("cs5", facts)
-        ext.append("cs5Label=facts")
-    if cut:
+    labelled("cs1", "src_labels", *(fit_json(dict(src.labels)) if src.labels else ("",)))
+    labelled("cs2", "dst_labels", *(fit_json(dict(dst.labels)) if dst.labels else ("",)))
+    labelled("cs3", "src_href", *cut(clean(src.href or ""), CS_LIMIT))
+    labelled("cs4", "dst_href", *cut(clean(dst.href or ""), CS_LIMIT))
+    facts, was_cut = fit_json(dict(rec.facts)) if rec.facts else ("", False)
+    labelled("cs5", "facts", facts, was_cut)
+    if was_cut:
         ext += ["cs6=true", "cs6Label=facts_truncated"]
+    if rec.link:
+        labelled("flexString2", "product_link", *cut(clean(rec.link), TEXT_LIMIT))
+    if short:
+        ext += [f"flexString1={','.join(short)}", "flexString1Label=truncated_fields"]
     return head + " ".join(ext)
 
 
-def _endpoint(prefix: str, e: Endpoint | None) -> dict[str, Any]:
-    if e is None:
-        return {}
-    return {f"{prefix}_ip": e.ip, f"{prefix}_host": e.host, f"{prefix}_href": e.href,
-            f"{prefix}_labels": dict(e.labels) or None}
-
-
 def ops_json(rec: SiemRecord) -> str:
+    short: list[str] = []
+
+    def text(key: str, value: str | None, limit: int = TEXT_LIMIT) -> str | None:
+        if value is None:
+            return None
+        said, was = cut(clean(value), limit)
+        if was:
+            short.append(key)
+        return said
+
+    def tree(key: str, value: dict[str, Any], limit: int) -> dict[str, Any] | None:
+        if not value:
+            return None
+        said, was = fit_json(value, limit)
+        if was:
+            short.append(key)
+        whole: dict[str, Any] = json.loads(said)
+        return whole
+
+    def end(prefix: str, e: Endpoint | None) -> dict[str, Any]:
+        if e is None:
+            return {}
+        return {f"{prefix}_ip": text(f"{prefix}_ip", e.ip), f"{prefix}_host": text(f"{prefix}_host", e.host),
+                f"{prefix}_href": text(f"{prefix}_href", e.href),
+                f"{prefix}_labels": tree(f"{prefix}_labels", dict(e.labels), CS_LIMIT)}
+
     out: dict[str, Any] = {
         "source": "illumio-ops", "kind": rec.kind, "id": rec.record_id, "external_id": rec.external_id,
-        "time": _iso(rec.time), "signature": rec.signature, "name": rec.name,
-        "severity": rec.severity.value if rec.severity else None, "summary": rec.summary,
-        **_endpoint("src", rec.src), **_endpoint("dst", rec.dst),
+        "time": _iso(rec.time), "signature": rec.signature, "name": text("name", rec.name, NAME_LIMIT),
+        "severity": rec.severity.value if rec.severity else None, "summary": text("summary", rec.summary, CS_LIMIT),
+        **end("src", rec.src), **end("dst", rec.dst),
         "port": rec.port, "proto": proto_name(rec.proto) or None, "decision": rec.decision,
+        "user": text("user", rec.user), "process_name": text("process_name", rec.process), "link": text("link", rec.link),
         "first_seen": _iso(rec.first_seen), "last_seen": _iso(rec.last_seen),
-        "facts": dict(rec.facts) or None, "pce_fqdn": rec.pce_fqdn,
+        "facts": tree("facts", dict(rec.facts), JSON_FACTS_LIMIT), "pce_fqdn": text("pce_fqdn", rec.pce_fqdn),
     }
-    return _compact({k: v for k, v in out.items() if v is not None and v != ""})
+    out["truncated_fields"] = short or None
+    return compact({k: v for k, v in out.items() if v is not None and v != ""})

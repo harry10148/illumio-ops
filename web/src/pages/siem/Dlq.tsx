@@ -13,7 +13,7 @@ import { registerNav } from "../../shell/nav";
 
 const PAGE = 50;
 const SOURCE_KEYS: Record<string, string> = {
-  audit: "siem_cursor_audit", alerts: "siem_cursor_alerts", detections: "siem_cursor_detections",
+  audit: "siem_cursor_audit", alerts: "siem_cursor_alerts", detections: "siem_cursor_detections", detection_updates: "siem_cursor_detection_updates",
   new_connections: "siem_cursor_new_connections",
 };
 

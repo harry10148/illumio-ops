@@ -40716,6 +40716,7 @@
                   "audit",
                   "alerts",
                   "detections",
+                  "detection_updates",
                   "new_connections"
                 ],
                 "title": "Source",

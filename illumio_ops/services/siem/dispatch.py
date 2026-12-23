@@ -36,6 +36,7 @@ from illumio_ops.domain.values import SiemFormat, SiemSource
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.siem import sources
 from illumio_ops.settings.schema import Settings, SiemDestination
+from illumio_ops.siem.contract import check_line
 from illumio_ops.siem.formatters.base import Formatter
 from illumio_ops.siem.formatters.factory import formatter_for
 from illumio_ops.siem.records import SiemRecord
@@ -295,6 +296,7 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
                 continue
             try:
                 payload = fmt.format_record(rec)
+                check_line(payload, dest.format, audit=rec.kind == "audit")
             except Exception as exc:  # noqa: BLE001 — a record that cannot be formatted must not stop the rest
                 if not _quarantine(ctx, s, dest, source, rec, repr(rec)[:4000], f"format: {exc}", 1, at,
                                    failed_now=True):

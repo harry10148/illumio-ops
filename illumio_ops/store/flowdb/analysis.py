@@ -83,12 +83,16 @@ def upsert_detections(conn: sqlite3.Connection, rows: Sequence[DetectionWrite], 
         for d in rows:
             gap = dedup[d.detector]
             near = conn.execute(
-                "SELECT id, first_seen, last_seen, severity, ends_json FROM detections WHERE detector = ? AND fingerprint = ? "
+                "SELECT id, first_seen, last_seen, severity, ends_json, available_at FROM detections WHERE detector = ? AND fingerprint = ? "
                 "AND last_seen >= ? AND first_seen <= ? AND withdrawn_at IS NULL",
                 (d.detector, d.fingerprint, db_time(d.first_seen - gap), db_time(d.last_seen + gap))).fetchall()
             old = min(near, key=lambda r: (_distance(r, d), -int(r["id"])), default=None)
             if old is not None:
                 newer = d.last_seen >= datetime.fromisoformat(old["last_seen"])
+                severity = _higher(old["severity"], d.severity)
+                if severity != old["severity"] and old["available_at"] is not None:  # one still waiting is sent as it is then
+                    conn.execute("INSERT INTO detection_rises (detection_id, severity_from, severity_to, at) "
+                                 "VALUES (?, ?, ?, ?)", (old["id"], old["severity"], severity, stamp))
                 conn.execute(
                     "UPDATE detections SET first_seen = MIN(first_seen, ?), last_seen = MAX(last_seen, ?), "
                     "occurrences = occurrences + 1, severity = ?, critical_asset = MAX(critical_asset, ?), "
@@ -96,7 +100,7 @@ def upsert_detections(conn: sqlite3.Connection, rows: Sequence[DetectionWrite], 
                     "segment_json = CASE WHEN ? THEN ? ELSE segment_json END, "
                     "confidence_json = CASE WHEN ? THEN ? ELSE confidence_json END, ends_json = ?, updated_at = ? "
                     "WHERE id = ?",
-                    (db_time(d.first_seen), db_time(d.last_seen), _higher(old["severity"], d.severity),
+                    (db_time(d.first_seen), db_time(d.last_seen), severity,
                      int(d.critical_asset), newer, d.summary_json, newer, d.segment_json, newer, d.confidence_json,
                      _ends(old["ends_json"], d.ends_json), stamp, old["id"]))
                 updated += 1
@@ -396,10 +400,17 @@ def count_detections_before(conn: sqlite3.Connection, before: datetime, *, after
                             (after_id, db_time(before))).fetchone()[0])
 
 
+def count_rises_before(conn: sqlite3.Connection, before: datetime, *, after_id: int) -> int:
+    """The same for the severity rises, which go with their detections."""
+    return int(conn.execute("SELECT COUNT(*) FROM detection_rises r JOIN detections d ON d.id = r.detection_id "
+                            f"WHERE r.id > ? AND d.last_seen < ? AND {LIVE}", (after_id, db_time(before))).fetchone()[0])
+
+
 def delete_expired(conn: sqlite3.Connection, *, detections_before: datetime, focus_before: datetime,
                    snapshot_day_before: str) -> int:
     with transaction(conn):
         n = conn.execute("DELETE FROM detections WHERE last_seen < ?", (db_time(detections_before),)).rowcount
+        conn.execute("DELETE FROM detection_rises WHERE detection_id NOT IN (SELECT id FROM detections)")
         n += conn.execute("DELETE FROM focus_items WHERE active = 0 AND last_seen < ?",
                           (db_time(focus_before),)).rowcount
         n += conn.execute("DELETE FROM lateral_snapshot_daily WHERE day < ?", (snapshot_day_before,)).rowcount

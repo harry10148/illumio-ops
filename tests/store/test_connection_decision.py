@@ -97,6 +97,7 @@ def test_the_upgrade_puts_both_right(path):
 def _to_24(c):
     for column in ("own_decision", "own_boundary"):
         c.execute(f"ALTER TABLE flows DROP COLUMN {column}")
+    c.execute("DROP TABLE detection_rises")
     c.execute("PRAGMA user_version = 24")
     c.commit()
 

@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from illumio_ops.domain.values import Severity
 
-RecordKind = Literal["audit", "detection", "alert", "new_connection", "test"]
+RecordKind = Literal["audit", "detection", "detection_update", "alert", "new_connection", "test"]
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,9 @@ class SiemRecord:
     port: int | None = None
     proto: int | None = None
     decision: str | None = None
+    user: str | None = None             # the account it is about, or who made the change
+    process: str | None = None          # the initiating program
+    link: str | None = None             # its page in this product, when the address for links is set
     first_seen: datetime | None = None
     last_seen: datetime | None = None
     facts: Mapping[str, Any] = field(default_factory=dict)

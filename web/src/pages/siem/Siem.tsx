@@ -25,7 +25,7 @@ const SOURCE_HINT_KEYS: Record<Source, string> = {
   audit: "siem_src_audit_hint", findings: "siem_src_findings_hint", new_connections: "siem_src_new_connections_hint",
 };
 const CURSOR_KEYS: Record<string, string> = {
-  audit: "siem_cursor_audit", alerts: "siem_cursor_alerts", detections: "siem_cursor_detections",
+  audit: "siem_cursor_audit", alerts: "siem_cursor_alerts", detections: "siem_cursor_detections", detection_updates: "siem_cursor_detection_updates",
   new_connections: "siem_cursor_new_connections",
 };
 const STATE_KEYS: Record<SiemSourceStatus["state"], string> = {
