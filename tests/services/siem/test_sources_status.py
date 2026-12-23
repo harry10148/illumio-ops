@@ -243,17 +243,17 @@ def test_an_expired_token_holds_the_records_and_says_failing(ctx):
     assert len(ok.lines) == 20
 
 
-def test_a_403_for_one_records_content_does_not_hold_the_rest(ctx):
-    """A proxy before the SIEM that objects to what an event holds: anybody who can cause an event could otherwise
-    stop the forwarding (security review, 6.27.0)."""
+def test_a_403_for_what_records_hold_does_not_hold_the_rest(ctx):
+    """A proxy before the SIEM that objects to what an event holds: whoever can cause events, any number of them, could
+    otherwise stop the forwarding (security review, 6.27.0)."""
     run_siem(ctx, now=NOW, transport_factory=lambda d: FakeTransport())
-    add_events(ctx, [1, 2, 3, 4])
-    t = FakeTransport(lambda n, line: http_error(403) if "events/e2" in line else None)
-    for i in range(5):  # max_retries is 3
-        run_siem(ctx, now=NOW + timedelta(seconds=10 * i), transport_factory=lambda d: t)
+    add_events(ctx, range(1, 9))
+    t = FakeTransport(lambda n, line: http_error(403) if any(f"events/e{i}" in line for i in range(2, 8)) else None)
+    run_siem(ctx, now=NOW, transport_factory=lambda d: t)
     d = siem_status(ctx, now=NOW + timedelta(minutes=1)).destinations[0]
-    assert (d.dlq, d.sources[0].state, d.sources[0].pending) == (1, "ok", 0)
-    assert sorted({line.rsplit("/e", 1)[1][0] for line in t.lines}) == ["1", "3", "4"]
+    assert (d.dlq, d.sources[0].state, d.sources[0].pending) == (6, "ok", 0)
+    assert [("e1" in x, "connection check" in x, "e8" in x) for x in t.lines] == [
+        (True, False, False), (False, True, False), (False, False, True)]  # one harmless line, not one a record
 
 
 def test_hours_of_an_expired_token_are_not_held_against_the_record(ctx):

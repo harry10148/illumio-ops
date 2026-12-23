@@ -93,16 +93,15 @@ def advance(conn: sqlite3.Connection, destination_id: str, source: str, *, pce_u
 
 
 def record_failure(conn: sqlite3.Connection, destination_id: str, source: str, *, head_id: int | None, error: str,
-                   at: datetime, at_most: int | None = None) -> int:
+                   at: datetime) -> int:
     """A failed send of the batch starting at head_id (one failed attempt in the counts); returns how many times that
-    record has now failed. at_most: this failure does not count the record past that."""
+    record has now failed."""
     with conn:
         conn.execute(
-            "UPDATE siem_cursor SET head_attempts = CASE WHEN head_id IS NOT ? THEN 1 "
-            "WHEN head_attempts >= COALESCE(?, head_attempts + 1) THEN head_attempts ELSE head_attempts + 1 END, "
+            "UPDATE siem_cursor SET head_attempts = CASE WHEN head_id IS ? THEN head_attempts + 1 ELSE 1 END, "
             "head_id = ?, last_error = ?, last_error_at = ?, failing_since = COALESCE(failing_since, ?) "
             "WHERE destination_id = ? AND source = ?",
-            (head_id, at_most, head_id, error[:2000], _t(at), _t(at), destination_id, source))
+            (head_id, head_id, error[:2000], _t(at), _t(at), destination_id, source))
         _count(conn, destination_id, at, sent=0, failed=1)
         row = conn.execute("SELECT head_attempts FROM siem_cursor WHERE destination_id = ? AND source = ?",
                            (destination_id, source)).fetchone()

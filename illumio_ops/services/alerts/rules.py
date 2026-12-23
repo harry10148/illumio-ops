@@ -11,12 +11,12 @@ from pydantic import BaseModel
 from illumio_ops.domain.alerting import (
     RuleState,
     Trigger,
-    busiest_window,
     evaluate_bandwidth_rule,
     evaluate_event_rule,
     evaluate_lateral_rule,
     evaluate_traffic_rule,
     evaluate_volume_rule,
+    full_windows,
     gate,
 )
 from illumio_ops.domain.alertpack import best_practice_rules
@@ -77,9 +77,9 @@ def _preview_events(ctx: AppContext, rule: EventRule, start: datetime, now: date
     while at <= now + every:  # the collection cycles that would have run
         batch = [event_fact(e) for e in matched if at - every < e.timestamp <= at]
         if batch:
-            count, end = busiest_window([e.timestamp for e in matched if at - every - window < e.timestamp <= at],
-                                        [e.timestamp for e in batch], window) or (0, None)
-            out += [(at, t) for t in evaluate_event_rule(rule, batch, count, now=at, window_end=end)]
+            count, spans = full_windows([e.timestamp for e in matched if at - every - window < e.timestamp <= at],
+                                        [e.timestamp for e in batch], window, rule.threshold_count)
+            out += [(at, t) for t in evaluate_event_rule(rule, batch, count, now=at, spans=spans)]
         at += every
     return out
 

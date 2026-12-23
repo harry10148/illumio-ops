@@ -337,21 +337,35 @@ def _event_trigger(rule: EventRule, matched: Sequence[EventFact], subject: str, 
         facts=facts, evidence=evidence, confidence=Confidence(window=window))
 
 
-def busiest_window(times: Sequence[datetime], new: Sequence[datetime], width: timedelta) -> tuple[int, datetime] | None:
-    """The most matches any period of this width holds, among those with a new match in them, and when that period
-    ends (the latest such period). The periods follow the events, not the evaluation: counted back from the evaluation, five failed sign-ins
-    in nine minutes were split between two collections, and everything collected after an outage was too old."""
+Span = tuple[datetime, datetime]  # after the first, up to and with the second
+
+
+def full_windows(times: Sequence[datetime], new: Sequence[datetime], width: timedelta,
+                 threshold: int) -> tuple[int, list[Span]]:
+    """The most matches any period of this width holds, among those with a new match in them; and every such period
+    that holds the threshold, joined where they meet. The periods follow the events, not the evaluation: counted back
+    from the evaluation, five failed sign-ins in nine minutes were split between two collections, and everything
+    collected after an outage was too old. All of them, not the fullest: a burst of harmless failures must not hide
+    another in the same batch."""
     fresh, ordered = sorted(new), sorted(times)
-    best: tuple[int, datetime] | None = None
+    most = 0
+    full: list[Span] = []
     first = held = 0  # ordered[first:i + 1] is within width of ordered[i]; fresh[:held] ended before it
     for i, end in enumerate(ordered):
         while ordered[first] <= end - width:
             first += 1
         while held < len(fresh) and fresh[held] <= end - width:
             held += 1
-        if held < len(fresh) and fresh[held] <= end and (best is None or i + 1 - first >= best[0]):
-            best = (i + 1 - first, end)
-    return best
+        if held == len(fresh) or fresh[held] > end:
+            continue
+        n = i + 1 - first
+        most = max(most, n)
+        if n >= threshold:
+            if full and end - width <= full[-1][1]:
+                full[-1] = (full[-1][0], end)
+            else:
+                full.append((end - width, end))
+    return most, full
 
 
 def event_cooldown_key(rule: EventRule, e: EventFact) -> str:
@@ -363,21 +377,21 @@ def event_cooldown_key(rule: EventRule, e: EventFact) -> str:
 
 
 def evaluate_event_rule(rule: EventRule, new: Sequence[EventFact], window_matches: int, *,
-                        now: datetime, window_end: datetime | None = None) -> list[Trigger]:
+                        now: datetime, spans: Sequence[Span] = ()) -> list[Trigger]:
     """immediate: this evaluation's new matches, per host (per event type and actor when the event names no host),
     each group with at least threshold_count. count: window_matches (the most matches a period of the rule's length
-    holds, found by the caller with busiest_window, ending at window_end) reaches threshold_count and at least one of
-    them is new (5.x semantics)."""
+    holds) reaches threshold_count and at least one of them is new (5.x semantics); spans: the periods that do, found
+    by the caller with full_windows. The alert is about the new matches in any of them."""
     matched = [e for e in new if event_matches(rule, e.raw)]
     if not matched:
         return []
     if rule.threshold is ThresholdType.COUNT:
         if window_matches < rule.threshold_count:
             return []
-        end = window_end or now
-        window = (end - timedelta(minutes=rule.window_minutes), end)
-        if window_end is not None:  # a batch can span days: the alert is about this period's events only
-            matched = [e for e in matched if window[0] < e.timestamp <= window[1]]
+        window = (now - timedelta(minutes=rule.window_minutes), now)
+        if spans:  # a batch can span days: a match in none of them has no part in the alert
+            window = (spans[0][0], spans[-1][1])
+            matched = [e for e in matched if any(a < e.timestamp <= b for a, b in spans)]
         return [_event_trigger(rule, matched, rule.id, now=now, window=window, host=None,
                                facts={"matches": window_matches, "new_matches": len(matched),
                                       "threshold": rule.threshold_count, "window_minutes": rule.window_minutes})]

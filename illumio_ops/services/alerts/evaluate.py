@@ -26,13 +26,14 @@ from illumio_ops.domain.alerting import (
     IncrementFacts,
     IncrementTopFact,
     ReportFact,
+    Span,
     Trigger,
-    busiest_window,
     evaluate_bandwidth_rule,
     evaluate_event_rule,
     evaluate_lateral_rule,
     evaluate_traffic_rule,
     evaluate_volume_rule,
+    full_windows,
     gate,
 )
 from illumio_ops.domain.alerting import (
@@ -221,11 +222,12 @@ def event_fact(e: NewEvent) -> EventFact:
                      host_key=e.host_key, hostname=e.hostname, raw=e.raw, actor=e.actor, hosts=e.hosts)
 
 
-def _window_matches(ctx: AppContext, rule: EventRule, new: Sequence[EventFact]) -> tuple[int, datetime | None]:
-    """The most matches in any period of the rule's length around the new ones, and when it ends."""
+def _window_matches(ctx: AppContext, rule: EventRule, new: Sequence[EventFact]) -> tuple[int, list[Span]]:
+    """The most matches in any period of the rule's length around the new ones, and the periods that reach its
+    threshold."""
     types = None if uses_regex(rule) else exact_types(rule)
     width, times = timedelta(minutes=rule.window_minutes), sorted(f.timestamp for f in new)
-    spans: list[tuple[datetime, datetime]] = []  # around each, joined where they meet: a late event from weeks ago
+    spans: list[Span] = []  # around each, joined where they meet: a late event from weeks ago
     for t in times:                              # must not have everything since then read
         if spans and t - width <= spans[-1][1]:
             spans[-1] = (spans[-1][0], t + width)
@@ -233,7 +235,7 @@ def _window_matches(ctx: AppContext, rule: EventRule, new: Sequence[EventFact]) 
             spans.append((t - width, t + width))
     found = [e.timestamp for a, b in spans for e in events_in_window(ctx, start=a, end=b, exact_types=types)
              if event_matches(rule, e.raw)]
-    return busiest_window(found, times, width) or (0, None)
+    return full_windows(found, times, width, rule.threshold_count)
 
 
 def _tamper_context(ctx: AppContext) -> tuple[dict[str, TamperPattern], list[Any]]:
@@ -296,8 +298,8 @@ def evaluate_events(ctx: AppContext, *, now: datetime | None = None) -> EvalRun:
             matched = [f for f in facts if event_matches(rule, f.raw)]
             if not matched:
                 continue
-            count, end = _window_matches(ctx, rule, matched) if rule.threshold is ThresholdType.COUNT else (0, None)
-            triggers = evaluate_event_rule(rule, matched, count, now=at, window_end=end)
+            count, spans = _window_matches(ctx, rule, matched) if rule.threshold is ThresholdType.COUNT else (0, [])
+            triggers = evaluate_event_rule(rule, matched, count, now=at, spans=spans)
             rec.record(rule, [_tamper(t, matched, cache, ctx) for t in triggers])
         run.evaluated += len(facts)
         after = rows[-1].id

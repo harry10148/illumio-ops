@@ -771,3 +771,16 @@ def test_a_count_alert_speaks_only_of_the_events_of_its_period(ctx, pce, monkeyp
     assert (facts["matches"], facts["new_matches"], a["severity"], a["late"]) == (5, 5, "low", 1)
     assert a["last_seen"] < NOW.isoformat()
     assert max(asked) < timedelta(hours=1)  # not the twenty hours in between
+
+
+def test_a_bigger_harmless_burst_does_not_hide_a_severe_one_in_the_same_batch(ctx, pce):
+    """Eight harmless failures and, hours later, five severe ones, collected together (security review, 6.27.0)."""
+    _collect_and_evaluate(ctx, pce, NOW)
+    for i in range(1, 9):
+        pce.event(i, "user.sign_in", NOW - timedelta(hours=20) + minutes(i), status="failure", severity="info")
+    for i in range(11, 16):
+        pce.event(i, "user.sign_in", NOW - minutes(20 - i), status="failure", severity="err")
+    _collect_and_evaluate(ctx, pce, NOW + minutes(5))
+    [a] = _alerts(ctx)
+    facts = json.loads(a["facts_json"])
+    assert (facts["matches"], facts["new_matches"], a["severity"], a["late"]) == (8, 13, "high", 0)
