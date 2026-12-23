@@ -37,6 +37,13 @@ def record_finish(conn: sqlite3.Connection, job_id: str, at: datetime, error: st
         )
 
 
+def end_interrupted(conn: sqlite3.Connection, at: datetime) -> None:
+    """At a start: what a stop cut off is over. A job only ever started by hand would read as running for ever."""
+    with conn:
+        conn.execute("UPDATE job_health SET last_finished_at = ? WHERE last_finished_at IS NULL "
+                     "OR last_finished_at < last_started_at", (at.isoformat(),))
+
+
 def list_health(conn: sqlite3.Connection) -> list[JobHealth]:
     rows = conn.execute(
         "SELECT job_id, last_started_at, last_finished_at, last_ok, last_error, runs, failures, consecutive_failures "

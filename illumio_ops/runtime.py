@@ -8,6 +8,7 @@ import sqlite3
 import ssl
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from illumio_ops.settings.store import SettingsInvalid, SettingsStore
 from illumio_ops.store import alerts as alert_store
 from illumio_ops.store.db import ClosingConnection, connect, migrate, pending_migrations
 from illumio_ops.store.flowdb.db import MIGRATIONS_PACKAGE as FLOW_MIGRATIONS
+from illumio_ops.store.job_health import end_interrupted
 from illumio_ops.tls import build_ssl_context, cert_info, ensure_self_signed
 
 EXIT_LOCKED = 75   # EX_TEMPFAIL: another instance holds the lock
@@ -161,6 +163,7 @@ def prepare(root: Path | None) -> Runtime:
                 migrate(conn)
             except RuntimeError as exc:
                 raise StartupError(EXIT_CONFIG, str(exc)) from None
+            end_interrupted(conn, datetime.now(UTC))
             given = alert_store.backfill_devices(conn)  # alerts from before 6.8.0 learn which hosts they are about
             if given:
                 logger.info("{} earlier alerts were given the hosts they are about", given)
@@ -185,8 +188,8 @@ def prepare(root: Path | None) -> Runtime:
         return Runtime(paths, ctx, ssl_ctx, lock_fd)
     except sqlite3.DatabaseError as exc:
         os.close(lock_fd)
-        if isinstance(exc, sqlite3.OperationalError):
-            raise  # locked, or the disk: a later start may do better
+        if not any(said in str(exc) for said in ("not a database", "malformed")):
+            raise  # locked, the disk, or a fault of ours: nobody is told to move a sound file away
         # Not one a restart changes: systemd stops trying (EXIT_CONFIG), and says why once instead of every ten seconds.
         raise StartupError(EXIT_CONFIG, f"A database in {paths.data_dir} is damaged ({exc}). Nothing was changed. Restore "
                                         "app.sqlite and flows.sqlite from a backup, or move the damaged file away to start "

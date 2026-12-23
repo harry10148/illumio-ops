@@ -355,3 +355,35 @@ def test_a_record_the_receiver_breaks_on_is_found_inside_its_batch(ctx):
     with ctx.db() as conn:
         [dead] = store.dlq_page(conn, destination_id=DEST, limit=10, offset=0)
     assert dead.external_id == "audit:4"
+
+
+def _breaks_the_contract(monkeypatch, which):
+    from illumio_ops.siem.formatters.normalized_json import NormalizedJSONFormatter
+    real = NormalizedJSONFormatter.format_event
+    monkeypatch.setattr(NormalizedJSONFormatter, "format_event", lambda self, e: real(self, e).replace(
+        '"suser"', '"sUser"') if e["href"].endswith(which) else real(self, e))
+
+
+def test_a_record_set_aside_in_a_batch_that_does_not_arrive_is_set_aside_once(ctx, monkeypatch):
+    _breaks_the_contract(monkeypatch, "/e3")
+    run(ctx, FakeTransport())
+    add_events(ctx, range(1, 6))
+    for _ in range(5):
+        run(ctx, Gathering(lambda line: ConnectionError("no answer")))
+    ok = Gathering(lambda line: None)
+    run(ctx, ok)
+    assert sent_ids(ok) == ["1", "2", "4", "5"]
+    with ctx.db() as conn:
+        assert [d.external_id for d in store.dlq_page(conn, destination_id=DEST, limit=10, offset=0)] == ["audit:3"]
+
+
+def test_a_probe_is_checked_like_any_line(ctx, monkeypatch):
+    _breaks_the_contract(monkeypatch, "/e2")
+    run(ctx, FakeTransport())
+    add_events(ctx, [1, 2, 3])
+    t = FakeTransport(lambda n, line: REFUSED if "events/e1" in line else None)
+    for _ in range(4):
+        run(ctx, t)
+    assert not any("sUser" in line for line in t.lines) and sent_ids(t)[0] == "3"
+    with ctx.db() as conn:
+        assert sorted(d.external_id for d in store.dlq_page(conn, destination_id=DEST, limit=10, offset=0)) == ["audit:1", "audit:2"]

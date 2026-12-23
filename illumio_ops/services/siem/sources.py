@@ -331,6 +331,10 @@ def decision_clause(dest: SiemDestination) -> tuple[str, list[Any]]:
     return f" AND decision IN ({','.join('?' * len(decisions))}){public}", decisions
 
 
+_BEFORE_WAITING = ("id < COALESCE((SELECT MIN(id) FROM new_connection_log WHERE id > ? AND recorded_at > ?), "
+                   "9223372036854775807)")
+
+
 def _judged() -> str:
     """A flow device reports a connection's replies as connections of their own; which half is which is known when the
     other one is stored, a collection or two later, and the log's line goes then. Read at once, one in five that .106
@@ -341,8 +345,10 @@ def _judged() -> str:
 def _new_connections(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
     clause, args = decision_clause(dest)
     with ctx.flows().connect() as conn:
-        rows = conn.execute(f"SELECT * FROM new_connection_log WHERE id > ? AND recorded_at <= ?{clause} ORDER BY id LIMIT ?",
-                            (after, _judged(), *args, limit)).fetchall()
+        # Up to the first one still waiting: a line is marked with the time its collection began, so one written later
+        # can be older (the nightly re-read), and the cursor must not pass the one before it.
+        rows = conn.execute(f"SELECT * FROM new_connection_log WHERE id > ? AND {_BEFORE_WAITING}{clause} ORDER BY id LIMIT ?",
+                            (after, after, _judged(), *args, limit)).fetchall()
         sets = label_sets(conn, {s for r in rows for s in (r["src_label_set"], r["dst_label_set"]) if s is not None})
     if not rows:
         return []
@@ -437,7 +443,7 @@ SOURCES: Mapping[str, Source] = {
     OPERATIONS: Source(OPERATIONS, _operations, "SELECT COALESCE(MAX(id), 0) FROM operator_log",
                        "SELECT COUNT(*) FROM operator_log WHERE id > ?", False, pce_bound=False),
     NEW_CONNECTIONS: Source(NEW_CONNECTIONS, _new_connections, "SELECT COALESCE(MAX(id), 0) FROM new_connection_log",
-                            "SELECT COUNT(*) FROM new_connection_log WHERE id > ? AND recorded_at <= ?", True),
+                            f"SELECT COUNT(*) FROM new_connection_log WHERE id > ? AND {_BEFORE_WAITING}", True),
 }
 assert {s for s in SOURCES if SOURCES[s].in_flow_store} == set(FLOW_SOURCES)
 
@@ -461,6 +467,6 @@ def pending(ctx: AppContext, name: str, after: int, dest: SiemDestination) -> in
     pce = ctx.settings.current().pce
     if name == NEW_CONNECTIONS:
         clause, extra = decision_clause(dest)
-        return _scalar(ctx, SOURCES[name], SOURCES[name].pending_sql + clause, (after, _judged(), *extra))
+        return _scalar(ctx, SOURCES[name], SOURCES[name].pending_sql + clause, (after, after, _judged(), *extra))
     args: tuple[Any, ...] = (after, pce.url, pce.org_id) if name == ALERTS else (after,)
     return _scalar(ctx, SOURCES[name], SOURCES[name].pending_sql, args)

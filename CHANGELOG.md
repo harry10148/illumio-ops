@@ -41,7 +41,7 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 - A line break in a logged name could make up a log entry.
 - Masked SIEM destinations got the user in a program's path and the names of directory principals; and had the event type and
   the rule taken out of alerts.
-- Installing the same version again left no version to go back to.
+- Installing the same version again left no version to go back to; a failed one now puts the program files back.
 
 ## [6.27.0] - 2026-12-23
 

@@ -48,8 +48,8 @@ class NormalizedJSONFormatter(Formatter):
             out["request_method"] = action["api_method"]
         if action.get("api_endpoint"):
             out["request"] = action["api_endpoint"]
-        if action.get("http_status_code") is not None:
-            out["http_status_code"] = action["http_status_code"]
+        if str(action.get("http_status_code") or "").isdigit():
+            out["http_status_code"] = int(action["http_status_code"])
 
         if rc:
             msg = _format_resource_changes(rc)

@@ -59,7 +59,7 @@ PROBE_FAILURES_TO_REPORT = 2
 # A run that takes this long is not coming back: its job is skipped every time from then on, without a failure. The
 # jobs that can take hours by themselves (a backfill, a report over weeks, a clean-up of a large store) are given a day.
 STUCK_MINUTES, LONG_STUCK_MINUTES = 120, 24 * 60
-LONG_JOBS = frozenset({"collect_backfill", "collect_archive", "collect_retention", "collect_traffic", "reports_run",
+LONG_JOBS = frozenset({"collect_backfill", "collect_backfill_manual", "collect_archive", "collect_retention", "collect_traffic", "reports_run",
                        "reports_run_pce"})
 # A SIEM destination that has taken nothing for this long is reported, however little waits for it: on .106 the backlog
 # warning (50,000 records) is two months of its events.

@@ -30,7 +30,7 @@ def bundle(tmp_path_factory):
     (b / "wheels").mkdir()
     (b / "python" / "bin").mkdir(parents=True)
     py = b / "python" / "bin" / "python3"
-    py.write_text(f'#!/bin/sh\nfor a in "$@"; do [ "$a" = pip ] && exit 0; done\n'
+    py.write_text(f'#!/bin/sh\nfor a in "$@"; do if [ "$a" = pip ]; then [ ! -e "$(dirname "$0")/../../FAIL_PIP" ]; exit $?; fi; done\n'
                   f'PYTHONPATH={shlex.quote(site.getusersitepackages())}:$PYTHONPATH exec {sys.executable} "$@"\n')
     py.chmod(0o755)
     shutil.copytree(REPO / "illumio_ops", b / "illumio_ops", ignore=shutil.ignore_patterns("__pycache__"))
@@ -202,3 +202,13 @@ def test_preflight_says_what_install_would_do(bundle, v6, tmp_path):
     _set_version(v6, "99.0.0")
     r = _run("bash", bundle / "preflight.sh", "--prefix", v6)
     assert r.returncode == 1 and "FAIL" in r.stdout and "newer than this bundle" in r.stdout
+
+
+def test_a_repair_that_fails_puts_the_program_files_back(bundle, v6):
+    assert _install(bundle, "--prefix", v6, "--accept-report").returncode == 0
+    before = _tree(v6 / "illumio_ops")
+    (v6 / "FAIL_PIP").touch()
+    r = _install(bundle, "--prefix", v6, "--accept-report")
+    assert r.returncode != 0 and "as they were" in r.stderr
+    assert _tree(v6 / "illumio_ops") == before and (v6 / "python" / "bin" / "python3").exists()
+    assert not (v6 / ".replaced").exists() and _version(v6 / "previous") == "6.0.0"

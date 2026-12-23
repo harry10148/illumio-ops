@@ -1,6 +1,8 @@
 """The console frame: navigation order and sections, basic-mode marks, the narrow layout, offline fonts."""
 from __future__ import annotations
 
+import re
+
 from playwright.sync_api import expect
 
 from tests.e2e.conftest import no_horizontal_overflow, set_pce, sign_in
@@ -81,7 +83,7 @@ def test_no_horizontal_overflow_760(live_app, narrow_context):
     assert no_horizontal_overflow(page)
     page.get_by_role("button", name="Menu").click()
     page.locator(".nav-item[data-nav='/investigate']").click()
-    page.wait_for_url("**/investigate")
+    page.wait_for_url(re.compile(r"/investigate(\?|$)"))  # the page adds its conditions to the address at once
     assert no_horizontal_overflow(page)
 
 

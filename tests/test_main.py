@@ -334,3 +334,18 @@ def test_a_line_break_in_a_message_makes_no_entry_of_its_own(tmp_path):
     assert len(lines) == 2 and lines[1].message.startswith("renamed to x\n") and "password changed" in lines[1].message
     text = "".join(p.read_text() for p in paths.logs_dir.glob("*.log"))
     assert "THE-SECRET" not in text and "ValueError: boom" in text
+
+
+def test_a_run_a_stop_cut_off_is_over_at_the_next_start(tmp_path):
+    from datetime import UTC, datetime
+
+    from illumio_ops.runtime import prepare
+    from illumio_ops.store.job_health import list_health, record_start
+    from tests.web.conftest import make_ctx
+    ctx = make_ctx(tmp_path)
+    with ctx.db() as conn:
+        record_start(conn, "collect_backfill_manual", datetime(2026, 12, 1, tzinfo=UTC))
+    prepare(ctx.paths.root).release()
+    with ctx.db() as conn:
+        [h] = list_health(conn)
+    assert h.last_finished_at is not None and h.last_finished_at > h.last_started_at and h.last_ok is None

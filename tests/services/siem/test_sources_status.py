@@ -389,3 +389,30 @@ def test_a_masked_program_loses_an_address_outside_a_home_too():
     from illumio_ops.services.siem.sources import _program
     dest = SiemDestination.model_validate(destination(mask_pii=True))
     assert _program({"process": "/opt/ann@example.com/run"}, dest) == "/opt/[REDACTED]/run"
+
+
+def test_a_new_connection_still_waiting_is_not_passed_by_one_written_after_it(ctx):
+    """The nightly re-read marks what it finds with the time it began: a later line can be the older one."""
+    from datetime import UTC, datetime
+
+    from illumio_ops.store.flowdb.db import db_time
+    configure(ctx, destination(sources=["new_connections"]))
+    run(ctx, FakeTransport())
+    now = datetime.now(UTC)
+
+    def add(port, minutes):
+        with ctx.flows().connect() as conn:
+            conn.execute("INSERT INTO new_connection_log (src_key, dst_key, port, proto, decision, first_seen, src_ip, dst_ip, "
+                         "recorded_at, public) VALUES ('ip:10.0.0.1', 'ip:10.0.0.2', ?, 6, 'allowed', ?, '10.0.0.1', '10.0.0.2', ?, 0)",
+                         (port, db_time(now), db_time(now - timedelta(minutes=minutes))))
+            conn.commit()
+    add(1, 5)
+    add(2, 20)
+    t = FakeTransport()
+    run(ctx, t)
+    assert t.lines == [] and siem_status(ctx).destinations[0].sources[0].pending == 0
+    with ctx.flows().connect() as conn:
+        conn.execute("UPDATE new_connection_log SET recorded_at = ? WHERE port = 1", (db_time(now - timedelta(minutes=16)),))
+        conn.commit()
+    run(ctx, t)
+    assert [json.loads(x)["port"] for x in t.lines] == [1, 2]

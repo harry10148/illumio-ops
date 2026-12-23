@@ -217,7 +217,10 @@ def _quarantine(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
     with ctx.db() as conn:
         if failed_now:
             store.record_sends(conn, dest.id, at, failed=1)
+        there = store.in_dlq(conn, dest.id, source, rec.record_id, rec.time)
         full = store.dlq_count(conn, dest.id) >= s.siem.dlq_max_per_dest
+    if there:  # set aside already, in a batch that then did not arrive
+        return True
     if full:
         _held(ctx, dest, source, rec, at)
         return False
@@ -244,13 +247,15 @@ def _recently_up(ctx: AppContext, dest: SiemDestination, at: datetime) -> bool:
 
 
 def _next_goes_through(transport: Transport, fmt: Formatter, records: list[SiemRecord],
-                       head: SiemRecord) -> SiemRecord | None:
+                       head: SiemRecord, kind: SiemFormat) -> SiemRecord | None:
     """Tell a record that keeps failing from a destination that is down: send the next ones, up to PROBE. The first
     that goes through is returned (the head is what fails); none: the destination is down, nothing goes to the DLQ
     (a SIEM down for a day would otherwise fill it with records that only waited)."""
     for nxt in [r for r in records if r.record_id > head.record_id][:PROBE]:
         try:
-            transport.send_record(fmt.format_record(nxt), _event_time(nxt))
+            line = fmt.format_record(nxt)
+            check_line(line, kind, audit=nxt.kind == "audit")
+            transport.send_record(line, _event_time(nxt))
             transport.finish_batch()
         except Exception as exc:  # noqa: BLE001 — this one fails too: try the next
             logger.debug("SIEM probe {} failed too: {}", nxt.external_id, exc)
@@ -386,7 +391,7 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
             ahead = [r for r in records if r.record_id > head.record_id]
             if not stuck and len(ahead) < PROBE:  # a small batch: read ahead to probe
                 ahead = read(ctx, s, head.record_id, PROBE, dest)
-            probed = None if stuck else _next_goes_through(transport, fmt, ahead, head)
+            probed = None if stuck else _next_goes_through(transport, fmt, ahead, head, dest.format)
             if stuck or probed is not None:
                 # A record after it went through (or it failed far too often): this one is what fails. The probed
                 # record was sent; any between them are tried again from the next tick.

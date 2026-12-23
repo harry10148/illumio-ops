@@ -198,6 +198,12 @@ def quarantine(conn: sqlite3.Connection, *, destination_id: str, source: str, re
              _t(at)))
 
 
+def in_dlq(conn: sqlite3.Connection, destination_id: str, source: str, record_id: int, event_time: datetime | None) -> bool:
+    """The time tells it from another PCE's record of the same id."""
+    return conn.execute("SELECT 1 FROM siem_dlq WHERE destination_id = ? AND source = ? AND record_id = ? "
+                        "AND event_time IS ? LIMIT 1", (destination_id, source, record_id, _t(event_time))).fetchone() is not None
+
+
 def dlq_page(conn: sqlite3.Connection, *, destination_id: str | None, limit: int, offset: int,
              error: str | None = None) -> list[DeadLetter]:
     where, args = _where(destination_id, error)

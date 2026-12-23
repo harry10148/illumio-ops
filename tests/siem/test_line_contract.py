@@ -2,6 +2,7 @@
 a PCE event holds: read back here by the contract's own parser, as a receiver would."""
 import json
 import random
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -133,9 +134,12 @@ def test_json_with_a_field_of_the_wrong_kind_is_refused():
 
 
 @pytest.mark.parametrize("value", [{"a": ["x" * 50] * 1000, "b": 1}, {"k" * 5000: 1}, ["y"] * 20_000,
-                                   {"a": {"b": {"c": ["z" * 9000]}}}, {str(i): "v" for i in range(9000)}])
+                                   {"a": {"b": {"c": ["z" * 9000]}}}, {str(i): "v" for i in range(9000)},
+                                   {str(i): {str(j): j for j in range(300)} for i in range(300)}])
 def test_what_does_not_fit_is_left_out_whole_and_said(value):
+    began = time.monotonic()
     text, short = fit_json(value)
+    assert time.monotonic() - began < 3  # one record must not hold up the others
     assert short and len(text) <= 3995
     json.loads(text)
     assert fit_json({"a": 1}) == ('{"a":1}', False)

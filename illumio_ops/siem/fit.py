@@ -52,16 +52,17 @@ def fit_json(obj: Any, limit: int = CS_LIMIT) -> tuple[str, bool]:
         return text, False
     tree = _short_texts(tree, max(16, limit // 20))
     while len(text := compact(tree)) > limit:
-        part = _largest(tree)
-        if part is None:  # nothing left to take from: a limit no JSON fits
+        parts = _largest(tree)
+        if not parts:  # nothing left to take from: a limit no JSON fits
             return "{}" if isinstance(tree, dict) else "[]", True
-        # In proportion, so a list of 100,000 is not written 100,000 times; always at least one.
-        drop = max(1, min(len(part) // 2, len(part) * (len(text) - limit) // len(text)))
-        if isinstance(part, list):
-            del part[-drop:]
-        else:
-            for key in list(part)[-drop:]:
-                del part[key]
+        for part in parts:
+            # In proportion, so a list of 100,000 is not written 100,000 times; always at least one.
+            drop = max(1, min(len(part) // 2, len(part) * (len(text) - limit) // len(text)))
+            if isinstance(part, list):
+                del part[-drop:]
+            else:
+                for key in list(part)[-drop:]:
+                    del part[key]
     return text, True
 
 
@@ -73,14 +74,15 @@ def _short_texts(value: Any, limit: int) -> Any:
     return [_short_texts(v, limit) for v in value] if isinstance(value, list) else value
 
 
-def _largest(tree: Any) -> list[Any] | dict[str, Any] | None:
-    """The non-empty list or object with the most items (an outer one only when nothing inside has more)."""
-    best: list[Any] | dict[str, Any] | None = None
+def _largest(tree: Any) -> list[list[Any] | dict[str, Any]]:
+    """The lists and objects with the most items, all those about as long as the longest (300 objects of 300 fields are
+    shortened together: one at a time took eleven seconds)."""
+    found: list[list[Any] | dict[str, Any]] = []
     queue = [tree]
     while queue:
         node = queue.pop()
         if isinstance(node, list | dict) and node:
-            if best is None or len(node) >= len(best):
-                best = node
+            found.append(node)
             queue.extend(node.values() if isinstance(node, dict) else node)
-    return best
+    most = max(map(len, found), default=0)
+    return [node for node in found if len(node) * 10 >= most * 9]

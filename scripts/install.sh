@@ -255,8 +255,21 @@ if (( V6_UPGRADE )); then
     echo "==> If anything below fails: $PREFIX/restore-previous.sh brings $OLD_VERSION back"
     fi
 
+    GO_BACK="$PREFIX/restore-previous.sh brings $OLD_VERSION back"
+    if (( REPAIR )); then
+        # restore-previous.sh would go back past this version, its settings too: the files moved aside go back instead.
+        GO_BACK="run install.sh again, or see $PREV for the version before"
+        put_back() {
+            [[ -d "$PREFIX/.replaced/illumio_ops" ]] || return 0
+            rm -rf "$PREFIX/illumio_ops" "$PREFIX/python"
+            mv "$PREFIX/.replaced/illumio_ops" "$PREFIX/illumio_ops" && mv "$PREFIX/.replaced/python" "$PREFIX/python" \
+                && rm -rf "$PREFIX/.replaced" && echo "install.sh: failed; the program files are as they were. $BACK" >&2
+        }
+        trap 'put_back; rm -rf "$SITE"' EXIT
+    fi
     echo "==> Installing illumio-ops $NEW_VERSION into $PREFIX"
     install_program
+    if (( REPAIR )); then trap 'rm -rf "$SITE"' EXIT; fi
     rm -rf "$PREFIX/.replaced"
     if (( NO_SYSTEMD )); then
         echo "==> Upgraded to $NEW_VERSION (no systemd)."
@@ -271,10 +284,10 @@ if (( V6_UPGRADE )); then
         exit 0
     fi
     echo "==> Starting $SERVICE"
-    systemctl start "$SERVICE" || die "$SERVICE did not start; journalctl -u $SERVICE says why, and $PREFIX/restore-previous.sh brings $OLD_VERSION back"
+    systemctl start "$SERVICE" || die "$SERVICE did not start; journalctl -u $SERVICE says why; $GO_BACK"
     sleep 5
     systemctl is-active --quiet "$SERVICE" \
-        || die "$SERVICE stopped after starting; journalctl -u $SERVICE says why, and $PREFIX/restore-previous.sh brings $OLD_VERSION back"
+        || die "$SERVICE stopped after starting; journalctl -u $SERVICE says why; $GO_BACK"
     if (( REPAIR )); then
         echo "==> $NEW_VERSION is installed again and running. The version kept in $PREV is still there."
     else
