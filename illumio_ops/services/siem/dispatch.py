@@ -265,7 +265,8 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
         cur = store.get_cursor(conn, dest.id, source)
     if cur is None or (cur.pce_url, cur.org_id) != (pce.url, pce.org_id):
         # New, or counting another PCE's ids: what is stored now is history (spec §7) — start after it.
-        newest = sources.newest_id(ctx, source)
+        keeps = cur is not None and not sources.SOURCES[source].pce_bound
+        newest = cur.last_id if keeps and cur is not None else sources.newest_id(ctx, source)
         with ctx.db() as conn:
             store.start_cursor(conn, dest.id, source, pce_url=pce.url, org_id=pce.org_id, last_id=newest)
         return SourceRun(started=True)

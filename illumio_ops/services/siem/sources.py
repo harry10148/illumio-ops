@@ -36,6 +36,7 @@ from illumio_ops.services.eventsource import (
     newest_event_id,
 )
 from illumio_ops.services.hosts import display_names
+from illumio_ops.services.operator_log import OUTCOME_KEYS, action_key, entry_of
 from illumio_ops.services.reports.common import (
     DECISION_IN_SENTENCE_KEYS,
     DETECTOR_NAME_KEYS,
@@ -52,15 +53,16 @@ from illumio_ops.siem.mask import (
 )
 from illumio_ops.siem.records import Endpoint, SiemRecord
 from illumio_ops.store import alerts as alert_store
+from illumio_ops.store import operator_log as operator_store
 from illumio_ops.store.flowdb.analysis import LIVE
 from illumio_ops.store.flowdb.labels import label_sets
 from illumio_ops.store.siem import FLOW_SOURCES
 
 AUDIT, ALERTS, DETECTIONS, NEW_CONNECTIONS = "audit", "alerts", "detections", "new_connections"
-DETECTION_UPDATES = "detection_updates"
+DETECTION_UPDATES, OPERATIONS = "detection_updates", "operations"
 CURSOR_SOURCES: Mapping[SiemSource, tuple[str, ...]] = {
     SiemSource.AUDIT: (AUDIT,), SiemSource.FINDINGS: (ALERTS, DETECTIONS, DETECTION_UPDATES),
-    SiemSource.NEW_CONNECTIONS: (NEW_CONNECTIONS,)}
+    SiemSource.NEW_CONNECTIONS: (NEW_CONNECTIONS,), SiemSource.OPERATIONS: (OPERATIONS,)}
 _PROTO = {6: "TCP", 17: "UDP", 1: "ICMP"}
 
 
@@ -339,6 +341,34 @@ def _new_connections(ctx: AppContext, s: Settings, after: int, limit: int, dest:
     return out
 
 
+# ── operations on this product ───────────────────────────────────────────────
+
+_OUTCOME_SEVERITY = {"done": Severity.LOW, "refused": Severity.MEDIUM, "failed": Severity.MEDIUM}
+
+
+def _operations(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
+    with ctx.db() as conn:
+        rows = operator_store.after(conn, after, limit)
+    lang, fqdn = _lang(s), _pce_fqdn(s)
+    out = []
+    for e in map(entry_of, rows):
+        name = translate(lang, action_key(e.action))
+        facts: dict[str, Any] = {"action": e.action, "channel": e.channel, "target": e.target, "reason": e.reason,
+                                 "changes": [c.model_dump(mode="json") for c in e.changes]}
+        facts = {k: v for k, v in facts.items() if v not in (None, [], "")}
+        text = translate(lang, "siem_operation_summary", {
+            "actor": e.actor, "action": name, "outcome": translate(lang, OUTCOME_KEYS[e.outcome])})
+        user, ip = e.actor, e.source_ip
+        if dest.mask_pii:
+            text, facts = mask_text(text, [e.actor]), mask_facts(facts)
+            user, ip = REDACTED, None
+        out.append(SiemRecord(
+            kind="operation", record_id=e.id, time=e.at, signature=f"operation.{e.action}", name=name,
+            severity=_OUTCOME_SEVERITY[e.outcome], summary=text, src=Endpoint(ip=ip) if ip else None, decision=e.outcome,
+            user=user, facts=facts, pce_fqdn=fqdn))
+    return out
+
+
 # ── the registry ─────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -348,6 +378,7 @@ class Source:
     max_sql: str           # the newest id (a new cursor starts there); "" for audit (EventSource reads events)
     pending_sql: str       # records a cursor at ? has not sent yet (without a destination's decision filter)
     in_flow_store: bool
+    pce_bound: bool = True   # its records are one PCE's; the operator log goes on through a PCE switch
 
 
 SOURCES: Mapping[str, Source] = {
@@ -360,6 +391,8 @@ SOURCES: Mapping[str, Source] = {
     DETECTION_UPDATES: Source(DETECTION_UPDATES, _detection_updates, "SELECT COALESCE(MAX(id), 0) FROM detection_rises",
                               "SELECT COUNT(*) FROM detection_rises r JOIN detections d ON d.id = r.detection_id "
                               f"WHERE r.id > ? AND {LIVE}", True),
+    OPERATIONS: Source(OPERATIONS, _operations, "SELECT COALESCE(MAX(id), 0) FROM operator_log",
+                       "SELECT COUNT(*) FROM operator_log WHERE id > ?", False, pce_bound=False),
     NEW_CONNECTIONS: Source(NEW_CONNECTIONS, _new_connections, "SELECT COALESCE(MAX(id), 0) FROM new_connection_log",
                             "SELECT COUNT(*) FROM new_connection_log WHERE id > ?", True),
 }

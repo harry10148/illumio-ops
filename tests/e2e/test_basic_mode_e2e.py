@@ -70,7 +70,7 @@ def test_system_subnav_order(context, live_app):
     names = [n.strip() for n in page.locator(".subnav-item").all_inner_texts()]
     assert names[:3] == ["PCE connection", "Modes and data sources", "Lateral movement settings"]  # set up in this order
     groups = page.locator(".subnav-group")
-    assert [n.strip() for n in groups.nth(1).locator(".subnav-item").all_inner_texts()] == ["Background jobs", "Logs"]
+    assert [n.strip() for n in groups.nth(1).locator(".subnav-item").all_inner_texts()] == ["Background jobs", "Operator log", "Logs"]
     assert "Notification channels" not in names and "Report settings" not in names
 
 

@@ -11,7 +11,7 @@ from loguru import logger
 
 from illumio_ops.domain.values import SystemCheck
 from illumio_ops.pce.client import PceNotConfigured
-from illumio_ops.services import pce_health
+from illumio_ops.services import operator_log, pce_health
 from illumio_ops.services.alerts.dispatch import run_dispatch
 from illumio_ops.services.alerts.evaluate import (
     evaluate_events,
@@ -213,7 +213,7 @@ def _collector_jobs(ctx: AppContext) -> dict[str, Callable[[], None]]:
         evaluate_system(ctx, checks=[c for c in SystemCheck if c is not SystemCheck.PCE_HEALTH])
 
     def alerts_retention() -> None:
-        run_alert_retention(ctx)
+        run_steps(lambda: run_alert_retention(ctx), lambda: operator_log.run_retention(ctx))
 
     def alerts_dispatch() -> None:
         run_dispatch(ctx)

@@ -17,16 +17,18 @@ import { decisionWord } from "../../terms";
 
 type Source = SiemDestinationInput["sources"][number];
 type Decision = SiemDestinationInput["new_connection_decisions"][number];
-const SOURCES: Source[] = ["audit", "findings", "new_connections"];
+const SOURCES: Source[] = ["audit", "findings", "new_connections", "operations"];
 const SOURCE_KEYS: Record<Source, string> = {
   audit: "siem_src_audit", findings: "siem_src_findings", new_connections: "siem_src_new_connections",
+  operations: "siem_source_operations",
 };
 const SOURCE_HINT_KEYS: Record<Source, string> = {
   audit: "siem_src_audit_hint", findings: "siem_src_findings_hint", new_connections: "siem_src_new_connections_hint",
+  operations: "siem_source_operations_hint",
 };
 const CURSOR_KEYS: Record<string, string> = {
   audit: "siem_cursor_audit", alerts: "siem_cursor_alerts", detections: "siem_cursor_detections", detection_updates: "siem_cursor_detection_updates",
-  new_connections: "siem_cursor_new_connections",
+  new_connections: "siem_cursor_new_connections", operations: "siem_cursor_operations",
 };
 const STATE_KEYS: Record<SiemSourceStatus["state"], string> = {
   ok: "siem_state_ok", behind: "siem_state_behind", failing: "siem_state_failing", dlq_full: "siem_state_dlq_full",
@@ -63,7 +65,7 @@ function newId(): string {
 function blank(): SiemDestinationInput {
   return {
     id: newId(), name: "", enabled: true, transport: "tcp", format: "cef_pce", host: "", port: 514, framing: "lf",
-    verify_tls: true, hec_token: "", batch_size: 100, max_retries: 10, sources: ["audit"], new_connection_decisions: [],
+    verify_tls: true, hec_token: "", batch_size: 100, max_retries: 10, sources: ["audit", "operations"], new_connection_decisions: [],
     new_connection_internal_only: true, mask_pii: false,
   };
 }

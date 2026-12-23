@@ -17,7 +17,7 @@ from werkzeug.routing import Map, Rule
 from werkzeug.wrappers import Response as WerkzeugResponse
 
 from illumio_ops.services.context import AppContext
-from illumio_ops.web import security
+from illumio_ops.web import oplog, security
 from illumio_ops.web.auth import AdminUser, make_auth_blueprint, session_is_active
 from illumio_ops.web.contract import op_id_for_endpoint
 from illumio_ops.web.errors import api_error
@@ -40,6 +40,7 @@ from illumio_ops.web.routes import (
     system_collection,
     system_jobs,
     system_lateral,
+    system_operations,
     system_pce,
     system_security,
     system_tls,
@@ -89,6 +90,9 @@ def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = No
         name = ctx.settings.current().web.username
         return AdminUser(name) if user_id == name and session_is_active() else None
 
+    # 3b. The operator log: before the hooks below that can refuse a request, so a refusal is recorded too
+    oplog.install(app, ctx)
+
     # 4. CSRF
     app.config.update(
         WTF_CSRF_ENABLED=True,
@@ -124,6 +128,7 @@ def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = No
     app.register_blueprint(i18n_routes.bp)
     app.register_blueprint(system_pce.bp)
     app.register_blueprint(system_jobs.bp)
+    app.register_blueprint(system_operations.bp)
     app.register_blueprint(system_tls.make_blueprint(limiter))
     app.register_blueprint(system_security.bp)
     app.register_blueprint(system_collection.bp)

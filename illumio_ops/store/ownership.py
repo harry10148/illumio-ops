@@ -29,6 +29,7 @@ TABLE_OWNERS: dict[str, str] = {
     "alert_id_floor": "illumio_ops.store.alerts",
     "siem_cursor": "illumio_ops.store.siem",
     "siem_dlq": "illumio_ops.store.siem",
+    "operator_log": "illumio_ops.store.operator_log",
     "siem_stats": "illumio_ops.store.siem",
     "fleet_actions": "illumio_ops.store.fleet_actions",
     # data/flows.sqlite

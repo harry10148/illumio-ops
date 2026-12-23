@@ -15,6 +15,7 @@ import getpass
 import os
 import pwd
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ from illumio_ops.runtime import (
     StartupError,
     acquire_service_lock,
 )
+from illumio_ops.services import operator_log
+from illumio_ops.services.context import AppContext
 from illumio_ops.settings.secrets import (
     DEFAULT_ADMIN_PASSWORD,
     DEFAULT_ADMIN_USERNAME,
@@ -34,6 +37,7 @@ from illumio_ops.settings.secrets import (
     new_secret_key,
 )
 from illumio_ops.settings.store import SettingsInvalid, SettingsStore
+from illumio_ops.store.db import migrate
 
 EXIT_DATAERR = 65
 EXIT_NOINPUT = 66
@@ -55,6 +59,21 @@ def _init(paths: InstallPaths, port: int) -> int:
     print(f"Created {paths.settings_file} (port {port}).")
     print(f"Sign in as '{DEFAULT_ADMIN_USERNAME}' with the default password, then change it.")
     return 0
+
+
+def _recorded(paths: InstallPaths, store: SettingsStore, action: str, mutate: Callable[[dict[str, Any]], None]) -> None:
+    """Changes the settings and says so in the operator log, under the account that ran sudo or signed in."""
+    before = store.current()
+    after = store.update(before.revision, mutate)
+    actor = os.environ.get("SUDO_USER") or getpass.getuser()
+    ctx = AppContext(paths=paths, settings=store)
+    try:
+        with ctx.db() as conn:
+            migrate(conn)
+    except Exception as exc:  # noqa: BLE001 — a rescue must work with a database that does not
+        _err(f"The change is made, but could not be recorded in the operator log ({type(exc).__name__}).")
+        return
+    operator_log.record(ctx, action, actor=actor, channel="shell", changes=operator_log.settings_changes(before, after))
 
 
 def _load(store: SettingsStore) -> int | None:
@@ -89,7 +108,7 @@ def _reset_password(paths: InstallPaths) -> int:
     def mutate(d: dict[str, Any]) -> None:
         d["web"].update(password_hash=new_hash, secret_key=new_key, must_change_password=False)
 
-    store.update(store.current().revision, mutate)
+    _recorded(paths, store, "rescue.reset_password", mutate)
     print("Password changed. Everyone signed in before has been signed out.")
     return 0
 
@@ -103,7 +122,7 @@ def _clear_allowed_ips(paths: InstallPaths) -> int:
     if not before:
         print("No address restriction is set: sign-ins are accepted from any address. Nothing was changed.")
         return 0
-    store.update(store.current().revision, lambda d: d["web"].update(allowed_ips=[]))
+    _recorded(paths, store, "rescue.clear_allowed_ips", lambda d: d["web"].update(allowed_ips=[]))
     print("Sign-ins are accepted from any address again. The list was:")
     for entry in before:
         print(f"  {entry}")
@@ -124,7 +143,7 @@ def _reset_tls(paths: InstallPaths) -> int:
         d["web"]["tls"].update(enabled=True, mode="self_signed", cert_file="", key_file="", ciphers=None,
                                min_version="TLSv1.2")
 
-    store.update(store.current().revision, mutate)
+    _recorded(paths, store, "rescue.reset_tls", mutate)
     print(f"TLS was using {was}" + (", ciphers " + tls.ciphers if tls.ciphers else "") + f", {tls.min_version} or newer.")
     print("It now uses the self-signed certificate (made at the next start when missing), TLS 1.2 or newer and the "
           "default ciphers. The provided files were not touched. Import a certificate again in System › Certificate.")

@@ -10,6 +10,7 @@ from types import FrameType
 
 from loguru import logger
 
+from illumio_ops import __version__
 from illumio_ops.jobs.scheduler import build_scheduler
 from illumio_ops.paths import resolve_paths
 from illumio_ops.runtime import (
@@ -19,6 +20,7 @@ from illumio_ops.runtime import (
     prepare,
     write_back_settings_upgrade,
 )
+from illumio_ops.services import operator_log
 from illumio_ops.web.app import create_app
 from illumio_ops.web.ipallow import is_allowed
 from illumio_ops.web.server import serve
@@ -46,6 +48,8 @@ def cmd_serve(root: Path | None) -> int:
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
+    operator_log.record(rt.ctx, "service.start", actor="illumio-ops", channel="service",
+                        changes=[operator_log.Change(field="version", after=__version__)])
     app = create_app(rt.ctx, use_https=rt.ssl_ctx is not None)
     scheduler = build_scheduler(rt.ctx)
     rt.ctx.scheduler = scheduler  # settings pages reschedule through it

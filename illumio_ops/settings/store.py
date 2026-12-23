@@ -23,6 +23,7 @@ from typing import Any
 from loguru import logger
 from pydantic import ValidationError
 
+from illumio_ops.settings import watch
 from illumio_ops.settings.schema import Settings, default_settings
 from illumio_ops.settings.upgrade import (
     NewerSchema,
@@ -121,6 +122,7 @@ class SettingsStore:
             new = validate_settings(cand)
             self._write(new, replace=True)
             self._current = new  # the file now holds `new`: memory must follow it
+            watch.note(cur, new)
             self._say_upgrade()
             self._sync_dir()
             return new

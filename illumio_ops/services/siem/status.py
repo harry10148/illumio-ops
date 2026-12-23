@@ -16,7 +16,7 @@ from illumio_ops.services.siem import sources
 from illumio_ops.settings.schema import SiemDestination
 from illumio_ops.store import siem as store
 
-SourceName = Literal["audit", "alerts", "detections", "detection_updates", "new_connections"]
+SourceName = Literal["audit", "alerts", "detections", "detection_updates", "new_connections", "operations"]
 SourceState = Literal["ok", "behind", "failing", "dlq_full", "waiting", "needs_alert_mode", "baseline_building",
                       "off"]
 NEEDS_TRAFFIC = ("detections", "detection_updates", "new_connections")
@@ -122,7 +122,7 @@ def siem_status(ctx: AppContext, *, now: datetime | None = None) -> SiemStatusVi
         rows = []
         for source in sources.cursor_sources(d):
             cur = cursors.get((d.id, source))
-            if cur is not None and (cur.pce_url, cur.org_id) != (pce.url, pce.org_id):
+            if cur is not None and sources.SOURCES[source].pce_bound and (cur.pce_url, cur.org_id) != (pce.url, pce.org_id):
                 cur = None  # another PCE's: starts over on the next tick
             pending = sources.pending(ctx, source, cur.last_id, d) if cur is not None and on else None
             rows.append(SiemSourceStatus(

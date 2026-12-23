@@ -130,3 +130,16 @@ def test_reset_tls_goes_back_to_the_self_signed_certificate(tmp_path, capsys):
     assert (tls.enabled, tls.mode, tls.cert_file, tls.key_file, tls.ciphers, tls.min_version) == (
         True, "self_signed", "", "", None, "TLSv1.2")
     assert str(cert) in capsys.readouterr().out
+
+
+def test_a_rescue_change_is_in_the_operator_log(tmp_path, monkeypatch, capsys):
+    from illumio_ops.services import operator_log
+    from illumio_ops.store import operator_log as store
+    from tests.web.conftest import make_ctx
+    ctx = make_ctx(tmp_path, allowed_ips=["10.0.0.0/8"])
+    monkeypatch.setenv("SUDO_USER", "ann")
+    assert rescue.main(["clear-allowed-ips", "--root", str(ctx.paths.root)]) == 0
+    with ctx.db() as conn:
+        [e] = map(operator_log.entry_of, store.after(conn, 0, 10))
+    assert (e.action, e.actor, e.channel, e.outcome) == ("rescue.clear_allowed_ips", "ann", "shell", "done")
+    assert [(c.field, c.before, c.after) for c in e.changes] == [("web.allowed_ips", ["10.0.0.0/8"], [])]

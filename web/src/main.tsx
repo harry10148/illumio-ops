@@ -19,6 +19,7 @@ import "./pages/system/Collection";
 import "./pages/system/Lateral";
 import "./pages/system/Jobs";
 import "./pages/system/Logs";
+import "./pages/system/Operations";
 import "./pages/system/Tls";
 import "./pages/system/Security";
 import "./pages/system/Display";

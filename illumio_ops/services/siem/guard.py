@@ -20,8 +20,8 @@ def expiring(ctx: AppContext, source: str, count_after: CountAfter) -> dict[tupl
     pce = settings.pce
     dests = {d.id: d for d in settings.siem.destinations}
     with ctx.db() as conn:
-        cursors = [c for (_, s), c in store.cursors(conn).items()
-                   if s == source and (c.pce_url, c.org_id) == (pce.url, pce.org_id) and c.destination_id in dests]
+        cursors = [c for (_, s), c in store.cursors(conn).items() if s == source and c.destination_id in dests
+                   and (source == "operations" or (c.pce_url, c.org_id) == (pce.url, pce.org_id))]
     return {(c.destination_id, source): n for c in cursors if (n := count_after(c.last_id, dests[c.destination_id]))}
 
 

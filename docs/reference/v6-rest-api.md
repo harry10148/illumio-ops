@@ -10,7 +10,7 @@ verified_against:
 
 > 本頁由 `scripts/gen_api_reference.py` 從 API 契約產生，請勿手改。新增或修改操作後重新執行該腳本。
 
-這些是網頁介面自己使用的 API，共 124 個操作。每個操作的請求與回應欄位（JSON Schema）在
+這些是網頁介面自己使用的 API，共 125 個操作。每個操作的請求與回應欄位（JSON Schema）在
 `web/src/api/contracts.json`，以下只列操作、方法、路徑與模型名稱。
 
 ## 共通規則
@@ -223,6 +223,7 @@ The catalog's `entries` are the 12 report types this build can generate: `weekly
 | `system.lateral.known_delete` | DELETE | `/api/system/lateral/known/<int:mark_id>` | — | `KnownList` |
 | `system.lateral.update` | PUT | `/api/system/lateral` | `LateralUpdate` | `LateralView` |
 | `system.logs.query` | POST | `/api/system/logs/query` | `LogQuery` | `LogLines` |
+| `system.operations.list` | GET | `/api/system/operations` | — | `OperatorLog` |
 | `system.pce.get` | GET | `/api/system/pce` | — | `PceConnection` |
 | `system.pce.latest` | GET | `/api/system/pce/latest` | — | `LatestProbe` |
 | `system.pce.probe` | POST | `/api/system/pce/probe` | — | `ProbeRun` |

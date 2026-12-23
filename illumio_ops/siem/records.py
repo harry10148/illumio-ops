@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from illumio_ops.domain.values import Severity
 
-RecordKind = Literal["audit", "detection", "detection_update", "alert", "new_connection", "test"]
+RecordKind = Literal["audit", "detection", "detection_update", "alert", "new_connection", "operation", "test"]
 
 
 @dataclass(frozen=True)

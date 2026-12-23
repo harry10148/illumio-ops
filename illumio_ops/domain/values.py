@@ -448,6 +448,7 @@ class SiemSource(StrEnum):
     AUDIT = "audit"
     FINDINGS = "findings"
     NEW_CONNECTIONS = "new_connections"
+    OPERATIONS = "operations"  # what was done to this product itself: sign-ins, settings, writes to the PCE (6.28.0)
 
 
 _ENUMS: tuple[type[StrEnum], ...] = (

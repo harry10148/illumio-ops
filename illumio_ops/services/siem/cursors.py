@@ -5,7 +5,7 @@ between). A source taken away, a destination turned off or removed, or SIEM turn
 from __future__ import annotations
 
 from illumio_ops.services.context import AppContext
-from illumio_ops.services.siem.sources import cursor_sources, newest_id
+from illumio_ops.services.siem.sources import SOURCES, cursor_sources, newest_id
 from illumio_ops.store import siem as store
 
 
@@ -22,7 +22,7 @@ def place_new_cursors(ctx: AppContext) -> None:
         for source in keep[d.id]:
             cur = have.get((d.id, source))
             if cur is None or (cur.pce_url, cur.org_id) != (pce.url, pce.org_id):
-                last = newest_id(ctx, source)
+                last = cur.last_id if cur is not None and not SOURCES[source].pce_bound else newest_id(ctx, source)
                 with ctx.db() as conn:
                     store.start_cursor(conn, d.id, source, pce_url=pce.url, org_id=pce.org_id, last_id=last)
     with ctx.db() as conn:

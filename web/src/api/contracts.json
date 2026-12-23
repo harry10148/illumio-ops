@@ -39441,7 +39441,8 @@
             "enum": [
               "audit",
               "findings",
-              "new_connections"
+              "new_connections",
+              "operations"
             ],
             "title": "SiemSource",
             "type": "string"
@@ -40058,7 +40059,8 @@
             "enum": [
               "audit",
               "findings",
-              "new_connections"
+              "new_connections",
+              "operations"
             ],
             "title": "SiemSource",
             "type": "string"
@@ -40269,7 +40271,8 @@
             "enum": [
               "audit",
               "findings",
-              "new_connections"
+              "new_connections",
+              "operations"
             ],
             "title": "SiemSource",
             "type": "string"
@@ -40481,7 +40484,8 @@
             "enum": [
               "audit",
               "findings",
-              "new_connections"
+              "new_connections",
+              "operations"
             ],
             "title": "SiemSource",
             "type": "string"
@@ -40717,7 +40721,8 @@
                   "alerts",
                   "detections",
                   "detection_updates",
-                  "new_connections"
+                  "new_connections",
+                  "operations"
                 ],
                 "title": "Source",
                 "type": "string"
@@ -45480,6 +45485,173 @@
           "truncated"
         ],
         "title": "LogLines",
+        "type": "object"
+      }
+    },
+    "system.operations.list": {
+      "method": "GET",
+      "path": "/api/system/operations",
+      "request_schema": null,
+      "response_schema": {
+        "$defs": {
+          "Change": {
+            "properties": {
+              "after": {
+                "default": null,
+                "title": "After"
+              },
+              "before": {
+                "default": null,
+                "title": "Before"
+              },
+              "field": {
+                "title": "Field",
+                "type": "string"
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "Change",
+            "type": "object"
+          },
+          "OperatorEntry": {
+            "properties": {
+              "action": {
+                "title": "Action",
+                "type": "string"
+              },
+              "action_key": {
+                "title": "Action Key",
+                "type": "string"
+              },
+              "actor": {
+                "title": "Actor",
+                "type": "string"
+              },
+              "at": {
+                "format": "date-time",
+                "title": "At",
+                "type": "string"
+              },
+              "changes": {
+                "items": {
+                  "$ref": "#/$defs/Change"
+                },
+                "title": "Changes",
+                "type": "array"
+              },
+              "changes_cut": {
+                "title": "Changes Cut",
+                "type": "boolean"
+              },
+              "channel": {
+                "enum": [
+                  "web",
+                  "shell",
+                  "service"
+                ],
+                "title": "Channel",
+                "type": "string"
+              },
+              "id": {
+                "title": "Id",
+                "type": "integer"
+              },
+              "outcome": {
+                "enum": [
+                  "done",
+                  "refused",
+                  "failed"
+                ],
+                "title": "Outcome",
+                "type": "string"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Reason"
+              },
+              "source_ip": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Source Ip"
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Target"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "actor",
+              "channel",
+              "source_ip",
+              "action",
+              "action_key",
+              "target",
+              "outcome",
+              "reason",
+              "changes",
+              "changes_cut"
+            ],
+            "title": "OperatorEntry",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/OperatorEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kept_days": {
+            "title": "Kept Days",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "kept_days"
+        ],
+        "title": "OperatorLog",
         "type": "object"
       }
     },
@@ -52460,7 +52632,8 @@
     "SiemSource": [
       "audit",
       "findings",
-      "new_connections"
+      "new_connections",
+      "operations"
     ],
     "SiemTransport": [
       "hec",
