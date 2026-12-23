@@ -329,10 +329,11 @@ def record(ctx: AppContext, action: str, *, actor: str, channel: Channel = "web"
                      outcome, type(exc).__name__)
 
 
-# The user and password a URL may carry: up to the last @ before its path. A value that is a URL may hold any character
-# there, a quote or a space too; one inside a sentence ends at the first space.
-_URL_LOGIN = re.compile(r"^(\s*\w[\w+.-]*://)[^/?#]*@")
-_LOGIN_IN_TEXT = re.compile(r"(\w://)[^/?#\s]*@")
+# The user and password a URL may carry: up to the last @ before its path. What follows a colon and is no port is a
+# password, typed with a character that should have been escaped (/, ? or #): then up to the last @ of all. A value that
+# is a URL may hold any character there, a quote or a space too; one inside a sentence ends at the first space.
+_URL_LOGIN = re.compile(r"^(\s*\w[\w+.-]*://)(?:[^/?#]*|[^/@]*?:(?!\d+(?:[/?#]|$)).*)@", re.DOTALL)
+_LOGIN_IN_TEXT = re.compile(r"(\w://)(?:[^/?#\s]*|[^/@\s]*?:(?!\d+(?:[/?#\s]|$))\S*)@")
 
 
 def _without_logins(value: Any) -> Any:

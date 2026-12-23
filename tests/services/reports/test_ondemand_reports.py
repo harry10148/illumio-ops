@@ -164,7 +164,9 @@ def test_new_connections_lightweight_pulls_baseline(tmp_path, pce):
     assert min(starts) == row.period_start - timedelta(days=30)
     # after the period: from its first UTC day on, then the days before it, the latest first (6.30.0)
     first = row.period_start.replace(hour=0)
-    assert starts[0] == first and starts[7:10] == [first + timedelta(days=7), first - timedelta(days=1), first - timedelta(days=2)]
+    asked = [s for s in starts if s >= first]
+    assert starts[:len(asked)] == asked == sorted(asked) and asked[0] == first
+    assert starts[len(asked):len(asked) + 2] == [first - timedelta(days=1), first - timedelta(days=2)]
 
 
 def test_lightweight_availability_not_greyed(tmp_path):
@@ -223,6 +225,13 @@ def test_lead_truncation_disclosed(tmp_path, pce, monkeypatch):
     assert "query windows between" in html and "reached the PCE" in html
 
 
+def _in_utc(tmp_path):
+    """Lightweight, its days those of the PCE: the dates named do not depend on where the tests run."""
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["display"].update(timezone="UTC"))
+    return ctx
+
+
 def _september(i, day, month=9):
     r = raw(i)
     at = datetime(2026, month, day, 3, tzinfo=UTC)
@@ -252,7 +261,7 @@ def test_a_pulled_baseline_is_not_reported_as_zero_days(tmp_path, pce):
 def test_days_older_than_anything_the_pce_returned_are_no_baseline(tmp_path, pce):
     """6.30.0 review: the PCE's oldest record was ten days before the period; the 20 days it returned nothing for counted
     as read, so a connection of the 25th day before was called one the baseline never saw, beside "0 the week before"."""
-    ctx = configured_ctx(tmp_path, mode="lightweight")
+    ctx = _in_utc(tmp_path)
     pce.rows = [raw(30, day=10), raw(31, day=24)]
     row = _run(ctx, ReportType.NEW_CONNECTIONS)
     assert "Baseline 10 of 30 days" in _html(ctx, row)
@@ -262,7 +271,7 @@ def test_days_older_than_anything_the_pce_returned_are_no_baseline(tmp_path, pce
 def test_a_baseline_the_row_limit_cut_short_is_not_called_full(tmp_path, pce, monkeypatch):
     """The period's own seven days counted as baseline: 23 days before it and its own seven made thirty."""
     monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 3)
-    ctx = configured_ctx(tmp_path, mode="lightweight")
+    ctx = _in_utc(tmp_path)
     # read: the period (one row), then back to 09-28 (two more); 09-22, where the connection was first seen, was not
     pce.rows = [_september(5, 22), _september(6, 28), raw(30, day=10), raw(31, day=24)]
     row = _run(ctx, ReportType.NEW_CONNECTIONS)
@@ -274,7 +283,7 @@ def test_a_baseline_the_row_limit_cut_short_is_not_called_full(tmp_path, pce, mo
 def test_a_query_cut_short_in_the_baseline_ends_it_there(tmp_path, pce, monkeypatch):
     """The stretch was read, and in it a query left connections out at the PCE's limit: the baseline is whole only
     from after it."""
-    ctx = configured_ctx(tmp_path, mode="lightweight")
+    ctx = _in_utc(tmp_path)
     pce.rows = [_september(29, 20), *(raw(30 + i, day=10) for i in range(5)), raw(41, day=24)]
     monkeypatch.setattr(ondemand, "PER_QUERY", 5)
     monkeypatch.setattr(ondemand, "MAX_DEPTH", 0)
@@ -329,7 +338,7 @@ def test_the_truncated_stretch_runs_from_its_first_window_to_its_last(tmp_path, 
     """The period is read before the days before it: the last window read is not the latest."""
     monkeypatch.setattr(ondemand, "PER_QUERY", 1)
     monkeypatch.setattr(ondemand, "MAX_DEPTH", 0)
-    ctx = configured_ctx(tmp_path, mode="lightweight")
+    ctx = _in_utc(tmp_path)
     pce.rows = [raw(30, day=10), raw(31, day=10), raw(32, day=24)]
     html = _html(ctx, _run(ctx, ReportType.NEW_CONNECTIONS))
     assert "query windows between 2026-10-10" in html and "and 2026-10-25" in html

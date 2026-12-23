@@ -295,7 +295,17 @@ def test_a_user_and_password_in_a_url_are_never_in_an_entry(ctx, login):
     assert "HUNTER2" not in e.model_dump_json()
 
 
+@pytest.mark.parametrize("mark", ["#", "?", "/"])
+def test_a_password_that_should_have_been_escaped_is_not_in_an_entry_either(ctx, mark):
+    url = f"https://ann:x{mark}HUNTER2@pce.example:8443/a"
+    for after in (url, f"moved to {url} today"):
+        operator_log.record(ctx, "system.pce.update", actor="a", changes=[operator_log.Change(field="pce.url", after=after)])
+        kept = entries(ctx, "system.pce.update")[-1].changes[0].after
+        assert "HUNTER2" not in kept and "https://pce.example:8443/a" in kept
+
+
 def test_what_is_not_a_login_is_kept(ctx):
-    for said in ("see https://a.example then ask b@c.example", "https://other.example/?next=x@pce.example", "ann@example.com"):
+    for said in ("see https://a.example then ask b@c.example", "https://other.example/?next=x@pce.example", "ann@example.com",
+                 "https://other.example:8443?next=x@pce.example", "at https://other.example:8443 ask b@c.example"):
         operator_log.record(ctx, "alerts.mark_known", actor="a", changes=[operator_log.Change(field="reason", after=[said])])
         assert entries(ctx, "alerts.mark_known")[-1].changes[0].after == [said]
