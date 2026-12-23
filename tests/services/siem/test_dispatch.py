@@ -340,3 +340,18 @@ def test_one_that_does_not_answer_goes_after_those_that_do(ctx):
     order.clear()
     run_siem(ctx, now=datetime.now(UTC), transport_factory=factory, clock=lambda: now[0])
     assert order == ["up", "up", "down"]
+
+
+def test_a_record_the_receiver_breaks_on_is_found_inside_its_batch(ctx):
+    """A 500 for the whole POST: the first record of the batch must not be the one that is set aside."""
+    run(ctx, FakeTransport())
+    add_events(ctx, range(1, 7))
+    sent = []
+    for _ in range(12):  # max_retries is 3
+        t = Gathering(lambda line: http_error(500) if "events/e4" in line else None)
+        run(ctx, t)
+        sent += sent_ids(t)
+    assert sorted(set(sent)) == ["1", "2", "3", "5", "6"]
+    with ctx.db() as conn:
+        [dead] = store.dlq_page(conn, destination_id=DEST, limit=10, offset=0)
+    assert dead.external_id == "audit:4"

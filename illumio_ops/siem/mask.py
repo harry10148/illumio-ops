@@ -154,7 +154,7 @@ def _redact_people(node: Any) -> Any:
     if isinstance(node, list):
         return [_redact_people(x) for x in node]
     if isinstance(node, str):
-        return mask_text(node, [])
+        return mask_text(mask_path(node), [])
     return node
 
 
@@ -164,7 +164,21 @@ def is_person(subject: str) -> bool:
 
 
 # A program's path names whose it is: C:\\Users\\alice\\x.exe, /home/alice/x
-_HOME = re.compile(r"(?i)((?:[a-z]:)?[\\/](?:users|home|documents and settings)[\\/])[^\\/\"',;]+(?=[\\/])")
+_HOMES = r"(?i)((?:[a-z]:)?[\\/](?:users|home|documents and settings)[\\/])"
+_HOME = re.compile(_HOMES + r"[^\\/\"',;]+(?=[\\/])")       # within a sentence
+_WHOLE_HOME = re.compile(_HOMES + r"([^\\/]+)(?=[\\/]|$)")   # a value that is a path: whatever the name holds
+
+
+def home_users(node: Any) -> list[str]:
+    """The users named by every path in a value, at any depth (to take them out of a sentence that holds one)."""
+    if isinstance(node, str):
+        return [m.group(2) for m in _WHOLE_HOME.finditer(node)]
+    parts = node.values() if isinstance(node, dict) else node if isinstance(node, list | tuple) else ()
+    return [name for part in parts for name in home_users(part)]
+
+
+def mask_path(text: str) -> str:
+    return _WHOLE_HOME.sub(lambda m: m.group(1) + REDACTED, text)
 
 
 def mask_text(text: str, people: list[str]) -> str:

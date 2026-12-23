@@ -197,10 +197,11 @@ def test_mask_redacts_user_resource_and_nested_before_after():
 @pytest.mark.parametrize(("path", "masked"), [
     (r"C:\Users\alice\AppData\psexec.exe", r"C:\Users\[REDACTED]\AppData\psexec.exe"),
     ("/home/alice/bin/nmap", "/home/[REDACTED]/bin/nmap"), (r"C:\Windows\System32\svchost.exe", r"C:\Windows\System32\svchost.exe"),
-    ("sshd", "sshd")])
+    ("sshd", "sshd"), (r"C:\Users\O'Brien, Ann\x.exe", r"C:\Users\[REDACTED]\x.exe"), ("/home/alice", "/home/[REDACTED]")])
 def test_a_programs_path_does_not_name_its_user(path, masked):
-    from illumio_ops.siem.mask import mask_facts, mask_text
-    assert mask_text(path, []) == masked and mask_facts({"process": path, "x": [path]}) == {"process": masked, "x": [masked]}
+    from illumio_ops.siem.mask import home_users, mask_facts, mask_path, mask_text
+    assert mask_path(path) == masked and mask_facts({"process": path, "x": [path]}) == {"process": masked, "x": [masked]}
+    assert mask_text(f"ran {path} at night", home_users({"process": path})) == f"ran {masked} at night"
 
 
 def test_a_directory_principal_is_masked():

@@ -14,7 +14,7 @@ from illumio_ops.pce.client import PceClient, client_from_settings
 from illumio_ops.pce.rate_limit import RateLimiter
 from illumio_ops.settings.schema import Settings
 
-AREA_ORDER = ("events", "alerts", "reports")
+AREA_ORDER = ("events", "alerts", "reports", "siem")
 EXIT_CODES = (
     "0 nothing inconsistent and every area ran",
     "1 at least one inconsistent finding",

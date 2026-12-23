@@ -1,4 +1,5 @@
 """python -m illumio_ops.crosscheck {events|alerts|reports|all} --out DIR [--days N] [--margin-minutes M] [--root PATH]
+python -m illumio_ops.crosscheck siem --received FILE [--destination NAME] --out DIR ...
 
 Runs beside the service: it takes no service lock, opens the databases read-only and creates nothing but --out.
 Each area runs on its own: one that fails (the PCE unreachable, an unexpected error) becomes one unchecked finding
@@ -22,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from illumio_ops import __version__
-from illumio_ops.crosscheck import alerts, events, io, reports
+from illumio_ops.crosscheck import alerts, events, io, reports, siem
 from illumio_ops.crosscheck.model import STATUSES, Finding, Run
 from illumio_ops.paths import resolve_paths
 from illumio_ops.pce.client import (
@@ -40,7 +41,7 @@ EXIT_INCONSISTENT = 1
 EXIT_CANNOT_RUN = 2
 EXIT_AREA_FAILED = 3
 DAYS_MIN, DAYS_MAX = 1, 90
-AREAS = ("events", "alerts", "reports")
+AREAS = ("events", "alerts", "reports")  # what "all" runs: siem needs a file exported from the SIEM
 
 
 def _not_implemented(area: str) -> Callable[[Run], list[Finding]]:
@@ -54,6 +55,7 @@ CHECKS: dict[str, Callable[[Run], list[Finding]]] = {area: _not_implemented(area
 CHECKS["events"] = events.check
 CHECKS["alerts"] = alerts.check
 CHECKS["reports"] = reports.check
+CHECKS["siem"] = siem.check
 
 
 def _days(raw: str) -> int:
@@ -79,11 +81,13 @@ def _minutes(raw: str) -> int:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m illumio_ops.crosscheck",
                                  description="Compare events, event-rule alerts and report numbers with the PCE.")
-    ap.add_argument("command", choices=(*AREAS, "all"))
+    ap.add_argument("command", choices=(*AREAS, "siem", "all"))
     ap.add_argument("--days", type=_days, default=7, help=f"length of the period ({DAYS_MIN}–{DAYS_MAX}, default 7)")
     ap.add_argument("--margin-minutes", type=_minutes, default=30,
                     help="the period ends this long before now, for late-arriving PCE data (default 30)")
     ap.add_argument("--out", type=Path, required=True, help="output directory (created when missing)")
+    ap.add_argument("--received", type=Path, default=None, help="siem: the records exported from the SIEM, one a line")
+    ap.add_argument("--destination", default=None, help="siem: the destination's name, when there are several")
     ap.add_argument("--root", type=Path, default=None, help="install root (default: as the service resolves it)")
     return ap.parse_args(argv)
 
@@ -120,6 +124,8 @@ def _failure(exc: Exception) -> str:
         return f"{name}: the PCE cannot be reached ({exc.kind})"
     if isinstance(exc, PceBudgetExhausted):
         return f"{name}: no PCE request budget left"
+    if isinstance(exc, siem.NoReceivedFile | FileNotFoundError):
+        return f"{name}: {exc}"
     if isinstance(exc, events.EventsUnavailable | sqlite3.Error):
         return f"{name}: {exc}"
     return name
@@ -154,7 +160,8 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None,
     started = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
     start, end = period(started, args.days, args.margin_minutes)
     areas = AREAS if args.command == "all" else (args.command,)
-    run = Run(paths=paths, settings=settings, pce=client, start=start, end=end, now=started)
+    run = Run(paths=paths, settings=settings, pce=client, start=start, end=end, now=started,
+              cache={siem.RECEIVED: args.received, siem.DESTINATION: args.destination})
     try:
         findings, failed = _run_areas(run, areas)
     finally:

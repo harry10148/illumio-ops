@@ -337,10 +337,13 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
             except OSError as exc:
                 whole = exc
         if whole is not None:
-            if transport.batches and not transport.each and (permanent(whole) or shut_out(whole)):
-                transport.each = True  # refused as a whole: once more, one by one, to learn which record it is
-                continue
             first = next(r for r in records if r.record_id in payloads)
+            # Refused as a whole, or for the last time before its first record would be taken for the one at fault:
+            # once more, one by one, to learn which it is.
+            last_try = cur.head_id == first.record_id and cur.head_attempts + 1 >= dest.max_retries
+            if transport.batches and not transport.each and (last_try or permanent(whole) or shut_out(whole)):
+                transport.each = True
+                continue
             failure = (first, f"delivery_unconfirmed: {whole}")
             consumed = max([last, *(r.record_id for r in records if r.record_id < first.record_id)])
             sent = 0

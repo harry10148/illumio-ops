@@ -122,9 +122,28 @@ labels 在 `cs1`／`cs2`（JSON 的 `src_labels`／`dst_labels`）。例如 dev 
 
 偵測主機上近期的竄改或 VEN 事件：VEN 產生的稽核事件（例如 `agent.tampering`）在 CEF 的 `duser` 是主機名稱，可以和偵測的 `shost` 對起來；Workload href 在偵測的 `cs3` 與稽核事件 `cs4`（notifications JSON）裡。
 
+### 產品自己的操作紀錄
+
+目的地勾選「操作紀錄」後，誰登入（含失敗）、改了什麼設定、對 PCE 做了什麼都會送出：`kind` 是 `operation`，Signature ID 是 `operation.<操作>`（例如 `operation.auth.login`、`operation.alert_rules.update`、`operation.quarantine.apply`），`suser` 是帳號，`src` 是來源位址，`act` 是結果（`done`、`refused`、`failed`），`cs5` 的 `changes` 是改變前後的值（密碼與金鑰只寫已變更）。建議至少對這幾種建規則：
+
+- 登入失敗：`cat:illumio_ops_operation AND event_class_id:operation.auth.login AND act:refused`
+- 告警規則、通知通道或 SIEM 設定被改：`operation.alert_rules.*`、`operation.system.channels.update`、`operation.siem.settings.update`
+
+### 確認 SIEM 真的收到
+
+「已送出」是交給對方了，不代表對方有解析或留下。從 SIEM 匯出一段期間收到的紀錄（每行含 `externalId` 或 `event_href` 即可，任何格式），在安裝主機執行：
+
+```
+sudo -u illumio-ops env PYTHONPATH=/opt/illumio-ops /opt/illumio-ops/python/bin/python3 -m illumio_ops.crosscheck \
+  siem --received received.txt --days 7 --out /tmp/siem-check
+```
+
+結果逐種列出送了幾筆、收到幾筆、少了哪些。Graylog 可用原始碼裡的 `scripts/received_from_graylog.py` 匯出。
+
 ## 4. 注意
 
 - labels 是流量發生當時的 labels（新連線事件記錄的是那時的 label set）。
+- 新連線在記錄後 15 分鐘才送：NetFlow 等設備會把回程也回報成一條連線，要等另一半到了才分得出方向。
 - 新連線只看 port 小於 49152 的服務（動態 port 是用戶端或 RPC 端點，不是新服務）。
 - 「排除公網位址」（預設勾選）：任一端是公網位址或多播位址（送給一群設備，不是一台主機）、且不是 PCE 上 Workload 的新連線不送，只留東西向；網際網路對防火牆公網位址的掃描不會灌進 SIEM。主機本身用公網位址編號的環境，PCE 上有 Workload 的那一端仍算內部。要看南北向的新連線就取消勾選。
 - 偵測照常評估所有連線，橫向移動頁看得到網際網路來源與連到外部的偵測。橫向移動告警規則的「排除」預設勾選「公網位址」：所有來源都是公網位址，或所有目標都是公網位址的偵測不發告警（不是 Workload 的多播位址也算在內），所以也不會以告警送進 SIEM。「排除」還可以加 Label、位址或網段，以及 PCE 上的 IP List（每次清冊同步時一併更新；PCE 上已刪除的 IP List 不再符合任何位址；某次讀取失敗時，到下次讀到之前 IP List 暫不符合任何位址，寧可多發告警）。送到 SIEM 的「偵測」來源不套用告警規則，所有偵測都會送。

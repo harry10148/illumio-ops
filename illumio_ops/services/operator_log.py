@@ -274,6 +274,8 @@ def _network(source_ip: str | None) -> str:
         ip = ipaddress.ip_address(source_ip or "")
     except ValueError:
         return str(source_ip)
+    if ip.version == 6 and ip.ipv4_mapped is not None:  # every IPv4 client of a listener on both looks like one /64
+        ip = ip.ipv4_mapped
     return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
 
 

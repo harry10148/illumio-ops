@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.28.0] - 2026-12-23
+
+### Added
+
+- Operator log (System › Operator log): who signed in and from where, failed sign-ins, every setting changed with what it
+  was and is, writes to the PCE, deletions and files taken out. Kept 400 days; nothing in the product changes or deletes
+  an entry. The rescue commands and the service's starts are in it. A SIEM destination can take it (`operation.*`).
+- SIEM: a detection already sent that rises in severity is sent as a `detection_update` line.
+- SIEM: detections and alerts carry the source and destination address, the account (`suser`), the program (`sproc`), the
+  built-in rule's fixed name (`rule_key`) and a link to the product.
+- `python -m illumio_ops.crosscheck siem` compares what was sent with what the SIEM received, from a file exported there.
+- An alert when a background job does not end.
+
+### Changed
+
+- SIEM lines hold to one list of fields. Each is read back before it is sent, and one that does not hold goes to the DLQ
+  with the reason. Control characters are replaced, every field has a limit, a JSON field stays whole, and what was
+  shortened is named on the line.
+- SIEM: `shost` is only ever a host. For alerts it held the rule, the event type or a detection's key, and for account
+  detections the account.
+- SIEM: new connections are sent 15 minutes after they are recorded. Until then a reply reported as a connection of its own
+  could go out with its ends the wrong way round.
+- Splunk HEC takes a batch in one request.
+
+### Fixed
+
+- A SIEM destination that did not answer kept the ones after it from getting anything, while they read as up to date.
+- With the application database locked or its disk full no background job ran, the alerts among them.
+- A damaged database made the service restart every ten seconds. It now stops and says what to do.
+- After going back to a previous version, SIEM forwarding and event rules could skip what was collected next.
+- SIEM destinations with an IPv6 address.
+- A line break in a logged name could make up a log entry.
+- Masked SIEM destinations got the user in a program's path and the names of directory principals; and had the event type and
+  the rule taken out of alerts.
+- Installing the same version again left no version to go back to.
+
 ## [6.27.0] - 2026-12-23
 
 ### Added

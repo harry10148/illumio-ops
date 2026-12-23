@@ -83,8 +83,10 @@ def test_strangers_cannot_fill_the_log_nor_hide_one_another(ctx):
     for i in range(500):  # an IPv6 user changing address within its own network
         operator_log.record(ctx, "auth.login", actor="?", source_ip=f"2001:db8:1:2::{i:x}", outcome="refused", stranger=True)
     operator_log.record(ctx, "auth.login", actor="?", source_ip="10.0.0.9", outcome="refused", stranger=True)
-    assert [e.source_ip for e in entries(ctx)][-1] == "10.0.0.9"
-    assert len(entries(ctx)) == operator_log.STRANGERS_PER_ADDRESS + 1
+    for i in range(20):  # IPv4 clients of a listener on both families: one by one, not all as one network
+        operator_log.record(ctx, "auth.login", actor="?", source_ip=f"::ffff:10.9.0.{i}", outcome="refused", stranger=True)
+    assert sum((e.source_ip or "").startswith("::ffff:") for e in entries(ctx)) == 20
+    assert len(entries(ctx)) == operator_log.STRANGERS_PER_ADDRESS + 21
     operator_log.say_suppressed(ctx)
     operator_log.say_suppressed(ctx)  # once
     [e] = entries(ctx, "auth.flood")
@@ -241,7 +243,7 @@ def test_the_siem_gets_them_as_operations_across_a_pce_switch(ctx, mask):
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["pce"].update(url="https://other.test:8443"))
     operator_log.record(ctx, "system.pce.update", actor="ann@example.com", source_ip="10.1.1.1",
                         changes=[operator_log.Change(field="pce.url", before="a", after="b"),
-                                 operator_log.Change(field="web.rules[Ann's rule]", before=True, after=False)])
+                                 operator_log.Change(field="web.rules[Ann's [x] rule].on", before=True, after=False)])
     t = FakeTransport()
     run_siem(ctx, transport_factory=lambda d: t)  # the cursor follows the switch where it is
     run_siem(ctx, transport_factory=lambda d: t)
@@ -249,6 +251,6 @@ def test_the_siem_gets_them_as_operations_across_a_pce_switch(ctx, mask):
     assert (line["kind"], line["signature"], line["decision"]) == ("operation", "operation.system.pce.update", "done")
     shown = "[REDACTED]" if mask else None
     assert line["facts"]["changes"] == [{"field": "pce.url", "before": shown or "a", "after": shown or "b"},
-                                        {"field": "web.rules[]" if mask else "web.rules[Ann's rule]", "before": True, "after": False}]
+                                        {"field": "web.rules[].on" if mask else "web.rules[Ann's [x] rule].on", "before": True, "after": False}]
     assert (line["user"], line.get("src_ip")) == (("[REDACTED]", None) if mask else ("ann@example.com", "10.1.1.1"))
     assert any(x in t.lines[0] for x in ("ann@", "Ann's")) is not mask

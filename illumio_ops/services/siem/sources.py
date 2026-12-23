@@ -48,9 +48,11 @@ from illumio_ops.services.reports.common import (
 from illumio_ops.settings.schema import Settings, SiemDestination
 from illumio_ops.siem.mask import (
     REDACTED,
+    home_users,
     is_person,
     mask_event,
     mask_facts,
+    mask_path,
     mask_text,
     people_in,
 )
@@ -167,7 +169,7 @@ def _one(value: Any) -> str | None:
 
 def _program(found: Mapping[str, Any], dest: SiemDestination) -> str | None:
     name = _one(found.get("process"))
-    return mask_text(name, []) if name and dest.mask_pii else name
+    return mask_path(name) if name and dest.mask_pii else name
 
 
 def _link(s: Settings, path: str) -> str | None:
@@ -212,7 +214,7 @@ def _alerts(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDest
         facts: dict[str, Any] = {"rule_id": r["rule_id"], "rule_key": r["pack_key"], "subject": v.subject_key,
                                  "late": v.late, **dict(v.facts), **_said(p), **hosts.facts}
         if dest.mask_pii:
-            people = [*people_in(dict(p)), *people_in(dict(v.facts)), *([user] if user else [])]
+            people = [*people_in(dict(p)), *people_in(dict(v.facts)), *home_users(dict(p)), *([user] if user else [])]
             text, facts = mask_text(text, people), mask_facts(facts)
             facts["subject"] = mask_text(v.subject_key, people)
             user = REDACTED if user else None
@@ -280,7 +282,7 @@ def _detection_records(ctx: AppContext, s: Settings, rows: Sequence[sqlite3.Row]
                  "critical_asset": bool(r["critical_asset"]), "late": bool(r["late"]), **found, **hosts.facts,
                  **({"severity_from": r["severity_from"]} if rise else {})}
         if dest.mask_pii:
-            people = [*people_in(found), *([user] if user else []), *([subject] if is_person(subject) else [])]
+            people = [*people_in(found), *home_users(found), *([user] if user else []), *([subject] if is_person(subject) else [])]
             text, facts = mask_text(text, people), mask_facts(facts)
             user = REDACTED if user else None
         out.append(SiemRecord(
@@ -376,8 +378,8 @@ _OUTCOME_SEVERITY = {"done": Severity.LOW, "refused": Severity.MEDIUM, "failed":
 def _masked(c: Change) -> dict[str, Any]:
     def value(v: Any) -> Any:
         return v if v is None or isinstance(v, bool | int | float) else REDACTED
-    # A list's item is named by its name, which can be a person's
-    return {"field": re.sub(r"\[[^\]]*\]", "[]", c.field), "before": value(c.before), "after": value(c.after)}
+    # A list's item is named by its name, which can be a person's, and can hold brackets: all of it goes
+    return {"field": re.sub(r"\[.*\]", "[]", c.field), "before": value(c.before), "after": value(c.after)}
 
 
 def _operations(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
