@@ -257,7 +257,7 @@ __ROOMS__
 CONSOLE_PALETTE: dict[str, str] = dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})", _CSS.split(":root", 1)[1].split("}", 1)[0]))
 
 # The room a chapter's title may ask for, in steps (px): a rule each, as a report page carries no inline style.
-ROOMS = tuple(range(160, 481, 40))
+ROOMS = tuple(range(140, 561, 20))
 EXTRA_CSS = _CSS.replace("__AFTER_CAP__", str(PRINT_ROW_CAP + 1)).replace("__ROOMS__", "\n".join(
     f'  body:not([data-short]) .chapter[data-room="{px}"]::before {{ height: {px}px; margin-bottom: -{px}px; }}' for px in ROOMS))
 LONG_TABLE_ROWS = 15
@@ -707,10 +707,13 @@ def _section_body(s: Section, names: dict[int, str], tz: tzinfo | None, lang: La
 _PAPER_WIDTH = 690  # px, A4 inside its margins
 
 
+def _width(text: str) -> float:
+    """A printed text's width, near enough (8pt type: a Chinese character is as wide as two others)."""
+    return sum(10.7 if east_asian_width(c) in "WF" else 5.6 for c in text)
+
+
 def _lines(text: str, width: float) -> int:
-    """How many printed lines a text takes in a column this wide, near enough (8pt type: a Chinese character is as wide
-    as two others)."""
-    return max(1, math.ceil(sum(10.7 if east_asian_width(c) in "WF" else 5.6 for c in text) / max(width, 1)))
+    return max(1, math.ceil(_width(text) / max(width, 1)))
 
 
 def _own_rows(t: TableBlock) -> int | None:
@@ -720,10 +723,14 @@ def _own_rows(t: TableBlock) -> int | None:
 
 
 def _table_height(t: TableBlock, width: float) -> int:
-    """A table on paper: its rows there, and what is said above them."""
-    column = width / len(t.columns) - 12
-    return (15 * _lines(t.limit_note, width) + 10 if t.limit_note else 0) + sum(
-        15 * max(_lines(str(v), column) for v in row) + 5 for row in t.rows[:_own_rows(t)][:PRINT_ROW_CAP])
+    """A table on paper: its header, its rows there, and what is said above them. A column is as wide as its longest
+    text, and a table too wide for the page narrows its columns alike."""
+    rows = [[str(v) for v in row] for row in t.rows[:_own_rows(t)][:PRINT_ROW_CAP]]
+    longest = [max(_width(v) for v in column) + 12 for column in zip(*rows, [c.label for c in t.columns], strict=True)]
+    narrowed = min(1.0, width / sum(longest))
+    columns = [w * narrowed - 12 for w in longest]
+    heights = (max(_lines(v, w) for v, w in zip(row, columns, strict=True)) for row in ([c.label for c in t.columns], *rows))
+    return (15 * _lines(t.limit_note, width) + 20 if t.limit_note else 0) + sum(15 * n + 5 for n in heights)
 
 
 def _room_step(px: int) -> str:
@@ -737,14 +744,14 @@ def _room(s: Section) -> str:
     shown = [b for b in s.blocks if not (isinstance(b, TableBlock) and b.xlsx_only)]
     if not shown or isinstance(shown[0], TextBlock) or isinstance(shown[0], TableBlock) and not shown[0].rows:
         return ""
-    intro = 15 * _lines(s.intro, _PAPER_WIDTH) if s.intro else 0
+    intro = (15 * _lines(s.intro, _PAPER_WIDTH) if s.intro else 0) + (20 if s.workbench_link else 0)
     if not isinstance(shown[0], TableBlock):  # a bar with its legend; a ranking, a row each
         px = 180 + intro + (22 * len(shown[0].rows) if isinstance(shown[0], RankBlock) else 0)
         return _room_step(px)
     pair = len(shown) > 1 and _narrow(shown[0]) and _narrow(shown[1])
     tables = [b for b in shown[:2 if pair else 1] if isinstance(b, TableBlock)]
     width = _PAPER_WIDTH / len(tables)
-    px = 130 + intro + max(_table_height(t, width) for t in tables)
+    px = max(130, 85 + intro + max(_table_height(t, width) for t in tables))  # 85: the chapter's title and the table's
     return _room_step(px)
 
 

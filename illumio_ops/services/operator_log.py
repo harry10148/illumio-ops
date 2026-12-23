@@ -329,16 +329,32 @@ def record(ctx: AppContext, action: str, *, actor: str, channel: Channel = "web"
                      outcome, type(exc).__name__)
 
 
-# The user and password a URL may carry: up to the last @ before its path. What follows a colon and is no port is a
-# password, typed with a character that should have been escaped (/, ? or #): then up to the last @ of all. A value that
-# is a URL may hold any character there, a quote or a space too; one inside a sentence ends at the first space.
-_URL_LOGIN = re.compile(r"^(\s*\w[\w+.-]*://)(?:[^/?#]*|[^/@]*?:(?!\d+(?:[/?#]|$)).*)@", re.DOTALL)
-_LOGIN_IN_TEXT = re.compile(r"(\w://)(?:[^/?#\s]*|[^/@\s]*?:(?!\d+(?:[/?#\s]|$))\S*)@")
+_IS_URL = re.compile(r"\s*[A-Za-z][\w+.-]*://")
+_HOST_PORT = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_.-]+)(:\d{1,5})?")
+
+
+def _without_login(url: str) -> str:
+    """A URL without the user and password it may carry. Where they end is certain only when nothing after the host
+    holds an @: a password with a character that should have been escaped (/, ? or #) looks like a path. Then only the
+    host is kept, and not even that when it may be a part of the password."""
+    scheme, _, rest = url.partition("://")
+    host, tail = rest, ""
+    for i, c in enumerate(rest):
+        if c in "/?#":
+            host, tail = rest[:i], rest[i:]
+            break
+    if "@" in tail:
+        return f"{scheme}://{host}/…" if _HOST_PORT.fullmatch(host) else f"{scheme}://…"
+    return f"{scheme}://…@{host.rpartition('@')[2]}{tail}" if "@" in host else url
 
 
 def _without_logins(value: Any) -> Any:
     if isinstance(value, str):
-        return _LOGIN_IN_TEXT.sub(r"\1", _URL_LOGIN.sub(r"\1", value))
+        if "://" not in value or "@" not in value:
+            return value
+        if _IS_URL.match(value):  # it may hold a space or a quote too
+            return _without_login(value)
+        return "".join(_without_login(word) if "://" in word else word for word in re.split(r"(\s+)", value))
     if isinstance(value, dict):
         return {k: _without_logins(v) for k, v in value.items()}
     return [_without_logins(v) for v in value] if isinstance(value, list) else value

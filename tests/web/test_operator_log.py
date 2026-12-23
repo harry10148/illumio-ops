@@ -285,27 +285,32 @@ def test_only_the_kind_of_failure_is_kept(error, kept):
     assert _kind(error) == kept
 
 
-@pytest.mark.parametrize("login", ["ann:HUNTER2", "ann@example.com:HUNTER2", "ann:HUNTER2" + "x" * 400, 'ann:HUNTER2" \'q'])
-def test_a_user_and_password_in_a_url_are_never_in_an_entry(ctx, login):
-    url = f"https://{login}@pce.example:8443/a@b"
-    operator_log.record(ctx, "system.pce.update", actor="a", outcome="refused", changes=[operator_log.Change(field="pce.url", after=url)],
-                        said=operator_log.Said(message_key="err_not_found", params={"new": url}))
-    [e] = entries(ctx, "system.pce.update")
-    assert e.said is not None and e.said.params["new"] == e.changes[0].after == "https://pce.example:8443/a@b"
-    assert "HUNTER2" not in e.model_dump_json()
+@pytest.mark.parametrize(("url", "kept"), [
+    ("https://ann:HUNTER2@pce.example:8443/a", "https://…@pce.example:8443/a"),
+    ("https://ann@example.com:HUNTER2@pce.example", "https://…@pce.example"),
+    ("https://ann:HUNTER2" + "x" * 400 + "@pce.example", "https://…@pce.example"),
+    ('https://ann:HUNTER2" q@pce.example', "https://…@pce.example"),
+    # characters that should have been escaped: where the password ends is not certain, so what is kept is the host at most
+    ("https://ann:x#HUNTER2@pce.example", "https://…"), ("https://ann:x/HUNTER2@pce.example", "https://…"),
+    ("https://ann:p@x?HUNTER2@pce.example", "https://…"), ("https://ann:123456#HUNTER2@pce.example", "https://…"),
+    ("https://ann:HUNTER2@pce.example/a@b", "https://…"),
+    # the address a value really leads to is never replaced by one it only mentions
+    ("https://other.example:8443/?next=x@pce.example", "https://other.example:8443/…"),
+    ("https://[::1]:8443/x@y", "https://[::1]:8443/…"),
+    ("https://pce.example:8443/a", "https://pce.example:8443/a"), ("ann@example.com", "ann@example.com")])
+def test_a_user_and_password_in_a_url_are_never_in_an_entry(ctx, url, kept):
+    for text, expected in ((url, kept), (f"moved to {url} today", f"moved to {kept} today")):
+        if " " in url and text != url:
+            continue  # inside a sentence a URL ends at the first space
+        operator_log.record(ctx, "system.pce.update", actor="a", outcome="refused",
+                            changes=[operator_log.Change(field="pce.url", after=[text])],
+                            said=operator_log.Said(message_key="err_not_found", params={"new": text}))
+        e = entries(ctx, "system.pce.update")[-1]
+        assert e.said is not None and e.said.params["new"] == expected and e.changes[0].after == [expected]
+        assert "HUNTER2" not in e.model_dump_json()
 
 
-@pytest.mark.parametrize("mark", ["#", "?", "/"])
-def test_a_password_that_should_have_been_escaped_is_not_in_an_entry_either(ctx, mark):
-    url = f"https://ann:x{mark}HUNTER2@pce.example:8443/a"
-    for after in (url, f"moved to {url} today"):
-        operator_log.record(ctx, "system.pce.update", actor="a", changes=[operator_log.Change(field="pce.url", after=after)])
-        kept = entries(ctx, "system.pce.update")[-1].changes[0].after
-        assert "HUNTER2" not in kept and "https://pce.example:8443/a" in kept
-
-
-def test_what_is_not_a_login_is_kept(ctx):
-    for said in ("see https://a.example then ask b@c.example", "https://other.example/?next=x@pce.example", "ann@example.com",
-                 "https://other.example:8443?next=x@pce.example", "at https://other.example:8443 ask b@c.example"):
-        operator_log.record(ctx, "alerts.mark_known", actor="a", changes=[operator_log.Change(field="reason", after=[said])])
-        assert entries(ctx, "alerts.mark_known")[-1].changes[0].after == [said]
+def test_a_sentence_with_an_address_and_a_mail_is_kept(ctx):
+    said = "see https://a.example then ask b@c.example"
+    operator_log.record(ctx, "alerts.mark_known", actor="a", changes=[operator_log.Change(field="reason", after=said)])
+    assert entries(ctx, "alerts.mark_known")[-1].changes[0].after == said
