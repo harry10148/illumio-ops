@@ -44,6 +44,15 @@ def test_a_page_left_open_does_not_keep_the_sign_in(client, ctx, clock):
     assert (e.actor, e.reason) == ("illumio", "idle")
 
 
+@pytest.mark.parametrize("path", ["/reports/files/1/x.html", "/reports/view/1/x.html", "/siem/dlq/export"])
+def test_files_are_not_handed_over_past_the_end(client, clock, path):
+    """These are not under /api/: asked alone, they went on answering for ever."""
+    login(client)
+    assert client.get(path, environ_overrides=LOCAL).status_code in (200, 404)
+    clock.at += 1800
+    assert client.get(path, environ_overrides=LOCAL).status_code == 401
+
+
 def test_use_keeps_it_until_the_longest_time(client, clock):
     login(client)
     for _ in range(15):

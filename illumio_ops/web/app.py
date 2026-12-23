@@ -94,11 +94,12 @@ def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = No
         name = ctx.settings.current().web.username
         return AdminUser(name) if user_id == name and sessions.is_live() else None
 
-    # 3a. A session nobody uses ends, before anything below asks who is signed in
+    # 3a. A session nobody uses ends, before anything below asks who is signed in. Not only under /api/: report files
+    # and the DLQ export are handed over elsewhere, and asked the session alone they never ended it.
     @app.before_request
     def end_session_in_time() -> None:
         now = ctx.settings.current().web
-        if request.path.startswith("/api/") and (why := sessions.check(now)) is not None:
+        if not request.path.startswith("/assets/") and (why := sessions.check(now)) is not None:
             operator_log.record(ctx, "auth.timeout", actor=now.username, source_ip=request.remote_addr, reason=why)
 
     # 3b. The operator log: before the hooks below that can refuse a request, so a refusal is recorded too

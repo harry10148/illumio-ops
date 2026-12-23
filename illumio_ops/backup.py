@@ -37,6 +37,8 @@ from illumio_ops.runtime import EXIT_LOCKED, StartupError, acquire_service_lock
 from illumio_ops.services import operator_log
 from illumio_ops.services.context import AppContext
 from illumio_ops.settings.store import SettingsInvalid, SettingsStore, validate_settings
+from illumio_ops.store import alerts as alert_store
+from illumio_ops.store import siem as siem_store
 from illumio_ops.store.db import APP_MIGRATIONS, _migrations, migrate
 from illumio_ops.store.flowdb.db import MIGRATIONS_PACKAGE as FLOW_MIGRATIONS
 
@@ -188,6 +190,8 @@ def _read(src: IO[bytes], keep: Callable[[dict[str, Any], str], IO[bytes] | None
                             if not isinstance(to, io.BytesIO):
                                 to.write(chunk)
                 seen[m.name] = digest.hexdigest()
+    except (KeyError, TypeError, AttributeError):  # a manifest of another shape
+        raise BackupError("this is not a backup this version of illumio-ops can read") from None
     except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
         raise BackupError(f"the backup cannot be read to its end ({type(exc).__name__}: {exc})") from None
     if manifest is None or listed is None:
@@ -275,13 +279,31 @@ def restore(paths: InstallPaths, src: IO[bytes], stamp: str) -> dict[str, Any]:
 
 # ── the command ──────────────────────────────────────────────────────────────
 
-def _record(paths: InstallPaths, action: str, manifest: dict[str, Any]) -> None:
+def _context(paths: InstallPaths) -> AppContext:
     store = SettingsStore(paths.settings_file)
     store.load()
-    ctx = AppContext(paths=paths, settings=store)
-    if action == "backup.restore":  # the restored database may be an older version's
-        with ctx.db() as conn:
-            migrate(conn)
+    return AppContext(paths=paths, settings=store)
+
+
+def _carry_on(ctx: AppContext, before: Path, *, with_flows: bool) -> None:
+    """The restored database goes on where the one it replaced had got to. Its alerts take no number the SIEM has been
+    given for another; and with the flow store left as it is, what was sent and evaluated from it since the backup is not
+    sent and alerted about a second time."""
+    with ctx.db() as conn:
+        migrate(conn)  # it may be an older version's
+    if not before.exists():
+        return
+    with closing(sqlite3.connect(f"file:{before}?mode=ro", uri=True)) as old, ctx.db() as conn:
+        old.row_factory = sqlite3.Row
+        alert_store.raise_id_floor(conn, alert_store.last_id_given(old))
+        if not with_flows:
+            for (_, source), cur in siem_store.cursors(old).items():
+                if source in siem_store.FLOW_SOURCES:
+                    siem_store.move_on(conn, cur)
+            alert_store.carry_eval_state(conn, old)
+
+
+def _record(ctx: AppContext, action: str, manifest: dict[str, Any]) -> None:
     operator_log.record(ctx, action, actor=os.environ.get("SUDO_USER") or getpass.getuser(), channel="shell", changes=[
         operator_log.Change(field=k, after=manifest[k]) for k in ("version", "created_at", "with_flows")])
 
@@ -314,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
             if sys.stdout.isatty():
                 raise BackupError("the backup goes to standard output: send it to a file")
             manifest = create(paths, sys.stdout.buffer, with_flows=args.with_flows)
-            _record(paths, "backup.create", manifest)
+            _record(_context(paths), "backup.create", manifest)
             return 0
         try:
             fd = acquire_service_lock(paths)
@@ -324,7 +346,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             manifest = restore(paths, sys.stdin.buffer, stamp)
-            _record(paths, "backup.restore", manifest)
+            ctx = _context(paths)
+            try:
+                _carry_on(ctx, paths.data_dir / f"app.sqlite.before-restore-{stamp}", with_flows=manifest["with_flows"])
+            except sqlite3.Error as exc:  # the files are in place: this must not read as "not restored"
+                _say(f"The progress of the database that was replaced could not be read ({exc}): what was sent to the SIEM or "
+                     "alerted about since the backup may be sent again.")
+            _record(ctx, "backup.restore", manifest)
         finally:
             os.close(fd)
         _say(f"Restored: {_what(manifest)}. What was there is kept as *.before-restore-{stamp} in config/, data/ and reports/.")

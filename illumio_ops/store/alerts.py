@@ -471,6 +471,25 @@ def rewind_events(conn: sqlite3.Connection, newest: int) -> bool:
                             "AND CAST(watermark AS INTEGER) > ?", (str(newest), newest)).rowcount > 0
 
 
+def last_id_given(conn: sqlite3.Connection) -> int:
+    """The highest id an alert ever had."""
+    return int(conn.execute("SELECT MAX(COALESCE((SELECT MAX(id) FROM alerts), 0), "
+                            "COALESCE((SELECT id FROM alert_id_floor), 0))").fetchone()[0])
+
+
+def raise_id_floor(conn: sqlite3.Connection, last_id: int) -> None:
+    with conn:
+        conn.execute("UPDATE alert_id_floor SET id = MAX(id, ?)", (last_id,))
+
+
+def carry_eval_state(conn: sqlite3.Connection, earlier: sqlite3.Connection) -> None:
+    """Where the evaluations of the same PCE had got to in `earlier`, a database this one took the place of."""
+    with conn:
+        for r in earlier.execute("SELECT source, pce_url, org_id, watermark FROM alert_eval_state").fetchall():
+            conn.execute("UPDATE alert_eval_state SET watermark = ? WHERE source = ? AND pce_url = ? AND org_id = ?",
+                         (r["watermark"], r["source"], r["pce_url"], r["org_id"]))
+
+
 def clear_eval_state(conn: sqlite3.Connection) -> None:
     """Forget every evaluation watermark: they point into a flow database that a PCE switch has just cleared."""
     with conn:

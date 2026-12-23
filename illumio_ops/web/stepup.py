@@ -10,8 +10,10 @@ ASK_AGAIN = frozenset({
     "rule_schedules.resume", "rule_schedules.update",
     # keys, certificates and who gets in
     "system.pce.update", "system.security.update", "system.security.session", "system.tls.import", "system.tls.update",
-    # where alerts and records go, and records that would be gone
-    "siem.dlq.purge", "siem.settings.update", "system.channels.update", "system.collection.clear"})
+    # where alerts, reports and records go, and records that would be gone (how long they are kept too)
+    "report_schedules.create", "report_schedules.update", "reports.bulk_delete", "reports.delete", "siem.dlq.purge",
+    "siem.settings.update", "system.channels.update", "system.collection.clear", "system.collection.retention_run",
+    "system.collection.update"})
 
 NOT_ASKED = frozenset({
     # signing in and out; the password and the user name take the current password themselves
@@ -20,10 +22,10 @@ NOT_ASKED = frozenset({
     "alert_rules.create", "alert_rules.delete", "alert_rules.evaluate_now", "alert_rules.pack", "alert_rules.reset_state",
     "alert_rules.update", "alerts.mark_known", "alerts.note_add", "custom_reports.add_section", "custom_reports.delete",
     "custom_reports.remove_section", "custom_reports.rename", "hosts.tamper_note_add", "hosts.tamper_note_remove",
-    "report_schedules.create", "report_schedules.delete", "report_schedules.run_now", "report_schedules.update",
-    "reports.bulk_delete", "reports.delete", "reports.generate", "system.collection.backfill",
-    "system.collection.retention_run", "system.collection.update", "system.display.update", "system.lateral.known_delete",
-    "system.lateral.update", "system.reports.update",
+    "report_schedules.delete", "report_schedules.run_now", "system.collection.backfill", "system.display.update",
+    "system.lateral.known_delete", "system.lateral.update", "system.reports.update",
+    # one report, once: whoever is signed in can read it on the page anyway
+    "reports.generate",
     # sent to what is already set up; a saved secret does not follow a changed address (settings.secrets)
     "siem.destination.test", "siem.dlq.resend", "system.channels.test", "system.channels.test_all",
     # the PCE counts or reports more often: no traffic is allowed or blocked by it

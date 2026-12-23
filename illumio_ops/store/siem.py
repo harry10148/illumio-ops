@@ -65,6 +65,14 @@ def start_cursor(conn: sqlite3.Connection, destination_id: str, source: str, *, 
             (destination_id, source, pce_url, org_id, last_id))
 
 
+def move_on(conn: sqlite3.Connection, cur: Cursor) -> None:
+    """A database put back to an earlier copy, beside a flow store that was not: what `cur` had sent is not sent again."""
+    with conn:
+        conn.execute("UPDATE siem_cursor SET last_id = ?, head_id = NULL, head_attempts = 0 WHERE destination_id = ? AND "
+                     "source = ? AND pce_url = ? AND org_id = ? AND last_id < ?",
+                     (cur.last_id, cur.destination_id, cur.source, cur.pce_url, cur.org_id, cur.last_id))
+
+
 def set_floor(conn: sqlite3.Connection, destination_id: str, source: str, floor: datetime | None) -> None:
     """P8 handover: records at or before floor are passed over without sending (None: the floor goes)."""
     with conn:

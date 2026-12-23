@@ -16,7 +16,9 @@ import pytest
 from illumio_ops import backup
 from illumio_ops.runtime import acquire_service_lock
 from illumio_ops.services import operator_log
+from illumio_ops.store import alerts as alert_store
 from illumio_ops.store import operator_log as store
+from illumio_ops.store import siem as siem_store
 from tests.web.conftest import make_ctx
 
 REPO = Path(__file__).resolve().parents[1]
@@ -82,6 +84,49 @@ def test_there_and_back(ctx):
     assert oct(ctx.paths.settings_file.stat().st_mode)[-3:] == "600"
 
 
+def _progress(ctx, cursor, mark, alert_id):
+    s = ctx.settings.current().pce
+    with ctx.db() as conn:
+        siem_store.start_cursor(conn, "d" * 32, "audit", pce_url=s.url, org_id=s.org_id, last_id=cursor)
+        siem_store.start_cursor(conn, "d" * 32, "alerts", pce_url=s.url, org_id=s.org_id, last_id=cursor)
+        alert_store.set_eval_watermark(conn, "events", mark, pce_url=s.url, org_id=s.org_id)
+        alert_store.raise_id_floor(conn, alert_id)
+
+
+@pytest.mark.parametrize("with_flows", [False, True])
+def test_what_was_sent_since_is_not_sent_again(ctx, with_flows, monkeypatch, capsys):
+    _progress(ctx, 10, "10", 5)
+    data = make(ctx, with_flows=with_flows)
+    _progress(ctx, 90, "90", 50)
+
+    class Stdin:
+        buffer = io.BytesIO(data)
+    monkeypatch.setattr(sys, "stdin", Stdin)
+    assert backup.main(["restore", "--root", str(ctx.paths.root)]) == 0
+    assert "may be sent again" not in capsys.readouterr().err
+    with ctx.db() as conn:
+        at = {source: c.last_id for (_, source), c in siem_store.cursors(conn).items()}
+        s = ctx.settings.current().pce
+        mark = alert_store.eval_watermark(conn, "events", pce_url=s.url, org_id=s.org_id)
+        floor = alert_store.last_id_given(conn)
+    # the flow store stayed: on from there. It was put back too: from its own place then. The alerts are the backup's.
+    assert (at, mark, floor) == (({"audit": 10, "alerts": 10}, "10", 50) if with_flows else ({"audit": 90, "alerts": 10}, "90", 50))
+
+
+def test_a_restore_over_a_damaged_database_is_a_restore(ctx, monkeypatch, capsys):
+    data = make(ctx)
+    for p in ctx.paths.data_dir.glob("app.sqlite*"):
+        p.unlink()
+    ctx.paths.app_db.write_bytes(b"not a database, long enough to be read as one" * 100)
+
+    class Stdin:
+        buffer = io.BytesIO(data)
+    monkeypatch.setattr(sys, "stdin", Stdin)
+    assert backup.main(["restore", "--root", str(ctx.paths.root)]) == 0
+    assert "may be sent again" in capsys.readouterr().err
+    assert actors(ctx)[0] == "before"
+
+
 def test_onto_an_empty_installation(ctx, tmp_path):
     data = make(ctx, with_flows=True)
     fresh = make_ctx(tmp_path / "new")
@@ -122,6 +167,7 @@ def _newer(m):
     (lambda b: _rebuilt(b, lambda m: {"manifest.json": m["manifest.json"], "/etc/evil": b"x", **m}), "evil"),
     (lambda b: _rebuilt(b, lambda m: {"manifest.json": m["manifest.json"], "illumio_ops/web/app.py": b"x", **m}), "app.py"),
     (lambda b: _rebuilt(b, _newer), "newer than this one"),
+    (lambda b: _rebuilt(b, lambda m: {**m, "manifest.json": b'{"product": "illumio-ops", "format": 1}'}), "can read"),
 ])
 def test_what_is_not_whole_or_not_ours_changes_nothing(ctx, spoil, said):
     data = spoil(make(ctx))

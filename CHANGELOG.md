@@ -23,8 +23,9 @@ a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 - A sign-in ends when nobody has used the page for 30 minutes, and after 8 hours in any case. The page says so shortly
   before, and the sign-in page says why. Until now a page left open stayed signed in for ever.
 - Operations that change what the PCE enforces (quarantine, rule schedules), who gets in (keys, certificate, allowed
-  addresses, sign-out times) or where alerts and records go (channels, SIEM, clearing collected data, emptying the DLQ) ask
-  for the password again when it was typed more than 10 minutes ago.
+  addresses, sign-out times), where alerts, reports and records go (channels, SIEM, report schedules) or what is kept
+  (collection and retention settings, clearing data, deleting reports, emptying the DLQ) ask for the password again when it
+  was typed more than 10 minutes ago.
 - The operator log also records automatic sign-outs, the password entered again, and backups made and restored.
 
 ## [6.28.0] - 2026-12-23
