@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.27.0] - 2026-12-23
+
+### Added
+
+- A system check on the notification channels: one that fails three times in a row is reported through the others, and
+  the alerts page says so. Upgraded installations get the rule.
+- The investigation ranking opens with its first 20 rows and shows each row's share of the total.
+
+### Changed
+
+- An alert that could not be sent is retried for 24 hours, and goes as soon as the channel works again. It was given up
+  after about seven minutes.
+- A SIEM destination that takes nothing for 30 minutes is reported. Until now only a backlog above the set number was,
+  which a quiet installation reaches after weeks.
+- On a phone each alert, and each host in the by-host list, takes the full width; the lists no longer scroll sideways.
+- A daily background job that fails is tried again every hour instead of the next day.
+
+### Fixed
+
+- Alert rules of the kind "N times within M minutes" missed matches that fell into two collections, or that were
+  collected after the PCE had been unreachable.
+- A policy change by a second person within the cooldown was not alerted: the cooldown now counts per person.
+- When the mail server refused one recipient, the others got the same alert three times and it was recorded as failed.
+  A recipient address with non-ASCII characters stopped the mail and every channel after it.
+- Alert and report emails carry the Date and Message-ID headers.
+- SIEM: with an expired HEC token every record went to the DLQ while the page said up to date. The records now wait, and
+  the page says failing.
+- SIEM over TCP or TLS: records sent just before the receiver restarted were counted as sent though it never read them.
+  The batch is sent again.
+
 ## [6.26.0] - 2026-12-23
 
 ### Changed
