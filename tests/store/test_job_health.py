@@ -55,3 +55,14 @@ def test_consecutive_failures_reset_on_success(tmp_path):
         assert list_health(conn)[0].consecutive_failures == 2
         record_finish(conn, "j", now, None)
         assert list_health(conn)[0].consecutive_failures == 0
+
+
+def test_the_last_failure_is_kept_when_later_runs_go_well(tmp_path):
+    """6.30.0: "96 of 15,154 runs failed" could not say whether that was this morning or a month ago."""
+    c = _conn(tmp_path)
+    at = T0 + timedelta(minutes=5)
+    for t, error in ((T0, None), (at, "RuntimeError: boom"), (at + timedelta(minutes=5), None)):
+        record_start(c, "j", t)
+        record_finish(c, "j", t, error)
+    (h,) = list_health(c)
+    assert (h.last_error, h.last_failed_at, h.last_failure, h.failures) == (None, at, "RuntimeError: boom", 1)

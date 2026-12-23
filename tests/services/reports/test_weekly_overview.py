@@ -301,12 +301,12 @@ def test_retention_shorter_than_the_periods_takes_the_previous_count_away_and_ma
     assert _kpi(_build(ctx), "new_alerts").previous == 0
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["alerts"].update(retention_days=10))
     doc = _build(ctx)  # kept from 10-17 01:00: after the previous period's start, before this one's
-    assert _kpi(doc, "new_alerts").previous is None and _kpi(doc, "new_alerts").note is None
+    assert _kpi(doc, "new_alerts").previous is None and "complete from" not in _kpi(doc, "new_alerts").note
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["alerts"].update(retention_days=5))
     doc = _build(ctx)  # kept from 10-22 01:00: inside this period
     assert _kpi(doc, "new_alerts").previous is None
     assert "complete from 2026-10-22 01:00" in _kpi(doc, "new_alerts").note
-    assert _kpi(doc, "new_alerts").note in doc.data_quality
+    assert any(q in _kpi(doc, "new_alerts").note for q in doc.data_quality if "complete from" in q)
 
 
 # ── VENs that went quiet in the period ───────────────────────────────────────────────────────────────────────
@@ -419,7 +419,7 @@ def test_when_the_pce_cannot_give_the_traffic_the_report_is_still_made(tmp_path,
     assert values["pb_connections"] is None and values["new_connections"] is None
     assert values["new_alerts"] == 1 and values["vens_not_online"] == 1 and values["provisions"] == 1
     # the second sentence form: no traffic number, and no "could not be computed"
-    assert row.conclusion == ("Alerts sent this period: 1; VENs out of contact now: 1; "
+    assert row.conclusion == ("Alerts this period: 1; VENs out of contact now: 1; "
                               "policy provisions (draft changes made live): 1.")
     page = dom(_html(ctx, row))
     text = page.text()
@@ -451,7 +451,7 @@ def test_the_failed_pull_as_a_document(tmp_path, pce):
     from illumio_ops.domain.conclusion import conclusion
     from illumio_ops.i18n import translate
     said = conclusion(doc, lambda key, params: translate(Language.EN, key, params))
-    assert said.startswith("Alerts sent this period: ")  # the sentence without the traffic numbers
+    assert said.startswith("Alerts this period: ")  # the sentence without the traffic numbers
     todo = to_do(doc)
     assert todo.nothing is False and todo.top and "so the rules were not evaluated. See “Rules not evaluated”" in todo.held
     assert "could not be had from the PCE, so the rules were not evaluated" in render_email(doc, tz=UTC).text
@@ -490,16 +490,77 @@ def test_a_long_pce_error_is_cut_with_a_mark(tmp_path, pce, monkeypatch):
     monkeypatch.setattr(weekly_overview, "DETAIL_MAX", 20)
     doc = _build(_light(tmp_path))
     note = next(line for line in doc.data_quality if line.startswith("The error from the PCE query"))
-    assert note.endswith("…") and len(note) < 60
+    assert note.endswith("…") and len(note.split("): ", 1)[1]) == 21 and "test the connection" in note
 
 
-def test_a_pull_that_stops_at_its_row_limit_before_the_period_is_said_as_not_had(tmp_path, pce, monkeypatch):
-    monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 2)
-    monkeypatch.setattr(weekly_overview, "ONDEMAND_MAX_ROWS", 2)
-    pce.rows = [od.raw(1, day=1), od.raw(2, day=2), od.raw(3, day=3), od.raw(4, day=22)]
+def test_a_pull_that_stops_at_its_row_limit_still_has_the_period(tmp_path, pce, monkeypatch):
+    """6.30.0: a new lightweight install's first overview had no traffic at all — a month of baseline, read first, had
+    used up the row limit. The period is read first; the previous one's numbers are what is left out, with why."""
+    monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 5)  # the period's four and one of the days before it
+    pce.rows = [od.raw(8, day=18), od.raw(9, day=14, port=22, decision="potentially_blocked"), *od.ROWS]
     doc = finish(_build(_light(tmp_path)))
-    assert _kpi(doc, "pb_connections").value is None
-    assert "reading stopped at 2 rows before it reached this period" in _section(doc, "apps").blocks[0].paragraphs[0]
+    pb = _kpi(doc, "pb_connections")
+    assert (pb.value, pb.previous) == (5, None) and _kpi(doc, "critical_high_findings").value is not None
+    assert _kpi(doc, "new_connections").value == 4 and "Baseline" in _kpi(doc, "new_connections").note
+    said = " ".join(doc.data_quality)
+    assert "This period was read first; traffic from before 2026-10-18" in said
+    assert "the previous one was not read whole" in _section(doc, "apps").blocks[-1].paragraphs[0]
+    assert "could not be had" not in said and "PCE returned no flow" not in said
+    assert doc.notes_shown >= 1 and "Reading stopped at" in doc.data_quality[0]
+
+
+def test_a_period_over_the_row_limit_by_itself_says_from_where_it_was_not_read(tmp_path, pce, monkeypatch):
+    monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 2)
+    pce.rows = [od.raw(1, day=20), od.raw(2, day=21), od.raw(3, day=25, port=22, decision="potentially_blocked")]
+    doc = finish(_build(_light(tmp_path)))
+    assert _kpi(doc, "pb_connections").value == 0
+    assert any("traffic from 2026-10-22" in q and "A shorter period" in q for q in doc.data_quality)
+    assert any("incomplete" in c for c in doc.caveats)  # said on the first page too
+
+
+def test_before_the_inventory_is_collected_no_ven_is_said_to_be_in_contact(tmp_path, pce):
+    """6.30.0: "VENs out of contact now: 0" on a new install that had not read one host."""
+    from illumio_ops.domain.conclusion import brief, conclusion
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    doc = finish(_build(ctx))
+    ven = _kpi(doc, "vens_not_online")
+    assert ven.value is None and "has not been collected yet" in ven.note
+    assert "not known yet" in _kpi(doc, "critical_high_findings").note
+    assert all(t.rows == () for _, t in doc.tables() if t.title in ("VENs by state", "Managed hosts by enforcement mode"))
+    assert "No VEN is out of contact now." not in [t.empty_text for _, t in doc.tables()]
+    todo = to_do(doc)
+    assert todo.nothing is False and todo.pending == ("VEN status",)
+    def tr(key, params):
+        return translate(Language.EN, key, params)
+    assert conclusion(doc, tr).endswith("The VENs' status is not known yet: the inventory has not been collected.")
+    assert brief(doc, tr).endswith("VEN status not known yet")
+    pce.fail = True
+    doc = finish(_build(ctx))
+    assert conclusion(doc, tr) == ("Alerts this period: 0. The VENs' status is not known yet: the inventory has not been "
+                                   "collected.") and brief(doc, tr) == "0 alerts, VEN status not known yet"
+    from illumio_ops.store.flowdb import ingest_state
+    with ctx.flows().connect() as conn:  # collected, and there is none: that is a 0
+        ingest_state.mark_ok(conn, "inventory", NOW, watermark=NOW, rows=0)
+    assert _kpi(_build(ctx), "vens_not_online").value == 0
+
+
+def test_the_alerts_are_counted_as_alerts_and_how_many_went_out_is_said_beside_them(tmp_path):
+    """6.30.0: "58 alerts sent" were 5 notifications and 53 records."""
+    ctx = configured_ctx(tmp_path)
+    for i in range(3):
+        alert(ctx, START + timedelta(days=1, hours=i))
+    with ctx.db() as conn:
+        ids = [r[0] for r in conn.execute("SELECT id FROM alerts ORDER BY id")]
+        conn.execute("UPDATE alert_deliveries SET status = 'sent' WHERE alert_id = ?", (ids[0],))
+        conn.execute("UPDATE alerts SET notify = 0 WHERE id = ?", (ids[1],))
+        conn.commit()
+    k = _kpi(_build(ctx), "new_alerts")
+    assert (k.label, k.value) == ("Alerts this period", 3)
+    assert k.note.startswith("Notifications went out for 1; 1 was only recorded; 1 waits, failed or had no channel.")
+    with ctx.db() as conn:
+        conn.execute("UPDATE alerts SET notify = 0 WHERE id = ?", (ids[2],))
+        conn.commit()
+    assert _kpi(_build(ctx, lang=Language.ZH_TW), "new_alerts").note.startswith("1 則發出了通知，2 則只記錄。")
 
 
 def test_on_a_pull_the_previous_period_is_given_only_when_the_pce_reaches_back_over_it(tmp_path, pce):
@@ -513,6 +574,10 @@ def test_on_a_pull_the_previous_period_is_given_only_when_the_pce_reaches_back_o
         assert "not collected whole" not in said
     pce.rows = [*od.ROWS, od.raw(9, day=5), od.raw(10, day=15, port=22, decision="potentially_blocked", conns=2)]
     doc = _build(_light(tmp_path / "b"))
+    # "new" also needs the baseline: the PCE's oldest record is 15 days before the period, not 30
+    assert _kpi(doc, "pb_connections").previous == 2 and _kpi(doc, "new_connections").previous is None
+    pce.rows.append(od._september(11, 21))
+    doc = _build(_light(tmp_path / "c"))
     assert _kpi(doc, "pb_connections").previous == 2 and _kpi(doc, "new_connections").previous == 1
 
 

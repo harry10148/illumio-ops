@@ -660,6 +660,17 @@ def records_into_workloads(ctx: AppContext, start: datetime, end: datetime) -> i
     return int(n)
 
 
+def sources_without_ven(conn: Any, keys: Collection[str], *, since: datetime, until: datetime) -> frozenset[str]:
+    """Of these source workloads, the ones the flows of [since, until) show, and none of them with a VEN: the PCE's
+    unmanaged workloads (the inventory holds the managed ones only)."""
+    if not keys:
+        return frozenset()
+    return frozenset(str(r[0]) for r in conn.execute(
+        "SELECT src_key FROM flows WHERE last_detected >= ? AND first_detected < ? AND src_key IN "
+        "(SELECT value FROM json_each(?)) GROUP BY src_key HAVING COALESCE(MAX(src_managed), 0) = 0",
+        (db_time(since), db_time(until), json.dumps(sorted(keys)))))
+
+
 def connections_by_day(ctx: AppContext, spec: FilterSpec) -> dict[str, int]:
     """UTC day (of a record's last detection) -> connections, over the primary rows a filter matches: the same rows
     flow_totals counts, so the days add up to its connections."""

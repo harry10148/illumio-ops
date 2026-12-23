@@ -268,3 +268,16 @@ def test_send_test_writes_nothing(ctx, fake):
     with ctx.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 0
         assert store.channel_state(conn) == {}
+
+
+def test_a_message_links_to_the_address_set_for_this_console(ctx, monkeypatch):
+    from illumio_ops.services.alerts import dispatch
+    enable(ctx, "line")
+    seen = []
+    monkeypatch.setattr(dispatch, "send", lambda kind, cfg, r, **kw: seen.append(r.text) or dispatch.SendResult(True, None))
+    alert(ctx, 1)
+    run_dispatch(ctx, now=NOW)
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["reports"].update(gui_external_url="https://ops.example"))
+    second = alert(ctx, 2)
+    run_dispatch(ctx, now=NOW)
+    assert "https://ops.example" not in seen[0] and seen[1].endswith(f"https://ops.example/alerts/{second}")

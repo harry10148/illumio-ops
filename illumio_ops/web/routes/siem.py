@@ -29,7 +29,7 @@ from illumio_ops.settings.secrets import (
 )
 from illumio_ops.store import siem as store
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, invalid, operation
 from illumio_ops.web.errors import api_error
 
 
@@ -165,12 +165,6 @@ OP_PURGE = operation("siem.dlq.purge", "POST", "/api/siem/dlq/purge", DlqAction,
 bp = Blueprint("siem", __name__)
 
 
-def _invalid(exc: ValidationError, prefix: str = "") -> ApiFailure:
-    errs = exc.errors(include_input=False)
-    return ApiFailure(400, "invalid_input", "err_invalid_input",
-                      field=prefix + ".".join(str(p) for p in errs[0]["loc"]) if errs else None)
-
-
 def _view() -> SiemSettingsView:
     s = get_ctx().settings.current()
     return SiemSettingsView(revision=s.revision, siem=SiemSettingsInput.model_validate(redact(s)["siem"]))
@@ -203,7 +197,7 @@ def update_settings(body: SiemSettingsUpdate) -> SiemSettingsView:
     try:
         new = SiemSettings.model_validate(merged)
     except ValidationError as exc:
-        raise _invalid(exc, "siem.") from None
+        raise invalid(exc, "siem.") from None
     # Only a destination newly unverified asks: one saved that way was confirmed then (or carried over from 5.x).
     already = {d.id for d in ctx.settings.current().siem.destinations if tls_unverified(d)}
     newly = [(i, d) for i, d in enumerate(new.destinations) if tls_unverified(d) and d.id not in already]
@@ -225,7 +219,7 @@ def test_destination(body: SiemTestRequest) -> SiemTestView:
     except CredentialsRequired as exc:
         raise ApiFailure(400, "credentials_required", "err_siem_token_required", field=exc.field) from None
     except ValidationError as exc:
-        raise _invalid(exc, "destination.") from None
+        raise invalid(exc, "destination.") from None
     r = send_test(ctx, dest)
     return SiemTestView(ok=r.ok, error=r.error, line=r.line)
 
@@ -235,7 +229,7 @@ def list_dlq() -> DlqPage:
     try:
         q = DlqQuery.model_validate(request.args.to_dict())
     except ValidationError as exc:
-        raise _invalid(exc) from None
+        raise invalid(exc) from None
     ctx = get_ctx()
     names = {d.id: d.name for d in ctx.settings.current().siem.destinations}
     with ctx.db() as conn:

@@ -237,6 +237,7 @@ class AlertQuery(BaseModel):
     # only the alerts filed under this host in the by-host list (store.NO_HOST: those about none)
     main_host: str | None = Field(default=None, max_length=256)
     withdrawn: bool = False  # the withdrawn alerts instead of those that stand
+    text: Annotated[str, AfterValidator(str.strip)] = Field(default="", max_length=200)  # what the row must say
     group: bool = False
     page: int = Field(default=1, ge=1, le=100000)
 
@@ -343,6 +344,16 @@ def mark_seen(ctx: AppContext, *, now: datetime | None = None) -> SeenBefore:
         return SeenBefore(previous=store.mark_seen(conn, at))
 
 
+def _text(ctx: AppContext, conn: sqlite3.Connection, q: AlertQuery) -> store.TextMatch | None:
+    if not q.text:
+        return None
+    needle, lang = q.text.casefold(), ctx.settings.current().display.language
+    keys = [r[0] for r in conn.execute("SELECT DISTINCT pack_key FROM alerts WHERE pack_key IS NOT NULL")]
+    with ctx.flows().connect() as flows:
+        hosts = [w.href for w in workloads.all_workloads(flows) if needle in (w.hostname or w.name or "").casefold()]
+    return store.text_match(conn, q.text, pack_keys=[k for k in keys if needle in translate(lang, k).casefold()], hosts=hosts)
+
+
 def _counts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime) -> AlertCounts:
     """The period's counts, whatever the filters."""
     counted = store.period_counts(conn, pce_url=pce_url, org_id=org_id, since=since)
@@ -366,6 +377,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
     since = at - timedelta(days=q.days)
     types, inside, outside = category_filter(q.category) if q.category else (None, None, None)
     with ctx.db() as conn:
+        text = _text(ctx, conn, q)
         if q.group:
             # Filters run before grouping. Group by rule, selected main host, and the alert's own local clock hour;
             # unhosted alerts remain singletons. Order groups by their newest member and page by group, not alert.
@@ -373,7 +385,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                 conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
                 rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
                 severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
-                fired_after=q.new_after if q.only_new else None, withdrawn=q.withdrawn, main_host=q.main_host)
+                fired_after=q.new_after if q.only_new else None, withdrawn=q.withdrawn, main_host=q.main_host, text=text)
             candidates.sort(key=lambda candidate: (datetime.fromisoformat(candidate["fired_at"]), candidate["id"]),
                             reverse=True)
             zone, _ = display_zone(ctx.settings.current().display)
@@ -411,7 +423,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                                             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
                                             severity=q.severity.value if q.severity else None, rule_id=q.rule,
                                             device=q.device, fired_after=q.new_after if q.only_new else None,
-                                            withdrawn=q.withdrawn, main_host=q.main_host,
+                                            withdrawn=q.withdrawn, main_host=q.main_host, text=text,
                                             limit=PAGE, offset=(q.page - 1) * PAGE)
             alerts_total = total
             member_rows = rows
@@ -423,7 +435,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
             conn, pce_url=url, org_id=org, since=since, rule_types=types or ((q.type.value,) if q.type else None),
             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
             severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
-            fired_after=q.new_after, withdrawn=q.withdrawn, main_host=q.main_host) if q.new_after is not None else 0)
+            fired_after=q.new_after, withdrawn=q.withdrawn, main_host=q.main_host, text=text) if q.new_after is not None else 0)
         found = store.deliveries(conn, [r["id"] for r in rows])
         about = store.devices(conn, [r["id"] for r in member_rows])
         counts = _counts(conn, pce_url=url, org_id=org, since=since)
@@ -465,11 +477,12 @@ def list_hosts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) -
     since = at - timedelta(days=q.days)
     types, inside, outside = category_filter(q.category) if q.category else (None, None, None)
     with ctx.db() as conn:
+        text = _text(ctx, conn, q)
         matching = store.alert_group_candidates(
             conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
             rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
             severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
-            withdrawn=q.withdrawn, main_host=q.main_host)
+            withdrawn=q.withdrawn, main_host=q.main_host, text=text)
         new = (store.count_new(conn, pce_url=url, org_id=org, after=q.new_after, since=since)
                if q.new_after is not None else 0)
         counts = _counts(conn, pce_url=url, org_id=org, since=since)
@@ -536,13 +549,19 @@ def _timeline(ctx: AppContext, row: sqlite3.Row, rule: str, detection: sqlite3.R
     out = [TimelineEntry(at=fired, kind="alert", text=translate(lang, "timeline_alert", {"rule": rule}))]
     if detection is None:
         return out
+    # when the alert's own connections started and when the last of them was, not "detected": the start alone read as
+    # an alert that came an hour late (6.30.0)
+    first, last = (datetime.fromisoformat(row[k]) for k in ("first_seen", "last_seen"))
+    out += [TimelineEntry(at=at, kind="detection", text=translate(lang, key)) for at, key, there in (
+        (first, "timeline_first_connection", True),
+        (last, "timeline_last_connection", first < last <= fired)) if there]
     host = detection["subject_key"]
     start = datetime.fromisoformat(row["first_seen"]) - TIMELINE_BEFORE
     end = max(fired, datetime.fromisoformat(row["last_seen"]))
     try:
         with ctx.flows().connect() as conn:
             require_same_pce(conn, ctx.settings.current().pce)
-            dets = detection_store.detection_counts_of_subject(conn, host, start=start, end=end)
+            dets = detection_store.detection_counts_of_subject(conn, host, start=start, end=end, but=int(detection["id"]))
             evs = event_store.event_counts_for_workload(conn, host, start=start, end=end)
     except BindingMismatch:
         return out
@@ -626,7 +645,7 @@ def alert_detail(ctx: AppContext, alert_id: int) -> AlertDetail | None:
                         created_at=datetime.fromisoformat(n["created_at"])) for n in notes],
         timeline=_timeline(ctx, row, item.rule_name, detection, lang),
         beyond_vendor=_beyond(ctx, params, lang) if item.rule_type is AlertRuleType.LATERAL else [],
-        quarantine=_quarantine(ctx, detection), next_steps=next_steps(alert_view(row), lang),
+        quarantine=_quarantine(ctx, detection), next_steps=next_steps(alert_view(row), lang, on_page=True),
         device_facts=_device_facts(ctx, [d.key for d in about]))
 
 

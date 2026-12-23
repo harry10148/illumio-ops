@@ -93,7 +93,8 @@ def _counted_alike(ctx: AppContext, params: ReportParams, found: store.KpiRecord
 
 
 def _kpi_values(found: store.KpiRecord) -> dict[str, float | int | None]:
-    return {str(k["key"]): k.get("value") for k in found.kpis if "key" in k and _counted_as_now(k)}
+    return {str(k["key"]): k.get("value") for k in found.kpis
+            if "key" in k and _counted_as_now(k) and k.get("comparable", True)}
 
 
 def _previous_aliases(ctx: AppContext, *, params: ReportParams, target: str, start: datetime, end: datetime,
@@ -132,7 +133,7 @@ def with_stored_previous(ctx: AppContext, doc: ReportDocument, row: store.Report
                          tz: tzinfo | None) -> ReportDocument:
     """The key numbers that have a value and no previous one get the previous period's recorded value, when there is
     one; one data note then says they are the numbers of the report made at that time."""
-    needs_previous = any(k.value is not None and k.previous is None for k in doc.kpis)
+    needs_previous = any(k.value is not None and k.previous is None and k.comparable for k in doc.kpis)
     if not needs_previous:
         return doc
     other = _previous(ctx, report_type=row.report_type, target=row.pce_target, params=row.params,
@@ -163,7 +164,7 @@ def with_stored_previous(ctx: AppContext, doc: ReportDocument, row: store.Report
         filled = 0
         for i, k in enumerate(kpis):
             value = before.get(k.key)
-            if k.value is not None and k.previous is None and isinstance(value, (int, float)) and not isinstance(value, bool):
+            if k.comparable and k.value is not None and k.previous is None and isinstance(value, (int, float)) and not isinstance(value, bool):
                 kpis[i] = k.model_copy(update={"previous": value})
                 filled += 1
         if filled:
@@ -177,7 +178,7 @@ def with_stored_previous(ctx: AppContext, doc: ReportDocument, row: store.Report
             value = values.get(old_key) if old_key is not None else None
             if old_key is not None and not _alias_allows(alias, k.key, old_key):
                 continue
-            if (k.key not in own_keys and k.value is not None and k.previous is None and old_key in values and
+            if (k.comparable and k.key not in own_keys and k.value is not None and k.previous is None and old_key in values and
                     isinstance(value, (int, float)) and not isinstance(value, bool)):
                 kpis[i] = k.model_copy(update={"previous": value})
                 source_filled = True

@@ -801,3 +801,15 @@ def test_the_bars_draw_the_decisions_with_those_without_one_and_the_hosts_by_mod
     (modes,) = [b for b in _section(doc, "enforcement").blocks if isinstance(b, ShareBlock)]
     assert [(p.label, p.value) for p in modes.parts] == [("Full", 1), ("Selective", 1), ("Visibility Only", 0),
                                                          ("Idle", 1)]
+
+
+def test_the_card_says_where_the_other_severe_finding_of_the_list_is_from(ctx):
+    """6.30.0: a card saying 4 stood above a list of 5."""
+    _write(ctx, [flow(port=445, src_app="Finance", dst_app="DB")])
+    before = {k.key: k for k in _build(ctx).kpis}["critical_high_findings"]
+    _ransomware_result(ctx)
+    doc = _build(ctx)
+    card = {k.key: k for k in doc.kpis}["critical_high_findings"]
+    severe = sum(f.severity in (Severity.CRITICAL, Severity.HIGH) for f in doc.findings)
+    assert card.value == before.value and before.note is None and severe > card.value
+    assert card.note.startswith(f"The traffic rules' findings. {severe - card.value} more critical or high")

@@ -44,10 +44,10 @@ interface Props {
 
 const COLLECTION_KEYS: Record<ShellStatus["collection"], string> = {
   ok: "shell_collection_ok", degraded: "shell_collection_degraded", failing: "shell_collection_failing",
-  not_started: "shell_collection_not_started",
+  not_started: "shell_collection_not_started", no_pce: "shell_collection_no_pce", off: "shell_collection_off",
 };
 const COLLECTION_TONES: Record<ShellStatus["collection"], Tone> = {
-  ok: "ok", degraded: "high", failing: "crit", not_started: "muted",
+  ok: "ok", degraded: "high", failing: "crit", not_started: "muted", no_pce: "muted", off: "muted",
 };
 
 function StatusLine({ status }: { status: ShellStatus | null }) {

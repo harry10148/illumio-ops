@@ -30,13 +30,30 @@ const CURSOR_KEYS: Record<string, string> = {
   audit: "siem_cursor_audit", alerts: "siem_cursor_alerts", detections: "siem_cursor_detections", detection_updates: "siem_cursor_detection_updates",
   new_connections: "siem_cursor_new_connections", operations: "siem_cursor_operations",
 };
+/** What is wrong with a refused value, with the field it is in and, of several, the destination. */
+const FIELD_KEYS: Record<string, string> = {
+  name: "siem_name", host: "siem_host", port: "siem_port", verify_tls: "siem_ca_bundle", hec_token: "siem_hec_token",
+  sources: "siem_sources", tick_seconds: "siem_tick_seconds", dlq_max_per_dest: "siem_dlq_max",
+  dlq_retention_days: "siem_dlq_retention_days", backlog_warn_rows: "siem_backlog_warn",
+};
+function errorText(e: ApiError, destinations: { name: string }[] = []): string {
+  const parts = e.field?.split(".") ?? [];
+  const key = parts.map((p) => FIELD_KEYS[p]).find(Boolean);
+  const at = parts.indexOf("destinations");
+  const name = at >= 0 ? destinations[Number(parts[at + 1])]?.name : undefined;
+  const where = [name, key && t(key)].filter(Boolean).join(" › ");
+  const missing = e.params.missing?.split(", ").map((f) => (FIELD_KEYS[f] ? t(FIELD_KEYS[f]) : f)).join(t("list_separator"));
+  const text = t(e.message_key, missing ? { ...e.params, missing } : e.params);
+  return where && e.code === "invalid_input" ? t("field_error", { field: where, text }) : text;
+}
+
 const STATE_KEYS: Record<SiemSourceStatus["state"], string> = {
-  ok: "siem_state_ok", behind: "siem_state_behind", failing: "siem_state_failing", dlq_full: "siem_state_dlq_full",
+  ok: "siem_state_ok", sending: "siem_state_sending", behind: "siem_state_behind", failing: "siem_state_failing", dlq_full: "siem_state_dlq_full",
   waiting: "siem_state_waiting", needs_alert_mode: "siem_state_needs_alert_mode",
   baseline_building: "siem_state_baseline_building", off: "siem_state_off",
 };
 const STATE_TONES: Record<SiemSourceStatus["state"], Tone> = {
-  ok: "ok", behind: "warn", failing: "crit", dlq_full: "crit", waiting: "info", needs_alert_mode: "warn",
+  ok: "ok", sending: "info", behind: "warn", failing: "crit", dlq_full: "crit", waiting: "info", needs_alert_mode: "warn",
   baseline_building: "info", off: "info",
 };
 const TRANSPORTS: SiemDestinationInput["transport"][] = ["udp", "tcp", "tls", "hec"];
@@ -254,7 +271,7 @@ function DestinationCard({ d, lightweight, onChange, onRemove }: {
       <div className="row">
         <button type="button" className="btn-quiet" disabled={busy} aria-busy={busy || undefined} onClick={() => void test()} data-role="siem-test">{t("siem_test")}</button>
         {result && ("message_key" in result
-          ? <span className="form-error" data-role="siem-test-result" role="status">{t(result.message_key, result.params)}</span>
+          ? <span className="form-error" data-role="siem-test-result" role="status">{errorText(result)}</span>
           : <span className={result.ok ? "form-ok" : "form-error"} data-role="siem-test-result" role="status">
               {result.ok ? t("siem_test_ok") : t("siem_test_failed", { error: result.error ?? "" })}
             </span>)}
@@ -363,7 +380,7 @@ export function Siem() {
         </details>
         {error && (
           <p className="form-error" data-field={error.field ?? ""} role="alert">
-            {t(error.message_key, error.params)}
+            {errorText(error, siem.destinations)}
             {error.code === "tls_unverified" && (
               <button type="button" className="btn-quiet inline-action" disabled={busy} aria-busy={busy || undefined} data-role="siem-save-anyway"
                       onClick={() => void save(null, true)}>{t("siem_save_anyway")}</button>

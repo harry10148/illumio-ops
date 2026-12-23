@@ -15544,7 +15544,28 @@
       "method": "POST",
       "path": "/api/auth/login",
       "request_schema": {
+        "$defs": {
+          "Language": {
+            "enum": [
+              "en",
+              "zh_TW"
+            ],
+            "title": "Language",
+            "type": "string"
+          }
+        },
         "properties": {
+          "language": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Language"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "password": {
             "maxLength": 1024,
             "title": "Password",
@@ -39288,7 +39309,9 @@
               "ok",
               "degraded",
               "failing",
-              "not_started"
+              "not_started",
+              "no_pce",
+              "off"
             ],
             "title": "Collection",
             "type": "string"
@@ -40777,6 +40800,7 @@
               "state": {
                 "enum": [
                   "ok",
+                  "sending",
                   "behind",
                   "failing",
                   "dlq_full",
@@ -41089,6 +41113,10 @@
           "channels": {
             "$ref": "#/$defs/ChannelsInput"
           },
+          "gui_external_url_set": {
+            "title": "Gui External Url Set",
+            "type": "boolean"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -41104,7 +41132,8 @@
         "required": [
           "revision",
           "channels",
-          "state"
+          "state",
+          "gui_external_url_set"
         ],
         "title": "ChannelsView",
         "type": "object"
@@ -42005,6 +42034,10 @@
           "channels": {
             "$ref": "#/$defs/ChannelsInput"
           },
+          "gui_external_url_set": {
+            "title": "Gui External Url Set",
+            "type": "boolean"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -42020,7 +42053,8 @@
         "required": [
           "revision",
           "channels",
-          "state"
+          "state",
+          "gui_external_url_set"
         ],
         "title": "ChannelsView",
         "type": "object"
@@ -43237,6 +43271,29 @@
                 ],
                 "title": "Last Error"
               },
+              "last_failed_at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Last Failed At"
+              },
+              "last_failure": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Last Failure"
+              },
               "last_finished_at": {
                 "anyOf": [
                   {
@@ -43285,7 +43342,9 @@
               "last_ok",
               "last_error",
               "runs",
-              "failures"
+              "failures",
+              "last_failed_at",
+              "last_failure"
             ],
             "title": "JobView",
             "type": "object"
@@ -45625,6 +45684,16 @@
                 ],
                 "title": "Reason"
               },
+              "said": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Said"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "source_ip": {
                 "anyOf": [
                   {
@@ -45659,10 +45728,44 @@
               "target",
               "outcome",
               "reason",
+              "said",
               "changes",
               "changes_cut"
             ],
             "title": "OperatorEntry",
+            "type": "object"
+          },
+          "Said": {
+            "properties": {
+              "field": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Field"
+              },
+              "message_key": {
+                "title": "Message Key",
+                "type": "string"
+              },
+              "params": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "default": {},
+                "title": "Params",
+                "type": "object"
+              }
+            },
+            "required": [
+              "message_key"
+            ],
+            "title": "Said",
             "type": "object"
           }
         },

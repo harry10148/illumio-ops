@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import threading
 import time
 from collections import Counter
@@ -59,6 +60,8 @@ SETTINGS_OPS = frozenset({
     "report_schedules.delete", "report_schedules.update", "siem.settings.update", "system.channels.update",
     "system.collection.update", "system.display.update", "system.lateral.update", "system.pce.update",
     "system.reports.update", "system.security.session", "system.security.update", "system.tls.update"})
+# Those that try something and answer 200 with how it went: a test the destination refused is a failed one.
+TESTS = frozenset({"system.channels.test", "system.channels.test_all", "siem.destination.test"})
 SHELL_ACTIONS = ("rescue.reset_password", "rescue.clear_allowed_ips", "rescue.reset_tls", "backup.create",
                  "backup.restore")
 SERVICE_ACTIONS = ("service.start", "auth.flood", "auth.timeout")
@@ -77,6 +80,12 @@ class Change(BaseModel):
     after: Any = None
 
 
+class Said(BaseModel):
+    message_key: str
+    params: dict[str, str] = {}
+    field: str | None = None
+
+
 class OperatorEntry(BaseModel):
     id: int
     at: datetime
@@ -87,7 +96,10 @@ class OperatorEntry(BaseModel):
     action_key: str  # the i18n key of its name
     target: str | None
     outcome: Outcome
-    reason: str | None
+    reason: str | None  # a code, or what a test's destination answered
+    # what the page answered when it was refused or failed: an i18n key, its parameters and the field it is about
+    # (None: an entry of before 6.30.0, or one that was not answered through the API)
+    said: Said | None
     changes: list[Change]
     changes_cut: bool
 
@@ -296,21 +308,39 @@ def say_suppressed(ctx: AppContext) -> None:
 
 def record(ctx: AppContext, action: str, *, actor: str, channel: Channel = "web", source_ip: str | None = None,
            target: str | None = None, outcome: Outcome = "done", reason: str | None = None,
-           changes: Sequence[Change] = (), stranger: bool = False) -> None:
+           changes: Sequence[Change] = (), stranger: bool = False, said: Said | None = None) -> None:
     """Never raises: what was done is done. An entry that cannot be written goes to the log file as an error."""
     if stranger and not _strangers.take(_network(source_ip)):
         return
-    text, was_cut = fit_json([c.model_dump(mode="json") for c in changes], CHANGES_LIMIT)
+    # logins are taken out before anything is cut: half a URL no longer shows where its password ends
+    text, was_cut = fit_json(_without_logins([c.model_dump(mode="json") for c in changes]), CHANGES_LIMIT)
+    if said is not None:
+        said = said.model_copy(update={"params": {k: _without_logins(v)[:300] for k, v in said.params.items()}})
     entry = store.Entry(at=datetime.now(UTC), actor=cut(clean(actor), 256)[0], channel=channel, source_ip=source_ip,
                         action=action, target=cut(clean(target), 500)[0] if target else None, outcome=outcome,
                         reason=cut(clean(reason), 200)[0] if reason else None,
-                        changes_json=json.dumps({"changes": json.loads(text), "cut": was_cut}, ensure_ascii=False))
+                        changes_json=json.dumps({"changes": json.loads(text), "cut": was_cut, **(
+                            {"said": said.model_dump(mode="json")} if said is not None else {})}, ensure_ascii=False))
     try:
         with ctx.db() as conn:
             store.add(conn, entry)
     except Exception as exc:  # noqa: BLE001
         logger.error("operator log: {} by {} from {} ({}) could not be recorded: {}", action, entry.actor, source_ip,
                      outcome, type(exc).__name__)
+
+
+# The user and password a URL may carry: up to the last @ before its path. A value that is a URL may hold any character
+# there, a quote or a space too; one inside a sentence ends at the first space.
+_URL_LOGIN = re.compile(r"^(\s*\w[\w+.-]*://)[^/?#]*@")
+_LOGIN_IN_TEXT = re.compile(r"(\w://)[^/?#\s]*@")
+
+
+def _without_logins(value: Any) -> Any:
+    if isinstance(value, str):
+        return _LOGIN_IN_TEXT.sub(r"\1", _URL_LOGIN.sub(r"\1", value))
+    if isinstance(value, dict):
+        return {k: _without_logins(v) for k, v in value.items()}
+    return [_without_logins(v) for v in value] if isinstance(value, list) else value
 
 
 def request_details(action: str, body: Any) -> list[Change]:
@@ -326,7 +356,8 @@ def entry_of(row: Any) -> OperatorEntry:
     return OperatorEntry(id=row["id"], at=datetime.fromisoformat(row["at"]), actor=row["actor"], channel=row["channel"],
                          source_ip=row["source_ip"], action=row["action"], action_key=action_key(row["action"]),
                          target=row["target"], outcome=row["outcome"],
-                         reason=row["reason"], changes=[Change.model_validate(c) for c in held["changes"]],
+                         reason=row["reason"], said=Said.model_validate(held["said"]) if held.get("said") else None,
+                         changes=[Change.model_validate(c) for c in held["changes"]],
                          changes_cut=bool(held["cut"]))
 
 

@@ -259,3 +259,18 @@ def test_an_empty_destination_in_the_export_means_every_destination(client, ctx)
     _fill(ctx, [("e", 0, "a")])
     out = client.get("/siem/dlq/export?destination_id=&error=", environ_overrides=LOCAL)
     assert out.status_code == 200 and len(out.get_data(as_text=True).splitlines()) == 1
+
+
+def test_a_wrong_value_says_what_it_must_be(client):
+    login(client)
+    d = {**dest(), "host": "https://siem.example/x"}
+    r = post(client, "/api/siem/test", {"destination": d})
+    e = r.get_json()["error"]
+    assert (r.status_code, e["message_key"], e["field"]) == (400, "err_v_host", "destination.host")
+
+
+def test_a_check_over_several_fields_names_what_is_missing(client):
+    login(client)
+    r = post(client, "/api/siem/test", {"destination": dest(hec_token="")})
+    e = r.get_json()["error"]
+    assert (r.status_code, e["field"], e["params"]) == (400, "destination", {"missing": "hec_token"})

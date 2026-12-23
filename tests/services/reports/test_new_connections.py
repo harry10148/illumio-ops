@@ -134,7 +134,7 @@ def test_findings_critical_first_then_unmanaged(ctx):
     # 6.6.0: one finding per service and kind, counting its connections and naming them in the evidence
     assert f[0].title == "1 new 3389/TCP management connection" and f[0].what == "Connections: app-01 → fin-db-01."
     assert f[0].why == "A management port into a critical asset that the baseline never saw."
-    assert "10.9.9.9" in f[1].what and f[1].why == "A host without a VEN started using a management port."
+    assert "10.9.9.9" in f[1].what and f[1].why.startswith("A host without a VEN (an address, or an unmanaged workload")
     assert f[0].action_focus == "The earliest is app-01 → fin-db-01."
 
 
@@ -233,3 +233,63 @@ def test_worth_orders_by_reason_and_keeps_the_other_connections_in_excel(ctx):
         ("From an address without a VEN", "10.9.9.8", "app-01", "443/TCP"),
         ("Management port to another address", "app-01", "10.1.1.4", "22/TCP")]
     assert len(every.rows) == every.total_rows == 6
+
+
+# ── the first page agrees with the list under it (6.30.0) ───────────────────────────────────────────────────
+
+def _new(ctx, *rows):
+    with ctx.flows().connect() as conn:
+        conn.execute("DELETE FROM connection_baseline")
+        conn.commit()
+    _baseline(ctx, rows)
+
+
+def test_a_management_connection_from_an_unmanaged_workload_is_a_finding(ctx):
+    """.106: "nothing needs action" above seven new Potentially Blocked management connections, from a workload
+    without a VEN: only sources that are a bare address were looked at."""
+    from illumio_ops.domain.flows import normalize_flow
+    from illumio_ops.domain.values import DataOrigin
+    from illumio_ops.store.flowdb.flows import upsert_flows
+    from tests.services.collect.conftest import raw_flow
+    at = datetime(2026, 10, 22, tzinfo=UTC)
+    raw = raw_flow(1, at, at + timedelta(minutes=5), port=22)
+    raw["src"]["workload"].update(href="/orgs/1/workloads/wg", hostname="wg", managed=False)
+    raw["dst"]["workload"].update(href=A, hostname="app-01", managed=True)
+    _new(ctx)
+    with ctx.flows().connect() as conn:
+        upsert_flows(conn, [normalize_flow(raw)], origin=DataOrigin.INGEST, now=NOW)
+        conn.commit()
+    doc = build_new_connections(_inp(ctx))
+    [f] = [f for f in doc.findings if f.action_code == "new_connections"]
+    assert f.severity.value == "medium" and "wg → app-01" in f.what and "unmanaged workload of the PCE" in f.why
+
+
+def test_between_managed_hosts_it_is_a_low_finding_once_the_baseline_is_full(ctx):
+    at = datetime(2026, 10, 22, tzinfo=UTC)
+    _new(ctx, ("/orgs/1/workloads/db", A, 22, at, "allowed"))
+    assert not build_new_connections(_inp(ctx)).findings  # the baseline is not full: every connection looks new
+    from illumio_ops.store.flowdb import ingest_state
+    _covered(ctx, END - timedelta(days=60), END)
+    with ctx.flows().connect() as conn:
+        ingest_state.mark_ok(conn, "traffic", END, watermark=END, rows=1)
+    [f] = build_new_connections(_inp(ctx)).findings
+    assert (f.severity.value, f.why) == ("low", "A management port between two managed hosts that the baseline never saw.")
+
+
+def test_without_a_finding_the_first_page_points_to_what_is_worth_a_look(ctx):
+    from illumio_ops.services.reports.finish import finish
+    from illumio_ops.services.reports.render_html import (
+        status_words,
+        to_do,
+        todo_sentences,
+    )
+    at = datetime(2026, 10, 22, tzinfo=UTC)
+    _new(ctx, (A, "ip:10.1.1.9", 22, at, "allowed"))
+    doc = finish(build_new_connections(_inp(ctx)))
+    todo = to_do(doc)
+    [(said, section, _)] = todo_sentences(doc, todo)
+    assert not doc.findings and said.startswith("No new connection meets a finding's rule; 1 is worth a look first")
+    assert section.id == "worth" and status_words(doc, todo) == "1 connection worth a look"
+    _new(ctx, (A, "ip:10.1.1.9", 443, at, "allowed"))
+    doc = finish(build_new_connections(_inp(ctx)))
+    assert todo_sentences(doc, to_do(doc))[0][0] == "Nothing in this report needs action this period."

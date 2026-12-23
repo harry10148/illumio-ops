@@ -220,3 +220,40 @@ def test_username_change_token_is_usable(client):
     token = _rename(client, username="opsadmin", current_password="illumio").get_json()["data"]["csrf_token"]
     r = client.post("/api/auth/logout", json={}, environ_overrides=LOCAL, headers={"X-CSRFToken": token})
     assert r.status_code == 200
+
+
+def test_the_first_sign_in_of_a_new_install_sets_the_language(client, ctx):
+    """6.30.0: the sign-in page followed the browser, every page after it was in English until System › Display."""
+    def sign_in(language, password="illumio"):
+        r = client.post("/api/auth/login", json={"username": "illumio", "password": password, "language": language},
+                        environ_overrides=LOCAL)
+        return r.status_code, ctx.settings.current().display.language.value
+    assert sign_in("zh_TW", "wrong") == (401, "en")
+    assert sign_in("zh_TW") == (200, "zh_TW")
+    assert client.get("/api/auth/me", environ_overrides=LOCAL).get_json()["data"]["language"] == "zh_TW"
+    assert sign_in("en") == (200, "zh_TW")  # after the first it is somebody's choice
+    assert sign_in("fr")[0] == 400
+
+
+def test_an_install_in_use_keeps_its_language_whoever_signs_in(client, ctx):
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["pce"].update(
+        url="https://pce:8443", org_id="1", api_key="a", api_secret="s"))
+    r = client.post("/api/auth/login", json={"username": "illumio", "password": "illumio", "language": "zh_TW"},
+                    environ_overrides=LOCAL)
+    assert r.status_code == 200 and ctx.settings.current().display.language.value == "en"
+
+
+def test_a_language_somebody_chose_before_the_first_sign_in_is_kept(client, ctx):
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["display"].update(language="zh_TW"))  # carried from 5.x
+    r = client.post("/api/auth/login", json={"username": "illumio", "password": "illumio", "language": "en"},
+                    environ_overrides=LOCAL)
+    assert r.status_code == 200 and ctx.settings.current().display.language.value == "zh_TW"
+
+
+def test_a_language_that_cannot_be_saved_does_not_refuse_the_sign_in(client, ctx, monkeypatch):
+    def full(*a, **kw):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(ctx.settings, "update", full)
+    r = client.post("/api/auth/login", json={"username": "illumio", "password": "illumio", "language": "zh_TW"},
+                    environ_overrides=LOCAL)
+    assert r.status_code == 200

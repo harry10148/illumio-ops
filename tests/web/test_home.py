@@ -9,7 +9,8 @@ def test_jobs_list_includes_never_run_jobs(client, ctx):
     login(client)
     before = client.get("/api/system/jobs", environ_overrides=LOCAL).get_json()["data"]["jobs"]
     assert {"job_id": "pce_probe", "interval_seconds": 300, "last_started_at": None, "last_finished_at": None,
-            "last_ok": None, "last_error": None, "runs": 0, "failures": 0} in before
+            "last_ok": None, "last_error": None, "runs": 0, "failures": 0, "last_failed_at": None,
+            "last_failure": None} in before
     t0 = datetime(2026, 10, 24, tzinfo=UTC)
     with ctx.db() as conn:
         record_start(conn, "pce_probe", t0)

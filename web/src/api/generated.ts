@@ -1016,6 +1016,7 @@ csrf_token: string
  * via the `definition` "LoginRequest".
  */
 export interface LoginRequest {
+language?: (Language | null)
 password: string
 username: string
 }
@@ -2664,7 +2665,7 @@ export interface ShellView {
 channels_failing: ChannelKind[]
 channels_on: boolean
 channels_partial: ChannelKind[]
-collection: ("ok" | "degraded" | "failing" | "not_started")
+collection: ("ok" | "degraded" | "failing" | "not_started" | "no_pce" | "off")
 collection_mode: CollectionMode
 mode: ("basic" | "advanced")
 new_alerts: number
@@ -2866,7 +2867,7 @@ last_sent_at: (string | null)
 pending: (number | null)
 sent: number
 source: ("audit" | "alerts" | "detections" | "detection_updates" | "new_connections" | "operations")
-state: ("ok" | "behind" | "failing" | "dlq_full" | "waiting" | "needs_alert_mode" | "baseline_building" | "off")
+state: ("ok" | "sending" | "behind" | "failing" | "dlq_full" | "waiting" | "needs_alert_mode" | "baseline_building" | "off")
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2956,6 +2957,7 @@ url: string
  */
 export interface ChannelsView {
 channels: ChannelsInput
+gui_external_url_set: boolean
 revision: number
 state: ChannelState[]
 }
@@ -3215,6 +3217,8 @@ failures: number
 interval_seconds: (number | null)
 job_id: string
 last_error: (string | null)
+last_failed_at: (string | null)
+last_failure: (string | null)
 last_finished_at: (string | null)
 last_ok: (boolean | null)
 last_started_at: (string | null)
@@ -3440,8 +3444,20 @@ channel: ("web" | "shell" | "service")
 id: number
 outcome: ("done" | "refused" | "failed")
 reason: (string | null)
+said: (Said | null)
 source_ip: (string | null)
 target: (string | null)
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "Said".
+ */
+export interface Said {
+field?: (string | null)
+message_key: string
+params?: {
+[k: string]: string
+}
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema

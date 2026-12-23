@@ -19,7 +19,7 @@ from illumio_ops.store.job_health import list_health
 TRAFFIC_JOB = "collect_traffic"
 COLLECT_JOBS = (TRAFFIC_JOB, "collect_events", "collect_inventory")
 
-Collection = Literal["ok", "degraded", "failing", "not_started"]
+Collection = Literal["ok", "degraded", "failing", "not_started", "no_pce", "off"]
 
 
 class ShellStatus(BaseModel):
@@ -38,8 +38,14 @@ class ShellStatus(BaseModel):
 def _collection(ctx: AppContext, mode: CollectionMode) -> Collection:
     """From each collector's latest cycle as its ingest state records it (a PCE refusal is recorded there and the job
     still ends without error) and from the job's own last run (an error the collector did not catch): none ran yet,
-    all fine, some failing, or all failing. Lightweight mode does not collect traffic, so a traffic run left from before
+    all fine, some failing, or all failing. A run that ended well and left no state read nothing: without a PCE the jobs
+    end at once, and a new install said "collection is fine" in green before it had one (6.30.0). Lightweight mode does not collect traffic, so a traffic run left from before
     a switch says nothing."""
+    s = ctx.settings.current()
+    if not s.pce.configured:
+        return "no_pce"
+    if not s.collection.enabled:  # what the last cycles did says nothing of now
+        return "off"
     jobs = [j for j in COLLECT_JOBS if not (mode is CollectionMode.LIGHTWEIGHT and j == TRAFFIC_JOB)]
     with ctx.db() as conn:
         health = {h.job_id: h for h in list_health(conn) if h.job_id in jobs}
@@ -49,7 +55,7 @@ def _collection(ctx: AppContext, mode: CollectionMode) -> Collection:
     for job in jobs:
         h = health.get(job)
         st = states.get(job.removeprefix("collect_"))
-        ran = (h is not None and h.last_ok is not None) or (st is not None and (st.last_ok_at or st.last_error))
+        ran = (h is not None and h.last_ok is False) or (st is not None and (st.last_ok_at or st.last_error))
         if not ran:
             continue
         seen += 1

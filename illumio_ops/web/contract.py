@@ -108,6 +108,13 @@ def _field(exc: ValidationError) -> str | None:
     return ".".join(str(p) for p in errs[0]["loc"]) if errs else None
 
 
+def invalid(exc: ValidationError, prefix: str = "") -> ApiFailure:
+    """A value the handler itself checked and refused: which field, and what it must be."""
+    key, params = reason(exc.errors(include_input=False)) or ("err_invalid_input", {})
+    field = (prefix + (_field(exc) or "")).rstrip(".")  # a check over several fields names none itself
+    return ApiFailure(400, "invalid_input", key, params=params, field=field or None)
+
+
 def _failure_response(exc: Exception) -> tuple[Response, int] | None:
     if isinstance(exc, ApiFailure):
         return api_error(exc.status, exc.code, exc.message_key, field=exc.field, params=exc.params, data=exc.data)

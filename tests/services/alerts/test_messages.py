@@ -194,3 +194,60 @@ def test_telegram_subject_is_bold_and_the_body_has_no_tags():
     assert "<" not in body
     line = render([view()], ChannelKind.LINE, lang=Language.EN, tz=UTC, console_url=None)
     assert "<b>" not in line.text
+
+
+# ── the way back to this console (6.30.0: a mail named a button that was not in it and linked to the PCE only) ──
+
+GUI = "https://ops.example:5443"
+
+
+def _known(i=1):
+    v = view(i, pack_key="rule_lateral_fanout")
+    return AlertView(**{**v.__dict__, "message_key": "focus_title_fanout", "params": {**v.params, "detector": "fanout"}})
+
+
+def test_a_message_opens_the_alert_in_this_console():
+    def one(channel, **kw):
+        return render([_known(7)], channel, lang=Language.EN, tz=UTC, console_url="https://pce:8443", gui_base=GUI, **kw)
+    url = f"{GUI}/alerts/7"
+    mail = one(ChannelKind.SMTP)
+    assert f'href="{url}"' in mail.html and f"Open in illumio-ops: {url}" in mail.text and "https://pce:8443" in mail.html
+    assert one(ChannelKind.LINE).text.endswith(url) and one(ChannelKind.TELEGRAM).text.endswith(url)
+    content = one(ChannelKind.TEAMS).card["attachments"][0]["content"]
+    assert content["actions"] == [{"type": "Action.OpenUrl", "url": url, "title": "Open this alert in illumio-ops"}]
+    assert one(ChannelKind.WEBHOOK).payload["alerts"][0]["url"] == url
+
+
+def test_a_message_about_several_links_each_where_there_is_room_else_the_list():
+    def many(channel, n=2):
+        return render([_known(i) for i in range(n)], channel, lang=Language.EN, tz=UTC, console_url=None, gui_base=f"{GUI}/")
+    assert [f'href="{GUI}/alerts/{i}"' in many(ChannelKind.SMTP).html for i in (0, 1)] == [True, True]
+    for channel, limit in ((ChannelKind.LINE, 4500), (ChannelKind.TELEGRAM, 3800)):
+        text = many(channel, 60).text  # cut to the channel's limit, and the link is still whole
+        assert len(text) <= limit and text.endswith(f"{GUI}/") and "more alerts" in text
+    assert many(ChannelKind.TEAMS).card["attachments"][0]["content"]["actions"][0]["url"] == f"{GUI}/"
+
+
+def test_without_the_consoles_address_nothing_links_to_it():
+    for channel in ChannelKind:
+        r = render([_known()], channel, lang=Language.EN, tz=UTC, console_url=None)
+        said = json.dumps([r.text, r.html, r.card])
+        assert "Open in illumio-ops" not in said and "Action.OpenUrl" not in said and "Open this alert" not in said
+    assert r.payload is None or r.payload["alerts"][0]["url"] is None
+
+
+def test_a_step_says_where_its_button_is_for_who_reads_it():
+    from illumio_ops.services.alerts.messages import next_steps
+    for lang, here, there in ((Language.EN, "“Stop notifying for this kind” below:", "on the alert's page in illumio-ops:"),
+                              (Language.ZH_TW, "用下方「這類以後不再發通知」", "用 illumio-ops「告警」頁上的「這類以後不再發通知」")):
+        on_page, message = next_steps(_known(), lang, on_page=True)[-1], next_steps(_known(), lang)[-1]
+        assert here in on_page and there in message and here not in message
+
+
+def test_an_address_longer_than_a_message_leaves_the_alerts_and_ends():
+    """6.30.0 review: the settings file takes an address of any length; escaped, it left the alerts less than nothing
+    of the message, and the cut never ended."""
+    for channel in (ChannelKind.LINE, ChannelKind.TELEGRAM):
+        r = render([view(hosts=["y" * 6000])], channel, lang=Language.EN, tz=UTC, console_url=None,
+                   gui_base="https://a/" + "'" * 5000)
+        assert "VEN tampering detected" in r.text and len(r.text) <= 4500 and "https://a/" not in r.text

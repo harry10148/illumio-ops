@@ -17,7 +17,7 @@ from illumio_ops.settings.schema import SiemDestination
 from illumio_ops.store import siem as store
 
 SourceName = Literal["audit", "alerts", "detections", "detection_updates", "new_connections", "operations"]
-SourceState = Literal["ok", "behind", "failing", "dlq_full", "waiting", "needs_alert_mode", "baseline_building",
+SourceState = Literal["ok", "sending", "behind", "failing", "dlq_full", "waiting", "needs_alert_mode", "baseline_building",
                       "off"]
 NEEDS_TRAFFIC = ("detections", "detection_updates", "new_connections")
 TLS_TRANSPORTS = (SiemTransport.TLS, SiemTransport.HEC)
@@ -91,7 +91,8 @@ def _state(source: str, cur: store.Cursor | None, pending: int | None, *, on: bo
         return "failing"
     if pending is not None and pending > warn:
         return "behind"
-    return "ok"
+    # what waits for the next run: not "sent up to the latest" beside "27 not sent yet" (6.30.0)
+    return "sending" if pending else "ok"
 
 
 def _sends(window: dict[str, store.Sends], dest_id: str) -> SiemSends:

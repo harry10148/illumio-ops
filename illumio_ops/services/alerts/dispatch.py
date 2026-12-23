@@ -82,7 +82,8 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
             try:
                 views = [alert_view(rows[a]) for _, a, _ in some]
                 return send(kind, s.alerts.channels,
-                            render(views, kind, lang=lang, tz=tz, tz_label=label, console_url=link))
+                            render(views, kind, lang=lang, tz=tz, tz_label=label, console_url=link,
+                                   gui_base=s.reports.gui_external_url))
             except Exception as exc:  # noqa: BLE001 — one alert or channel must not stop the ones after it; logged below
                 return SendResult(ok=False, error=scrub(f"{type(exc).__name__}: {exc}", s.alerts.channels)[:300],
                                   refused=True)

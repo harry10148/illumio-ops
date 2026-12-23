@@ -184,13 +184,13 @@ def detections_of_subject(conn: sqlite3.Connection, subject: str, *, start: date
                         (subject, db_time(start), db_time(end), limit)).fetchall()
 
 
-def detection_counts_of_subject(conn: sqlite3.Connection, subject: str, *, start: datetime,
-                                end: datetime) -> list[sqlite3.Row]:
+def detection_counts_of_subject(conn: sqlite3.Connection, subject: str, *, start: datetime, end: datetime,
+                                but: int = 0) -> list[sqlite3.Row]:
     """What a subject was detected for between start and end, once per detector and severity: how often (n), and when
-    first and last (ix_detections_subject)."""
+    first and last (ix_detections_subject). but: a detection left out."""
     return conn.execute("SELECT detector, severity, COUNT(*) AS n, MIN(first_seen) AS first, MAX(first_seen) AS last "
-                        f"FROM detections WHERE subject_key = ? AND first_seen >= ? AND first_seen <= ? AND {LIVE} "
-                        "GROUP BY detector, severity", (subject, db_time(start), db_time(end))).fetchall()
+                        f"FROM detections WHERE subject_key = ? AND first_seen >= ? AND first_seen <= ? AND id <> ? "
+                        f"AND {LIVE} GROUP BY detector, severity", (subject, db_time(start), db_time(end), but)).fetchall()
 
 
 def detections_about(conn: sqlite3.Connection, subjects: Collection[str], *, since: datetime,
@@ -274,6 +274,14 @@ def detections_ranked(conn: sqlite3.Connection, since: datetime, *, limit: int) 
     total = conn.execute(f"SELECT COUNT(*) FROM detections WHERE last_seen >= ? AND {CURRENT}",
                          (db_time(since),)).fetchone()[0]
     return rows, int(total)
+
+
+def first_seen_of(conn: sqlite3.Connection, fingerprints: Sequence[str]) -> dict[str, datetime]:
+    """When each of these detections was first seen, over every time it is kept for (those the reads leave out aside)."""
+    rows = conn.execute("SELECT fingerprint, MIN(first_seen) FROM detections WHERE fingerprint IN "
+                        f"(SELECT value FROM json_each(?)) AND {CURRENT} GROUP BY fingerprint",
+                        (json.dumps(list(fingerprints)),))
+    return {str(r[0]): datetime.fromisoformat(r[1]) for r in rows}
 
 
 def detections_first_seen_between(conn: sqlite3.Connection, start: datetime, end: datetime, *,

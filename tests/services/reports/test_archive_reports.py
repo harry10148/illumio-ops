@@ -164,7 +164,9 @@ def test_a_new_connections_report_of_an_archived_period_has_a_baseline(tmp_path)
                        period_to=(NOW - timedelta(days=9)).date())
     assert kpis["new"] == 2  # the connections of 12 and 10 days ago
     assert "comes from the archive" in html
-    assert "Baseline 0" not in html and "baseline: 0" not in html.lower()
+    # the first archived day is the period's own: nothing before it to tell a new connection by, and it is said (6.30.0;
+    # the days of the period itself were counted as its baseline)
+    assert "Baseline 0 of 7 days: until it is full every connection looks new." in html
 
 
 def test_a_weekly_lateral_posture_report_reads_the_store_too(tmp_path):

@@ -343,3 +343,67 @@ def test_hrefs_in_alert_params_are_shown_as_names(tmp_path):
     assert (item.src, item.dst) == ("web-01", "idle-01")
     d = views.alert_detail(ctx, alert)
     assert d is not None and "/orgs/" not in d.summary and "/orgs/" not in item.summary
+
+
+# ── the timeline's words, and the search (6.30.0) ────────────────────────────────────────────────────────────
+
+def test_the_timeline_says_when_the_connections_began_and_when_the_last_of_them_was(tmp_path):
+    """The start alone, called "Detection", read as an alert that came 69 minutes late."""
+    ctx = _ctx(tmp_path)
+    det = _detection(ctx, WEB, "fanout", first=NOW - timedelta(minutes=69))
+    alert = _lateral(ctx, "fanout", det_id=det, at=NOW)
+    with ctx.db() as conn:
+        conn.execute("UPDATE alerts SET first_seen = ?, last_seen = ? WHERE id = ?",
+                     ((NOW - timedelta(minutes=69)).isoformat(), (NOW - timedelta(minutes=7)).isoformat(), alert))
+        conn.commit()
+    d = views.alert_detail(ctx, alert)
+    assert d is not None  # one line each, in order
+    assert [(e.at, e.text.split(":")[0]) for e in d.timeline] == [
+        (NOW - timedelta(minutes=69), "The traffic behind this alert begins"), (NOW - timedelta(minutes=7), "The traffic behind this alert ends"),
+        (NOW, "Alert")]
+
+
+def test_an_earlier_detection_of_the_same_kind_is_not_the_alerts_first_connection(tmp_path):
+    ctx = _ctx(tmp_path)
+    _detection(ctx, WEB, "fanout", first=NOW - timedelta(hours=20))
+    _detection(ctx, WEB, "fanout", first=NOW - timedelta(minutes=30))
+    with ctx.flows().connect() as conn:
+        det = conn.execute("SELECT MAX(id) FROM detections").fetchone()[0]
+    alert = _lateral(ctx, "fanout", det_id=det, at=NOW)
+    with ctx.db() as conn:
+        conn.execute("UPDATE alerts SET first_seen = ? WHERE id = ?", ((NOW - timedelta(minutes=30)).isoformat(), alert))
+        conn.commit()
+    d = views.alert_detail(ctx, alert)
+    assert d is not None
+    assert [(e.at, e.text.split(":")[0]) for e in d.timeline][:2] == [
+        (NOW - timedelta(hours=20), "Also detected on the same host or account"),
+        (NOW - timedelta(minutes=30), "The traffic behind this alert begins")]
+
+
+def test_the_search_finds_what_a_row_shows(tmp_path):
+    ctx = _ctx(tmp_path)
+    acct = _lateral(ctx, "account_fanout", summary={"account": "CORP\\svc_app", "targets": 10, "port": 445})
+    program = _lateral(ctx, "suspicious_tool", summary={"process": "psexesvc.exe", "note": "/orgs/1/workloads/psx-9"})
+    hosted = _alert(ctx)
+    _with_host(ctx, hosted, IDLE)
+    addressed = _alert(ctx)
+    _with_host(ctx, addressed, "ip:10.20.30.40")
+    ruled = _alert(ctx)
+    named = _alert(ctx)
+    with ctx.db() as conn:
+        conn.execute("UPDATE alerts SET pack_key = 'rule_system_disk_low' WHERE id = ?", (ruled,))
+        conn.execute("UPDATE alerts SET rule_name = '夜間 RDP' WHERE id = ?", (named,))
+        conn.commit()
+
+    def found(text, **kw):
+        return sorted(i.id for i in views.list_alerts(ctx, AlertQuery(text=text, **kw), now=NOW).items)
+    assert found("SVC_APP") == found("corp\\svc") == found("445") == [acct]
+    assert found("psexe") == [program] and found("psx-9") == []  # an href is not shown, so it is not searched
+    assert found("idle-0") == [hosted] and found("10.20.30") == [addressed]
+    assert found("ip") == [] and found("ip:") == []  # how an address is stored, not what is shown
+    assert found("disk space LOW") == [ruled] and found("夜間 rdp") == [named]
+    assert found(" ") == sorted([acct, program, hosted, addressed, ruled, named]) and found("%") == []
+    got = views.list_alerts(ctx, AlertQuery(text="svc_app", group=True, new_after=NOW - timedelta(days=1)), now=NOW)
+    assert (got.total, got.alerts_total, got.new_matching, got.counts.high) == (1, 1, 1, 6)  # the counts are the period's
+    hosts = views.list_hosts(ctx, AlertQuery(text="idle-01"), now=NOW)
+    assert [(h.key, h.total) for h in hosts.items] == [(IDLE, 1)]

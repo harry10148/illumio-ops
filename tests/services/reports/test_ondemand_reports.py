@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from illumio_ops.domain.flows import normalize_flow
+from illumio_ops.domain.report import Kpi
 from illumio_ops.domain.values import DataOrigin, Language, ReportStatus, ReportType
 from illumio_ops.pce.async_query import AsyncQueryResult, PceQueryError
 from illumio_ops.services import ondemand
@@ -14,6 +15,7 @@ from illumio_ops.store import reports as store
 from illumio_ops.store.flowdb import labels, workloads
 from illumio_ops.store.flowdb.flows import upsert_flows
 from tests.services.collect.conftest import configured_ctx, raw_flow
+from tests.services.reports.conftest import make_doc
 
 NOW = datetime(2026, 10, 27, 1, 0, tzinfo=UTC)  # a 7-day report covers 10-20 .. 10-27
 
@@ -158,7 +160,11 @@ def test_new_connections_lightweight_pulls_baseline(tmp_path, pce):
     ctx = configured_ctx(tmp_path, mode="lightweight")
     row = _run(ctx, ReportType.NEW_CONNECTIONS)
     # the baseline (30 days) before the 7-day period is read too, so "new" means new against it
-    assert datetime.fromisoformat(pce.payloads[0]["start_date"]) == row.period_start - timedelta(days=30)
+    starts = [datetime.fromisoformat(p["start_date"]) for p in pce.payloads]
+    assert min(starts) == row.period_start - timedelta(days=30)
+    # after the period: from its first UTC day on, then the days before it, the latest first (6.30.0)
+    first = row.period_start.replace(hour=0)
+    assert starts[0] == first and starts[7:10] == [first + timedelta(days=7), first - timedelta(days=1), first - timedelta(days=2)]
 
 
 def test_lightweight_availability_not_greyed(tmp_path):
@@ -217,11 +223,18 @@ def test_lead_truncation_disclosed(tmp_path, pce, monkeypatch):
     assert "query windows between" in html and "reached the PCE" in html
 
 
+def _september(i, day, month=9):
+    r = raw(i)
+    at = datetime(2026, month, day, 3, tzinfo=UTC)
+    r["timestamp_range"].update(first_detected=at.isoformat(), last_detected=(at + timedelta(minutes=5)).isoformat())
+    return r
+
+
 def test_new_connections_ondemand_compares_previous_past_baseline_days(tmp_path, pce):
     """Review #8: a pull that holds the previous period was still refused the comparison by the install's own
     baseline retention."""
     ctx = configured_ctx(tmp_path, mode="lightweight")
-    pce.rows = [raw(40, day=1), raw(41, day=20)]
+    pce.rows = [_september(8, 28, 8), raw(40, day=1), raw(41, day=20)]
     row = _run(ctx, ReportType.NEW_CONNECTIONS, lookback=30)
     assert row.status is ReportStatus.DONE, row.error_key
     assert next(k for k in row.kpis if k["key"] == "new")["previous"] is not None
@@ -231,9 +244,107 @@ def test_a_pulled_baseline_is_not_reported_as_zero_days(tmp_path, pce):
     """6.6.0 acceptance (.135): a throwaway store has no collector and so no watermark; every report made from one
     said "Baseline 0 of 30 days" beside numbers that rest on the 30 days it had just pulled."""
     ctx = configured_ctx(tmp_path, mode="lightweight")
-    pce.rows = [raw(30, day=10), raw(31, day=24)]
+    pce.rows = [_september(29, 21), raw(30, day=10), raw(31, day=24)]
     html = _html(ctx, _run(ctx, ReportType.NEW_CONNECTIONS))
     assert "Baseline 0" not in html and "until it is full" not in html
+
+
+def test_days_older_than_anything_the_pce_returned_are_no_baseline(tmp_path, pce):
+    """6.30.0 review: the PCE's oldest record was ten days before the period; the 20 days it returned nothing for counted
+    as read, so a connection of the 25th day before was called one the baseline never saw, beside "0 the week before"."""
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    pce.rows = [raw(30, day=10), raw(31, day=24)]
+    row = _run(ctx, ReportType.NEW_CONNECTIONS)
+    assert "Baseline 10 of 30 days" in _html(ctx, row)
+    assert next(k for k in row.kpis if k["key"] == "new")["previous"] is None
+
+
+def test_a_baseline_the_row_limit_cut_short_is_not_called_full(tmp_path, pce, monkeypatch):
+    """The period's own seven days counted as baseline: 23 days before it and its own seven made thirty."""
+    monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 3)
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    # read: the period (one row), then back to 09-28 (two more); 09-22, where the connection was first seen, was not
+    pce.rows = [_september(5, 22), _september(6, 28), raw(30, day=10), raw(31, day=24)]
+    row = _run(ctx, ReportType.NEW_CONNECTIONS)
+    html = _html(ctx, row)
+    assert "Baseline 22 of 30 days" in html and "This period was read first" in html
+    assert next(k for k in row.kpis if k["key"] == "new")["previous"] is None
+
+
+def test_a_query_cut_short_in_the_baseline_ends_it_there(tmp_path, pce, monkeypatch):
+    """The stretch was read, and in it a query left connections out at the PCE's limit: the baseline is whole only
+    from after it."""
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    pce.rows = [_september(29, 20), *(raw(30 + i, day=10) for i in range(5)), raw(41, day=24)]
+    monkeypatch.setattr(ondemand, "PER_QUERY", 5)
+    monkeypatch.setattr(ondemand, "MAX_DEPTH", 0)
+    row = _run(ctx, ReportType.NEW_CONNECTIONS)
+    assert "Baseline 9 of 30 days" in _html(ctx, row)
+    assert next(k for k in row.kpis if k["key"] == "new")["previous"] is None
+
+
+def test_a_number_on_a_short_baseline_takes_and_gives_no_stored_comparison(tmp_path, pce):
+    """The builder withheld the previous number, and the one kept from the report before was put in its place."""
+    from illumio_ops.services.reports import history, method
+    from illumio_ops.store import reports as report_store
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    pce.rows = [raw(30, day=10), raw(31, day=24)]
+    row = _run(ctx, ReportType.NEW_CONNECTIONS)
+    zone = ctx.settings.current().display.zone()
+    with ctx.db() as conn:  # what the next week's report will find: ten days of baseline
+        [found] = report_store.kpis_ending_at(conn, report_type="new_connections", pce_target=row.pce_target,
+                                              match_json=history.match_key(row.params), period_end=row.period_end)
+    kept = {k["key"]: k.get("comparable", True) for k in found.kpis}
+    assert kept["new"] is False and kept["admin"] is False and kept["unm_total"] is True
+
+    def previous(stored, **this):
+        """The previous numbers a report of the week gets when `stored` were kept for the week before."""
+        params = ReportParams(report_type=ReportType.NEW_CONNECTIONS)
+        with ctx.db() as conn:
+            report_store.record_kpis(
+                conn, report_type="new_connections", pce_target=row.pce_target, counting=method.COUNTING,
+                match_json=history.match_key(params.model_dump(mode="json")), period_start=row.period_start - timedelta(days=7),
+                period_end=row.period_start, kpis=[{"key": k, "defined": history.REDEFINED.get(k), **v} for k, v in stored.items()],
+                at=NOW, complete=True)
+        doc = make_doc(kpis=tuple(Kpi(key=k, label=k, value=1, previous=None, comparable=c) for k, c in this.items()))
+        return {k.key: k.previous for k in history.with_stored_previous(ctx, doc, row, params, tz=zone).kpis}
+    whole = {"new": {"value": 99}, "unm_total": {"value": 7}}
+    assert previous(whole, new=True, unm_total=True) == {"new": 99, "unm_total": 7}
+    assert previous(whole, new=False, unm_total=True) == {"new": None, "unm_total": 7}
+    short = {"new": {"value": 99, "comparable": False}, "unm_total": {"value": 7}}
+    assert previous(short, new=True, unm_total=True) == {"new": None, "unm_total": 7}
+
+
+def test_a_query_cut_short_inside_the_period_takes_no_stored_comparison(tmp_path, pce, monkeypatch):
+    from illumio_ops.services.reports import history
+    asked = []
+    monkeypatch.setattr(history, "with_stored_previous", lambda ctx, doc, *a, **kw: asked.append(1) or doc)
+    monkeypatch.setattr(ondemand, "PER_QUERY", 2)
+    monkeypatch.setattr(ondemand, "MAX_DEPTH", 0)
+    _run(configured_ctx(tmp_path, mode="lightweight"))
+    assert asked == []
+
+
+def test_the_truncated_stretch_runs_from_its_first_window_to_its_last(tmp_path, pce, monkeypatch):
+    """The period is read before the days before it: the last window read is not the latest."""
+    monkeypatch.setattr(ondemand, "PER_QUERY", 1)
+    monkeypatch.setattr(ondemand, "MAX_DEPTH", 0)
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    pce.rows = [raw(30, day=10), raw(31, day=10), raw(32, day=24)]
+    html = _html(ctx, _run(ctx, ReportType.NEW_CONNECTIONS))
+    assert "query windows between 2026-10-10" in html and "and 2026-10-25" in html
+
+
+def test_a_period_not_all_read_is_compared_with_no_stored_number(tmp_path, pce, monkeypatch):
+    """The builder gave no previous number and the stored report's was put in: two days of seven read as a fall."""
+    from illumio_ops.services.reports import history
+    asked = []
+    monkeypatch.setattr(history, "with_stored_previous", lambda ctx, doc, *a, **kw: asked.append(1) or doc)
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    _run(ctx)
+    assert asked == [1]
+    monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 2)
+    assert "Reading stopped at" in _html(ctx, _run(ctx)) and asked == [1]
 
 
 def test_a_period_the_pce_keeps_by_the_week_is_said_on_the_first_page(tmp_path, pce):

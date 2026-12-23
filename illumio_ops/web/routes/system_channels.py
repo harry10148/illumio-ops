@@ -15,7 +15,7 @@ from illumio_ops.settings.schema import AlertChannels
 from illumio_ops.settings.secrets import MASK, CredentialsRequired, redact
 from illumio_ops.store import alerts as store
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, invalid, operation
 
 
 # The page's copy of AlertChannels: the same fields as plain values, because a masked URL is not a URL. What is
@@ -73,6 +73,7 @@ class ChannelsView(BaseModel):
     revision: int
     channels: ChannelsInput
     state: list[ChannelState]
+    gui_external_url_set: bool  # without it no message links back to this console (settings.reports.gui_external_url)
 
 
 class ChannelsUpdate(BaseModel):
@@ -123,7 +124,7 @@ def _view() -> ChannelsView:
     state = [ChannelState(channel=c, consecutive_failures=r["consecutive_failures"], cooldown_until=_t(r["cooldown_until"]),
                           last_error=r["last_error"], last_ok_at=_t(r["last_ok_at"])) for c, r in sorted(rows.items())]
     return ChannelsView(revision=s.revision, channels=ChannelsInput.model_validate(redact(s)["alerts"]["channels"]),
-                        state=state)
+                        state=state, gui_external_url_set=bool(s.reports.gui_external_url))
 
 
 def _merged(channels: ChannelsInput) -> dict[str, Any]:
@@ -158,9 +159,7 @@ def _page_channels(channels: ChannelsInput | None) -> AlertChannels | None:
     try:
         return AlertChannels.model_validate(_merged(channels))
     except ValidationError as exc:
-        errs = exc.errors(include_input=False)
-        raise ApiFailure(400, "invalid_input", "err_invalid_input",
-                         field=".".join(str(p) for p in errs[0]["loc"]) if errs else None) from None
+        raise invalid(exc) from None
 
 
 @api_route(bp, OP_TEST)

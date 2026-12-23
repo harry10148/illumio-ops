@@ -19,7 +19,7 @@ def test_alert_rows_can_be_selected_with_the_keyboard(context, live_app):
     first, second = rows.nth(0), rows.nth(1)
     expect(first).to_have_attribute("tabindex", "0")
     expect(first).to_have_attribute("aria-selected", "true")
-    page.locator("[data-role=alert-seen] button").last.focus()
+    page.locator("[data-role=alert-filters] button").last.focus()  # the search's, the last control before the list
     page.keyboard.press("Tab")
     expect(first).to_be_focused()
     page.keyboard.press("ArrowDown")

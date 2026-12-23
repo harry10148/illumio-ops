@@ -433,6 +433,12 @@ def build_security_risk(inp: BuildInput) -> ReportDocument:
     # Ransomware content is organisation-wide and unavailable under a report filter. The helper reads its stored
     # analysis from the install and deliberately omits visibility sections; this report adds those once below.
     rw_doc = ransomware_content(inp) if cond is None else None
+    # The number is the rules' (the weekly overview and the traffic report give the same one); the list below it also
+    # holds the ransomware services' findings: a card saying 4 above a list of 5 says where the fifth is from (6.30.0)
+    rw_severe = sum(1 for f in rw_doc.findings if f.severity in (Severity.CRITICAL, Severity.HIGH)) if rw_doc else 0
+    if rw_severe and totals.flows:
+        kpis = tuple(k.model_copy(update={"note": t("rpt_sec_findings_beside", n=rw_severe)})
+                     if k.key == "critical_high_findings" else k for k in kpis)
     rw_sections = rw_doc.sections if rw_doc is not None else ()
     rw_how = next((s for s in rw_sections if s.id == "how"), None)
     rw_sections = tuple(s for s in rw_sections if s.id != "how")

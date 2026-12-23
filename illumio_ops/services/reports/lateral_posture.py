@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 from illumio_ops.domain.exposure import GRAPH_COUNTED, stored_metric
@@ -31,6 +32,8 @@ from illumio_ops.services.analysis.anomaly_inputs import directory_servers
 from illumio_ops.services.analysis.context import LateralContext, load_lateral_context
 from illumio_ops.services.analysis.lateral_defaults import Initiator, lateral_defaults
 from illumio_ops.services.collect.mode import collects
+from illumio_ops.services.context import AppContext
+from illumio_ops.services.coverage import store_coverage
 from illumio_ops.services.ondemand import ONDEMAND_MAX_ROWS, OnDemandFailed, pull_period
 from illumio_ops.services.reports import method, reads
 from illumio_ops.services.reports.common import (
@@ -109,9 +112,27 @@ def _with_exposure(focus: Mapping[str, Any] | None, exposure: Mapping[str, Any] 
     return {**(focus or {}), "items": [*((focus or {}).get("items") or ()), *added]}
 
 
+def _after_period(focus: Mapping[str, Any] | None, base: AppContext, end: datetime) -> dict[str, Any] | None:
+    """The focus list with the detections first seen after the period's end said to be (after_period: when) and put
+    last. The list is of the latest analysis, some hours after the period ended: a detection of those hours stood
+    among the findings of a report whose own tables said the period had none of its kind (6.30.0)."""
+    if focus is None:
+        return None
+    items = [dict(i) for i in focus.get("items") or ()]
+    prefix = "det|"
+    marks = [str(i.get("fingerprint", "")).removeprefix(prefix) for i in items if i.get("kind") == FocusKind.DETECTION.value]
+    with reads.reading(base) as conn:
+        first = analysis.first_seen_of(conn, marks)
+    for i in items:
+        at = first.get(str(i.get("fingerprint", "")).removeprefix(prefix))
+        if i.get("kind") == FocusKind.DETECTION.value and at is not None and at >= end:
+            i["after_period"] = at.isoformat()
+    return {**focus, "items": sorted(items, key=lambda i: "after_period" in i)}
+
+
 def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], lang: Language,
               address_hosts: Mapping[str, HostInfo] | None = None,
-              removed: Mapping[str, str] | None = None) -> tuple[Finding, ...]:
+              removed: Mapping[str, str] | None = None, tz: tzinfo | None = None) -> tuple[Finding, ...]:
     def shown(value: object) -> object:
         # A host is named as an operator knows it, never by its href or its ip:<address> key; a removed one by the
         # name and address it had in the period (traced_host_names), not "removed workload …a8f1eb" (6.19.0 reader
@@ -135,6 +156,8 @@ def _findings(focus: Mapping[str, Any] | None, hosts: Mapping[str, HostInfo], la
                  and not (k == "host" and raw[k] == account and shown(raw[k]) == raw[k] and raw[k] not in hosts)]
         named += [shown(v) for k in ("sample_targets", "sample_sources") for v in raw.get(k) or () if isinstance(v, str)]
         title, why = tr(lang, item["title_key"], **params), tr(lang, item["why_key"], **params)
+        if item.get("after_period"):
+            why = " ".join((tr(lang, "rpt_lat_finding_after_period", at=fmt_time(str(item["after_period"]), tz)), why))
         key = (item["kind"], title, why)
         if key in merged:
             merged[key][1].extend(str(n) for n in named)
@@ -163,6 +186,7 @@ class _Builder:
         self.critical_set = bool(self.lc.settings.critical_assets)
         # the exposure was computed for this report from the period's pulled traffic, as of the period's end
         self.exposure_pulled = False
+        self.exposure_partial = False  # ... of which a part could not be read: its numbers are compared with none
         # On-demand pulls build against a throwaway traffic store, but detection availability belongs to the
         # install's configured collection mode, just as it does in run_detection().
         install = inp.install or inp.ctx
@@ -235,8 +259,8 @@ class _Builder:
                                                                                                          metric_key)
             if value is None and exposure_reason is None:
                 return None
-            return Kpi(key=key, label=self.t(label_key), value=value, previous=prev, better="lower",
-                       note=exposure_reason)
+            return Kpi(key=key, label=self.t(label_key), value=value, previous=None if self.exposure_partial else prev,
+                       better="lower", note=exposure_reason, comparable=not self.exposure_partial)
 
         graph_keys = {"assets_reachable": "assets_reachable_now", "pivots": "pivots_now", "cross_env": "cross_env_edges"}
         assets = metric("assets_reachable", "assets_reachable_now", "rpt_lat_kpi_assets_reachable") \
@@ -608,7 +632,7 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
     # are queried from the PCE, as in weekly_overview; the detections still come from the install's event store.
     lead = baseline_lead(base.settings.current())
     try:
-        with pull_period(base, start=inp.start - lead, end=inp.end, now=inp.now) as res:
+        with pull_period(base, start=inp.start - lead, end=inp.end, now=inp.now, about=inp.start) as res:
             notes = ondemand_lines(res, inp.start, inp.end, inp.lang, inp.tz)
             if res.unread_from is not None and res.unread_from <= inp.start:
                 reason = tr(inp.lang, "rpt_wk_reason_capped", n=f"{ONDEMAND_MAX_ROWS:,}")
@@ -619,17 +643,28 @@ def build_lateral_posture(inp: BuildInput) -> ReportDocument:
             # as of the period's end: the pulled traffic ends there, and a graph read back from now found none of
             # it for an older period (6.20.0, .106: a 10/26–11/01 report showed 0 hosts beside 118 admin flows)
             _prepare_exposure(res.ctx, inp.end)
-            return _build_lateral_posture(inp, base, res.ctx, None, notes, detection_doc)
+            settings = base.settings.current()
+            days = min(settings.lateral.observation_days, settings.collection.retention.baseline_days)
+            window = (inp.end - timedelta(days=days), inp.end)
+            with res.ctx.flows().connect() as conn:
+                gaps = store_coverage(conn, IngestSource.TRAFFIC, window, floor=window[0]).gaps
+            missing = sum((b - a for a, b, _ in gaps), timedelta(0))
+            short = (tr(inp.lang, "rpt_lat_caveat_exposure_short", days=days,
+                        have=max(0, math.floor((window[1] - window[0] - missing) / timedelta(days=1)))),
+                     ) if missing >= timedelta(hours=1) else ()
+            return _build_lateral_posture(inp, base, res.ctx, None, notes, detection_doc, short)
     except OnDemandFailed:
         reason = tr(inp.lang, "rpt_wk_reason_failed")
         return _build_lateral_posture(inp, base, None, reason, (), detection_doc)
 
 
 def _build_lateral_posture(inp: BuildInput, base: Any, exposure_ctx: Any | None, exposure_reason: str | None,
-                           pull_notes: tuple[str, ...], detection_doc: ReportDocument) -> ReportDocument:
+                           pull_notes: tuple[str, ...], detection_doc: ReportDocument,
+                           exposure_short: tuple[str, ...] = ()) -> ReportDocument:
     build_inp = dataclasses.replace(inp, ctx=exposure_ctx or base, install=base)
     b = _Builder(build_inp)
     b.exposure_pulled = exposure_ctx is not None and exposure_ctx is not base
+    b.exposure_partial = bool(exposure_short)
     period = inp.end - inp.start
     with reads.reading(build_inp.ctx) as conn:
         exposure_row = analysis.read_result(conn, "exposure")
@@ -681,8 +716,8 @@ def _build_lateral_posture(inp: BuildInput, base: Any, exposure_ctx: Any | None,
                                     if item.get("kind") == FocusKind.DETECTION.value]}
     exposure_old = exposure_row is not None and _made_after(exposure_row, inp.end, period)
     finding_exposure = None if exposure_reason is not None or exposure_old else exposure
-    found = _findings(_with_exposure(focus, finding_exposure, b.lc.baseline_full(), b.name), b.lc.hosts, inp.lang,
-                      b.lc.address_hosts, b.named)
+    found = _findings(_after_period(_with_exposure(focus, finding_exposure, b.lc.baseline_full(), b.name), base, inp.end),
+                      b.lc.hosts, inp.lang, b.lc.address_hosts, b.named, inp.tz)
     pending = tuple(b.t(key) for key, row in (("rpt_analysis_exposure", exposure_row),
                                                ("rpt_analysis_focus", focus_row)) if row is None)
     if focus_old and not found:  # none listed because the list is not of this period: not "nothing to act on"
@@ -707,7 +742,7 @@ def _build_lateral_posture(inp: BuildInput, base: Any, exposure_ctx: Any | None,
         # (6.19.0 reader test, .106) — said before the numbers, after what the coverage asks first
         # a lightweight install never runs the detectors: said before the numbers, since "no detections" read as
         # "checked, nothing found" when it was said only after the things to do (6.19.1 reader test, .135)
-        caveats=(*(() if not b.detections_need_mode else (b.t("rpt_lat_caveat_no_detections"),)), *cov.caveats,
+        caveats=(*exposure_short, *(() if not b.detections_need_mode else (b.t("rpt_lat_caveat_no_detections"),)), *cov.caveats,
                  *(() if b.critical_set else (b.t("rpt_lat_caveat_no_assets"),)))[:CAVEATS_MAX],
         sections=tuple(s for s in (
             *((b.exposure_section(exposure, snaps), b.assets_section(exposure), b.reach_section(exposure)) if exposure_reason is None else (_unavailable_section(b, exposure_reason),)),

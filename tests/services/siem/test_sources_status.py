@@ -416,3 +416,16 @@ def test_a_new_connection_still_waiting_is_not_passed_by_one_written_after_it(ct
         conn.commit()
     run(ctx, t)
     assert [json.loads(x)["port"] for x in t.lines] == [1, 2]
+
+
+def test_records_waiting_for_the_next_run_are_not_called_sent_up_to_the_latest(ctx):
+    """6.30.0: "Sent up to the latest" stood beside "27 not sent yet"."""
+    from tests.services.siem.conftest import add_events
+    configure(ctx, destination())
+    run(ctx, FakeTransport())
+    add_events(ctx, [1, 2])
+    [src] = siem_status(ctx).destinations[0].sources
+    assert (src.state, src.pending) == ("sending", 2)
+    run(ctx, FakeTransport())
+    [src] = siem_status(ctx).destinations[0].sources
+    assert (src.state, src.pending) == ("ok", 0)

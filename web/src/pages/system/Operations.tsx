@@ -98,7 +98,12 @@ export function Operations() {
           { key: "who", label: t("ops_col_who"), render: (e) => <span className="wrap-any">{e.actor === "?" ? t("ops_unknown_account") : e.actor}</span> },
           { key: "from", label: t("ops_col_from"), render: (e) => e.source_ip ?? (e.channel === "shell" ? t("ops_channel_shell") : t("ops_channel_service")) },
           { key: "action", label: t("ops_col_action"), render: (e) => <span data-action={e.action}>{t(e.action_key)}</span> },
-          { key: "outcome", label: t("ops_col_outcome"), render: (e) => <Tag tone={OUTCOME_TONES[e.outcome] ?? "muted"}>{t(OUTCOME_KEYS[e.outcome] ?? e.outcome)}</Tag> },
+          { key: "outcome", label: t("ops_col_outcome"), render: (e) => <>
+            <Tag tone={OUTCOME_TONES[e.outcome] ?? "muted"}>{t(OUTCOME_KEYS[e.outcome] ?? e.outcome)}</Tag>
+            {/* a code alone (an entry of an older version) is no reason to read, except what a test's destination said */}
+            {(e.said || (e.outcome === "failed" && e.reason)) && (
+              <div className="hint wrap" data-role="ops-why">{e.said ? t(e.said.message_key, e.said.params) : e.reason}</div>)}
+          </> },
           { key: "changes", label: t("ops_col_changes"), render: (e) => <Changes entry={e} /> },
         ]} />
         {pages > 1 && (

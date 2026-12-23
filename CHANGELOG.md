@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.30.0] - 2026-12-23
+
+What a first-time user, someone on call and a report's reader ran into when they used the product.
+
+### Added
+
+- Alert messages open the alert in illumio-ops: a link per alert in email and webhook, one link in LINE, Telegram and
+  Teams. It needs the web UI address in Reports › Settings; the Notification channels tab says when it is not set.
+- The Alerts page has a search: host, address, account, program, port or rule name.
+- A new install keeps the sign-in page's language: the first sign-in sets it for the pages, the alerts and the reports. It
+  followed the browser on the sign-in page only, and was English from then on.
+- System › Background jobs: when each job last failed and what it said.
+- Operator log: why something was refused or failed.
+
+### Changed
+
+- In lightweight mode, a report reads its own period from the PCE before the days it is compared with. A new install's
+  first weekly overview used up the row limit in the month before the period and had no traffic at all. When the limit is
+  reached now, what is missing is the comparison, and the report says from which day on.
+- Weekly overview: alerts are counted as alerts, with how many sent a notification beside them ("58 alerts sent" were 5
+  notifications and 53 records). It prints on two pages again.
+- New connections: a management connection from a workload without a VEN, or between two managed hosts, is a finding. The first
+  page said nothing needed action above a list of them. Without a finding, it points to the list.
+- Lateral movement: a detection first seen after the period ended gives way to the period's own and says so.
+- Printed reports keep a chapter's title and introduction with the table or chart it opens with.
+- An alert's timeline says from when to when the traffic behind it was, instead of "Detection" at its first connection.
+
+### Fixed
+
+- The frame said collection was fine, in green, before a PCE was set, and with collection turned off.
+- A report whose reading stopped inside its period, at the row limit, is not compared with the numbers kept of the previous one.
+- A new install's report said that no VEN was out of contact before the inventory had been read.
+- A wrong value in a channel or SIEM test says which field and what it must be.
+- A SIEM source with records waiting for the next run says "Sending", not "Sent up to the latest".
+- The operator log called a test the destination refused "Done", and a report that was only queued "made".
+- Security risk: the card counting 4 severe findings above a list of 5 says where the fifth is from.
+
 ## [6.29.0] - 2026-12-23
 
 ### Added

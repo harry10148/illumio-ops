@@ -114,3 +114,21 @@ def test_test_all_with_no_channel_enabled_says_so(client, monkeypatch):
     monkeypatch.setattr(dispatch, "send", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("sent")))
     r = post(client, "/api/system/channels/test-all", {"channels": v["channels"]})
     assert r.status_code == 200 and r.get_json()["data"]["results"] == []
+
+
+def test_a_test_with_a_wrong_value_says_which_and_what_it_must_be(client):
+    """6.30.0: a webhook address with http:// answered "Some fields are not valid", and the field is masked."""
+    login(client)
+    v = view(client)
+    v["channels"]["webhook"].update(enabled=True, url="http://plain.example/x")
+    for path, body in (("test", {"channel": "webhook"}), ("test-all", {})):
+        r = post(client, f"/api/system/channels/{path}", {**body, "channels": v["channels"]})
+        e = r.get_json()["error"]
+        assert (r.status_code, e["message_key"], e["field"]) == (400, "err_v_https_url", "webhook.url")
+
+
+def test_the_page_says_when_no_message_can_link_back(client, ctx):
+    login(client)
+    assert view(client)["gui_external_url_set"] is False
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["reports"].update(gui_external_url="https://ops.example"))
+    assert view(client)["gui_external_url_set"] is True

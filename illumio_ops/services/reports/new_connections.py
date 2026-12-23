@@ -19,8 +19,13 @@ from illumio_ops.domain.report import (
     TextBlock,
 )
 from illumio_ops.domain.values import DYNAMIC_PORTS_FROM, Language, Severity
-from illumio_ops.services.analysis.context import LateralContext, load_lateral_context
+from illumio_ops.services.analysis.context import (
+    LateralContext,
+    baseline_before,
+    load_lateral_context,
+)
 from illumio_ops.services.context import AppContext
+from illumio_ops.services.flowsource import sources_without_ven
 from illumio_ops.services.reports import reads
 from illumio_ops.services.reports.common import (
     DECISION_KEYS,
@@ -98,7 +103,8 @@ class NewCounts:
     prev_start: datetime
     prev_known: bool
     partial: str | None  # the period starts before what the baseline keeps: the sentence saying so
-    accumulating: str | None  # the baseline is not full yet: the sentence saying so
+    accumulating: str | None  # the baseline is not full yet, or was not all read: the sentence saying so
+    comparable: bool = True  # Kpi.comparable: False when a pull did not read the whole baseline
 
     @property
     def note(self) -> str | None:
@@ -119,16 +125,20 @@ def count_new(ctx: AppContext, conn: sqlite3.Connection, lc: LateralContext, *, 
     """The period's new connections of each kind, and the previous period's where it is known. `conn`: a read of
     ctx's flow store (reads.reading)."""
     prev_start, _ = previous_period(start, end, tz)
-    prev_known = previous_known(ctx, prev_start, start, now=now)
     baseline_days = ctx.settings.current().collection.retention.baseline_days
     kept_from = ctx.traffic_floor(baseline_days, now)
+    days = baseline_before(ctx, start, lc)
+    full = days >= lc.baseline_required
+    # a pull that did not read the whole baseline: the previous period, with still less before it, counts more as new
+    prev_known = previous_known(ctx, prev_start, start, now=now) and (full or not ctx.ondemand)
     return NewCounts(
         now={k: _count(conn, lc, k, start, end) for k in kinds},
         before={k: _count(conn, lc, k, prev_start, start) if prev_known else None for k in kinds},
         prev_start=prev_start, prev_known=prev_known,
         partial=tr(lang, "rpt_new_older_than_baseline", days=baseline_days) if start < kept_from else None,
-        accumulating=None if lc.baseline_full() else tr(
-            lang, "detector_baseline_accumulating", days=f"{lc.baseline_days:.0f}", required=lc.baseline_required))
+        accumulating=None if full else tr(
+            lang, "detector_baseline_accumulating", days=f"{days:.0f}", required=lc.baseline_required),
+        comparable=full or not ctx.ondemand)
 
 
 class _Builder:
@@ -168,18 +178,27 @@ class _Builder:
                 Column(key="last", label=self.t("rpt_col_last_seen"), kind="time"),
                 Column(key="decision", label=self.t("rpt_col_last_decision")))
 
-    def findings(self, admin_rows: Sequence[sqlite3.Row], *, unmanaged_sources: frozenset[str] = frozenset()
-                 ) -> tuple[Finding, ...]:
-        """New management connections into critical assets first, then from unmanaged sources: one finding per
-        service of each kind (at most 5), with how many connections and up to FINDING_PAIRS of them named — a
-        finding per connection filled the summary with five lines about the same port (6.6.0)."""
+    def findings(self, admin_rows: Sequence[sqlite3.Row], *, unmanaged_sources: frozenset[str] = frozenset(),
+                 without_ven: frozenset[str] = frozenset(), baseline_full: bool = False) -> tuple[Finding, ...]:
+        """New management connections into critical assets first, then from sources without a VEN (an address, or an
+        unmanaged workload of the PCE), then between managed hosts: one finding per service of each kind (at most 5),
+        with how many connections and up to FINDING_PAIRS of them named — a finding per connection filled the summary
+        with five lines about the same port (6.6.0). The last two kinds were only in the table: a first page said
+        nothing needs action above seven of them (6.30.0). Between managed hosts only once the baseline is full: until
+        then every connection looks new. without_ven: the workloads the flows say have none (the inventory holds
+        the managed ones only)."""
         groups: dict[tuple[int, int, int], list[sqlite3.Row]] = {}
         for r in admin_rows:
-            dst = self.lc.hosts.get(r["dst_key"])
+            src, dst = self.lc.hosts.get(r["src_key"]), self.lc.hosts.get(r["dst_key"])
+            inside = dst is not None and dst.managed
+            no_ven = inside and (str(r["src_key"]) in without_ven if src is None else not src.managed)
             if dst is not None and dst.critical:
                 groups.setdefault((0, r["port"], r["proto"]), []).append(r)
-            elif str(r["src_key"]).startswith("ip:") and str(r["src_key"]) not in unmanaged_sources:
-                groups.setdefault((1, r["port"], r["proto"]), []).append(r)
+            elif str(r["src_key"]).startswith("ip:") or no_ven:
+                if str(r["src_key"]) not in unmanaged_sources:
+                    groups.setdefault((1, r["port"], r["proto"]), []).append(r)
+            elif inside and src is not None and baseline_full:  # a source not in the inventory: nothing says what it is
+                groups.setdefault((2, r["port"], r["proto"]), []).append(r)
         ordered = sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]), kv[0][1], kv[0][2]))
         out = []
         for (rank, port, proto), rows in ordered[:5]:
@@ -189,9 +208,9 @@ class _Builder:
             title = self.t("rpt_new_finding_service", n=len(rows), service=port_text(port, proto))
             first = f"{self.name(rows[0]['src_key'])} → {self.name(rows[0]['dst_key'])}"
             out.append(Finding(
-                severity=Severity.HIGH if rank == 0 else Severity.MEDIUM, title=title,
+                severity=(Severity.HIGH, Severity.MEDIUM, Severity.LOW)[rank], title=title,
                 what=self.t("rpt_new_pairs_more", pairs=pairs, n=more) if more > 0 else self.t("rpt_new_pairs", pairs=pairs),
-                why=self.t("rpt_new_why_critical" if rank == 0 else "rpt_new_why_unmanaged"),
+                why=self.t(("rpt_new_why_critical", "rpt_new_why_unmanaged", "rpt_new_why_managed")[rank]),
                 action=self.t("rpt_new_action"), action_code="new_connections",
                 action_short=self.t("rpt_act_new_connections"),
                 action_focus=self.t("rpt_new_focus", finding=title, pair=first)))
@@ -233,6 +252,8 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
                                   [*worth_params, *window, *worth_params, WORTH_ROWS]).fetchall()
         all_rows = conn.execute(f"SELECT * FROM connection_baseline WHERE {_WINDOW} ORDER BY first_seen, src_key "
                                 "LIMIT ?", [*window, ROW_LIMIT]).fetchall()
+        unlisted = {str(r["src_key"]) for r in admin_rows if not str(r["src_key"]).startswith("ip:")} - set(lc.hosts)
+        without_ven = sources_without_ven(conn, unlisted, since=inp.start, until=inp.end)
         # Seen in the previous period and not since this one began (5.x baseline drift's vanished pairs).
         gone_where = f"last_seen >= ? AND last_seen < ? AND {_ELIGIBLE}"
         gone_window = [db_time(prev_start), db_time(inp.start)]
@@ -249,7 +270,7 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
               "unmanaged_source": "rpt_new_kpi_unmanaged_source"}
     partial, note = counted.partial, counted.note
     kpis = tuple(Kpi(key=k, label=b.t(labels[k]), value=now_counts[k], previous=before[k], better="lower",
-                     note=note) for k in kinds)
+                     note=note, comparable=counted.comparable) for k in kinds)
     empty = b.t("rpt_new_none")
     service_table = TableBlock(title=b.t("rpt_new_tbl_by_service"), columns=(
         Column(key="service", label=b.t("rpt_col_service")), Column(key="class", label=b.t("rpt_col_port_class")),
@@ -305,7 +326,9 @@ def build_new_connections(inp: BuildInput) -> ReportDocument:
         quality.append(b.t("rpt_new_left_out", n=f"{left_out:,}", port=DYNAMIC_FROM))
     from illumio_ops.services.reports.unmanaged import build_unmanaged_content
     unmanaged = build_unmanaged_content(inp)
-    all_findings = (*b.findings(admin_rows, unmanaged_sources=unmanaged.finding_sources), *unmanaged.findings)
+    all_findings = (*b.findings(admin_rows, unmanaged_sources=unmanaged.finding_sources, without_ven=without_ven,
+                                baseline_full=accumulating is None),
+                    *unmanaged.findings)
     severity_rank = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3}
     all_findings = tuple(sorted(all_findings, key=lambda finding: severity_rank[finding.severity])[:8])
     data_quality = tuple(dict.fromkeys((*quality, *unmanaged.data_quality)))

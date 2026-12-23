@@ -511,7 +511,7 @@ def monitor_only_section(inp: BuildInput, spec: FilterSpec | Sequence[FilterSpec
     listed = found.managed_hosts
     blocks: tuple[TableBlock | TextBlock, ...] = (kinds,)
     if u.managed_flows:
-        blocks += (*(() if brief else (TextBlock(paragraphs=(t("rpt_mon_hosts_intro"),)),)), TableBlock(
+        blocks += (*(() if brief else (TextBlock(paragraphs=(t("rpt_mon_hosts_intro"),), leads=True),)), TableBlock(
             xlsx_only=brief,
             title=t("rpt_mon_tbl_hosts"),
             columns=(Column(key="host", label=t("rpt_col_host"), kind="host"),

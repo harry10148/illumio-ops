@@ -1,6 +1,8 @@
 """Shell status: the mode the interface shows, how collection is going, unprocessed alerts and the write key."""
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from illumio_ops.domain.alerting import Confidence, Trigger
 from illumio_ops.domain.values import AlertRuleType, Severity
 from illumio_ops.services import shell
@@ -10,6 +12,22 @@ from illumio_ops.store.job_health import record_finish, record_start
 from .conftest import LOCAL, login
 
 NOW = datetime.now(UTC).replace(microsecond=0)
+
+
+@pytest.fixture
+def ctx(ctx):
+    """With a PCE: without one nothing can be collected (test_no_pce)."""
+    _set(ctx, lambda d: d["pce"].update(url="https://pce.example:8443", org_id="1", api_key="api_1", api_secret="s"))
+    return ctx
+
+
+def _read(ctx, *sources):
+    """A collector's cycle that read the PCE."""
+    from illumio_ops.store.flowdb import ingest_state
+    with ctx.flows().connect() as conn:
+        for src in sources:
+            ingest_state.mark_ok(conn, src, NOW, watermark=NOW, rows=1)
+        conn.commit()
 
 
 def _set(ctx, fn):
@@ -71,9 +89,21 @@ def test_collection_not_started(ctx):
     assert shell.status(ctx, now=NOW).collection == "not_started"
 
 
+def test_no_pce(ctx, tmp_path):
+    """6.30.0: the jobs of a new install end well at once, having nothing to read, and the frame said "collecting" in
+    green — and went on after a PCE was set, until the first real cycle."""
+    for job in ("collect_traffic", "collect_events", "collect_inventory"):
+        _job(ctx, job, None)
+    assert shell.status(ctx, now=NOW).collection == "not_started"  # set, and nothing read yet
+    _set(ctx, lambda d: d["pce"].update(url="", org_id="", api_key="", api_secret=""))
+    s = shell.status(ctx, now=NOW)
+    assert (s.collection, s.pce_configured) == ("no_pce", False)
+
+
 def test_collection_ok_degraded_failing(ctx):
     for job in ("collect_traffic", "collect_events", "collect_inventory"):
         _job(ctx, job, None)
+    _read(ctx, "traffic", "events", "inventory")
     assert shell.status(ctx, now=NOW).collection == "ok"
     _job(ctx, "collect_traffic", "PceTransportError: dns")
     assert shell.status(ctx, now=NOW).collection == "degraded"
@@ -87,6 +117,7 @@ def test_lightweight_ignores_traffic_job(ctx):
     _job(ctx, "collect_traffic", "PceTransportError: dns")  # left from before the switch
     _job(ctx, "collect_events", None)
     _job(ctx, "collect_inventory", None)
+    _read(ctx, "events", "inventory")
     assert shell.status(ctx, now=NOW).collection == "ok"
 
 
@@ -148,6 +179,7 @@ def test_status_names_the_product_version(ctx, client):
 
 
 def test_status_says_what_is_not_set_up_yet(ctx):
+    _set(ctx, lambda d: d["pce"].update(url="", org_id="", api_key="", api_secret=""))
     s = shell.status(ctx, now=NOW)
     assert not s.pce_configured and not s.channels_on
     _set(ctx, lambda d: d["alerts"]["channels"]["webhook"].update({"enabled": True, "url": "https://hook.example"}))
@@ -158,3 +190,10 @@ def test_status_says_what_is_not_set_up_yet(ctx):
     assert not shell.status(ctx, now=NOW).pce_configured  # nor without the secret: the client refuses it
     _set(ctx, lambda d: d["pce"].update({"api_secret": "s"}))
     assert shell.status(ctx, now=NOW).pce_configured
+
+
+def test_collection_turned_off_is_not_fine(ctx):
+    _read(ctx, "traffic", "events", "inventory")
+    assert shell.status(ctx, now=NOW).collection == "ok"
+    _set(ctx, lambda d: d["collection"].update(enabled=False))
+    assert shell.status(ctx, now=NOW).collection == "off"

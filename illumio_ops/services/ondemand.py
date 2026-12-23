@@ -5,7 +5,9 @@ The store has the same schema as the install's own, so a report is built from it
 a UTC day at a time (the PCE keeps traffic by UTC day, services/collect/windows.py), each query at most PER_QUERY
 rows (lab: one download of 150k rows peaked at 1.4 GB) and written
 before the next is read; a day at the cap is halved like a collection cycle's window, and what still caps at the
-smallest window is kept and recorded as a truncated gap. The file lives under the install's data directory and goes when the pull ends,
+smallest window is kept and recorded as a truncated gap. What a report is about is read first and what it only compares
+with (the baseline before it) after, going back a day at a time: read oldest first, a month of baseline used up the row
+limit and the report's own week was never read (6.30.0). The file lives under the install's data directory and goes when the pull ends,
 however it ends; the service sweeps leftovers at start."""
 from __future__ import annotations
 
@@ -51,6 +53,7 @@ from illumio_ops.store.flowdb.db import FlowDb, transaction
 from illumio_ops.store.flowdb.flows import refresh_rollups, upsert_flows
 
 PER_QUERY = 50_000  # rows one query may return: about 400 MB held while it is parsed
+QUIET = timedelta(days=3)  # a long weekend without one connection, before the first record of a pull
 ONDEMAND_MAX_ROWS = 1_000_000  # rows one pull may read in all; the rest of the period is a recorded gap
 QUERY_NAME = "illumio-ops on-demand"
 # Lab, 2026-10-29: a query costs by the rows it returns (one dense day ~25k rows in 18 s; a capped 50k-row query
@@ -78,7 +81,8 @@ class OnDemandResult:
     truncated: list[tuple[datetime, datetime, int]]
     earliest: datetime | None  # the first record the PCE returned: how far back it still keeps traffic
     capped_total: bool
-    unread_from: datetime | None  # where reading stopped at ONDEMAND_MAX_ROWS
+    unread_from: datetime | None  # where reading the period itself stopped at ONDEMAND_MAX_ROWS
+    read_from: datetime | None = None  # the row limit was reached before the days before this were read; None: all were
 
 
 @dataclass
@@ -87,7 +91,8 @@ class _Pull:
     windows: int = 0
     truncated: list[tuple[datetime, datetime, int]] = field(default_factory=list)
     earliest: datetime | None = None
-    unread_from: datetime | None = None
+    stopped_at: datetime | None = None  # the start of the first piece not read: the row limit was reached
+    piece: timedelta = WINDOW  # the size the next day is read in
     reading: tuple[datetime, datetime] = (datetime.min.replace(tzinfo=UTC), datetime.min.replace(tzinfo=UTC))
     fit: timedelta | None = None  # the smallest halved window of the day being read that came back whole
 
@@ -134,10 +139,10 @@ def _payload(spec: FilterSpec | None, a: datetime, b: datetime) -> dict[str, obj
 
 def _walk(ctx: AppContext, fdb: FlowDb, client: object, spec: FilterSpec | None, a: datetime, b: datetime,
           depth: int, state: _Pull, at: datetime) -> None:
-    if state.unread_from is not None:
+    if state.stopped_at is not None:
         return
     if state.rows >= ONDEMAND_MAX_ROWS:
-        state.unread_from = a
+        state.stopped_at = a
         return
     state.reading = (a, b)
     result = run_traffic_query(client, _payload(spec, a, b),  # type: ignore[arg-type]
@@ -176,11 +181,26 @@ def _next_piece(piece: timedelta, fit: timedelta | None, rows: int) -> timedelta
     return piece
 
 
+def _read_day(ctx: AppContext, fdb: FlowDb, client: object, spec: FilterSpec | None, a: datetime, b: datetime,
+              state: _Pull, at: datetime) -> None:
+    """[a, b), within one UTC day: what the PCE keeps traffic by (collect/windows.py)."""
+    state.fit, before = None, state.rows
+    p = a
+    while p < b and state.stopped_at is None:
+        q = min(p + state.piece, b)
+        _walk(ctx, fdb, client, spec, p, q, 0, state, at)
+        p = q
+    state.piece = _next_piece(state.piece, state.fit, state.rows - before)
+
+
 def open_period(ctx: AppContext, *, start: datetime, end: datetime, spec: FilterSpec | None = None,
-                now: datetime | None = None) -> tuple[OnDemandResult, Callable[[], None]]:
+                now: datetime | None = None, about: datetime | None = None
+                ) -> tuple[OnDemandResult, Callable[[], None]]:
     """Read [start, end) from the PCE into a throwaway store; returns the result and the function that closes and
     deletes it (the workbench keeps one open across requests, services/workbench_store.py). Raises OnDemandFailed
-    when the PCE could not answer a window; nothing is left behind then."""
+    when the PCE could not answer a window; nothing is left behind then.
+    about: where the period asked about starts, when `start` is earlier (the days before it are what it is compared
+    with): [about, end) is read first, then the days before it, the latest first."""
     at = (now or datetime.now(UTC)).astimezone(UTC)
     settings = ctx.settings.current()
     d = ondemand_dir(ctx.paths)
@@ -194,6 +214,10 @@ def open_period(ctx: AppContext, *, start: datetime, end: datetime, spec: Filter
             Path(f"{path}{suffix}").unlink(missing_ok=True)
     try:
         state = _Pull()
+        # from the UTC midnight at or before it: the same windows whatever is read first
+        first = max(start, day_end(about) - timedelta(days=1)) if about is not None else start
+        read_from: datetime | None = None
+        unread_from: datetime | None = None
         # A tracked connection to the install's store, held while it is attached: a PCE switch's reset waits for
         # it before deleting the file. The store is migrated, and about this PCE, before anything is copied.
         with ctx.flows().connect() as install, fdb.writing(fdb.generation) as conn:
@@ -202,41 +226,48 @@ def open_period(ctx: AppContext, *, start: datetime, end: datetime, spec: Filter
             _seed(conn, ctx.flows().path)
         try:
             with ctx.pce_client(settings.pce) as client:
-                cur, piece = start, WINDOW
-                while cur < end and state.unread_from is None:
-                    nxt = min(day_end(cur), end)  # a UTC day: what the PCE keeps traffic by (collect/windows.py)
-                    state.fit, before = None, state.rows
-                    p = cur
-                    while p < nxt and state.unread_from is None:
-                        q = min(p + piece, nxt)
-                        _walk(ctx, fdb, client, spec, p, q, 0, state, at)
-                        p = q
-                    piece = _next_piece(piece, state.fit, state.rows - before)
+                cur = first
+                while cur < end and state.stopped_at is None:
+                    nxt = min(day_end(cur), end)
+                    _read_day(ctx, fdb, client, spec, cur, nxt, state, at)
                     cur = nxt
+                unread_from = state.stopped_at
+                back = first
+                while back > start and state.stopped_at is None:
+                    before = max(day_end(back - timedelta(microseconds=1)) - timedelta(days=1), start)
+                    _read_day(ctx, fdb, client, spec, before, back, state, at)
+                    if state.stopped_at is None:  # a day read in part counts as unread: its records stay in the store
+                        back = before
+                read_from = back if back > start else None
         except PCE_FAILURES as exc:
-            a, b = state.reading
-            raise OnDemandFailed(f"the PCE could not answer {a.isoformat()} – {b.isoformat()}: {exc}") from exc
-        read_to = state.unread_from or end
+            since, until = state.reading
+            raise OnDemandFailed(f"the PCE could not answer {since.isoformat()} – {until.isoformat()}: {exc}") from exc
+        # Of the days before what is asked about, the ones older than any record the PCE returned are not known to be
+        # days without traffic: it may no longer keep them. They count as neither read nor empty (QUIET days aside).
+        covered = read_from or start
+        if about is not None and (state.earliest is None or state.earliest > covered + QUIET):
+            covered = max(covered, first if state.earliest is None else min(first, day_end(state.earliest) - timedelta(days=1)))
         with fdb.writing(fdb.generation) as conn, transaction(conn):
-            ingest_state.add_coverage(conn, IngestSource.TRAFFIC, start, read_to)
-            if state.unread_from is not None:
-                ingest_state.record_gap(conn, IngestSource.TRAFFIC, state.unread_from, end, "truncated",
-                                        f"stopped at {ONDEMAND_MAX_ROWS} rows", at)
+            ingest_state.add_coverage(conn, IngestSource.TRAFFIC, covered, unread_from or end)
+            for a, b in ((start, read_from), (unread_from, end)):
+                if a is not None and b is not None:
+                    ingest_state.record_gap(conn, IngestSource.TRAFFIC, a, b, "truncated",
+                                            f"stopped at {ONDEMAND_MAX_ROWS} rows", at)
             refresh_rollups(conn, at, today_every=timedelta(0))
     except BaseException:
         close()
         raise
     return OnDemandResult(ctx=dataclasses.replace(ctx, flowdb=fdb, ondemand=True), rows=state.rows,
                           windows=state.windows, truncated=state.truncated, earliest=state.earliest,
-                          capped_total=state.unread_from is not None, unread_from=state.unread_from), close
+                          capped_total=state.stopped_at is not None, unread_from=unread_from, read_from=read_from), close
 
 
 @contextmanager
 def pull_period(ctx: AppContext, *, start: datetime, end: datetime, spec: FilterSpec | None = None,
-                now: datetime | None = None) -> Iterator[OnDemandResult]:
-    """Read [start, end) from the PCE into a throwaway store and yield a context that reads it.
+                now: datetime | None = None, about: datetime | None = None) -> Iterator[OnDemandResult]:
+    """Read [start, end) from the PCE into a throwaway store and yield a context that reads it (open_period).
     Raises OnDemandFailed when the PCE could not answer a window."""
-    result, close = open_period(ctx, start=start, end=end, spec=spec, now=now)
+    result, close = open_period(ctx, start=start, end=end, spec=spec, now=now, about=about)
     try:
         yield result
     finally:

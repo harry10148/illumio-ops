@@ -23,7 +23,9 @@ class JobView(BaseModel):
     last_ok: bool | None
     last_error: str | None
     runs: int
-    failures: int
+    failures: int                     # of `runs`, since the install
+    last_failed_at: datetime | None   # None beside failures: they were before 6.30.0 kept the time
+    last_failure: str | None
 
 
 class JobList(BaseModel):
@@ -55,6 +57,8 @@ def list_jobs() -> JobList:
             last_error=h.last_error if h else None,
             runs=h.runs if h else 0,
             failures=h.failures if h else 0,
+            last_failed_at=h.last_failed_at if h else None,
+            last_failure=h.last_failure if h else None,
         ))
     return JobList(jobs=out)
 

@@ -326,3 +326,22 @@ def test_only_a_server_out_over_48_hours_makes_offline_high(ctx, age, severity):
     assert [r[:2] for r in _table(doc, "offline").rows] == [
         ("server", "Server"), ("mac", "Laptop or desktop"), ("client", "Laptop or desktop")]
     assert next(f for f in doc.findings if f.action_code == "ven_offline").severity is severity
+
+
+def test_before_the_inventory_is_collected_nothing_is_said_to_be_fine(tmp_path):
+    """6.30.0: a new install's report said that no VEN was out of contact, having read none."""
+    from illumio_ops.services.reports.render_html import to_do
+    from illumio_ops.store.flowdb import ingest_state
+    from tests.services.collect.conftest import configured_ctx
+    ctx = configured_ctx(tmp_path, mode="lightweight")
+    doc = _build(ctx)
+    assert doc.kpis == () and "VEN status" in doc.findings_pending and not to_do(doc).nothing
+    text = render_html(doc, tz=UTC).split("</style>", 1)[1]
+    assert "No online VEN has" not in text and "No host's compatibility" not in text and "No VEN is out" not in text
+    assert "The inventory has not been collected yet." in doc.data_quality
+    empties = [t.empty_text for _, t in doc.tables() if t.title == "VENs out of contact"]
+    assert "No VEN is out of contact." not in empties
+    with ctx.flows().connect() as conn:
+        ingest_state.mark_ok(conn, "inventory", NOW, watermark=NOW, rows=0)
+    doc = _build(ctx)
+    assert {k.key: k.value for k in doc.kpis}["managed"] == 0 and "The inventory has not been collected yet." not in doc.data_quality

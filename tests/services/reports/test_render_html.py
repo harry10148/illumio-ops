@@ -815,3 +815,31 @@ def test_compact_reports_and_short_cells(report_type):
     assert ('data-compact="true"' in html.split("<body ")[1].split(">")[0]) == (report_type is not ReportType.CUSTOM)
     assert re.search(r'<td class="short"[^>]*>HTTPS</td>', html)
     assert re.search(r'<td(?![^>]*short)[^>]*>a longer', html)
+
+
+# ── a chapter's title stays with what it opens with (6.30.0) ─────────────────────────────────────────────────
+
+def _room_of(*blocks, intro=""):
+    out = render_html(make_doc(sections=(Section(id="s", title="S", intro=intro, blocks=blocks),)), tz=UTC)
+    m = re.search(r'id="s"[^>]*data-room="(\d+)"', out)
+    return int(m.group(1)) if m else None
+
+
+def test_a_chapter_asks_for_the_room_of_the_table_it_opens_with():
+    from illumio_ops.domain.report import TextBlock
+    from illumio_ops.services.reports.render_html import EXTRA_CSS, ROOMS
+    cols = _cols("a", "b")
+    two, ten, forty = (_tbl(cols, [("x", "y")] * n) for n in (2, 10, 40))
+    assert _room_of(two) < _room_of(ten) and _room_of(two, intro="long words " * 60) > _room_of(two)
+    assert _room_of(forty) == _room_of(ten)  # paper prints ten of them
+    assert _room_of(forty.model_copy(update={"html_rows": 2, "html_rows_always": True})) == _room_of(two)
+    assert _room_of(_tbl(cols, [("word " * 300, "y")] * 10)) == ROOMS[-1]  # more than a page's half is left to break
+    assert _room_of(TextBlock(paragraphs=("words",))) is None and _room_of(_tbl(cols, [])) is None
+    assert all(f'.chapter[data-room="{r}"]::before' in EXTRA_CSS for r in ROOMS)
+
+
+def test_words_about_the_next_table_are_printed_with_it():
+    from illumio_ops.domain.report import TextBlock
+    out = render_html(make_doc(sections=(Section(id="s", title="S", blocks=(
+        TextBlock(paragraphs=("The table below",), leads=True), TextBlock(paragraphs=("others",)))),)), tz=UTC)
+    assert '<p class="leads">The table below</p><p>others</p>' in out

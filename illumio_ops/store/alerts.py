@@ -121,9 +121,10 @@ def _where(*, pce_url: str, org_id: str, since: datetime, rule_types: Sequence[s
            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
            device: str | None = None, fired_after: datetime | None = None,
            until: datetime | None = None, withdrawn: bool = False,
-           main_host: str | None = None) -> tuple[str, list[Any]]:
+           main_host: str | None = None, text: TextMatch | None = None) -> tuple[str, list[Any]]:
     """withdrawn: the alerts withdrawn since they fired, and only those; else every read leaves them out.
-    device: every alert about this host; main_host: only those filed under it (NO_HOST: under none)."""
+    device: every alert about this host; main_host: only those filed under it (NO_HOST: under none).
+    text: only those that say it (text_match)."""
     clauses, params = ["pce_url = ?", "org_id = ?", "fired_at >= ?"], [pce_url, org_id, _t(since)]
     clauses.append(f"withdrawn_at IS {'NOT ' if withdrawn else ''}NULL")
     if until is not None:  # a period's end, not included
@@ -156,7 +157,38 @@ def _where(*, pce_url: str, org_id: str, since: datetime, rule_types: Sequence[s
     if fired_after is not None:
         clauses.append("fired_at > ?")
         params.append(_t(fired_after))
+    if text is not None:
+        clauses.append("(alert_says(rule_name, params_json) OR pack_key IN (SELECT value FROM json_each(?)) "
+                       "OR EXISTS (SELECT 1 FROM alert_devices d WHERE d.alert_id = alerts.id AND (d.key IN "
+                       "(SELECT value FROM json_each(?)) OR (d.key LIKE 'ip:%' AND INSTR(SUBSTR(d.key, 4), ?) > 0))))")
+        params += [json.dumps(list(text.pack_keys)), json.dumps(list(text.hosts)), text.needle]
     return " AND ".join(clauses), params
+
+
+@dataclass(frozen=True)
+class TextMatch:
+    needle: str                  # casefolded
+    pack_keys: tuple[str, ...]   # the built-in rules whose name, in the display language, holds it
+    hosts: tuple[str, ...]       # the workloads whose name holds it
+
+
+def text_match(conn: sqlite3.Connection, text: str, *, pack_keys: Sequence[str], hosts: Sequence[str]) -> TextMatch:
+    """A search over what an alert's row shows: its rule's name, the names in its sentence (hosts, accounts, programs,
+    ports) and its hosts. Good for reads on this connection: the function the clause calls is defined on it."""
+    needle = text.casefold()
+
+    def says(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(says(v) for v in value.values())
+        if isinstance(value, list):
+            return any(says(v) for v in value)
+        if isinstance(value, str):
+            return not value.startswith("/orgs/") and needle in value.casefold()  # an href is not shown
+        return isinstance(value, int) and not isinstance(value, bool) and str(value) == needle  # a port
+
+    conn.create_function("alert_says", 2, lambda rule, params: says(rule) or says(json.loads(params)),
+                         deterministic=True)
+    return TextMatch(needle=needle, pack_keys=tuple(pack_keys), hosts=tuple(hosts))
 
 
 def set_grouped(conn: sqlite3.Connection, alert_id: int, annotation_id: int, *, pce_url: str, org_id: str) -> None:
@@ -184,14 +216,14 @@ def list_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: d
                 severity: str | None = None, rule_id: str | None = None, rule_types: Sequence[str] | None = None,
                 detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                 ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
-                withdrawn: bool = False, main_host: str | None = None, limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
+                withdrawn: bool = False, main_host: str | None = None, text: TextMatch | None = None, limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
     """rule_types / detectors_in / detectors_not_in: a category's filter (domain/alertcategory.py); detectors are the
     lateral alert's `detector` parameter. device: only the alerts about this host (its key)."""
     types = rule_types if rule_types else ((rule_type,) if rule_type else None)
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
                            ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn,
-                           main_host=main_host)
+                           main_host=main_host, text=text)
     rows = conn.execute(f"SELECT * FROM alerts WHERE {where} ORDER BY fired_at DESC, id DESC LIMIT ? OFFSET ?",
                         [*params, limit, offset]).fetchall()
     total = conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where}", params).fetchone()[0]
@@ -203,13 +235,13 @@ def alert_group_candidates(conn: sqlite3.Connection, *, pce_url: str, org_id: st
                            rule_types: Sequence[str] | None = None, detectors_in: Sequence[str] | None = None,
                            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
                            device: str | None = None, fired_after: datetime | None = None,
-                           withdrawn: bool = False, main_host: str | None = None) -> list[sqlite3.Row]:
+                           withdrawn: bool = False, main_host: str | None = None, text: TextMatch | None = None) -> list[sqlite3.Row]:
     """Light rows used to group the already-filtered alerts on the alerts home page."""
     types = rule_types if rule_types else ((rule_type,) if rule_type else None)
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
                            ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, withdrawn=withdrawn,
-                           main_host=main_host)
+                           main_host=main_host, text=text)
     return conn.execute(
         "SELECT alerts.id, alerts.rule_id, alerts.fired_at, alerts.severity, alerts.rule_name, alerts.pack_key, "
         f"alerts.message_key, {_MAIN_HOST} AS main_host, {_FILED_HOST} AS filed_host "
@@ -235,6 +267,17 @@ def period_counts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since:
     out["grouped"] = int(conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where} AND grouped_annotation IS NOT NULL",
                                       params).fetchone()[0])
     return out
+
+
+def notified_counts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime,
+                    until: datetime) -> tuple[int, int]:
+    """Of the alerts fired in [since, until): (how many a notification went out for on at least one channel, how many
+    the rules only record). The others wait, failed or had no channel to go to."""
+    where, params = _where(pce_url=pce_url, org_id=org_id, since=since, until=until)
+    row = conn.execute("SELECT COALESCE(SUM(EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.alert_id = alerts.id "
+                       "AND d.status = 'sent')), 0), COALESCE(SUM(notify = 0), 0) "
+                       f"FROM alerts WHERE {where}", params).fetchone()
+    return int(row[0]), int(row[1])
 
 
 def counts_by_category(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime,
@@ -303,12 +346,12 @@ def count_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: 
                  rule_types: Sequence[str] | None = None, severity: str | None = None, rule_id: str | None = None,
                  detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                  ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
-                 until: datetime | None = None, withdrawn: bool = False, main_host: str | None = None) -> int:
+                 until: datetime | None = None, withdrawn: bool = False, main_host: str | None = None, text: TextMatch | None = None) -> int:
     """How many alerts the same filters as list_alerts match; until: only those fired before it."""
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, rule_types=rule_types, severity=severity,
                            rule_id=rule_id, detectors_in=detectors_in, detectors_not_in=detectors_not_in,
                            ungrouped_only=ungrouped_only, device=device, fired_after=fired_after, until=until,
-                           withdrawn=withdrawn, main_host=main_host)
+                           withdrawn=withdrawn, main_host=main_host, text=text)
     return int(conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where}", params).fetchone()[0])
 
 

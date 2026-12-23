@@ -67,6 +67,9 @@ ERROR_DETAIL_MAX = 500
 # that stopped short, days the archive lacks): its numbers are then not kept as a period to compare with
 # (history.with_stored_previous). A report is built in one thread, start to end.
 _PART_MISSING: ContextVar[bool] = ContextVar("report_part_missing", default=False)
+# Set beside it when a row limit left traffic of the period out: whole days of it may be missing, and against the
+# stored numbers of the previous period that would read as a fall. Such a report is compared with none.
+_PERIOD_CUT: ContextVar[bool] = ContextVar("report_period_cut", default=False)
 SHORTEST_MONTH, LONGEST_MONTH = 28, 31
 MAX_GAP_LINES = 10
 GAP_REASON_KEYS = {"before_retention": "rpt_gap_reason_before_retention",
@@ -240,19 +243,25 @@ def ondemand_lines(res: OnDemandResult, start: datetime, end: datetime, lang: La
         return translate(lang, key, {k: str(v) for k, v in params.items()})
 
     lines = [tr("rpt_quality_ondemand")]
-    if res.earliest is None or res.earliest > start + timedelta(days=1) or res.truncated or res.unread_from is not None:
+    if (res.earliest is None or res.earliest > start + timedelta(days=1) or res.truncated
+            or res.unread_from is not None or res.read_from is not None):
         _PART_MISSING.set(True)
+    if res.unread_from is not None or any(b > start for _, b, _ in res.truncated):
+        _PERIOD_CUT.set(True)
     if res.earliest is None:
         lines.append(tr("rpt_quality_ondemand_none"))
     elif res.earliest > start + timedelta(days=1):
         lines.append(tr("rpt_quality_ondemand_earliest", start=fmt_time(res.earliest.isoformat(), tz)))
     if res.truncated:  # the baseline before the period included: a connection it missed would count as new
         lines.append(tr("rpt_quality_ondemand_truncated", n=len(res.truncated),
-                        start=fmt_time(res.truncated[0][0].isoformat(), tz),
-                        end=fmt_time(res.truncated[-1][1].isoformat(), tz)))
+                        start=fmt_time(min(a for a, _, _ in res.truncated).isoformat(), tz),
+                        end=fmt_time(max(b for _, b, _ in res.truncated).isoformat(), tz)))
     if res.unread_from is not None:
         lines.append(tr("rpt_quality_ondemand_capped", n=f"{res.rows:,}",
                         start=fmt_time(res.unread_from.isoformat(), tz)))
+    if res.read_from is not None:  # the period came first; of the days it is compared with, those before this were left
+        lines.append(tr("rpt_quality_ondemand_lead_capped", n=f"{res.rows:,}",
+                        start=fmt_time(min(res.read_from, start).isoformat(), tz)))
     longest = longest_record_days(res.ctx, start, end)
     if longest > LONG_RECORD_DAYS:  # traffic this old is kept by the week: the period's counts are of whole weeks
         lines.append(tr("rpt_quality_ondemand_long_records", n=longest))
@@ -323,7 +332,7 @@ def _build(ctx: AppContext, spec: ReportSpec, inp: BuildInput) -> ReportDocument
     try:
         pushed = None if inp.params.filter is None else FilterSpec.model_validate(
             {**inp.params.filter.model_dump(), "start": inp.start - lead, "end": inp.end})
-        with pull_period(ctx, start=inp.start - lead, end=inp.end, spec=pushed, now=inp.now) as res:
+        with pull_period(ctx, start=inp.start - lead, end=inp.end, spec=pushed, now=inp.now, about=inp.start) as res:
             if spec.ondemand_prepare is not None:
                 spec.ondemand_prepare(res.ctx, inp.now)
             doc = spec.build(dataclasses.replace(inp, ctx=res.ctx, install=ctx))
@@ -500,6 +509,7 @@ def run_queued(ctx: AppContext, *, now: datetime | None = None, lane: Lane | Non
         if reason:
             raise _Fail(reason)
         _PART_MISSING.set(False)
+        _PERIOD_CUT.set(False)
         doc = _build(ctx, spec, BuildInput(ctx=ctx, params=params, start=row.period_start, end=row.period_end,
                                            lang=params.lang or settings.display.language, tz=tz, now=at,
                                            pce_label=row.pce_label))
@@ -509,13 +519,16 @@ def run_queued(ctx: AppContext, *, now: datetime | None = None, lane: Lane | Non
         if _counts_traffic(ctx, spec, params):  # a period of days that are not UTC days counts its edge days whole
             doc = doc.model_copy(update={"data_quality": (
                 *doc.data_quality, *utc_days_note(row.period_start, row.period_end, doc.lang))})
-        doc = history.with_stored_previous(ctx, doc, row, params, tz=tz)
+        if not _PERIOD_CUT.get():
+            doc = history.with_stored_previous(ctx, doc, row, params, tz=tz)
         # gui_base before finish: finish says in the data notes when the hosts a table names cannot be links
         doc = finish(doc.model_copy(update={"gui_base": settings.reports.gui_external_url.rstrip("/") or None}))
         doc = doc.model_copy(update={"gui_link": gui_link(settings.reports.gui_external_url, row.id),
                                      "conclusion": conclusion(doc, lambda key, p: translate(doc.lang, key, p), tz=tz)})
         files = _write(out_dir, doc, row.id, params.formats, tz)
-        kpis = [{"key": k.key, "label": k.label, "value": k.value, "previous": k.previous} for k in doc.kpis]
+        # comparable only when it is not: what a later report may not measure itself against (history.py)
+        kpis = [{"key": k.key, "label": k.label, "value": k.value, "previous": k.previous,
+                 **({} if k.comparable else {"comparable": False})} for k in doc.kpis]
     except Exception as exc:  # noqa: BLE001 - a report's failure is recorded on the report, never raised to the job
         if isinstance(exc, _Fail):
             key, detail = exc.key, exc.detail
@@ -614,6 +627,8 @@ def archive_caveat(res: archive_read.ArchiveResult, lang: Language) -> tuple[str
     days = {day for missing in res.missing_days.values() for day in missing}
     if days or res.unreadable or res.unread_from is not None:
         _PART_MISSING.set(True)
+    if res.unread_from is not None:  # read oldest first: the end of the period is what is missing
+        _PERIOD_CUT.set(True)
     return (translate(lang, "rpt_caveat_archive_missing", {"n": str(len(days))}),) if days else ()
 
 

@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 
 import { type ApiError, call, setCsrfToken } from "../api/client";
 import type { LoginResult } from "../api/generated";
-import { t } from "../i18n";
+import { t, useLang } from "../i18n";
 
 // Said when the session ended by itself; "please sign in" is what the page is anyway.
 const ENDED = new Set(["err_session_idle", "err_session_lifetime"]);
@@ -13,6 +13,7 @@ interface Props {
 }
 
 export function Login({ why, onSignedIn }: Props) {
+  const lang = useLang();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
@@ -21,7 +22,7 @@ export function Login({ why, onSignedIn }: Props) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
-    const env = await call("auth.login", { username, password });
+    const env = await call("auth.login", { username, password, language: lang });
     setBusy(false);
     if (env.ok && env.data) {
       setCsrfToken(env.data.csrf_token);

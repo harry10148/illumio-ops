@@ -16,6 +16,8 @@ class JobHealth(BaseModel):
     runs: int
     failures: int
     consecutive_failures: int = 0
+    last_failed_at: datetime | None = None  # None beside failures: they were before this was kept
+    last_failure: str | None = None         # what it said; last_error is the last run's, gone once one goes well
 
 
 def record_start(conn: sqlite3.Connection, job_id: str, at: datetime) -> None:
@@ -32,8 +34,10 @@ def record_finish(conn: sqlite3.Connection, job_id: str, at: datetime, error: st
         conn.execute(
             "UPDATE job_health SET last_finished_at = ?, last_ok = ?, last_error = ?, "
             "runs = runs + 1, failures = failures + ?, "
-            "consecutive_failures = CASE WHEN ? THEN 0 ELSE consecutive_failures + 1 END WHERE job_id = ?",
-            (at.isoformat(), error is None, error, 0 if error is None else 1, error is None, job_id),
+            "consecutive_failures = CASE WHEN ? THEN 0 ELSE consecutive_failures + 1 END, "
+            "last_failed_at = COALESCE(?, last_failed_at), last_failure = COALESCE(?, last_failure) WHERE job_id = ?",
+            (at.isoformat(), error is None, error, 0 if error is None else 1, error is None,
+             at.isoformat() if error is not None else None, error, job_id),
         )
 
 
@@ -46,7 +50,8 @@ def end_interrupted(conn: sqlite3.Connection, at: datetime) -> None:
 
 def list_health(conn: sqlite3.Connection) -> list[JobHealth]:
     rows = conn.execute(
-        "SELECT job_id, last_started_at, last_finished_at, last_ok, last_error, runs, failures, consecutive_failures "
+        "SELECT job_id, last_started_at, last_finished_at, last_ok, last_error, runs, failures, consecutive_failures, "
+        "last_failed_at, last_failure "
         "FROM job_health ORDER BY job_id"
     ).fetchall()
     return [JobHealth(
@@ -58,4 +63,6 @@ def list_health(conn: sqlite3.Connection) -> list[JobHealth]:
         runs=r["runs"],
         failures=r["failures"],
         consecutive_failures=r["consecutive_failures"],
+        last_failed_at=datetime.fromisoformat(r["last_failed_at"]) if r["last_failed_at"] else None,
+        last_failure=r["last_failure"],
     ) for r in rows]

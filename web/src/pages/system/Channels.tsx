@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { ChannelsInput, ChannelsView } from "../../api/generated";
@@ -124,19 +124,24 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
   });
 
   // the server names the field (alerts.channels.smtp…, channels.smtp.port): said in that channel's card, by its label
-  const errorKind = KINDS.find((kind) => error?.field?.split(".").includes(kind)) ?? null;
+  const kindOf = (e: ApiError | null) => KINDS.find((kind) => e?.field?.split(".").includes(kind)) ?? null;
+  const errorKind = kindOf(error);
   const said = (e: ApiError) => {
-    const labels = errorKind ? FIELDS[errorKind] : [];
+    const at = kindOf(e);
+    const labels = at ? FIELDS[at] : [];
     const label = (field: string) => { const key = labels.find(([name]) => name === field)?.[1]; return key ? t(key) : field; };
     const field = e.field?.split(".").find((part) => labels.some(([name]) => name === part));
     const text = t(e.message_key, { ...e.params, ...(e.params.missing ? { missing: e.params.missing.split(", ").map(label).join(t("list_separator")) } : {}) });
-    return field ? `${label(field)}：${text}` : text;
+    return field ? t("field_error", { field: label(field), text }) : text;
   };
 
   return (
     <section className="page stack">
       {!embedded && <h1>{t("nav_system_channels")}</h1>}
       <p className="hint">{t("channels_intro")}</p>
+      {!view.gui_external_url_set && (
+        <p className="notice" data-role="no-gui-link">{t("channels_no_link")} <Link to="/reports?tab=settings">{t("channels_no_link_set")}</Link></p>
+      )}
       <form ref={formRef} className="stack" onSubmit={save} data-role="channels">
         {KINDS.map((kind) => {
           const c = channels[kind] as unknown as Record<string, unknown>;
@@ -185,7 +190,10 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
               </Disclosure>
               {/* outside what folds: "test every channel" answers here too */}
               {result && ("message_key" in result
-                ? <p className="form-error" data-role="test-result" role="status">{t(result.message_key, result.params)}</p>
+                ? <p className="form-error" data-role="test-result" role="status">
+                    {/* the whole page is checked, so what stops this test can be another channel's */}
+                    {t("channel_test_not_sent", { why: kindOf(result) === null || kindOf(result) === kind ? said(result)
+                      : t("field_error", { field: t(TITLE_KEYS[kindOf(result) ?? kind]), text: said(result) }) })}</p>
                 : <p className={result.ok ? "form-ok" : "form-error"} data-role="test-result" role="status">
                     {result.ok ? (result.error ? `${t("channel_test_ok")} ${t("delivery_not_reached", { who: result.error })}` : t("channel_test_ok")) : t("channel_test_failed", { error: result.error ?? "" })}
                   </p>)}

@@ -66,6 +66,9 @@ class Kpi(_Model):
     unit: Literal["count", "percent"] = "count"
     better: Literal["lower", "higher", "neutral"] = "neutral"
     note: str | None = None
+    # False: it rests on less than it should (a baseline, or a window looked back over, that was not all read). It is
+    # compared with no stored number, nor kept as one to compare with (services/reports/history.py).
+    comparable: bool = True
 
 
 FINDING_HOSTS_MAX = 10  # hosts a finding names; the rest are counted (Finding.hosts_more)
@@ -203,6 +206,7 @@ class RankBlock(_Model):
 class TextBlock(_Model):
     kind: Literal["text"] = "text"
     paragraphs: tuple[str, ...]
+    leads: bool = False  # about what follows it: printed on the same page
 
 
 Block = TableBlock | BarBlock | ShareBlock | RankBlock | TextBlock

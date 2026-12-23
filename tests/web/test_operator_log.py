@@ -254,3 +254,48 @@ def test_the_siem_gets_them_as_operations_across_a_pce_switch(ctx, mask):
                                         {"field": "web.rules[].on" if mask else "web.rules[Ann's [x] rule].on", "before": True, "after": False}]
     assert (line["user"], line.get("src_ip")) == (("[REDACTED]", None) if mask else ("ann@example.com", "10.1.1.1"))
     assert any(x in t.lines[0] for x in ("ann@", "Ann's")) is not mask
+
+
+# ── how it went, and why it did not (6.30.0) ─────────────────────────────────────────────────────────────────
+
+def test_a_test_the_destination_refused_is_a_failed_one(client, ctx, monkeypatch):
+    from illumio_ops.services.alerts import dispatch
+    from illumio_ops.services.alerts.channels import SendResult
+    token = token_of(login(client))
+    monkeypatch.setattr(dispatch, "send", lambda kind, *a, **kw: SendResult(
+        kind.value == "smtp", None if kind.value == "smtp" else "status=403 invalid signature SECRET123"))
+    for channel in ("webhook", "smtp"):
+        put(client, "/api/system/channels/test", {"channel": channel}, token, "post")
+    assert [(e.outcome, e.reason) for e in entries(ctx, "system.channels.test")] in (
+        [("failed", "HTTP 403"), ("done", None)], [("done", None), ("failed", "HTTP 403")])
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["alerts"]["channels"]["webhook"].update(
+        enabled=True, url="https://hook.example/x"))
+    put(client, "/api/system/channels/test-all", {}, token, "post")
+    [e] = entries(ctx, "system.channels.test_all")
+    assert (e.outcome, e.reason) == ("failed", "webhook: HTTP 403")
+    with ctx.db() as conn:  # what the receiver answered may repeat the token it was sent
+        assert "SECRET123" not in "".join(str(tuple(r)) for r in conn.execute("SELECT * FROM operator_log"))
+
+
+@pytest.mark.parametrize(("error", "kept"), [
+    ("status=500", "HTTP 500"), ("URLError: <urlopen error x.example>", "URLError"), ("[Errno 111] Connection refused", "Errno 111"),
+    ("refused: ann@example.com", "refused"), ("token abc is wrong", "failed"), (None, "failed"), ("channel_disabled", "channel_disabled")])
+def test_only_the_kind_of_failure_is_kept(error, kept):
+    from illumio_ops.web.oplog import _kind
+    assert _kind(error) == kept
+
+
+@pytest.mark.parametrize("login", ["ann:HUNTER2", "ann@example.com:HUNTER2", "ann:HUNTER2" + "x" * 400, 'ann:HUNTER2" \'q'])
+def test_a_user_and_password_in_a_url_are_never_in_an_entry(ctx, login):
+    url = f"https://{login}@pce.example:8443/a@b"
+    operator_log.record(ctx, "system.pce.update", actor="a", outcome="refused", changes=[operator_log.Change(field="pce.url", after=url)],
+                        said=operator_log.Said(message_key="err_not_found", params={"new": url}))
+    [e] = entries(ctx, "system.pce.update")
+    assert e.said is not None and e.said.params["new"] == e.changes[0].after == "https://pce.example:8443/a@b"
+    assert "HUNTER2" not in e.model_dump_json()
+
+
+def test_what_is_not_a_login_is_kept(ctx):
+    for said in ("see https://a.example then ask b@c.example", "https://other.example/?next=x@pce.example", "ann@example.com"):
+        operator_log.record(ctx, "alerts.mark_known", actor="a", changes=[operator_log.Change(field="reason", after=[said])])
+        assert entries(ctx, "alerts.mark_known")[-1].changes[0].after == [said]

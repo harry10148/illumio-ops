@@ -178,7 +178,7 @@ def test_outside_kept_traffic_pulls_for_exposure_but_reads_detections_from_insta
     calls = []
 
     @contextmanager
-    def pull(_base, *, start, end, now):
+    def pull(_base, *, start, end, now, about=None):
         calls.append((start, end, now))
         yield result
 
@@ -970,3 +970,53 @@ def test_reach_lists_a_pivot_before_a_host_that_reaches_more(ctx):
     table, = _section(build_lateral_posture(_inp(ctx)), "reach").blocks
     assert table.rows == (("bak-01", "Yes (not once in Full)", 1, 1), ("app-01", "", 2, 0))
     assert table.host_keys["host"] == (B, A)
+
+
+def test_a_detection_first_seen_after_the_period_comes_last_and_says_so(ctx):
+    """6.30.0, .106: the focus list is of the latest analysis, hours after the period ended; an account seen fanning
+    out in those hours led the findings of a report whose own table said the period had no such detection."""
+    def item(name):
+        return {"kind": "detection", "fingerprint": f"det|account_fanout|{name}", "severity": "high", "critical_asset": False,
+                "confidence": "high", "title_key": "focus_title_account_fanout", "why_key": "focus_why_detection",
+                "params": {"host": name, "account": name, "targets": 3}, "action": {"target": "workbench"}, "score": 1,
+                "first_seen": NOW.isoformat(), "new_this_week": True, "weeks_persisting": 0}
+    with ctx.flows().connect() as conn:
+        for name, first in (("late", END + timedelta(minutes=30)), ("during", END - timedelta(days=1)),
+                            ("again", END - timedelta(days=2)), ("again", END + timedelta(minutes=5))):
+            conn.execute("INSERT INTO detections (detector, fingerprint, subject_key, severity, first_seen, last_seen, occurrences, "
+                         "late, critical_asset, summary_json, segment_json, confidence_json, created_at, updated_at, available_at, "
+                         "settled) VALUES ('account_fanout', ?, ?, 'high', ?, ?, 1, 0, 0, '{}', '{}', '{}', ?, ?, ?, 1)",
+                         (f"account_fanout|{name}", name, *[first.isoformat()] * 5))
+        analysis.write_result(conn, "focus", params={}, result={"items": [item("late"), item("during"), item("again")]}, at=NOW)
+        conn.commit()
+    found = build_lateral_posture(_inp(ctx)).findings
+    assert [next(n for n in ("late", "during", "again") if n in f.title) for f in found] == ["during", "again", "late"]
+    assert [f.why.startswith("First seen ") and "after this period ended" in f.why for f in found] == [False, False, True]
+
+
+@pytest.mark.parametrize(("covered", "have"), [
+    ((END - timedelta(days=30), END), None), ((END - timedelta(days=17), END), 17), ((END - timedelta(days=30), END - timedelta(days=5)), 25)])
+def test_an_exposure_of_part_of_its_window_says_how_much_and_is_compared_with_nothing(ctx, tmp_path, monkeypatch, covered, have):
+    """6.30.0 review: nine days read were presented as the thirty the graph looks back over."""
+    from illumio_ops.domain.values import IngestSource
+    from illumio_ops.services.ondemand import OnDemandResult
+    from illumio_ops.store.flowdb import ingest_state
+    pulled = configured_ctx(tmp_path / "pulled", mode="full")
+    _hosts(pulled)
+    _exposure(pulled)
+    with pulled.flows().connect() as conn:
+        ingest_state.add_coverage(conn, IngestSource.TRAFFIC, *covered)
+        conn.commit()
+
+    @contextmanager
+    def pull(_base, **kw):
+        yield OnDemandResult(ctx=pulled, rows=10, windows=1, truncated=[], earliest=START - timedelta(days=2),
+                             capped_total=False, unread_from=None)
+    monkeypatch.setattr(lateral_module, "keeps_traffic", lambda *a, **kw: False)
+    monkeypatch.setattr(lateral_module, "pull_period", pull)
+    monkeypatch.setattr(lateral_module, "_prepare_exposure", lambda c, now: None)
+    doc = build_lateral_posture(_inp(ctx))
+    said = [c for c in doc.caveats if c.startswith("The exposure is meant to cover 30 days")]
+    pivots = next(k for k in doc.kpis if k.key == "pivots")
+    assert pivots.comparable is (have is None)
+    assert said == [] if have is None else f"only {have} could be read" in said[0] and pivots.previous is None

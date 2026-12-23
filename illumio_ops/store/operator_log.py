@@ -57,6 +57,11 @@ def after(conn: sqlite3.Connection, after_id: int, limit: int) -> list[sqlite3.R
     return conn.execute("SELECT * FROM operator_log WHERE id > ? ORDER BY id LIMIT ?", (after_id, limit)).fetchall()
 
 
+def has_signed_in(conn: sqlite3.Connection) -> bool:
+    """Somebody has signed in (within the time entries are kept)."""
+    return conn.execute("SELECT 1 FROM operator_log WHERE action = 'auth.login' AND outcome = 'done' LIMIT 1").fetchone() is not None
+
+
 def count_before(conn: sqlite3.Connection, cutoff: datetime, *, after_id: int) -> int:
     return int(conn.execute("SELECT COUNT(*) FROM operator_log WHERE id > ? AND at < ?",
                             (after_id, cutoff.isoformat())).fetchone()[0])

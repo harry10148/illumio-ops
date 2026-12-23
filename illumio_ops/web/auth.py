@@ -26,6 +26,8 @@ from illumio_ops.settings.secrets import (
     new_secret_key,
     verify_password,
 )
+from illumio_ops.settings.store import SettingsConflict
+from illumio_ops.store import operator_log as operator_store
 from illumio_ops.web import sessions
 from illumio_ops.web.contract import ApiFailure, Empty, api_route, operation
 
@@ -46,6 +48,7 @@ def get_ctx(app: Flask | None = None) -> AppContext:
 class LoginRequest(BaseModel):
     username: str = Field(max_length=256)
     password: str = Field(max_length=1024)
+    language: Language | None = None  # the sign-in page's: a new install takes it at its first sign-in
 
 
 class PasswordChangeRequest(BaseModel):
@@ -156,6 +159,8 @@ def make_auth_blueprint(csrf: CSRFProtect, limiter: Limiter) -> Blueprint:
         password_ok = verify_password(body.password, web.password_hash)
         if not (username_ok and password_ok):
             raise ApiFailure(401, "invalid_credentials", "err_invalid_credentials")
+        if body.language is not None:
+            _take_language(get_ctx(), body.language)
         sessions.start(web)
         # Known from the password just typed; no extra hashing to find out later.
         session["default_password"] = hmac.compare_digest(body.password.encode(), DEFAULT_ADMIN_PASSWORD.encode())
@@ -228,6 +233,25 @@ def make_auth_blueprint(csrf: CSRFProtect, limiter: Limiter) -> Blueprint:
         return CsrfToken(csrf_token=generate_csrf())
 
     return bp
+
+
+def _take_language(ctx: AppContext, language: Language) -> None:
+    """The first sign-in of a new install decides the display language: the sign-in page followed the browser, and every
+    page after it was in English until somebody found System › Display (6.30.0). Never again after it, nor on an
+    install in use (one with a PCE): the language is then somebody's choice, and alerts and reports go out in it."""
+    s = ctx.settings.current()
+    if s.pce.configured or s.display.language is not Language.EN or language is Language.EN:
+        return  # English is what a new install starts with: any other was chosen, or carried over from 5.x
+    with ctx.db() as conn:
+        if operator_store.has_signed_in(conn):
+            return
+
+    def mutate(d: dict[str, Any]) -> None:
+        d["display"]["language"] = language.value
+    try:
+        ctx.settings.update(s.revision, mutate)
+    except (SettingsConflict, OSError) as exc:  # a sign-in is not refused for its language
+        logger.warning("the display language was not set at the first sign-in: {}", type(exc).__name__)
 
 
 def _only_this_session(new_key: str) -> None:

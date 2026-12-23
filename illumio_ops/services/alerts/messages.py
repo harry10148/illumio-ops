@@ -243,9 +243,18 @@ def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
     return f"{text} {reading}" if reading else text
 
 
-def next_steps(v: AlertView, lang: Language) -> list[str]:
-    """What to do next about the alert (domain.guidance): none when there is nothing specific to say."""
-    return [translate(lang, k) for k in guide_keys(v.message_key, v.params, v.pack_key)]
+def next_steps(v: AlertView, lang: Language, *, on_page: bool = False) -> list[str]:
+    """What to do next about the alert (domain.guidance): none when there is nothing specific to say. on_page: read on
+    the alert's own page, where what a step names is right below it; a message says where to find it."""
+    where = translate(lang, "guide_where_below" if on_page else "guide_where_alert_page")
+    return [translate(lang, k, {"where": where}) for k in guide_keys(v.message_key, v.params, v.pack_key)]
+
+
+def alert_url(base: str, alert_id: int | None = None) -> str | None:
+    """The alert's page in this console, or its alerts page; None when no external address is set."""
+    if not base:
+        return None
+    return f"{base.rstrip('/')}/alerts/{alert_id}" if alert_id is not None else f"{base.rstrip('/')}/"
 
 
 def caveats(v: AlertView, lang: Language) -> list[str]:
@@ -285,7 +294,7 @@ def _line(v: AlertView, lang: Language, tz: tzinfo | None, label: str | None) ->
 
 
 def _mail_html(subj: str, alerts: Sequence[AlertView], lang: Language, tz: tzinfo | None, label: str | None,
-               more: str | None, console_url: str | None) -> str:
+               more: str | None, console_url: str | None, gui_base: str) -> str:
     """Laid out as the report email is (inline styles, the report shell's colours): a card per alert with its
     severity named in words and its colour on the left edge, then the time and caveats, then what to do next."""
     t = TOKENS
@@ -296,6 +305,9 @@ def _mail_html(subj: str, alerts: Sequence[AlertView], lang: Language, tz: tzinf
         border = t[SEVERITY_BORDER.get(v.severity, "tone-neutral-border")]
         meta = " · ".join([p.when, *p.caveats])
         steps = "".join(f'<div style="color:{t["text-2"]};margin-top:4px">→ {e(s)}</div>' for s in p.steps)
+        if url := alert_url(gui_base, v.id):
+            steps += (f'<div style="margin-top:6px"><a style="color:{t["accent-fg"]}" href="{e(url)}">'
+                      f'{e(translate(lang, "alert_msg_open"))}</a></div>')
         cards.append(
             f'<div data-severity="{e(v.severity.value)}" style="border-left:4px solid {border};'
             f'background:{t["surface-2"]};padding:8px 12px;margin:8px 0">'
@@ -336,7 +348,7 @@ def _fit(lines: list[str], limit: int, lang: Language, *, escape: bool) -> str:
             mark = translate(lang, "alert_msg_truncated")
             room = limit - len(mark) - reserve - 2
             cut = raw
-            while len(html.escape(cut) if escape else cut) > room:
+            while cut and len(html.escape(cut) if escape else cut) > room:
                 cut = cut[:max(0, len(cut) - max(1, len(cut) // 10))]
             out.append((html.escape(cut) if escape else cut) + " " + mark)
             if rest > 1:
@@ -347,14 +359,19 @@ def _fit(lines: list[str], limit: int, lang: Language, *, escape: bool) -> str:
     return "\n".join(out)
 
 
-def _with_steps(line: str, v: AlertView, lang: Language) -> str:
+def _with_steps(line: str, v: AlertView, lang: Language, url: str | None = None) -> str:
     steps = next_steps(v, lang)
-    return "\n".join([line, *(f"→ {s}" for s in steps)])
+    return "\n".join([line, *(f"→ {s}" for s in steps),
+                      *([translate(lang, "alert_msg_open_url", {"url": url})] if url else [])])
 
 
 def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language, tz: tzinfo | None,
-           console_url: str | None, tz_label: str | None = None) -> Rendered:
+           console_url: str | None, tz_label: str | None = None, gui_base: str = "") -> Rendered:
+    """gui_base: this console's external address ("" when it is not set): each alert then says where it is opened, or,
+    where there is no room for a link each, the message says it once."""
     subj = subject(alerts, lang)
+    # the message's one link: the alert it is about, or the alerts page when it is about several
+    link = alert_url(gui_base, alerts[0].id if len(alerts) == 1 else None)
     lines = [_line(a, lang, tz, tz_label) for a in alerts]
     if channel in LIMITS:
         # Short channels carry the next steps only for a message about one alert; with several, room goes to them.
@@ -364,8 +381,12 @@ def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language,
         # Telegram: only the subject line is bold. The body carries no tags, so a cut in _fit cannot leave one
         # unclosed (Telegram refuses a message whose markup does not parse).
         head = f"<b>{html.escape(subj)}</b>" if escape else subj
-        body = _fit(lines, LIMITS[channel] - len(head) - 1, lang, escape=escape)
-        return Rendered(subject=subj, text=f"{head}\n{body}", html=None, card=None, payload=None)
+        said = translate(lang, "alert_msg_open_url", {"url": link}) if link else ""
+        foot = f"\n{html.escape(said) if escape else said}" if said else ""
+        if len(foot) > LIMITS[channel] // 4:  # an address set in the file can be any length: the alerts come first
+            foot = ""
+        body = _fit(lines, LIMITS[channel] - len(head) - len(foot) - 1, lang, escape=escape)
+        return Rendered(subject=subj, text=f"{head}\n{body}{foot}", html=None, card=None, payload=None)
     cap = MAX_ITEMS[channel]
     shown, rest = list(alerts[:cap]), max(0, len(alerts) - cap)
     more = translate(lang, "alert_msg_more", {"n": str(rest)}) if rest else None
@@ -381,19 +402,23 @@ def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language,
                       for step in next_steps(a, lang)]
         if more:
             items.append({"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": more, "isSubtle": True}]})
+        actions = {"actions": [{"type": "Action.OpenUrl", "url": link, "title": translate(
+            lang, "alert_msg_open" if len(alerts) == 1 else "alert_msg_open_list")}]} if link else {}
         card = {"type": "message", "attachments": [{
             "contentType": "application/vnd.microsoft.card.adaptive",
             "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
-                        "version": "1.4", "body": items}}]}
+                        "version": "1.4", "body": items, **actions}}]}
         return Rendered(subject=subj, text="\n".join(lines[:cap]), html=None, card=card, payload=None)
     if channel is ChannelKind.SMTP:
-        plain = "\n".join([subj, "", *(_with_steps(line, a, lang) for line, a in zip(lines[:cap], shown, strict=True)),
+        plain = "\n".join([subj, "", *(_with_steps(line, a, lang, alert_url(gui_base, a.id))
+                                       for line, a in zip(lines[:cap], shown, strict=True)),
                            *([more] if more else []),
                            *([translate(lang, "alert_msg_console", {"url": console_url})] if console_url else [])])
-        page = _mail_html(subj, shown, lang, tz, tz_label, more, console_url)
+        page = _mail_html(subj, shown, lang, tz, tz_label, more, console_url, gui_base)
         return Rendered(subject=subj, text=plain, html=page, card=None, payload=None)
     payload = {"subject": subj, "truncated": rest, "alerts": [
         {"id": a.id, "rule": rule_title(a, lang), "severity": a.severity.value, "subject": a.subject_key,
          "fired_at": a.fired_at.isoformat(), "late": a.late, "summary": summary(a, lang, (tz, tz_label)),
-         "facts": dict(a.facts), "caveats": caveats(a, lang), "next_steps": next_steps(a, lang)} for a in shown]}
+         "facts": dict(a.facts), "caveats": caveats(a, lang), "next_steps": next_steps(a, lang),
+         "url": alert_url(gui_base, a.id)} for a in shown]}
     return Rendered(subject=subj, text="\n".join(lines[:cap]), html=None, card=None, payload=payload)

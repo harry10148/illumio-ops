@@ -125,6 +125,9 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("new_alerts", "vens_not_online", "provisions"), "rpt_conclusion_weekly_overview_no_flows"),
         # (the findings are counted whenever there are flows, so the forms without them have no traffic number)
         (("new_alerts", "vens_not_online"), "rpt_conclusion_weekly_overview_alerts_vens"),
+        # a new install: the inventory has not been collected, so nothing is known of the VENs
+        (("critical_high_findings", "new_alerts", "pb_connections"), "rpt_conclusion_weekly_overview_no_vens"),
+        (("new_alerts",), "rpt_conclusion_weekly_overview_alerts"),
     ),
 }
 
@@ -132,7 +135,9 @@ CONCLUSIONS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
 # The few words a report's email subject gives after its title and dates: the first form whose numbers the report has.
 BRIEFS: Mapping[ReportType, tuple[tuple[tuple[str, ...], str], ...]] = {
     ReportType.WEEKLY_OVERVIEW: ((("critical_high_findings", "vens_not_online"), "rpt_brief_weekly_overview"),
-                                 (("new_alerts", "vens_not_online"), "rpt_brief_weekly_overview_no_flows")),
+                                 (("new_alerts", "vens_not_online"), "rpt_brief_weekly_overview_no_flows"),
+                                 (("critical_high_findings",), "rpt_brief_weekly_overview_no_vens"),
+                                 (("new_alerts",), "rpt_brief_weekly_overview_alerts")),
     ReportType.SECURITY_RISK: ((("maturity", "critical_high_findings"), "rpt_brief_security_risk"),),
     ReportType.TRAFFIC: ((("critical_high_findings",), "rpt_brief_traffic"),),
     ReportType.LATERAL_POSTURE: ((("pivots", "high_critical_detections"), "rpt_brief_lateral_posture"),

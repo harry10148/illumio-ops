@@ -51,6 +51,7 @@ function Setup({ channelsOn }: { channelsOn: boolean }) {
       <ol className="stack">
         {steps.map(([to, link, why]) => <li key={to}><Link to={to}>{t(link)}</Link> <span className="hint">{t(why)}</span></li>)}
       </ol>
+      <p className="hint" data-role="setup-language">{t("setup_language")} <Link to="/system/display">{t("setup_language_link")}</Link></p>
     </div>
   );
 }
@@ -158,6 +159,9 @@ export function AlertsHome() {
   const onlyNew = params.get("only_new") === "true";
   const severity = params.get("severity") ?? "";
   const withdrawn = params.get("withdrawn") === "true";
+  const text = params.get("text") ?? "";
+  const [typed, setTyped] = useState(text);
+  useEffect(() => setTyped(text), [text]);  // back and forward: the box says what the list was searched for
   const mainHost = params.get("host");         // only the alerts filed under one host: picked from the by-host view
   const byHost = params.get("view") === "host" && !mainHost && !device;
   const page = Math.max(1, Number(params.get("page") ?? 1) || 1);
@@ -209,7 +213,7 @@ export function AlertsHome() {
   // What an answer was asked for stays with it: a list shown, or its first alert selected, after another host was
   // picked would put one host's alert under another's name.
   const scope = byHost ? "hosts" : `${mainHost ?? ""}|${device ?? ""}`;
-  const asking = [scope, days, cat, onlyNew, severity, withdrawn, page].join("|");
+  const asking = [scope, days, cat, onlyNew, severity, withdrawn, text, page].join("|");
   const [answer, setAnswer] = useState<{ list: AlertListData | null; hosts: AlertHostList | null; scope: string; asked: string } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const head = answer?.list ?? answer?.hosts ?? null;  // the period's counts, in either
@@ -223,6 +227,7 @@ export function AlertsHome() {
     if (onlyNew) query.only_new = "true";
     if (severity) query.severity = severity;
     if (withdrawn) query.withdrawn = "true";
+    if (text) query.text = text;
     if (device) query.device = device;
     else query.group = "true";
     if (mainHost) query.main_host = mainHost;
@@ -235,7 +240,7 @@ export function AlertsHome() {
     if (byHost) void call("alerts.by_host", undefined, undefined, query).then((env) => got(null, env.ok ? env.data : null, env.error));
     else void call("alerts.list", undefined, undefined, query).then((env) => got(env.ok ? env.data : null, null, env.error));
     return () => { live = false; };
-  }, [days, cat, onlyNew, severity, withdrawn, page, seenBefore, device, mainHost, byHost]);
+  }, [days, cat, onlyNew, severity, withdrawn, text, page, seenBefore, device, mainHost, byHost]);
 
   useEffect(() => {
     if (!answer?.list || answer.asked !== asking) return;
@@ -269,7 +274,7 @@ export function AlertsHome() {
     );
   }
   const pages = head ? Math.max(1, Math.ceil(head.total / head.page_size)) : 1;
-  const empty = withdrawn ? t("alerts_none_withdrawn") : onlyNew ? t("alerts_none_new") : t("alerts_none");
+  const empty = text ? t("alerts_none_text", { text }) : withdrawn ? t("alerts_none_withdrawn") : onlyNew ? t("alerts_none_new") : t("alerts_none");
   const unsaid = data?.items.some((a) => a.deliveries[0]?.status === "not_notified");
   const categories = basic ? BASIC_CATEGORIES : ALL_CATEGORIES;
   return (
@@ -335,6 +340,11 @@ export function AlertsHome() {
                    options={[{ value: "all", label: t("alerts_all") },
                              { value: "new", label: t("alerts_only_new"), count: head?.new_matching || undefined }]}
                    onChange={(v) => updateView({ only_new: v === "new" ? "true" : null, page: "1" })} />
+        <form className="row" role="search" onSubmit={(e) => { e.preventDefault(); updateView({ text: typed.trim() || null, alert: null, page: "1" }); }}>
+          <input name="text" type="search" maxLength={200} aria-label={t("alerts_search")} placeholder={t("alerts_search")}
+                 value={typed} onChange={(e) => { setTyped(e.target.value); if (e.target.value === "" && text) updateView({ text: null, page: "1" }); }} />
+          <button type="submit" className="btn-quiet">{t("btn_search")}</button>
+        </form>
       </div>
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
       {head && !ready && !error && <p className="muted">{t("loading")}</p>}

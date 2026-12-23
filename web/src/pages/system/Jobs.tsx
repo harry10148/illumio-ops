@@ -84,7 +84,11 @@ export function Jobs() {
                       <span className="badge" data-tone={r.tone}>{r.text}</span>
                       {job.last_ok === false && job.last_error && <div className="hint wrap">{job.last_error}</div>}
                     </td>
-                    <td>{t("jobs_failures_of_runs", { failures: String(job.failures), runs: String(job.runs) })}</td>
+                    <td data-role="job-failures">
+                      {job.runs === 0 ? "—" : job.failures === 0 ? t("jobs_never_failed") : job.last_failed_at ? formatTimeSeconds(job.last_failed_at) : t("jobs_failed_unknown")}
+                      {job.last_ok !== false && job.last_failure && <div className="hint wrap">{job.last_failure}</div>}
+                      {job.failures > 0 && <div className="hint">{t("jobs_failures_of_runs", { failures: String(job.failures), runs: String(job.runs) })}</div>}
+                    </td>
                   </tr>
                 );
               })}

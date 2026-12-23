@@ -289,3 +289,52 @@ def test_sparse_days_grow_back(ctx, pce, monkeypatch):
         by_day.setdefault(s.date(), []).append(_span(p))
     days = sorted(by_day)
     assert by_day[days[1]] == [timedelta(hours=6)] * 4 and by_day[days[2]] == [timedelta(hours=12)] * 2
+
+
+# ── the period first, then what it is compared with (6.30.0) ────────────────────────────────────────────────
+
+def _days(pce):
+    return [p["start_date"][:10] for p in pce.payloads]
+
+
+def test_what_the_report_is_about_is_read_before_the_days_it_is_compared_with(ctx, pce):
+    """A new lightweight install's first weekly overview read a month of baseline oldest first, reached the row limit
+    in it and had no traffic at all."""
+    with ondemand.pull_period(ctx, start=START - timedelta(days=2), end=END, about=START, now=NOW) as res:
+        assert (res.rows, res.unread_from, res.read_from, res.capped_total) == (120, None, None, False)
+        with res.ctx.flows().connect() as conn:
+            cov = store_coverage(conn, IngestSource.TRAFFIC, (START - timedelta(days=2), END), floor=START - timedelta(days=9),
+                                 collected=True)
+        assert cov.covers_any and not cov.gaps
+    assert _days(pce) == ["2026-10-25", "2026-10-26", "2026-10-27", "2026-10-24", "2026-10-23"]
+
+
+def test_the_windows_are_the_same_whatever_is_read_first(ctx, pce):
+    """A period of days in a zone eight hours ahead starts inside a UTC day: that day is read whole, not asked twice."""
+    about = START + timedelta(hours=16)
+    with ondemand.pull_period(ctx, start=about - timedelta(days=2), end=END, about=about, now=NOW) as res:
+        assert res.rows == 24 * 4 + 8
+    asked = [(p["start_date"], p["end_date"]) for p in pce.payloads]
+    pce.payloads.clear()
+    with ondemand.pull_period(ctx, start=about - timedelta(days=2), end=END, now=NOW):
+        pass
+    assert sorted(asked) == [(p["start_date"], p["end_date"]) for p in pce.payloads] and len(set(asked)) == len(asked)
+
+
+def test_the_limit_reached_in_the_days_before_leaves_the_period_whole(ctx, pce, monkeypatch):
+    monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 90)  # three days of the period and one before it
+    start = START - timedelta(days=4)
+    with ondemand.pull_period(ctx, start=start, end=END, about=START, now=NOW) as res:
+        assert res.capped_total and res.unread_from is None and res.read_from == START - timedelta(days=1)
+        with res.ctx.flows().connect() as conn:
+            whole = store_coverage(conn, IngestSource.TRAFFIC, (START, END), floor=start, collected=True)
+            before = store_coverage(conn, IngestSource.TRAFFIC, (start, START), floor=start, collected=True)
+        assert whole.covers_any and not whole.gaps
+        assert before.gaps == [(start, START - timedelta(days=1), "truncated")]
+
+
+def test_the_limit_reached_in_the_period_leaves_the_days_before_unread(ctx, pce, monkeypatch):
+    monkeypatch.setattr(ondemand, "ONDEMAND_MAX_ROWS", 30)
+    with ondemand.pull_period(ctx, start=START - timedelta(days=4), end=END, about=START, now=NOW) as res:
+        assert (res.unread_from, res.read_from) == (START + timedelta(days=2), START)
+    assert _days(pce) == ["2026-10-25", "2026-10-26"]

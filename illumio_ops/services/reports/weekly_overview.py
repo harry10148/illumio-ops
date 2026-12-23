@@ -8,8 +8,8 @@ store's reads, VENs by ven_status.read_fleet, traffic by flowsource.flow_totals,
 new_connections.count_new, provisions by eventsource.audit_counts.
 
 Traffic. Alerts, the inventory and events are read from the install in every mode. Traffic is read from the install's
-store when that keeps the period, else pulled from the PCE here, once, for the previous period and the new
-connections' baseline as well. When the PCE cannot give it — the pull fails, stops at its row limit before the period,
+store when that keeps the period, else pulled from the PCE here, once: the period first, then the previous period and
+the new connections' baseline, as far as the pull's row limit reaches. When the PCE cannot give it — the pull fails, stops at its row limit before the period,
 or returns no flow at all (a period older than what the PCE keeps looks like that) — the places
 traffic would be say why in one sentence, its numbers are None with that reason, the rules are reported as not run
 for that reason, and the rest stands: the report is made. A PCE switched meanwhile fails the report as it fails
@@ -18,8 +18,8 @@ any other (BindingMismatch, StaleGeneration and the generator's own check are no
 A number of the previous period is given only where that period's records are known to be whole — never a 0 for
 "no record":
 - alerts: both periods are checked against where this install's alert records start (alerts_known_from);
-- traffic and new connections: the previous period was collected whole; on a pull, the PCE also returned a flow
-  from before it (a pulled store counts its whole range as collected whatever the PCE still keeps);
+- traffic and new connections: the previous period was collected whole; on a pull, it was read whole and the PCE also
+  returned a flow from before it (a pulled store counts its whole range as collected whatever the PCE still keeps);
 - enforcement modes: the daily snapshot of the previous period's last day (workloads.mode_counts_on);
 - VENs online or out of contact: the inventory keeps no history, so this period only."""
 from __future__ import annotations
@@ -147,7 +147,10 @@ class Traffic:
     # A pull whose records of the previous period span this many days (the PCE keeps traffic that old by the week):
     # a count of the period would be of whole weeks, and no number of it is given. 0: they are records of a day
     long_before: int = 0
-    # The same of the period itself: its numbers count whole weeks, said on the first page (rollup_caveat). 0: a day
+    # A pull that reached its row limit after this many rows, before the previous period was read whole: no number of
+    # it is given. 0: it was read
+    before_unread: int = 0
+    # The same as long_before of the period itself: its numbers count whole weeks, said on the first page (rollup_caveat). 0: a day
     long_days: int = 0
 
 
@@ -163,6 +166,8 @@ class NoTraffic:
 class AlertCounts:
     by_severity: dict[str, int]
     by_category: dict[str, int]
+    notified: int  # a notification went out
+    recorded: int  # the rule only records it
 
     @property
     def total(self) -> int:
@@ -200,8 +205,9 @@ def read_alerts(ctx: AppContext, pce: PceSettings, start: datetime, end: datetim
     with ctx.db() as conn:
         by_severity = alert_store.period_counts(conn, pce_url=pce.url, org_id=pce.org_id, since=start, until=end)
         by_category = alert_store.counts_by_category(conn, pce_url=pce.url, org_id=pce.org_id, since=start, until=end)
+        notified, recorded = alert_store.notified_counts(conn, pce_url=pce.url, org_id=pce.org_id, since=start, until=end)
     by_severity.pop("grouped", None)  # alerts marked as known, across the severities: not one more severity
-    return AlertCounts(by_severity=by_severity, by_category=by_category)
+    return AlertCounts(by_severity=by_severity, by_category=by_category, notified=notified, recorded=recorded)
 
 
 def _read_traffic(inp: BuildInput, ctx: AppContext, prev_start: datetime, pulled: OnDemandResult | None) -> Traffic:
@@ -210,7 +216,8 @@ def _read_traffic(inp: BuildInput, ctx: AppContext, prev_start: datetime, pulled
     totals = flow_totals(ctx, spec)
     # A pulled store counts its whole range as collected: the previous period is known only when the PCE returned a
     # flow from before it started (it still keeps that far back).
-    reaches = pulled is None or (pulled.earliest is not None and pulled.earliest <= prev_start)
+    before_unread = pulled.rows if pulled is not None and pulled.read_from is not None and pulled.read_from > prev_start else 0
+    reaches = pulled is None or (pulled.earliest is not None and pulled.earliest <= prev_start and not before_unread)
     # ... and only when the PCE keeps that period by the day: records of a week would count the week (flowsource)
     longest = longest_record_days(ctx, prev_start, inp.start) if pulled is not None and reaches else 0
     long_before = longest if longest > LONG_RECORD_DAYS else 0
@@ -235,7 +242,7 @@ def _read_traffic(inp: BuildInput, ctx: AppContext, prev_start: datetime, pulled
                                           reads_log=True),
                    notes=(*(ondemand_lines(pulled, inp.start, inp.end, inp.lang, inp.tz) if pulled is not None else ()),
                           *utc_days_note(inp.start, inp.end, inp.lang)),
-                   reaches=reaches, long_before=long_before)
+                   reaches=reaches, long_before=long_before, before_unread=before_unread)
 
 
 def read_traffic(inp: BuildInput, base: AppContext, prev_start: datetime) -> Traffic | NoTraffic:
@@ -249,8 +256,9 @@ def read_traffic(inp: BuildInput, base: AppContext, prev_start: datetime) -> Tra
     baseline = specs()[ReportType.NEW_CONNECTIONS]
     lead = baseline.ondemand_lead(settings) if baseline.ondemand_lead else timedelta(0)
     try:
-        with pull_period(base, start=min(prev_start, inp.start - lead), end=inp.end, now=inp.now) as res:
-            if res.unread_from is not None and res.unread_from <= inp.start:  # read oldest first: the period is unread
+        with pull_period(base, start=min(prev_start, inp.start - lead), end=inp.end, now=inp.now, about=inp.start) as res:
+            # the period is read first: only when its first hours alone are over the limit
+            if res.unread_from is not None and res.unread_from <= inp.start:
                 return NoTraffic(tr(inp.lang, "rpt_wk_reason_capped", n=f"{ONDEMAND_MAX_ROWS:,}"))
             if res.earliest is None:
                 # Not one flow in the whole pull, the baseline's month included: nothing says the PCE keeps traffic
@@ -397,8 +405,8 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         title=t("rpt_wk_tbl_ven_state"),
         columns=(Column(key="state", label=t("rpt_wk_col_state")),
                  Column(key="n", label=t("rpt_col_managed_hosts"), kind="number")),
-        rows=tuple((t(_BUCKET_LABELS[b]), fleet.counts[b]) for b in BUCKETS), total_rows=len(BUCKETS),
-        empty_text="", xlsx_only=True)
+        rows=tuple((t(_BUCKET_LABELS[b]), fleet.counts[b]) for b in BUCKETS) if fleet.known else (),
+        total_rows=len(BUCKETS) if fleet.known else 0, empty_text=t("rpt_ven_quality_no_inventory"), xlsx_only=True)
     # Out of contact now, with the last heartbeat inside the period: the hosts that went quiet during it.
     lost = [w for w in fleet.offline() if w.last_heartbeat_at
             and inp.start <= datetime.fromisoformat(w.last_heartbeat_at) < inp.end]
@@ -407,7 +415,8 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     after = sum(1 for w in fleet.offline() if w.last_heartbeat_at
                 and datetime.fromisoformat(w.last_heartbeat_at) >= inp.end)
     before = len(fleet.offline()) - after
-    lost_none = (t("rpt_wk_lost_none_now") if not fleet.offline()
+    lost_none = (t("rpt_ven_quality_no_inventory") if not fleet.known
+                 else t("rpt_wk_lost_none_now") if not fleet.offline()
                  else t("rpt_wk_lost_none", n=f"{len(fleet.offline()):,}", before=f"{before:,}", after=f"{after:,}"))
     lost_table = TableBlock(
         title=t("rpt_wk_tbl_lost"),
@@ -439,12 +448,13 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
                  Column(key="now", label=t("rpt_wk_col_hosts_now"), kind="number"),
                  Column(key="before", label=t("rpt_wk_col_hosts_before"), kind="number")),
         rows=tuple((mode_word(lang, m) if m != "unknown" else t("rpt_ven_unknown"), modes_now[m], mode_before(m))
-                   for m in mode_rows),
-        total_rows=len(mode_rows), empty_text="", xlsx_only=True)
+                   for m in mode_rows) if fleet.known else (),
+        total_rows=len(mode_rows) if fleet.known else 0, empty_text=t("rpt_ven_quality_no_inventory"), xlsx_only=True)
+    no_hosts = t("rpt_sec_no_hosts" if fleet.known else "rpt_ven_quality_no_inventory")
     ven_state_share = ShareBlock(
-        title=t("rpt_wk_chart_ven_state"), empty_text=t("rpt_sec_no_hosts"),
+        title=t("rpt_wk_chart_ven_state"), empty_text=no_hosts,
         parts=tuple(Share(label=t(_BUCKET_LABELS[b]), value=fleet.counts[b], tone=BUCKET_PART[b]) for b in BUCKETS))
-    mode_share = modes_share(lang, t("rpt_wk_chart_modes"), modes_now, t("rpt_sec_no_hosts"), modes=mode_rows)
+    mode_share = modes_share(lang, t("rpt_wk_chart_modes"), modes_now, no_hosts, modes=mode_rows)
 
     # ── traffic, new connections and the rules ──────────────────────────────
     traffic = read_traffic(inp, base, prev_start)
@@ -474,6 +484,8 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     else:
         def no_previous(key: str) -> str:
             """Why a chapter gives no previous period: the PCE's reason when the traffic came from it."""
+            if traffic.before_unread:
+                return t("rpt_wk_no_previous_unread", n=f"{traffic.before_unread:,}")
             if not traffic.reaches:
                 return t("rpt_wk_no_previous_pce")
             return t("rpt_wk_no_previous_long", n=traffic.long_before) if traffic.long_before else t(key)
@@ -549,6 +561,13 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     # the rules' findings and the VENs', the most severe first (the rules' before the VENs' of the same severity)
     found = sorted((*rule_findings, *of_vens), key=lambda f: -SEVERITY_ORDER.index(f.severity))
 
+    # an alert is a record; whether a notification goes out is the rule's setting ("58 alerts sent" was 5 messages and
+    # 53 records, 6.30.0). The rest wait, failed or had no channel.
+    other = alerts.total - alerts.notified - alerts.recorded
+    went_out = (t("rpt_wk_alerts_went_out" if other <= 0 else "rpt_wk_alerts_went_out_rest", sent=f"{alerts.notified:,}",
+                  recorded=f"{alerts.recorded:,}", rest=f"{other:,}") if alerts.total else None)
+    alerts_note = " ".join(x for x in (went_out, partial) if x) or None
+
     def severe(fs: Sequence[Finding]) -> int:
         return sum(1 for f in fs if f.severity in (Severity.CRITICAL, Severity.HIGH))
     # The first number (6.19.0; it was the alerts sent, 0 beside a critical finding read as "all is well"): the
@@ -557,14 +576,16 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
     kpis = (
         Kpi(key="critical_high_findings", label=t("rpt_sec_kpi_critical_high"),
             value=severe(found) if rules_not_run is None else None, previous=None, better="lower",
-            note=t("rpt_wk_kpi_findings_note", rules=f"{severe(rule_findings):,}", vens=f"{severe(of_vens):,}")
-            if rules_not_run is None else rules_not_run),
-        # how many alerts went out is how loud the rules were, not how safe the network is: 0 -> 3 system alerts read
+            note=rules_not_run if rules_not_run is not None
+            else t("rpt_wk_kpi_findings_note", rules=f"{severe(rule_findings):,}", vens=f"{severe(of_vens):,}")
+            if fleet.known else t("rpt_wk_kpi_findings_note_no_vens", rules=f"{severe(rule_findings):,}")),
+        # how many alerts there were is how loud the rules were, not how safe the network is: 0 -> 3 system alerts read
         # as "riskier than last week", 620 fewer as "better" (6.19.2 reader test, .135 and .106)
         Kpi(key="new_alerts", label=t("rpt_wk_kpi_new_alerts"), value=alerts.total,
-            previous=alerts_before.total if alerts_before else None, better="neutral", note=partial),
-        Kpi(key="vens_not_online", label=t("rpt_wk_kpi_vens_not_online"), value=not_online, previous=None,
-            better="lower", note=None),
+            previous=alerts_before.total if alerts_before else None, better="neutral", note=alerts_note),
+        # before the inventory is collected there is no VEN to count: not a 0 (a new install's first report, 6.30.0)
+        Kpi(key="vens_not_online", label=t("rpt_wk_kpi_vens_not_online"), value=not_online if fleet.known else None,
+            previous=None, better="lower", note=None if fleet.known else t("rpt_wk_vens_unknown")),
         Kpi(key="pb_connections", label=t("rpt_wk_kpi_pb_connections"), value=pb, previous=pb_before, better="lower",
             note=pb_note),
         Kpi(key="critical_high_alerts", label=t("rpt_wk_kpi_critical_high_alerts"), value=alerts.critical_high,
@@ -572,16 +593,16 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         # more new connections is change, not risk: the management ones among them are what to check (the 6.19.1
         # reader test read "new connections up 281,147" as the week getting worse while those fell 365 to 69)
         Kpi(key="new_connections", label=t("rpt_new_kpi_new"), value=new_now["new"], previous=new_before["new"],
-            better="neutral", note=new_note),
+            better="neutral", note=new_note, comparable=isinstance(traffic, NoTraffic) or traffic.new.comparable),
         Kpi(key="provisions", label=t("rpt_aud_kpi_provisions"), value=provisions, previous=provisions_before,
             better="neutral", note=None if provisions is not None else t("rpt_aud_no_events")))
 
     if events.coverage.gaps or partial:  # events not all collected, or alerts recorded for a part of the period
         part_missing()  # the counts are of a part: not kept as the next period's "previous"
-    latest = max((w.fetched_at for w in fleet.hosts), default=None)
     quality = (
         *traffic_notes,
-        t("rpt_ven_quality_inventory", at=fmt_time(latest, inp.tz)) if latest else t("rpt_ven_quality_no_inventory"),
+        t("rpt_ven_quality_inventory", at=fmt_time(fleet.collected_at, inp.tz)) if fleet.collected_at
+        else t("rpt_ven_quality_no_inventory"),
         t("rpt_aud_quality_gaps", n=len(events.coverage.gaps)) if events.coverage.gaps else t("rpt_aud_quality_whole"),
         *((partial,) if partial else ()), *((hosts_partial,) if hosts_partial else ()),
         *((t("rpt_wk_alerts_withdrawn", n=withdrawn),) if withdrawn else ()),
@@ -591,4 +612,5 @@ def build_weekly_overview(inp: BuildInput) -> ReportDocument:
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_weekly_overview"), period_start=inp.start,
         period_end=inp.end, generated_at=now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(found),
         caveats=caveats, data_quality=quality,
+        findings_pending=() if fleet.known else (t("rpt_wk_pending_vens"),),
         sections=(*sections, *rules_section))

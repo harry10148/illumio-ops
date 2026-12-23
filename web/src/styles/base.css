@@ -549,6 +549,7 @@ code.cmd { white-space: pre-wrap; word-break: break-all; font-size: var(--fs-min
 /* Alerts home (UI redesign sample 01) */
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4);
               margin: var(--space-6) 0 var(--space-5); }
+.filter-bar input[type=search] { width: 15rem; max-width: 100%; }
 /* a row of choices: buttons make one segmented control (the same look as .seg); anything else (the weekday ticks of a
    rule schedule) is a row of separate things */
 .chips-row { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); }

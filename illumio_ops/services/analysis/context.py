@@ -62,6 +62,22 @@ def _baseline_days(ranges: list[tuple[datetime, datetime]], watermark: datetime 
     return 0.0
 
 
+def baseline_before(ctx: AppContext, start: datetime, lc: LateralContext) -> float:
+    """Days of baseline a connection first seen from `start` on is measured against. A store a collector fills: what
+    has accumulated. A throwaway one (an on-demand pull, the archive): the stretch of coverage before `start`, which
+    the row limit may have cut short — the period itself is no baseline for its own connections."""
+    if not ctx.ondemand:
+        return 0.0 if lc.baseline_backfilling else lc.baseline_days
+    with ctx.flows().connect() as conn:
+        ranges = ingest_state.coverage(conn, IngestSource.TRAFFIC)
+        # what a query left out at the PCE's limit is inside the stretch read: the baseline starts after the last of it
+        holes = [g.window_end for g in ingest_state.open_gaps(conn, IngestSource.TRAFFIC) if g.window_start < start]
+    if holes:
+        since = min(max(holes), start)
+        ranges = [(max(a, since), b) for a, b in ranges if b > since]
+    return _baseline_days(ranges, start, lc.baseline_required)
+
+
 def load_lateral_context(ctx: AppContext, *, now: datetime) -> LateralContext:
     fdb = ctx.flows()
     gen = fdb.generation  # noted before the settings it goes with (FlowDb.generation)

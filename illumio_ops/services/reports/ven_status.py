@@ -22,7 +22,13 @@ from illumio_ops.domain.report import (
     TableBlock,
     TextBlock,
 )
-from illumio_ops.domain.values import SEVERITY_ORDER, Language, ReportType, Severity
+from illumio_ops.domain.values import (
+    SEVERITY_ORDER,
+    IngestSource,
+    Language,
+    ReportType,
+    Severity,
+)
 from illumio_ops.services.analysis.context import load_lateral_context
 from illumio_ops.services.analysis.tamper import list_annotations
 from illumio_ops.services.context import AppContext
@@ -42,7 +48,13 @@ from illumio_ops.services.reports.hints import hint
 from illumio_ops.services.reports.history import previous_values
 from illumio_ops.services.reports.registry import BuildInput
 from illumio_ops.services.reports.render_html import fmt_time
-from illumio_ops.store.flowdb import analysis, labels, ven_compat, workloads
+from illumio_ops.store.flowdb import (
+    analysis,
+    ingest_state,
+    labels,
+    ven_compat,
+    workloads,
+)
 from illumio_ops.store.flowdb.ven_compat import VenCompat
 from illumio_ops.store.flowdb.workloads import WorkloadRow
 
@@ -147,6 +159,8 @@ class Fleet:
     compat_counts: Counter[str]
     computed_at: str | None  # the tamper analysis' last run
     run_error: str | None
+    known: bool  # the inventory has been collected: before that, no host here says nothing about the hosts there are
+    collected_at: str | None  # when it was
 
     def offline(self) -> list[WorkloadRow]:
         """The hosts out of contact, the latest heartbeat first."""
@@ -159,6 +173,7 @@ def read_fleet(ctx: AppContext, now: datetime) -> Fleet:
         fleet = [w for w in workloads.all_workloads(conn) if w.managed]
         sets = labels.label_sets(conn, {w.label_set for w in fleet if w.label_set is not None})
         reports = ven_compat.by_ven(conn)
+        inventory = ingest_state.get(conn, IngestSource.INVENTORY)
         tamper_row = analysis.read_result(conn, "tamper")
         computed_at, run_error = reads.analysis_state(conn, "tamper")
     name = {w.href: w.hostname or w.href.rsplit("/", 1)[-1] for w in fleet}
@@ -172,7 +187,10 @@ def read_fleet(ctx: AppContext, now: datetime) -> Fleet:
                  trouble={h: p for h, p in trouble.items() if p}, tamper=tamper, tamper_hosts=tamper_hosts,
                  unexplained=sum(1 for h in tamper_hosts if int(h.get("unexplained_7d") or 0) > 0),
                  report_of=report_of, compat=compat, compat_counts=Counter(compat.values()),
-                 computed_at=computed_at, run_error=run_error)
+                 computed_at=computed_at, run_error=run_error,
+                 known=bool(fleet) or (inventory is not None and inventory.last_ok_at is not None),
+                 collected_at=max((w.fetched_at for w in fleet), default=None) or (
+                     inventory.last_ok_at.isoformat() if inventory is not None and inventory.last_ok_at else None))
 
 
 def ven_findings(fleet: Fleet, lang: Language) -> list[Finding]:
@@ -245,7 +263,7 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
     # the tampering number and section come from the tamper analysis: left out until it has run (6.6.0)
     kpis = tuple(Kpi(key=k, label=t(label), value=values[k], previous=(before or {}).get(k),
                      better="higher" if k in ("managed", "online") else "lower")
-                 for k, label in _KPI_KEYS.items() if values[k] is not None)
+                 for k, label in _KPI_KEYS.items() if values[k] is not None and state.known)
 
     def stamp(value: str | None) -> str | None:
         return value or None  # time columns: the renderers show it in the display zone; missing stays blank
@@ -259,7 +277,7 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
                  Column(key="sync", label=t("rpt_ven_col_sync")), Column(key="version", label=t("rpt_ven_col_version"))),
         rows=tuple((name[w.href], t("rpt_ven_kind_endpoint" if is_endpoint(w) else "rpt_ven_kind_server"), t(_BUCKET_KEYS[buckets[w.href]]), stamp(w.last_heartbeat_at),
                     sync_state_name(lang, w.policy_sync_state), w.ven_version or "—") for w in offline),
-        total_rows=len(offline), empty_text=t("rpt_ven_none_offline"),
+        total_rows=len(offline), empty_text=t("rpt_ven_none_offline" if state.known else "rpt_ven_quality_no_inventory"),
         host_keys=host_keys(host=(w.href for w in offline)), host_section="status")
     no_label = t("rpt_no_label")
 
@@ -380,8 +398,7 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
             host_keys=host_keys(host=(host_key(name, h.get("href")) for h in tamper_hosts)), host_section="tamper"),
             TextBlock(paragraphs=(t("rpt_ven_tamper_known", n=len(notes)),)))
 
-    latest = max((w.fetched_at for w in fleet), default=None)
-    quality = [t("rpt_ven_quality_inventory", at=fmt_time(latest, inp.tz)) if latest else t("rpt_ven_quality_no_inventory"),
+    quality = [t("rpt_ven_quality_inventory", at=fmt_time(state.collected_at, inp.tz)) if state.collected_at else t("rpt_ven_quality_no_inventory"),
                t("rpt_ven_quality_online"), t("rpt_ven_quality_compat", n=compat_counts["unknown"])]
     oldest = min((r.report_at for h, r in report_of.items() if r is not None and r.report_at
                   and compat[h] != "na"), default=None)
@@ -397,9 +414,11 @@ def build_ven_status(inp: BuildInput) -> ReportDocument:
     return ReportDocument(
         report_type=inp.params.report_type, lang=lang, title=t("rpt_title_ven_status"), period_start=inp.start,
         period_end=inp.end, generated_at=now, pce_label=inp.pce_label, kpis=kpis, findings=tuple(found),
-        findings_pending=((t("rpt_analysis_tamper"),) if tamper is None else ()),
+        findings_pending=(*(() if state.known else (t("rpt_wk_pending_vens"),)),
+                          *((t("rpt_analysis_tamper"),) if tamper is None else ())),
         data_quality=(*quality, *(() if tamper is not None else (hint(lang, "rpt_hint_pending_ven_tamper"),))),
-        sections=(Section(id="online", title=t("rpt_ven_sec_state"),
+        # nothing read yet: every table would say that nothing is wrong
+        sections=() if not state.known else (Section(id="online", title=t("rpt_ven_sec_state"),
                           blocks=(state_share, modes_share(lang, t("rpt_wk_chart_modes"), sum(groups.values(), Counter()),
                                                            t("rpt_ven_none_hosts")), online_table, modes)),
                   Section(id="offline", title=t("rpt_ven_sec_offline"), intro=t("rpt_ven_offline_intro"),

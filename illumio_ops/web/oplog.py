@@ -3,13 +3,16 @@ two hooks around the whole request, so a refusal before the handler (a rate limi
 and an operation added later cannot be left out."""
 from __future__ import annotations
 
+import re
+from typing import Any
+
 from flask import Flask, Response, g, request
 from flask_login import current_user
 from loguru import logger
 
 from illumio_ops.services import operator_log
 from illumio_ops.services.context import AppContext
-from illumio_ops.services.operator_log import Change, Outcome
+from illumio_ops.services.operator_log import Change, Outcome, Said
 from illumio_ops.settings import watch
 from illumio_ops.web.contract import op_id_for_endpoint
 
@@ -25,6 +28,23 @@ def _action() -> str | None:
 
 def _target() -> str | None:
     return ", ".join(f"{k}={v}" for k, v in (request.view_args or {}).items()) or None
+
+
+def _kind(error: Any) -> str:
+    """What kind of failure a test's error is: an HTTP status, an error's name or number. Never the words after it: what
+    a receiver answers may repeat the token it was sent, and an entry is kept 400 days and goes to the SIEM."""
+    text = str(error or "")
+    if m := re.match(r"status=(\d{3})\b", text):
+        return f"HTTP {m.group(1)}"
+    m = re.match(r"\[(Errno -?\d+)\]", text) or re.match(r"([A-Za-z_]{2,40})(?=:|$)", text)
+    return m.group(1) if m else "failed"
+
+
+def _failed_tests(data: dict[str, Any]) -> str | None:
+    """How the destinations that did not take a test message failed; None when each of them took it."""
+    tried = data.get("results") if "results" in data else [data]
+    return "; ".join(": ".join(x for x in (r.get("channel"), _kind(r.get("error"))) if x)
+                     for r in tried or [] if not r.get("ok")) or None
 
 
 def install(app: Flask, ctx: AppContext) -> None:
@@ -50,15 +70,22 @@ def install(app: Flask, ctx: AppContext) -> None:
         if action is None or (actor is None and action != SIGN_IN):
             return resp  # nothing was asked of us, or by somebody not signed in: refused with 401 before anything ran
         outcome: Outcome = "done" if resp.status_code < 400 else "refused" if resp.status_code < 500 else "failed"
-        reason = None
-        if outcome != "done" and resp.is_json and isinstance(said := resp.get_json(silent=True), dict):
-            reason = (said.get("error") or {}).get("code")
+        reason, said = None, None
+        body = resp.get_json(silent=True) if resp.is_json and (outcome != "done" or action in operator_log.TESTS) else None
+        if outcome != "done" and isinstance(body, dict):
+            error = body.get("error") or {}
+            reason = error.get("code")
             if reason in ("csrf_error", "confirm_password"):
                 return resp  # nothing ran, and the console asks again with a new token or the password: that is recorded
+            if error.get("message_key"):
+                said = Said(message_key=error["message_key"], field=error.get("field"),
+                            params={k: str(v) for k, v in (error.get("params") or {}).items()})
+        elif isinstance(body, dict) and (failed := _failed_tests(body.get("data") or {})):
+            outcome, reason = "failed", failed
         if action == SIGN_IN:
             # The name typed is kept only when it is the account's: people type their password there by mistake.
-            body = request.get_json(silent=True)
-            asked = str(body.get("username", "")).strip() if isinstance(body, dict) else ""
+            typed = request.get_json(silent=True)
+            asked = str(typed.get("username", "")).strip() if isinstance(typed, dict) else ""
             name = ctx.settings.current().web.username
             actor = name if asked == name else "?"
         changes: list[Change] = []
@@ -67,5 +94,5 @@ def install(app: Flask, ctx: AppContext) -> None:
         if action not in operator_log.SETTINGS_OPS:
             changes = [*operator_log.request_details(action, request.get_json(silent=True)), *changes]
         operator_log.record(ctx, action, actor=actor or "?", source_ip=request.remote_addr, target=_target(),
-                            outcome=outcome, reason=reason, changes=changes, stranger=outcome != "done" and action == SIGN_IN)
+                            outcome=outcome, reason=reason, said=said, changes=changes, stranger=outcome != "done" and action == SIGN_IN)
         return resp

@@ -19,7 +19,7 @@ from illumio_ops.services.alerts.views import (
 )
 from illumio_ops.services.analysis.explain import PolicyExplanation
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, invalid, operation
 
 
 class NoteAdd(BaseModel):
@@ -47,9 +47,7 @@ def _query() -> AlertQuery:
     try:
         return AlertQuery.model_validate(request.args.to_dict())
     except ValidationError as exc:
-        errs = exc.errors(include_input=False)
-        raise ApiFailure(400, "invalid_input", "err_invalid_input",
-                         field=".".join(str(p) for p in errs[0]["loc"]) if errs else None) from None
+        raise invalid(exc) from None
 
 
 @api_route(bp, OP_LIST)

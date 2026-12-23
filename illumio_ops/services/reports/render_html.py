@@ -10,12 +10,14 @@ the data notes (a section this renderer writes, id `notes`) and the sections tha
 from __future__ import annotations
 
 import html
+import math
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from functools import cache
 from importlib import resources
+from unicodedata import east_asian_width
 
 from illumio_ops.domain.actions import TopAction, action_number, top_actions
 from illumio_ops.domain.conclusion import REPORT_TITLE_KEYS
@@ -91,8 +93,9 @@ _CSS = """
 .kpi-trend { font-size: 0.8em; color: var(--tone-neutral-fg); }
 .kpi-note { font-size: 0.8em; color: var(--tone-neutral-fg); }
 /* A long table may break across printed pages (rows still never split; the header repeats): the shell keeps a
-   panel whole, which moved every long table to a fresh page and left the page before it blank. */
-@media print { .report-table-panel--long { break-inside: auto; } }
+   panel whole, which moved every long table to a fresh page and left the page before it blank. One cut on paper to its
+   first PRINT_ROW_CAP rows is a short table there: whole, with the sentence that says so. */
+@media print { .report-table-panel--long:not(:has(table[data-print-cap])) { break-inside: auto; } }
 
 /* ── stage 3a: the first page, the cards, the closing part ─────────────────────────────────────────────── */
 /* A label that may hold Chinese is not letter-spaced ("期 間"). */
@@ -182,10 +185,11 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
   body[data-compact] .finding-lines li { padding: 3px 0; }
   body[data-compact] .chapter { margin: 0 0 var(--space-3); padding-top: 0; padding-bottom: 0; }
   body[data-compact] .chapter-head { margin-bottom: var(--space-2); padding-bottom: var(--space-1); }
+  body[data-compact] .chapter-head h2 { margin: var(--space-3) 0 0; }
   body[data-compact] .chapter .section-intro { margin-bottom: var(--space-2); }
   body[data-compact] .chapter h3 { margin: var(--space-4) 0 var(--space-2); }
   body[data-compact] .table-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-6); }
-  body[data-compact] .report-table :is(td, th) { padding-top: 3px; padding-bottom: 3px; }
+  body[data-compact] .report-table :is(td, th) { padding-top: 2px; padding-bottom: 2px; }
   body[data-compact] p.note { margin: var(--space-1) 0; }
   body[data-compact] .finding { padding: 8px 12px; margin-bottom: 6px; }
   body[data-compact] .finding h3 { margin-bottom: 4px; }
@@ -193,6 +197,8 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
   /* the weekly overview is two pages: its closing part is its few lines, without a heading each */
   body[data-short] .part-title, body[data-short] #terms > .chapter-head, body[data-short] #notes > .chapter-head,
   body[data-short] .section-intro + .subtable-label { display: none; }
+  body[data-short] .cover h1 { font-size: 18pt; }
+  body[data-short] .cover-meta { margin-top: var(--space-2); }
   body[data-short] :is(#terms, #notes) { border-left: 0; padding-left: 0; margin: 0; font-size: var(--fs-mini); }
   .chapter { break-before: auto; }
   /* A heading with less room than itself and a few lines goes to the next page: "break-after: avoid" does nothing for
@@ -203,6 +209,14 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
   body[data-compact] #how .report-table-panel { break-inside: auto; }
   body:not([data-short]) .chapter::before, .part-title::after { content: ""; display: block; break-inside: avoid; height: 130px;
     margin-bottom: -130px; }
+  /* A chapter that opens with a chart or a short table, which are never split, asks for its room too (_room): its
+     title and introduction were left at the foot of the page before (6.30.0). */
+__ROOMS__
+  .other-kpis { break-inside: avoid; }
+  .chapter p.leads { break-after: avoid; }
+  /* how many rows paper left out is said on the page of the rows */
+  .note[data-role="print-capped"] { break-before: avoid; }
+  body[data-compact] .report-table-panel:has(+ .note[data-role="print-capped"]) { margin-bottom: var(--space-1); }
   .part-title::after { height: 190px; margin-bottom: -190px; }
   .finding { break-inside: avoid; }
   /* What stands between a table's title and its rows (the builder's "only the top N", a sentence said once for a
@@ -242,7 +256,10 @@ html[lang="zh-TW"] .print-btn { letter-spacing: 0; }
 # that palette by name, for a medium that reads no CSS variable (render_email draws the report's share bars with it)
 CONSOLE_PALETTE: dict[str, str] = dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})", _CSS.split(":root", 1)[1].split("}", 1)[0]))
 
-EXTRA_CSS = _CSS.replace("__AFTER_CAP__", str(PRINT_ROW_CAP + 1))
+# The room a chapter's title may ask for, in steps (px): a rule each, as a report page carries no inline style.
+ROOMS = tuple(range(160, 481, 40))
+EXTRA_CSS = _CSS.replace("__AFTER_CAP__", str(PRINT_ROW_CAP + 1)).replace("__ROOMS__", "\n".join(
+    f'  body:not([data-short]) .chapter[data-room="{px}"]::before {{ height: {px}px; margin-bottom: -{px}px; }}' for px in ROOMS))
 LONG_TABLE_ROWS = 15
 
 
@@ -505,8 +522,7 @@ def _table(t: TableBlock, sheet: str, tz: tzinfo | None, lang: Language, *, base
         return (head + limit + '<div class="report-table-panel report-table-panel--empty" data-empty="true">'
                 f'<span class="empty-text">{_esc(t.empty_text)}</span></div>')
     beside = _XLSX_BESIDE.get()
-    # 6.20.1: an HTML-only security risk report printed 200 ransomware service rows of contribution 0.0
-    own = t.html_rows if beside or t.html_rows_always else None
+    own = _own_rows(t)
     meant = len(t.rows) if own is None or beside else min(own, len(t.rows))  # the rows this page is to hold
     shown = t.rows[:HTML_ROW_CAP if own is None else min(HTML_ROW_CAP, own)]
     if not shown:  # every row is in the XLSX only (the builder's sentence and where to find them), or summarized
@@ -681,10 +697,55 @@ def _section_body(s: Section, names: dict[int, str], tz: tzinfo | None, lang: La
         elif isinstance(block, RankBlock):
             parts.append(_rank(block, f"chart-{s.id}-{i}"))
         elif isinstance(block, TextBlock):
-            parts.extend(f"<p>{_esc(p)}</p>" for p in block.paragraphs)
+            leads = ' class="leads"' if block.leads else ""
+            parts.extend(f"<p{leads}>{_esc(p)}</p>" for p in block.paragraphs)
         else:  # a block kind added to the model and not here would be left out of the report without a word
             raise TypeError(f"no HTML for a {type(block).__name__}")
     return "".join(parts)
+
+
+_PAPER_WIDTH = 690  # px, A4 inside its margins
+
+
+def _lines(text: str, width: float) -> int:
+    """How many printed lines a text takes in a column this wide, near enough (8pt type: a Chinese character is as wide
+    as two others)."""
+    return max(1, math.ceil(sum(10.7 if east_asian_width(c) in "WF" else 5.6 for c in text) / max(width, 1)))
+
+
+def _own_rows(t: TableBlock) -> int | None:
+    """How many rows the page itself lists of a table that names a number of them (None: all): 6.20.1, an HTML-only
+    security risk report printed 200 ransomware service rows of contribution 0.0."""
+    return t.html_rows if _XLSX_BESIDE.get() or t.html_rows_always else None
+
+
+def _table_height(t: TableBlock, width: float) -> int:
+    """A table on paper: its rows there, and what is said above them."""
+    column = width / len(t.columns) - 12
+    return (15 * _lines(t.limit_note, width) + 10 if t.limit_note else 0) + sum(
+        15 * max(_lines(str(v), column) for v in row) + 5 for row in t.rows[:_own_rows(t)][:PRINT_ROW_CAP])
+
+
+def _room_step(px: int) -> str:
+    """The next step up; more than the last is left to break where it does."""
+    return f' data-room="{next((r for r in ROOMS if r >= px), ROOMS[-1])}"'
+
+
+def _room(s: Section) -> str:
+    """The room a chapter's title asks for on paper when what follows it is a chart or a table (or two side by side):
+    the introduction, the block's title and what stays with it, estimated. Any other chapter keeps the usual room."""
+    shown = [b for b in s.blocks if not (isinstance(b, TableBlock) and b.xlsx_only)]
+    if not shown or isinstance(shown[0], TextBlock) or isinstance(shown[0], TableBlock) and not shown[0].rows:
+        return ""
+    intro = 15 * _lines(s.intro, _PAPER_WIDTH) if s.intro else 0
+    if not isinstance(shown[0], TableBlock):  # a bar with its legend; a ranking, a row each
+        px = 180 + intro + (22 * len(shown[0].rows) if isinstance(shown[0], RankBlock) else 0)
+        return _room_step(px)
+    pair = len(shown) > 1 and _narrow(shown[0]) and _narrow(shown[1])
+    tables = [b for b in shown[:2 if pair else 1] if isinstance(b, TableBlock)]
+    width = _PAPER_WIDTH / len(tables)
+    px = 130 + intro + max(_table_height(t, width) for t in tables)
+    return _room_step(px)
 
 
 def _chips(techniques: tuple[tuple[str, str], ...]) -> str:
@@ -835,6 +896,16 @@ def detection_counts(doc: ReportDocument) -> tuple[int, int] | None:
     return (int(new), int(high)) if isinstance(new, (int, float)) and isinstance(high, (int, float)) else None
 
 
+def worth_a_look(doc: ReportDocument) -> tuple[Section, int] | None:
+    """The new connections report's list of the ones to look at first, when it holds any: a first page without a
+    finding points there instead of saying that nothing needs action."""
+    if doc.report_type is not ReportType.NEW_CONNECTIONS:
+        return None
+    section = next((s for s in doc.sections if s.id == "worth"), None)
+    listed = next((b.total_rows for b in section.blocks if isinstance(b, TableBlock)), 0) if section is not None else 0
+    return (section, listed) if section is not None and listed else None
+
+
 def status_words(doc: ReportDocument, todo: ToDo) -> str:
     """The email subject's few words when the report has no findings: the first page's judgement (actions_none),
     so that the subject cannot say "nothing to act on" where the report points at detections or a missing result."""
@@ -851,7 +922,8 @@ def status_words(doc: ReportDocument, todo: ToDo) -> str:
         return (tr(lang, "rpt_mail_status_det_high", n=f"{high:,}") if high
                 else tr(lang, "rpt_mail_status_det_low", n=f"{new:,}") if new
                 else tr(lang, "rpt_mail_status_det_none"))
-    return tr(lang, "rpt_mail_status_none")
+    look = worth_a_look(doc)
+    return tr(lang, "rpt_mail_status_new_look", n=f"{look[1]:,}") if look else tr(lang, "rpt_mail_status_none")
 
 
 def actions_none(doc: ReportDocument) -> tuple[str, Section | None]:
@@ -872,6 +944,9 @@ def actions_none(doc: ReportDocument) -> tuple[str, Section | None]:
             # the high sentence counts the high ones, the other one the lower ones (all of them, then)
             key, n = ("rpt_det_actions_high", high) if high > 0 else ("rpt_det_actions_no_high", new)
             return tr(doc.lang, key, n=f"{n:,}", section=section.title), section
+    look = worth_a_look(doc)
+    if look is not None:
+        return tr(doc.lang, "rpt_new_actions_look", n=f"{look[1]:,}", section=look[0].title), look[0]
     return tr(doc.lang, "rpt_findings_none"), None
 
 
@@ -1148,7 +1223,7 @@ def _render(doc: ReportDocument, tz: tzinfo | None) -> str:
             f'<span class="toc-label">{_esc(sec.title)}</span><span class="toc-dot"></span></a></li>')
         inner = bodies[id(sec)]
         chapters.append(
-            f'<section class="chapter" id="{_esc(sec.id)}" data-shell="detail" data-tone="neutral">'
+            f'<section class="chapter" id="{_esc(sec.id)}" data-shell="detail" data-tone="neutral"{_room(sec)}>'
             f'<div class="chapter-head"><span class="chapter-index">S{i + 1:02d}</span>'
             f'<h2 class="chapter-title">{_esc(sec.title)}</h2></div>{inner}</section>')
     if left_out := _left_out(doc, names):

@@ -51,7 +51,7 @@ NOTES_SHOWN = 2
 # The data notes that say a number is of less (or more) than the period: shown first and never folded.
 INCOMPLETE_NOTES = (
     "rpt_quality_gap", "rpt_quality_gaps_more", "rpt_quality_ondemand_none", "rpt_quality_ondemand_earliest",
-    "rpt_quality_ondemand_capped", "rpt_quality_ondemand_truncated", "rpt_quality_ondemand_long_records",
+    "rpt_quality_ondemand_capped", "rpt_quality_ondemand_lead_capped", "rpt_quality_ondemand_truncated", "rpt_quality_ondemand_long_records",
     "rpt_quality_archive_missing", "rpt_quality_archive_truncated", "rpt_quality_archive_unreadable",
     "rpt_quality_analysis_failed", "rpt_quality_old_days", "rpt_quality_records_unaccounted",
     "rpt_quality_short_history", "rpt_aud_quality_gaps", "rpt_pu_quality_truncated", "rpt_ven_quality_no_inventory",
