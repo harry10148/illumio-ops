@@ -13,7 +13,7 @@ ASK_AGAIN = frozenset({
     # where alerts, reports and records go, and records that would be gone (how long they are kept too)
     "report_schedules.create", "report_schedules.update", "reports.bulk_delete", "reports.delete", "siem.dlq.purge",
     "siem.settings.update", "system.channels.update", "system.collection.clear", "system.collection.retention_run",
-    "system.collection.update"})
+    "system.collection.update", "system.reports.update"})
 
 NOT_ASKED = frozenset({
     # signing in and out; the password and the user name take the current password themselves
@@ -23,7 +23,7 @@ NOT_ASKED = frozenset({
     "alert_rules.update", "alerts.mark_known", "alerts.note_add", "custom_reports.add_section", "custom_reports.delete",
     "custom_reports.remove_section", "custom_reports.rename", "hosts.tamper_note_add", "hosts.tamper_note_remove",
     "report_schedules.delete", "report_schedules.run_now", "system.collection.backfill", "system.display.update",
-    "system.lateral.known_delete", "system.lateral.update", "system.reports.update",
+    "system.lateral.known_delete", "system.lateral.update",
     # one report, once: whoever is signed in can read it on the page anyway
     "reports.generate",
     # sent to what is already set up; a saved secret does not follow a changed address (settings.secrets)

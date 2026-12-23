@@ -122,6 +122,13 @@ def test_every_operation_that_changes_something_is_weighed():
     assert not stepup.ASK_AGAIN & stepup.NOT_ASKED
 
 
+def test_how_long_things_are_kept_is_never_changed_without_it():
+    """The reports' retention can be set by two operations; one of them did not ask."""
+    writes = {o.op_id for o in REGISTRY.values() if o.method != "GET" and o.request is not None
+              and "retention" in str(o.request.model_json_schema())}
+    assert {"system.collection.update", "system.reports.update"} <= writes <= stepup.ASK_AGAIN
+
+
 def test_ten_minutes_after_the_password_it_is_asked_again(client, ctx, clock):
     login(client)
 
