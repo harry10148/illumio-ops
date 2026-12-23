@@ -339,7 +339,7 @@ def _event_trigger(rule: EventRule, matched: Sequence[EventFact], subject: str, 
 
 def busiest_window(times: Sequence[datetime], new: Sequence[datetime], width: timedelta) -> tuple[int, datetime] | None:
     """The most matches any period of this width holds, among those with a new match in them, and when that period
-    ends. The periods follow the events, not the evaluation: counted back from the evaluation, five failed sign-ins
+    ends (the latest such period). The periods follow the events, not the evaluation: counted back from the evaluation, five failed sign-ins
     in nine minutes were split between two collections, and everything collected after an outage was too old."""
     fresh, ordered = sorted(new), sorted(times)
     best: tuple[int, datetime] | None = None
@@ -349,7 +349,7 @@ def busiest_window(times: Sequence[datetime], new: Sequence[datetime], width: ti
             first += 1
         while held < len(fresh) and fresh[held] <= end - width:
             held += 1
-        if held < len(fresh) and fresh[held] <= end and (best is None or i + 1 - first > best[0]):
+        if held < len(fresh) and fresh[held] <= end and (best is None or i + 1 - first >= best[0]):
             best = (i + 1 - first, end)
     return best
 
@@ -376,6 +376,8 @@ def evaluate_event_rule(rule: EventRule, new: Sequence[EventFact], window_matche
             return []
         end = window_end or now
         window = (end - timedelta(minutes=rule.window_minutes), end)
+        if window_end is not None:  # a batch can span days: the alert is about this period's events only
+            matched = [e for e in matched if window[0] < e.timestamp <= window[1]]
         return [_event_trigger(rule, matched, rule.id, now=now, window=window, host=None,
                                facts={"matches": window_matches, "new_matches": len(matched),
                                       "threshold": rule.threshold_count, "window_minutes": rule.window_minutes})]

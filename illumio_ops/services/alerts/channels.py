@@ -34,7 +34,7 @@ _ERROR_BODY = 300  # characters of a receiver's error body kept in the record
 @dataclass(frozen=True)
 class SendResult:
     ok: bool
-    error: str | None      # already scrubbed; with ok: who did not get it (a recipient the mail server refused)
+    error: str | None      # already scrubbed; with ok: the recipients the mail server refused, nothing else
     refused: bool = False  # the receiver answered and would not take this message (not: unreachable, not signed in)
 
 
@@ -141,7 +141,7 @@ def send_mail(cfg: SmtpChannel, *, subject: str, text: str, html: str | None,
         return SendResult(False, f"{type(exc).__name__}: {exc}", refused=500 <= exc.smtp_code < 600)
     except (smtplib.SMTPException, OSError, ValueError) as exc:  # ValueError: a sender or account that is not ASCII
         return SendResult(False, f"{type(exc).__name__}: {exc}")
-    return SendResult(True, "refused: " + ", ".join(sorted(refused)) if refused else None)
+    return SendResult(True, ", ".join(sorted(refused)) or None)
 
 
 def _smtp(cfg: SmtpChannel, rendered: Rendered, *, timeout: float) -> SendResult:

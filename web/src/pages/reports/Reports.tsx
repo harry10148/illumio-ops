@@ -462,7 +462,7 @@ function History({ data, highlight, onChanged, retired }: {
                 </td>
                 <td>
                   {r.email_status ? word(EMAIL_KEYS, r.email_status) : ""}
-                  {r.email_detail && <div className="hint">{r.email_detail}</div>}
+                  {r.email_detail && <div className="hint">{r.email_status === "sent" ? t("delivery_not_reached", { who: r.email_detail }) : r.email_detail}</div>}
                 </td>
                 <td>
                   {confirmingOne?.id === r.id ? <>

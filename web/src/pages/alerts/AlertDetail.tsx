@@ -238,7 +238,7 @@ export function AlertDetail() {
             <li key={x.channel} data-delivery={x.status}>
               <span className="badge" data-tone={DELIVERY_TONES[x.status]}>{deliveryText(x)}</span>
               {x.attempts > 0 && <span className="hint"> {t("delivery_attempts", { n: String(x.attempts) })}</span>}
-              {x.last_error && <span className="hint" data-role="delivery-error"> {x.last_error}</span>}
+              {x.last_error && <span className="hint" data-role="delivery-error"> {x.status === "sent" ? t("delivery_not_reached", { who: x.last_error }) : x.last_error}</span>}
             </li>
           ))}
         </ul>

@@ -7,6 +7,7 @@ it objects to does not hold back the others. No channel's trouble stops the ones
 alert — 5.x's alert retry queue had no reader at all."""
 from __future__ import annotations
 
+import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -96,7 +97,7 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
         if failed:
             logger.warning("alert channel {} failed: {}", channel, result.error)
         elif result.error:
-            logger.warning("alert channel {}: sent, but {}", channel, result.error)
+            logger.warning("alert channel {}: sent, but refused for {}", channel, result.error)
         out.sent += sent
         out.failed += failed
     return out
@@ -108,37 +109,50 @@ def _one_by_one(ctx: AppContext, channel: str, items: Sequence[Item], attempt: C
     ones it refuses are what it objects to and are final; when it takes none, it is the channel (a wrong target), and
     all of them wait. (sent, failed)"""
     tried = [(item, attempt([item])) for item in items[:SPLIT_MAX]]
-    taken = [item for item, r in tried if r.ok]
+    taken = [(item, r) for item, r in tried if r.ok]
     if not taken:
         _record(ctx, channel, items, tried[0][1], fired, at, strikes)
         return 0, len(items)
-    refused = [(item, r) for item, r in tried if r.refused]
-    for item, r in refused:
-        with ctx.db() as conn:
-            store.mark_deliveries(conn, [item[0]], status=DeliveryStatus.FAILED, attempts_add=1, next_attempt_at=None,
-                                  sent_at=None, error=r.error)
-    _record(ctx, channel, taken, SendResult(ok=True, error=None), fired, at, strikes)
-    return len(taken), len(refused)  # the rest is still due: the next run
+    with ctx.db() as conn:
+        _taken(conn, channel, taken, at)
+        for item, r in tried:
+            if r.refused:
+                store.mark_deliveries(conn, [item[0]], status=DeliveryStatus.FAILED, attempts_add=1,
+                                      next_attempt_at=None, sent_at=None, error=r.error)
+            elif not r.ok:  # a timeout, a rate limit: this one waits as any other failure does
+                _wait(conn, [item], r, fired, at)
+    return len(taken), len(tried) - len(taken)  # those not tried are still due: the next run
+
+
+def _taken(conn: sqlite3.Connection, channel: str, done: Sequence[tuple[Item, SendResult]], at: datetime) -> None:
+    """The channel took these. A result's error is who did not get it: kept on the delivery and on the channel."""
+    for error in {r.error for _, r in done}:
+        store.mark_deliveries(conn, [i for (i, _, _), r in done if r.error == error], status=DeliveryStatus.SENT,
+                              attempts_add=1, next_attempt_at=None, sent_at=at, error=error)
+    store.save_channel_state(conn, channel, consecutive_failures=0, cooldown_until=None,
+                             last_error=next((r.error for _, r in done if r.error), None), last_ok_at=at)
+    store.make_due(conn, channel, at)
+
+
+def _wait(conn: sqlite3.Connection, items: Sequence[Item], result: SendResult, fired: dict[int, datetime],
+          at: datetime) -> None:
+    by_next: dict[tuple[bool, int], list[int]] = defaultdict(list)
+    for delivery, _, attempts in items:
+        wait = min(attempts, len(BACKOFF) - 1)
+        by_next[(at + BACKOFF[wait] - fired[delivery] > GIVE_UP_AFTER, wait)].append(delivery)
+    for (final, wait), ids in by_next.items():
+        store.mark_deliveries(conn, ids, status=DeliveryStatus.FAILED if final else DeliveryStatus.PENDING,
+                              attempts_add=1, next_attempt_at=None if final else at + BACKOFF[wait],
+                              sent_at=None, error=result.error)
 
 
 def _record(ctx: AppContext, channel: str, items: Sequence[Item], result: SendResult, fired: dict[int, datetime],
             at: datetime, strikes: int) -> None:
     with ctx.db() as conn:
-        if result.ok:  # with an error: a recipient the mail server refused, kept on the delivery and the channel
-            store.mark_deliveries(conn, [i for i, _, _ in items], status=DeliveryStatus.SENT, attempts_add=1,
-                                  next_attempt_at=None, sent_at=at, error=result.error)
-            store.save_channel_state(conn, channel, consecutive_failures=0, cooldown_until=None,
-                                     last_error=result.error, last_ok_at=at)
-            store.make_due(conn, channel, at)
+        if result.ok:
+            _taken(conn, channel, [(i, result) for i in items], at)
             return
-        by_next: dict[tuple[bool, int], list[int]] = defaultdict(list)
-        for delivery, _, attempts in items:
-            wait = min(attempts, len(BACKOFF) - 1)
-            by_next[(at + BACKOFF[wait] - fired[delivery] > GIVE_UP_AFTER, wait)].append(delivery)
-        for (final, wait), ids in by_next.items():
-            store.mark_deliveries(conn, ids, status=DeliveryStatus.FAILED if final else DeliveryStatus.PENDING,
-                                  attempts_add=1, next_attempt_at=None if final else at + BACKOFF[wait],
-                                  sent_at=None, error=result.error)
+        _wait(conn, items, result, fired, at)
         strikes += 1
         store.save_channel_state(conn, channel, consecutive_failures=strikes,
                                  cooldown_until=at + CHANNEL_REST if strikes >= CHANNEL_STRIKES else None,
@@ -158,5 +172,5 @@ def send_test(ctx: AppContext, channel: ChannelKind, *, cfg: AlertChannels | Non
     result = send(channel, channels, render([view], channel, lang=lang, tz=tz, tz_label=label, console_url=None))
     if result.ok and getattr(channels, channel.value) == getattr(s.alerts.channels, channel.value):
         with ctx.db() as conn:
-            store.channel_put_right(conn, channel.value, datetime.now(UTC))
+            store.channel_put_right(conn, channel.value, datetime.now(UTC), refused=result.error)
     return result

@@ -124,7 +124,7 @@ def test_a_report_made_and_emailed_says_nothing_and_one_not_emailed_does(ctx):
     assert evaluate_system(ctx, now=NOW + timedelta(hours=4)).fired == 1
     _done(ctx, _report(ctx), email="interrupted")
     assert evaluate_system(ctx, now=NOW + timedelta(hours=6)).fired == 1
-    _done(ctx, _report(ctx), email="sent", detail="refused: left@example.com")  # a reader did not get it (6.27.0)
+    _done(ctx, _report(ctx), email="sent", detail="left@example.com")  # a reader did not get it (6.27.0)
     assert evaluate_system(ctx, now=NOW + timedelta(hours=8)).fired == 1
     assert {a["params"]["problem"] for a in _alerts(ctx)} == {"mail_failed", "mail_no_smtp", "mail_interrupted",
                                                               "mail_partial"}

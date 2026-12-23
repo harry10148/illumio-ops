@@ -224,10 +224,16 @@ def event_fact(e: NewEvent) -> EventFact:
 def _window_matches(ctx: AppContext, rule: EventRule, new: Sequence[EventFact]) -> tuple[int, datetime | None]:
     """The most matches in any period of the rule's length around the new ones, and when it ends."""
     types = None if uses_regex(rule) else exact_types(rule)
-    width, times = timedelta(minutes=rule.window_minutes), [f.timestamp for f in new]
-    found = events_in_window(ctx, start=min(times) - width, end=max(times) + width, exact_types=types)
-    best = busiest_window([e.timestamp for e in found if event_matches(rule, e.raw)], times, width)
-    return best or (0, None)
+    width, times = timedelta(minutes=rule.window_minutes), sorted(f.timestamp for f in new)
+    spans: list[tuple[datetime, datetime]] = []  # around each, joined where they meet: a late event from weeks ago
+    for t in times:                              # must not have everything since then read
+        if spans and t - width <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], t + width)
+        else:
+            spans.append((t - width, t + width))
+    found = [e.timestamp for a, b in spans for e in events_in_window(ctx, start=a, end=b, exact_types=types)
+             if event_matches(rule, e.raw)]
+    return busiest_window(found, times, width) or (0, None)
 
 
 def _tamper_context(ctx: AppContext) -> tuple[dict[str, TamperPattern], list[Any]]:

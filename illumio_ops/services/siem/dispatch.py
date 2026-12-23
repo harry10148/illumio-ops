@@ -11,8 +11,8 @@ max_retries ticks of an outage). A record nothing comes after goes anyway once i
 often while the destination took something else within the hour. A record the destination refuses for good (HTTP
 4xx other than those below, a datagram too large) goes to the DLQ at once and the batch goes on. A destination that
 does not let us in or has no such endpoint (HTTP 401, 403, 404: an expired HEC token) refuses every record alike: it is
-held like one that cannot be reached and nothing goes to the DLQ (until 6.27.0 every record did, and the page called the
-source up to date). A full DLQ holds the source where it is (passing records over would lose all of them): nothing is
+held like one that cannot be reached, for as long as the next records are refused too, and nothing goes to the DLQ
+(until 6.27.0 every record did, and the page called the source up to date). A full DLQ holds the source where it is (passing records over would lose all of them): nothing is
 dropped, nothing after the held record is sent ahead of it (a probe would send it again once the cursor moves), the
 status page shows the source as held by a full DLQ, the log says so and the SIEM backlog system alert fires; it goes
 on by itself once the DLQ has room (a resend, a purge, or its retention). Each line sent and each failed attempt is
@@ -78,7 +78,8 @@ def _status(exc: BaseException) -> int | None:
 
 
 def shut_out(exc: BaseException) -> bool:
-    """The destination refuses us, whatever the record: not signed in, not allowed, no such endpoint."""
+    """The destination seems to refuse us, whatever the record: not signed in, not allowed, no such endpoint. A proxy
+    before it can answer the same to one record's content, so the next records are still tried before it is believed."""
     return _status(exc) in (401, 403, 404)
 
 
@@ -270,7 +271,7 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
             return run
         at = (now or datetime.now(UTC)).astimezone(UTC)
         consumed, sent, failure = last, 0, None
-        refuses_all = False
+        looks_shut_out = False
         payloads: dict[int, str] = {}
         for rec in records:
             if clock() >= deadline:  # out of time mid-batch: what went out is advanced, the rest waits
@@ -300,7 +301,7 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
                     run.quarantined += 1
                     consumed = rec.record_id
                     continue
-                failure, refuses_all = (rec, str(exc) or type(exc).__name__), shut_out(exc)
+                failure, looks_shut_out = (rec, str(exc) or type(exc).__name__), shut_out(exc)
                 break
             sent += 1
             consumed = rec.record_id
@@ -324,17 +325,18 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
         if failure is not None:
             head, error = failure
             with ctx.db() as conn:
-                attempts = store.record_failure(conn, dest.id, source, head_id=head.record_id, error=error, at=at)
+                # A refusal of everything never counts past what lets the next records be tried: hours of an expired
+                # token would else use up the caps below, and send the record to the DLQ on the first other error.
+                attempts = store.record_failure(conn, dest.id, source, head_id=head.record_id, error=error, at=at,
+                                                at_most=dest.max_retries if looks_shut_out else None)
             run.error, run.unreachable = error, True
             logger.warning("SIEM destination {} ({}): send failed at {} (attempt {}): {}", dest.name, source,
                            head.external_id, attempts, error)
-            if refuses_all:
-                return run  # no record is at fault: it waits here until the token or the address is put right
             # The cap only for a record nothing comes after, at a destination that took something within the hour:
             # with a later record the probe decides, and with no recent success it may as well be an outage.
-            stuck = attempts >= dest.max_retries * HARD_FACTOR or (
+            stuck = not looks_shut_out and (attempts >= dest.max_retries * HARD_FACTOR or (
                 attempts >= dest.max_retries * STUCK_FACTOR
-                and not read(ctx, s, head.record_id, 1, dest) and _recently_up(ctx, dest, at))
+                and not read(ctx, s, head.record_id, 1, dest) and _recently_up(ctx, dest, at)))
             if not stuck and attempts < dest.max_retries:
                 return run
             if _dlq_full(ctx, s, dest):

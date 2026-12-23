@@ -177,14 +177,14 @@ def test_a_refused_recipient_is_said_and_the_others_are_not_sent_it_again(smtp):
     """Counted as a failure, the message was sent three times to everybody else (6.27.0)."""
     _Smtp.refuse = True
     r = send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["sec@example.com", "bad@example.com"]), RENDERED)
-    assert r.ok and r.error == "refused: bad@example.com"
+    assert r.ok and r.error == "bad@example.com"
     r = send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["bad@example.com"]), RENDERED)
     assert not r.ok and "bad@example.com" in r.error
 
 
 def test_an_address_that_is_not_ascii_stops_only_itself(smtp):
     r = send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["資安@example.com", "sec@example.com"]), RENDERED)
-    assert r.ok and r.error == "refused: 資安@example.com"
+    assert r.ok and r.error == "資安@example.com"
     assert ("CMD", "rcpt TO:<sec@example.com>") in [(k, v.replace("RCPT", "rcpt")) for k, v in _Smtp.log]
     assert not send(ChannelKind.SMTP, smtp_cfg(smtp, recipients=["資安@example.com"]), RENDERED).ok
     assert not send(ChannelKind.SMTP, smtp_cfg(smtp, sender="維運@example.com"), RENDERED).ok  # said, never raised

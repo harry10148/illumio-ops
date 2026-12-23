@@ -513,12 +513,12 @@ def save_channel_state(conn: sqlite3.Connection, channel: str, *, consecutive_fa
                       _t(last_ok_at) if last_ok_at else None))
 
 
-def channel_put_right(conn: sqlite3.Connection, channel: str, at: datetime) -> None:
+def channel_put_right(conn: sqlite3.Connection, channel: str, at: datetime, *, refused: str | None = None) -> None:
     """The channel's settings changed, or a test with them went through: it does not rest any more, what waits for it
-    goes with the next run, and it is failing again only when that says so."""
+    goes with the next run, and it is failing again only when that says so. refused: recipients the test did not reach."""
     with conn:
-        conn.execute("UPDATE channel_state SET consecutive_failures = 0, cooldown_until = NULL, last_error = NULL "
-                     "WHERE channel = ?", (channel,))
+        conn.execute("UPDATE channel_state SET consecutive_failures = 0, cooldown_until = NULL, last_error = ? "
+                     "WHERE channel = ?", (refused, channel))
     make_due(conn, channel, at)
 
 

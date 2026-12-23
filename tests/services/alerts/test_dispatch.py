@@ -174,14 +174,47 @@ def test_what_waits_for_a_channel_that_is_down_does_not_crowd_out_the_others(ctx
 def test_a_recipient_refused_is_kept_on_the_delivery_and_the_channel(ctx, fake):
     enable(ctx, "line")
     a = alert(ctx)
-    fake.result = SendResult(ok=True, error="refused: bad@example.com")
+    fake.result = SendResult(ok=True, error="bad@example.com")
     run_dispatch(ctx, now=NOW)
     with ctx.db() as conn:
         d, state = store.deliveries(conn, [a])[0], store.channel_state(conn)["line"]
-    assert (d["status"], d["last_error"]) == ("sent", "refused: bad@example.com")
-    assert (state["consecutive_failures"], state["last_error"]) == (0, "refused: bad@example.com")
+    assert (d["status"], d["last_error"]) == ("sent", "bad@example.com")
+    assert (state["consecutive_failures"], state["last_error"]) == (0, "bad@example.com")
     shell = shell_status(ctx)
     assert shell.channels_partial == [ChannelKind.LINE] and shell.channels_failing == []
+
+
+def test_each_alert_sent_on_its_own_keeps_its_own_outcome(ctx, fake, monkeypatch):
+    enable(ctx, "line")
+    ids = [alert(ctx, i) for i in range(4)]
+    for i, free in zip(ids, ("GOOD", "PARTIAL", "SLOW", "POISON"), strict=True):
+        _disk(ctx, i, free)
+
+    def send(kind, cfg, rendered, *, timeout=10.0):
+        said = [w for w in ("GOOD", "PARTIAL", "SLOW", "POISON") if w in rendered.text]
+        return (SendResult(False, "status=413", refused=True) if len(said) > 1 or said == ["POISON"]
+                else SendResult(False, "status=429") if said == ["SLOW"]
+                else SendResult(True, "bad@example.com" if said == ["PARTIAL"] else None))
+    monkeypatch.setattr(dispatch, "send", send)
+    for m in (0, 1, 6):
+        run = run_dispatch(ctx, now=NOW + minutes(m))
+    assert (run.sent, run.failed) == (2, 2)
+    with ctx.db() as conn:
+        got = [store.deliveries(conn, [i])[0] for i in ids]
+        assert store.channel_state(conn)["line"]["last_error"] == "bad@example.com"
+    assert [(d["status"], d["last_error"]) for d in got] == [
+        ("sent", None), ("sent", "bad@example.com"), ("pending", "status=429"), ("failed", "status=413")]
+    assert got[2]["next_attempt_at"] == (NOW + minutes(21)).isoformat()
+
+
+def test_a_test_a_recipient_does_not_get_keeps_saying_so(ctx, fake):
+    enable(ctx, "line")
+    with ctx.db() as conn:
+        store.save_channel_state(conn, "line", consecutive_failures=0, cooldown_until=None, last_error="bad@example.com",
+                                 last_ok_at=NOW)
+    fake.result = SendResult(ok=True, error="bad@example.com")
+    send_test(ctx, ChannelKind.LINE)
+    assert shell_status(ctx).channels_partial == [ChannelKind.LINE]
 
 
 def test_a_test_with_the_saved_settings_ends_the_channels_rest(ctx, fake):

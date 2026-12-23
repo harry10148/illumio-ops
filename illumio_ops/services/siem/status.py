@@ -87,7 +87,7 @@ def _state(source: str, cur: store.Cursor | None, pending: int | None, *, on: bo
         return "waiting"
     if dlq_full and cur.last_error == "dlq_full":
         return "dlq_full"
-    if cur.head_attempts or (cur.last_error_at and (cur.last_sent_at is None or cur.last_error_at > cur.last_sent_at)):
+    if cur.head_attempts or cur.failing_since or (cur.last_error_at and (cur.last_sent_at is None or cur.last_error_at > cur.last_sent_at)):
         return "failing"
     if pending is not None and pending > warn:
         return "behind"

@@ -753,3 +753,21 @@ def test_a_channel_that_does_not_send_is_reported_through_the_others(ctx):
     from illumio_ops.services.alerts.messages import alert_view, summary
     text = summary(alert_view(a), Language.EN)
     assert "LINE" in text and "3 times in a row: timed out" in text
+
+
+def test_a_count_alert_speaks_only_of_the_events_of_its_period(ctx, pce, monkeypatch):
+    """Five failures yesterday and one critical event today, collected together: the alert is about yesterday's."""
+    asked = []
+    real = evaluate.events_in_window
+    monkeypatch.setattr(evaluate, "events_in_window",
+                        lambda c, *, start, end, exact_types: asked.append(end - start) or real(c, start=start, end=end, exact_types=exact_types))
+    _collect_and_evaluate(ctx, pce, NOW)
+    for i in range(1, 6):
+        pce.event(i, "user.sign_in", NOW - timedelta(hours=20) + minutes(i), status="failure", severity="info")
+    pce.event(9, "user.sign_in", NOW + minutes(1), status="failure", severity="err")
+    _collect_and_evaluate(ctx, pce, NOW + minutes(5))
+    [a] = _alerts(ctx)
+    facts = json.loads(a["facts_json"])
+    assert (facts["matches"], facts["new_matches"], a["severity"], a["late"]) == (5, 5, "low", 1)
+    assert a["last_seen"] < NOW.isoformat()
+    assert max(asked) < timedelta(hours=1)  # not the twenty hours in between
