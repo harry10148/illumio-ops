@@ -29,7 +29,7 @@ from illumio_ops.store import alerts as alert_store
 from illumio_ops.store.db import ClosingConnection, connect, migrate, pending_migrations
 from illumio_ops.store.flowdb.db import MIGRATIONS_PACKAGE as FLOW_MIGRATIONS
 from illumio_ops.store.job_health import end_interrupted
-from illumio_ops.tls import build_ssl_context, cert_info, ensure_self_signed
+from illumio_ops.tls import CertInfo, build_ssl_context, cert_info, ensure_self_signed
 
 EXIT_LOCKED = 75   # EX_TEMPFAIL: another instance holds the lock
 EXIT_CONFIG = 78   # EX_CONFIG: settings or TLS material unusable
@@ -105,7 +105,7 @@ class Runtime:
         os.close(self.lock_fd)
 
 
-def _tls_material(paths: InstallPaths, s: Settings) -> tuple[ssl.SSLContext | None, str | None]:
+def _tls_material(paths: InstallPaths, s: Settings) -> tuple[ssl.SSLContext | None, CertInfo | None]:
     tls = s.web.tls
     if not tls.enabled:
         return None, None
@@ -129,8 +129,7 @@ def _tls_material(paths: InstallPaths, s: Settings) -> tuple[ssl.SSLContext | No
     except (ssl.SSLError, OSError) as exc:
         raise StartupError(EXIT_CONFIG, f"The TLS certificate and key cannot be used together "
                                         f"({type(exc).__name__}).") from None
-    info = cert_info(cert)
-    return ctx, info.fingerprint_sha256 if info else None
+    return ctx, cert_info(cert)
 
 
 def prepare(root: Path | None) -> Runtime:
@@ -167,8 +166,10 @@ def prepare(root: Path | None) -> Runtime:
             given = alert_store.backfill_devices(conn)  # alerts from before 6.8.0 learn which hosts they are about
             if given:
                 logger.info("{} earlier alerts were given the hosts they are about", given)
-        ssl_ctx, fingerprint = _tls_material(paths, s)
-        ctx = AppContext(paths=paths, settings=store, served_tls=s.web.tls, served_cert_fingerprint=fingerprint)
+        ssl_ctx, cert = _tls_material(paths, s)
+        ctx = AppContext(paths=paths, settings=store, served_tls=s.web.tls,
+                         served_cert_fingerprint=cert.fingerprint_sha256 if cert else None,
+                         served_cert_expires=cert.not_after if cert else None)
         # The flow database is migrated here, before the listener, as the app database is: on the first job's
         # connection an upgrade's one-off migration (0002: 20 min at 1,000 workloads) held up every job and GUI
         # request opening the store (D1, .106). A database newer than this program stops the start.

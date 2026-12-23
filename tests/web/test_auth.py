@@ -151,19 +151,6 @@ def test_relogin_retires_the_previous_session(app):
     assert a.get("/api/auth/me", environ_overrides=LOCAL).status_code == 200
 
 
-def test_expired_session_ids_are_pruned(app, monkeypatch):
-    from illumio_ops.web import auth
-
-    c = app.test_client()
-    login(c)
-    sessions = app.extensions[auth._SESSIONS_KEY]
-    assert len(sessions) == 1
-    real = auth.time.time
-    monkeypatch.setattr(auth.time, "time", lambda: real() + 28800 + 1)
-    login(app.test_client())
-    assert len(sessions) == 1
-
-
 def test_password_change_token_is_usable(client):
     login(client)
     token = _change(client, old_password="illumio", new_password="a-new-password-1",

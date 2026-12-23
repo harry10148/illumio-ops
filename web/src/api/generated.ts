@@ -31,7 +31,7 @@ export type ThresholdType = ("immediate" | "count")
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "SystemCheck".
  */
-export type SystemCheck = ("pce_health" | "collection_failing" | "data_loss" | "job_failing" | "disk_low" | "siem_backlog" | "report_failing" | "channel_failing")
+export type SystemCheck = ("pce_health" | "collection_failing" | "data_loss" | "job_failing" | "disk_low" | "siem_backlog" | "report_failing" | "channel_failing" | "certificate_expiring")
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "RuleAction".
@@ -992,6 +992,20 @@ body: string
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "ConfirmRequest".
+ */
+export interface ConfirmRequest {
+password: string
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "Empty".
+ */
+export interface Empty {
+
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "CsrfToken".
  */
 export interface CsrfToken {
@@ -1016,13 +1030,6 @@ display_zone: string
 language: Language
 must_change_password: boolean
 username: string
-}
-/**
- * This interface was referenced by `ContractRoot`'s JSON-Schema
- * via the `definition` "Empty".
- */
-export interface Empty {
-
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2651,9 +2658,9 @@ provision: boolean
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
- * via the `definition` "ShellStatus".
+ * via the `definition` "ShellView".
  */
-export interface ShellStatus {
+export interface ShellView {
 channels_failing: ChannelKind[]
 channels_on: boolean
 channels_partial: ChannelKind[]
@@ -2662,6 +2669,8 @@ collection_mode: CollectionMode
 mode: ("basic" | "advanced")
 new_alerts: number
 pce_configured: boolean
+signs_out_for: ("idle" | "lifetime")
+signs_out_in_seconds: number
 version: string
 write_key: boolean
 }
@@ -3559,9 +3568,20 @@ revision: number
  */
 export interface SecurityView {
 allowed_ips: string[]
+idle_timeout_minutes: number
+lifetime_hours: number
 requester_ip: string
 revision: number
 username: string
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "SessionUpdate".
+ */
+export interface SessionUpdate {
+idle_timeout_minutes: number
+lifetime_hours: number
+revision: number
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -3793,7 +3813,7 @@ pulled: (PullInfo | null)
 result: SegmentResult
 }
 
-export type OpId = "alert_rules.condition_choices" | "alert_rules.create" | "alert_rules.delete" | "alert_rules.evaluate_now" | "alert_rules.event_catalog" | "alert_rules.list" | "alert_rules.pack" | "alert_rules.pack_rules" | "alert_rules.preview" | "alert_rules.reset_state" | "alert_rules.test" | "alert_rules.test_candidates" | "alert_rules.update" | "alerts.by_host" | "alerts.evidence" | "alerts.explain" | "alerts.get" | "alerts.list" | "alerts.mark_known" | "alerts.mark_seen" | "alerts.note_add" | "auth.csrf" | "auth.login" | "auth.logout" | "auth.me" | "auth.password" | "auth.username" | "custom_reports.add_section" | "custom_reports.delete" | "custom_reports.list" | "custom_reports.remove_section" | "custom_reports.rename" | "custom_reports.section_request" | "fleet.history" | "fleet.hosts" | "fleet.overview" | "fleet.rate_apply" | "fleet.rate_check" | "home.attention" | "home.focus" | "hosts.profile" | "hosts.ransomware_allows" | "hosts.search" | "hosts.tamper_note_add" | "hosts.tamper_note_remove" | "i18n.dictionary" | "lateral.compute" | "lateral.initiators" | "lateral.simulate" | "lateral.view" | "quarantine.apply" | "quarantine.current" | "quarantine.history" | "quarantine.preview" | "quarantine.remove" | "report_schedules.create" | "report_schedules.delete" | "report_schedules.list" | "report_schedules.run_now" | "report_schedules.update" | "reports.bulk_delete" | "reports.catalog" | "reports.delete" | "reports.generate" | "reports.get" | "reports.list" | "rhc.enable" | "rhc.status" | "rule_schedules.check" | "rule_schedules.create" | "rule_schedules.delete" | "rule_schedules.list" | "rule_schedules.pause" | "rule_schedules.resume" | "rule_schedules.rulesets" | "rule_schedules.runs" | "rule_schedules.targets" | "rule_schedules.update" | "shell.status" | "siem.destination.test" | "siem.dlq.get" | "siem.dlq.list" | "siem.dlq.purge" | "siem.dlq.resend" | "siem.settings.get" | "siem.settings.update" | "siem.status" | "system.channels.get" | "system.channels.test" | "system.channels.test_all" | "system.channels.update" | "system.collection.backfill" | "system.collection.clear" | "system.collection.data" | "system.collection.get" | "system.collection.retention_run" | "system.collection.status" | "system.collection.update" | "system.display.get" | "system.display.update" | "system.jobs.list" | "system.lateral.get" | "system.lateral.known" | "system.lateral.known_delete" | "system.lateral.update" | "system.logs.query" | "system.operations.list" | "system.pce.get" | "system.pce.latest" | "system.pce.probe" | "system.pce.update" | "system.reports.get" | "system.reports.update" | "system.security.get" | "system.security.update" | "system.tls.csr" | "system.tls.import" | "system.tls.renew" | "system.tls.status" | "system.tls.update" | "workbench.dimension" | "workbench.from_alert" | "workbench.meta" | "workbench.predicted" | "workbench.run";
+export type OpId = "alert_rules.condition_choices" | "alert_rules.create" | "alert_rules.delete" | "alert_rules.evaluate_now" | "alert_rules.event_catalog" | "alert_rules.list" | "alert_rules.pack" | "alert_rules.pack_rules" | "alert_rules.preview" | "alert_rules.reset_state" | "alert_rules.test" | "alert_rules.test_candidates" | "alert_rules.update" | "alerts.by_host" | "alerts.evidence" | "alerts.explain" | "alerts.get" | "alerts.list" | "alerts.mark_known" | "alerts.mark_seen" | "alerts.note_add" | "auth.confirm" | "auth.csrf" | "auth.login" | "auth.logout" | "auth.me" | "auth.password" | "auth.username" | "custom_reports.add_section" | "custom_reports.delete" | "custom_reports.list" | "custom_reports.remove_section" | "custom_reports.rename" | "custom_reports.section_request" | "fleet.history" | "fleet.hosts" | "fleet.overview" | "fleet.rate_apply" | "fleet.rate_check" | "home.attention" | "home.focus" | "hosts.profile" | "hosts.ransomware_allows" | "hosts.search" | "hosts.tamper_note_add" | "hosts.tamper_note_remove" | "i18n.dictionary" | "lateral.compute" | "lateral.initiators" | "lateral.simulate" | "lateral.view" | "quarantine.apply" | "quarantine.current" | "quarantine.history" | "quarantine.preview" | "quarantine.remove" | "report_schedules.create" | "report_schedules.delete" | "report_schedules.list" | "report_schedules.run_now" | "report_schedules.update" | "reports.bulk_delete" | "reports.catalog" | "reports.delete" | "reports.generate" | "reports.get" | "reports.list" | "rhc.enable" | "rhc.status" | "rule_schedules.check" | "rule_schedules.create" | "rule_schedules.delete" | "rule_schedules.list" | "rule_schedules.pause" | "rule_schedules.resume" | "rule_schedules.rulesets" | "rule_schedules.runs" | "rule_schedules.targets" | "rule_schedules.update" | "shell.status" | "siem.destination.test" | "siem.dlq.get" | "siem.dlq.list" | "siem.dlq.purge" | "siem.dlq.resend" | "siem.settings.get" | "siem.settings.update" | "siem.status" | "system.channels.get" | "system.channels.test" | "system.channels.test_all" | "system.channels.update" | "system.collection.backfill" | "system.collection.clear" | "system.collection.data" | "system.collection.get" | "system.collection.retention_run" | "system.collection.status" | "system.collection.update" | "system.display.get" | "system.display.update" | "system.jobs.list" | "system.lateral.get" | "system.lateral.known" | "system.lateral.known_delete" | "system.lateral.update" | "system.logs.query" | "system.operations.list" | "system.pce.get" | "system.pce.latest" | "system.pce.probe" | "system.pce.update" | "system.reports.get" | "system.reports.update" | "system.security.get" | "system.security.session" | "system.security.update" | "system.tls.csr" | "system.tls.import" | "system.tls.renew" | "system.tls.status" | "system.tls.update" | "workbench.dimension" | "workbench.from_alert" | "workbench.meta" | "workbench.predicted" | "workbench.run";
 
 export interface Requests {
   "alert_rules.condition_choices": undefined;
@@ -3817,6 +3837,7 @@ export interface Requests {
   "alerts.mark_known": KnownMark;
   "alerts.mark_seen": undefined;
   "alerts.note_add": NoteAdd;
+  "auth.confirm": ConfirmRequest;
   "auth.csrf": undefined;
   "auth.login": LoginRequest;
   "auth.logout": undefined;
@@ -3910,6 +3931,7 @@ export interface Requests {
   "system.reports.get": undefined;
   "system.reports.update": ReportSettingsUpdate;
   "system.security.get": undefined;
+  "system.security.session": SessionUpdate;
   "system.security.update": SecurityUpdate;
   "system.tls.csr": CsrRequest;
   "system.tls.import": ImportRequest;
@@ -3945,6 +3967,7 @@ export interface Responses {
   "alerts.mark_known": KnownList;
   "alerts.mark_seen": SeenBefore;
   "alerts.note_add": AlertDetail;
+  "auth.confirm": Empty;
   "auth.csrf": CsrfToken;
   "auth.login": LoginResult;
   "auth.logout": Empty;
@@ -4002,7 +4025,7 @@ export interface Responses {
   "rule_schedules.runs": RunList;
   "rule_schedules.targets": TargetSearch;
   "rule_schedules.update": ScheduleView;
-  "shell.status": ShellStatus;
+  "shell.status": ShellView;
   "siem.destination.test": SiemTestView;
   "siem.dlq.get": DlqDetail;
   "siem.dlq.list": DlqPage;
@@ -4038,6 +4061,7 @@ export interface Responses {
   "system.reports.get": ReportSettingsView;
   "system.reports.update": ReportSettingsView;
   "system.security.get": SecurityView;
+  "system.security.session": SecurityView;
   "system.security.update": SecurityView;
   "system.tls.csr": CsrResult;
   "system.tls.import": TlsStatus;
@@ -4073,6 +4097,7 @@ export const OPERATIONS = {
   "alerts.mark_known": { method: "POST", path: "/api/alerts/<int:alert_id>/known" },
   "alerts.mark_seen": { method: "POST", path: "/api/alerts/seen" },
   "alerts.note_add": { method: "POST", path: "/api/alerts/<int:alert_id>/notes" },
+  "auth.confirm": { method: "POST", path: "/api/auth/confirm" },
   "auth.csrf": { method: "GET", path: "/api/auth/csrf" },
   "auth.login": { method: "POST", path: "/api/auth/login" },
   "auth.logout": { method: "POST", path: "/api/auth/logout" },
@@ -4166,6 +4191,7 @@ export const OPERATIONS = {
   "system.reports.get": { method: "GET", path: "/api/system/reports" },
   "system.reports.update": { method: "PUT", path: "/api/system/reports" },
   "system.security.get": { method: "GET", path: "/api/system/security" },
+  "system.security.session": { method: "PUT", path: "/api/system/security/session" },
   "system.security.update": { method: "PUT", path: "/api/system/security" },
   "system.tls.csr": { method: "POST", path: "/api/system/tls/csr" },
   "system.tls.import": { method: "POST", path: "/api/system/tls/import" },
@@ -4428,6 +4454,7 @@ export const VALUES = {
     "udp"
   ],
   "SystemCheck": [
+    "certificate_expiring",
     "channel_failing",
     "collection_failing",
     "data_loss",

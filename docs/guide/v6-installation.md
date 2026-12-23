@@ -1,6 +1,6 @@
 ---
 title: v6 安裝、升級與退回 5.x
-last_verified: 2026-12-10
+last_verified: 2026-12-23
 verified_against:
   - illumio_ops/services/reports/method.py
   - illumio_ops/services/collect/reset.py
@@ -9,6 +9,8 @@ verified_against:
   - scripts/restore-previous.sh
   - scripts/preflight.sh
   - scripts/uninstall.sh
+  - scripts/backup.sh
+  - illumio_ops/backup.py
   - illumio_ops/migrate/v6.py
   - illumio_ops/rescue.py
   - illumio_ops/web/auth.py
@@ -245,7 +247,54 @@ sudo systemctl start illumio-ops
 | `reset-tls` | 匯入的憑證不見了、與私鑰不合或加密套件設錯，服務起不來。改回自簽憑證（下次啟動時產生），不刪除原本的憑證檔；之後到「系統 › 憑證」重新匯入。 |
 | `check-settings` | 服務起不來時，檢查設定檔並指出哪一欄有問題。 |
 
-## 7. 解除安裝
+## 7. 備份與還原
+
+升級前留下的 `previous/` 只能退回前一版，主機或磁碟壞掉時救不回來。請定期備份，並把備份檔放到別台主機。
+
+```
+sudo /opt/illumio-ops/backup.sh create                          # 寫到 /var/backups/illumio-ops
+sudo /opt/illumio-ops/backup.sh create --to /mnt/backup --keep 14   # 指定目錄，只留最新 14 份
+sudo /opt/illumio-ops/backup.sh check   <備份檔>                 # 檢查備份檔是否完整
+sudo /opt/illumio-ops/backup.sh restore <備份檔>                 # 還原
+```
+
+```
+             一定會備份                         加 --with-flows 才備份
+┌──────────────────────────────────┐   ┌──────────────────────────────┐
+│ 設定檔、網頁介面憑證               │   │ 流量庫（flows.sqlite）         │
+│ app.sqlite：告警、操作紀錄、       │   │ 每日封存（data/archive）       │
+│   報表紀錄、規則排程、SIEM 進度    │   │                              │
+│ 已產生的報表                      │   │ 檔案大；不備份時，還原到新主機 │
+│                                  │   │ 只能從 PCE 重新收集它還保有的  │
+└──────────────────────────────────┘   └──────────────────────────────┘
+```
+
+- 備份時服務照常執行。寫完會從頭讀一遍確認完整，不完整就不留檔案；資料庫已損毀時不會產生備份。
+- 備份需要在 `data/` 暫放一份資料庫，空間不足會直接說明並停止。
+- **備份檔含有 PCE API key、通知通道與 SIEM 的密碼、憑證私鑰**，沒有加密。檔案權限只有 root 能讀；複製到別處時請加密，或放在同樣受限的位置。
+- 憑證或 CA 檔放在安裝目錄以外時不會備份，指令會列出是哪些檔案，請自行備份。
+
+每天凌晨 2 點備份的 cron 範例（`/etc/cron.d/illumio-ops-backup`）：
+
+```
+0 2 * * * root /opt/illumio-ops/backup.sh create --to /mnt/backup --keep 14
+```
+
+還原：
+
+- 會先檢查備份檔再詢問，輸入 yes 才停止服務、還原、重新啟動；非互動時加 `--yes`。備份檔損毀、不完整或版本比目前程式新，什麼都不會改。
+- 被取代的設定、資料庫與報表改名留在原處（`*.before-restore-<時間>`；報表在 `reports/.before-restore-<時間>/`），確認沒問題後再自行刪除。
+- 沒有備份流量庫的備份檔，還原時不動現有的流量庫。
+- 還原到新主機：先用同一版或更新版的安裝套件全新安裝，再執行 `restore`。登入帳密、PCE 連線與規則都會是備份當時的。
+- 備份之後的告警與操作紀錄不在還原後的資料庫裡，只留在 `data/app.sqlite.before-restore-<時間>`；已送到 SIEM 的不受影響。
+
+## 8. 自動登出與重新輸入密碼
+
+- 30 分鐘沒有操作就會登出，登入滿 8 小時也要重新登入；畫面每分鐘自動更新不算操作。兩個時間在「系統 › 安全 › 自動登出」調整。
+- 距離上次輸入密碼超過 10 分鐘時，下列操作會再問一次密碼：隔離與解除隔離、規則排程、PCE 連線、憑證、允許連線的位址、自動登出時間、通知通道、SIEM 設定、清空 DLQ、清除已收集的資料。
+- 自動登出、重新輸入密碼（含輸入錯誤）都會寫進「系統 › 操作紀錄」。
+
+## 9. 解除安裝
 
 ```
 sudo /opt/illumio-ops/uninstall.sh          # 移除服務與程式，保留 config/、data/、reports/

@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
 import { call } from "../api/client";
-import type { ShellStatus } from "../api/generated";
+import type { ShellView as ShellStatus } from "../api/generated";
 
 const REFRESH_MS = 60_000;
 const CHANGED = "shell-status-changed";

@@ -31,6 +31,7 @@ SETTINGS_READERS: dict[str, str] = {
     "web.secret_key": "illumio_ops.web.app",
     "web.allowed_ips": "illumio_ops.web.app",
     "web.session_lifetime_seconds": "illumio_ops.web.app",
+    "web.idle_timeout_minutes": "illumio_ops.web.sessions",
     "web.host": "illumio_ops.__main__",
     "web.port": "illumio_ops.__main__",
     "logging.level": "illumio_ops.__main__",

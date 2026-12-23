@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from illumio_ops.domain.alerting import CertificateFact
 from illumio_ops.paths import InstallPaths
 from illumio_ops.pce.client import PceClient, PceNotConfigured, client_from_settings
 from illumio_ops.pce.rate_limit import RateLimiter
@@ -29,6 +30,9 @@ class AppContext:
     # A difference from the current settings/certificate means a restart is needed.
     served_tls: TlsSettings | None = None
     served_cert_fingerprint: str | None = None
+    served_cert_expires: datetime | None = None
+    # What the daily certificate check found (services.certificates); empty until its first run, half a minute after a start.
+    certificates: tuple[CertificateFact, ...] = ()
     flowdb: FlowDb | None = None
     # The one outbound PCE budget for the whole process (5.x had two that ignored each other).
     rate_limiter: RateLimiter | None = None

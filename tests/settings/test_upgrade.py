@@ -34,7 +34,7 @@ def test_v1_file_loads_as_v2_in_memory(tmp_path):
     p = _v1(tmp_path)
     before, mtime = p.read_bytes(), os.stat(p).st_mtime_ns
     s = SettingsStore(p).load()
-    assert s.schema_version == SCHEMA_VERSION == 19
+    assert s.schema_version == SCHEMA_VERSION == 20
     assert s.collection.traffic_interval_seconds == 600
     assert s.collection.retention.baseline_days == 30
     assert p.read_bytes() == before and os.stat(p).st_mtime_ns == mtime
@@ -114,7 +114,7 @@ def test_v3_file_upgrades_to_v4_with_pack(tmp_path):
     p.write_text(json.dumps(d))
     p.chmod(0o600)
     s = SettingsStore(p).load()
-    assert s.schema_version == SCHEMA_VERSION and len(s.alerts.rules) == 42 and all(r.notify for r in s.alerts.rules)
+    assert s.schema_version == SCHEMA_VERSION and len(s.alerts.rules) == 43 and all(r.notify for r in s.alerts.rules)
     assert not s.alerts.channels.smtp.enabled
 
 
@@ -136,7 +136,7 @@ def _v4_dict():
 
 def test_v4_file_upgrades_to_v5_keeping_values():
     s = validate_settings(upgrade(_v4_dict()))
-    assert s.schema_version == SCHEMA_VERSION == 19
+    assert s.schema_version == SCHEMA_VERSION == 20
     lat = s.lateral
     assert lat.detectors.fanout_targets == 12
     assert lat.extra_admin_ports[0].category == "remote" and lat.removed_admin_ports[0].port == 23
@@ -154,7 +154,7 @@ def test_v4_upgrade_adds_anomaly_rules_record_only():
     added = [r for r in s.alerts.rules if r.pack_key.startswith("rule_anomaly")]
     assert len(s.alerts.rules) == kept + 9 and len(added) == 9 and not any(r.notify for r in added)
     again = validate_settings(upgrade(_v4_dict()))  # already has them: nothing is added twice
-    assert len(again.alerts.rules) == 42
+    assert len(again.alerts.rules) == 43
 
 
 def test_v4_at_the_old_rule_limit_still_loads_after_the_anomaly_rules_join():
@@ -184,7 +184,7 @@ def test_v5_file_upgrades_to_v6_with_reports():
     d["schema_version"] = 5
     del d["reports"]
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 19
+    assert s.schema_version == SCHEMA_VERSION == 20
     assert s.reports.retention_days == 90
 
 
@@ -195,7 +195,7 @@ def test_v6_file_upgrades_to_v7_with_rule_thresholds():
     del d["reports"]["rule_thresholds"]
     d["reports"]["retention_days"] = 30
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 19
+    assert s.schema_version == SCHEMA_VERSION == 20
     assert s.reports.retention_days == 30 and s.reports.rule_thresholds.unmanaged_connection == 50
 
 
@@ -206,7 +206,7 @@ def test_upgrade_keeps_mode(mode):
     d["schema_version"] = 7
     d["collection"]["mode"] = mode
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 19 and s.collection.mode.value == mode
+    assert s.schema_version == SCHEMA_VERSION == 20 and s.collection.mode.value == mode
 
 
 def test_events_only_becomes_lightweight():
@@ -260,7 +260,7 @@ def test_v12_settings_gain_batch2_detector_defaults():
         d["lateral"]["detectors"].pop(key, None)
     d["lateral"]["detectors"]["volume_min_connections"] = 4321
     s = validate_settings(upgrade(d))
-    assert s.schema_version == SCHEMA_VERSION == 19
+    assert s.schema_version == SCHEMA_VERSION == 20
     assert {k: getattr(s.lateral.detectors, k) for k in BATCH2_DETECTORS} == BATCH2_DETECTORS
     assert s.lateral.detectors.volume_min_connections == 4321
 
@@ -485,7 +485,7 @@ def test_v16_file_loads_and_persists_as_the_current_schema(tmp_path):
     p = _file(tmp_path, d)
     store = SettingsStore(p)
     s = store.load()
-    assert s.schema_version == 19 and [x.report_type.value for x in s.reports.schedules] == ["traffic"]
+    assert s.schema_version == 20 and [x.report_type.value for x in s.reports.schedules] == ["traffic"]
     lines = _said(store.persist_upgrade)
     assert len(lines) == 2 and _said(store.persist_upgrade) == []
     converted = next(line for line in lines if "network_inventory" in line)
@@ -493,12 +493,12 @@ def test_v16_file_loads_and_persists_as_the_current_schema(tmp_path):
     assert "'schedule a'" in converted and "'network_inventory'" in converted and "'traffic'" in converted
     assert "'IP list'" in retired and "daily" in retired and "('csv',)" in retired
     assert "the reports it made are kept (listed as from a deleted schedule)" in retired
-    assert json.loads(p.read_text())["schema_version"] == 19
+    assert json.loads(p.read_text())["schema_version"] == 20
 
 
 def test_a_current_file_has_no_schedule_changes():
     d = default_settings(password_hash=HASH, secret_key=KEY).model_dump(mode="json")
-    assert d["schema_version"] == 19 and schedule_changes(d) == []
+    assert d["schema_version"] == 20 and schedule_changes(d) == []
 
 
 def test_the_step_neither_logs_nor_writes(tmp_path):
@@ -637,7 +637,7 @@ def _v14_with_heartbeat(**changed):
 def test_the_built_in_heartbeat_rule_fires_on_each_occurrence_after_the_upgrade():
     """Lab, 2026-11-15: the PCE sends one event for a VEN that stops answering; "3 in 30 minutes" never fired."""
     s = validate_settings(upgrade(_v14_with_heartbeat()))
-    assert s.schema_version == SCHEMA_VERSION == 19
+    assert s.schema_version == SCHEMA_VERSION == 20
     hb, login = s.alerts.rules[:2]  # then the system check 6.16.0 adds
     assert (hb.threshold.value, hb.threshold_count, hb.window_minutes) == ("immediate", 1, 10)
     assert (hb.cooldown_minutes, hb.throttle.count, hb.throttle.period_minutes, hb.enabled) == (60, 1, 30, True)
@@ -682,4 +682,15 @@ def test_v19_adds_the_check_on_the_notification_channels_once():
     d["alerts"]["rules"] = [r for r in d["alerts"]["rules"] if r["pack_key"] != "rule_system_channel_failing"]
     s = validate_settings(upgrade(d))
     [r] = [r for r in s.alerts.rules if r.pack_key == "rule_system_channel_failing"]
-    assert r.enabled and r.notify and r.cooldown_minutes == 240 and len(s.alerts.rules) == 42
+    assert r.enabled and r.notify and r.cooldown_minutes == 240 and len(s.alerts.rules) == 43
+
+
+def test_v20_adds_the_idle_time_and_the_check_on_certificates_once():
+    d = default_settings(password_hash=HASH, secret_key=KEY).model_dump(mode="json")
+    d["schema_version"] = 19
+    del d["web"]["idle_timeout_minutes"]
+    d["alerts"]["rules"] = [r for r in d["alerts"]["rules"] if r["pack_key"] != "rule_system_certificate_expiring"]
+    s = validate_settings(upgrade(d))
+    [r] = [r for r in s.alerts.rules if r.pack_key == "rule_system_certificate_expiring"]
+    assert r.enabled and r.notify and r.cooldown_minutes == 10_080 and len(s.alerts.rules) == 43
+    assert s.web.idle_timeout_minutes == 30 and s.web.session_lifetime_seconds == 28800

@@ -164,7 +164,7 @@ def test_pack_lateral_notify_follows_flag():
         assert all(r.notify is flag for r in lateral)
         assert all(r.notify for r in rules if r.type != "lateral")
     systems = sorted(r.check.value for r in best_practice_rules(notify_new_defaults=True) if r.type == "system")
-    assert systems == ["channel_failing", "collection_failing", "data_loss", "disk_low", "job_failing", "pce_health", "report_failing",
+    assert systems == ["certificate_expiring", "channel_failing", "collection_failing", "data_loss", "disk_low", "job_failing", "pce_health", "report_failing",
                        "siem_backlog"]
 
 

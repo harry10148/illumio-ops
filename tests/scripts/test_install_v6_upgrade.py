@@ -24,7 +24,7 @@ FLOW_LATEST = len(_migrations(FLOW_MIGRATIONS))
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory):
     b = tmp_path_factory.mktemp("bundle")
-    for f in ("install.sh", "rollback.sh", "restore-previous.sh", "uninstall.sh", "preflight.sh", "illumio-ops.service.in"):
+    for f in ("install.sh", "rollback.sh", "restore-previous.sh", "uninstall.sh", "backup.sh", "preflight.sh", "illumio-ops.service.in"):
         shutil.copy(REPO / "scripts" / f, b / f)
     (b / "requirements.lock").write_text("")
     (b / "wheels").mkdir()
@@ -182,7 +182,7 @@ def test_uninstall_purge_removes_everything(v6):
 
 def test_uninstall_refuses_a_directory_that_is_not_v6(bundle, tmp_path):
     (tmp_path / "keep.txt").write_text("x")
-    r = _run("bash", bundle / "uninstall.sh", "--no-systemd", "--yes", "--prefix", tmp_path)
+    r = _run("bash", bundle / "uninstall.sh", "backup.sh", "--no-systemd", "--yes", "--prefix", tmp_path)
     assert r.returncode != 0 and (tmp_path / "keep.txt").exists()
 
 

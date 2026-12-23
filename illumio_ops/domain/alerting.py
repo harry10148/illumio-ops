@@ -64,6 +64,9 @@ LONG_JOBS = frozenset({"collect_backfill", "collect_backfill_manual", "collect_a
 # A SIEM destination that has taken nothing for this long is reported, however little waits for it: on .106 the backlog
 # warning (50,000 records) is two months of its events.
 SIEM_DOWN_MINUTES = 30
+# Days left at which an expiring certificate is reported, each once more. Four weeks first: a certificate authority may
+# take that long, and one that renews by itself is replaced at 30 days left, before this speaks.
+CERTIFICATE_STAGES = (0, 3, 7, 14, 28)
 
 EVENT_MESSAGE_KEYS: Mapping[ThresholdType, str] = {
     ThresholdType.IMMEDIATE: "alert_event_immediate", ThresholdType.COUNT: "alert_event_count",
@@ -82,6 +85,7 @@ SYSTEM_MESSAGE_KEYS: Mapping[SystemCheck, str] = {
     SystemCheck.DISK_LOW: "alert_system_disk_low", SystemCheck.SIEM_BACKLOG: "alert_system_siem_backlog",
     SystemCheck.REPORT_FAILING: "alert_system_report_failing",
     SystemCheck.CHANNEL_FAILING: "alert_system_channel_failing",
+    SystemCheck.CERTIFICATE_EXPIRING: "alert_system_certificate_expiring",
 }
 
 
@@ -278,6 +282,15 @@ class ChannelFact:
     since: datetime | None  # when it last took a message
 
 
+@dataclass(frozen=True)
+class CertificateFact:
+    place: str           # web, pce, siem, smtp
+    key: str             # the destination's id, or the place
+    name: str            # the server's or the destination's name; empty for the web UI's own
+    not_after: datetime
+    renewed: bool = False  # web: a newer one is there, used after a restart
+
+
 # What went wrong with a schedule's report -> the sentence saying so (services.alerts.messages.report_reading).
 REPORT_PROBLEM_KEYS: Mapping[str, str] = {
     "not_made": "alert_report_not_made", "mail_failed": "alert_report_mail_failed",
@@ -309,6 +322,7 @@ class SystemFacts:
     siem: tuple[SiemFact, ...] = ()
     reports: tuple[ReportFact, ...] = ()  # the schedules' reports not looked at yet that went wrong
     channels: tuple[ChannelFact, ...] = ()
+    certificates: tuple[CertificateFact, ...] = ()
 
 
 # ── events ───────────────────────────────────────────────────────────────────
@@ -589,6 +603,16 @@ def evaluate_system(rule: SystemRule, facts: SystemFacts, *, now: datetime) -> l
                         {"channel": c.channel, "failures": c.consecutive_failures, "error": c.error or "",
                          "since": c.since.isoformat() if c.since else None})
                 for c in facts.channels if c.consecutive_failures >= FAILURES_TO_REPORT]
+    if check is SystemCheck.CERTIFICATE_EXPIRING:
+        out = []
+        for c in facts.certificates:
+            days = (c.not_after - now).days  # -1 once it is past
+            stage = next((s for s in CERTIFICATE_STAGES if days <= s), None)
+            if stage is not None:
+                out.append(_system(rule, f"{check.value}:{c.key}:{'expired' if days < 0 else stage}", now,
+                                   {"place": c.place, "name": c.name, "days": days, "renewed": c.renewed,
+                                    "not_after": c.not_after.isoformat()}))
+        return out
     if check is SystemCheck.REPORT_FAILING:
         return [_system(rule, f"{check.value}:{r.schedule_id}", now,
                         {"schedule": r.schedule, "schedule_id": r.schedule_id, "report_id": r.report_id,

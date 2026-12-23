@@ -4,11 +4,15 @@ import { type ApiError, call, setCsrfToken } from "../api/client";
 import type { LoginResult } from "../api/generated";
 import { t } from "../i18n";
 
+// Said when the session ended by itself; "please sign in" is what the page is anyway.
+const ENDED = new Set(["err_session_idle", "err_session_lifetime"]);
+
 interface Props {
+  why?: string;
   onSignedIn: (result: LoginResult) => void;
 }
 
-export function Login({ onSignedIn }: Props) {
+export function Login({ why, onSignedIn }: Props) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
@@ -33,6 +37,7 @@ export function Login({ onSignedIn }: Props) {
       <form className="card auth-card" onSubmit={submit}>
         <div className="brand">{t("app_name")}</div>
         <h1>{t("login_title")}</h1>
+        {why && ENDED.has(why) && !error && <p role="status" data-role="session-ended">{t(why)}</p>}
         <label>
           {t("login_username")}
           <input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />

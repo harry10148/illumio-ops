@@ -77,9 +77,9 @@ echo "==> Wheels (all manylinux tags: some packages only publish older ones, e.g
     -r "$LOCK"
 
 rsync -a --exclude '__pycache__' --exclude '*.pyc' illumio_ops/ "$STAGE/illumio_ops/"
-cp "$LOCK" scripts/install.sh scripts/rollback.sh scripts/restore-previous.sh scripts/uninstall.sh scripts/preflight.sh \
+cp "$LOCK" scripts/install.sh scripts/rollback.sh scripts/restore-previous.sh scripts/uninstall.sh scripts/backup.sh scripts/preflight.sh \
     scripts/illumio-ops.service.in "$STAGE/"
-chmod +x "$STAGE/install.sh" "$STAGE/rollback.sh" "$STAGE/restore-previous.sh" "$STAGE/uninstall.sh" "$STAGE/preflight.sh"
+chmod +x "$STAGE/install.sh" "$STAGE/rollback.sh" "$STAGE/restore-previous.sh" "$STAGE/uninstall.sh" "$STAGE/backup.sh" "$STAGE/preflight.sh"
 
 echo "==> Third-party notices (fails when a shipped package states no licence)"
 PY_LICENSE="$(ls "$STAGE"/python/lib/python3.*/LICENSE.txt 2>/dev/null | head -1)"

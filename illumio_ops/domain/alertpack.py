@@ -60,10 +60,12 @@ _SYSTEM: tuple[tuple[str, SystemCheck, Severity], ...] = (
     ("rule_system_siem_backlog", SystemCheck.SIEM_BACKLOG, Severity.MEDIUM),
     ("rule_system_report_failing", SystemCheck.REPORT_FAILING, Severity.MEDIUM),
     ("rule_system_channel_failing", SystemCheck.CHANNEL_FAILING, Severity.HIGH),
+    ("rule_system_certificate_expiring", SystemCheck.CERTIFICATE_EXPIRING, Severity.HIGH),
 )
 # Minutes between two alerts about the same thing. A broken channel's own are kept for it too: hourly, a day's outage
 # would hand it 24 of them once it works again.
-_SYSTEM_COOLDOWN = {"rule_system_channel_failing": 240}
+# A certificate is said again when it gets closer (domain.alerting CERTIFICATE_STAGES), and weekly in between.
+_SYSTEM_COOLDOWN = {"rule_system_channel_failing": 240, "rule_system_certificate_expiring": 10_080}
 # Lateral rules leave out detections with a source, or only targets, outside the estate: internet scans of a firewall's
 # public address and connections out are not lateral movement (user 2026-10-31; the lateral page still shows them).
 NORTH_SOUTH = EndpointFilter(public=True)

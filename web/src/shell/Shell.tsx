@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { call, setCsrfToken } from "../api/client";
-import type { Me, ShellStatus } from "../api/generated";
+import type { Me, ShellView as ShellStatus } from "../api/generated";
 import type { Tone } from "../components/ui";
 import { t } from "../i18n";
 import { NAV_GROUPS, allNavItems, navItems, type NavItem } from "./nav";
-import { ShellStatusContext, useShellStatusPoll } from "./status";
+import { ShellStatusContext, notifyShellStatus, useShellStatusPoll } from "./status";
+import { ConfirmPassword } from "./ConfirmPassword";
 import { UnsavedBar } from "./UnsavedBar";
 import { confirmLeave, guardLinks, useShownPlace } from "./unsaved";
 
@@ -84,6 +85,28 @@ function Item({ item, status, onPick }: { item: NavItem; status: ShellStatus | n
         </span>
       )}
     </NavLink>
+  );
+}
+
+// A sign-in about to end is said while there is time to do something about it.
+const IDLE_WARN_S = 150, LIFETIME_WARN_S = 600;
+
+function SessionBanner({ status }: { status: ShellStatus }) {
+  const idle = status.signs_out_for === "idle";
+  const shown = status.signs_out_in_seconds <= (idle ? IDLE_WARN_S : LIFETIME_WARN_S);
+  useEffect(() => {
+    if (!shown || !idle) return undefined;
+    const stay = () => notifyShellStatus();  // the answer takes the banner away
+    window.addEventListener("pointermove", stay, { once: true });
+    window.addEventListener("keydown", stay, { once: true });
+    return () => { window.removeEventListener("pointermove", stay); window.removeEventListener("keydown", stay); };
+  }, [shown, idle, status]);
+  if (!shown) return null;
+  return (
+    <p className="shell-banner banner" data-tone="high" role="alert" data-role="session-banner">
+      {idle ? t("session_idle_soon")
+        : t("session_lifetime_soon", { n: String(Math.max(1, Math.ceil(status.signs_out_in_seconds / 60))) })}
+    </p>
   );
 }
 
@@ -174,6 +197,7 @@ export function Shell({ me, onSignedOut }: Props) {
           </div>
         </nav>
         <main className="content" id="main-content" tabIndex={-1} onClickCapture={guardLinks}>
+          {status && <SessionBanner status={status} />}
           {me.default_password_in_use && (
             <p className="shell-banner banner" data-tone="high" role="status">
               {t("banner_default_password")} <Link to="/system/security">{t("banner_default_password_link")}</Link>
@@ -194,6 +218,7 @@ export function Shell({ me, onSignedOut }: Props) {
           </Routes>
           <UnsavedBar />
         </main>
+        <ConfirmPassword username={me.username} />
       </div>
     </ShellStatusContext.Provider>
   );

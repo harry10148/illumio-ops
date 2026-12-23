@@ -10,7 +10,7 @@ verified_against:
 
 > 本頁由 `scripts/gen_api_reference.py` 從 API 契約產生，請勿手改。新增或修改操作後重新執行該腳本。
 
-這些是網頁介面自己使用的 API，共 125 個操作。每個操作的請求與回應欄位（JSON Schema）在
+這些是網頁介面自己使用的 API，共 127 個操作。每個操作的請求與回應欄位（JSON Schema）在
 `web/src/api/contracts.json`，以下只列操作、方法、路徑與模型名稱。
 
 ## 共通規則
@@ -65,6 +65,7 @@ verified_against:
 
 | 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |
 |---|---|---|---|---|
+| `auth.confirm` | POST | `/api/auth/confirm` | `ConfirmRequest` | `Empty` |
 | `auth.csrf` | GET | `/api/auth/csrf` | — | `CsrfToken` |
 | `auth.login` | POST | `/api/auth/login` | `LoginRequest` | `LoginResult` |
 | `auth.logout` | POST | `/api/auth/logout` | — | `Empty` |
@@ -185,7 +186,7 @@ The catalog's `entries` are the 12 report types this build can generate: `weekly
 
 | 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |
 |---|---|---|---|---|
-| `shell.status` | GET | `/api/shell/status` | — | `ShellStatus` |
+| `shell.status` | GET | `/api/shell/status` | — | `ShellView` |
 
 ## siem
 
@@ -231,6 +232,7 @@ The catalog's `entries` are the 12 report types this build can generate: `weekly
 | `system.reports.get` | GET | `/api/system/reports` | — | `ReportSettingsView` |
 | `system.reports.update` | PUT | `/api/system/reports` | `ReportSettingsUpdate` | `ReportSettingsView` |
 | `system.security.get` | GET | `/api/system/security` | — | `SecurityView` |
+| `system.security.session` | PUT | `/api/system/security/session` | `SessionUpdate` | `SecurityView` |
 | `system.security.update` | PUT | `/api/system/security` | `SecurityUpdate` | `SecurityView` |
 | `system.tls.csr` | POST | `/api/system/tls/csr` | `CsrRequest` | `CsrResult` |
 | `system.tls.import` | POST | `/api/system/tls/import` | `ImportRequest` | `TlsStatus` |

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.29.0] - 2026-12-23
+
+### Added
+
+- `backup.sh` in the installation directory makes one file of the settings, the web certificate, the application database
+  and the reports (`--with-flows` adds the flow store and archive) while the service runs, checks a backup, and restores
+  one. A damaged, incomplete or newer backup changes nothing; what a restore replaces is kept beside it.
+- An alert when a certificate has 28 days left, again at 14, 7 and 3 days, on the last day and once expired: the web UI's own
+  as it is served, the on-premises PCE's, and those of the SIEM destinations and the mail server.
+- System › Security: how long a sign-in lasts when nobody uses it (30 minutes) and at the longest (8 hours).
+
+### Changed
+
+- A sign-in ends when nobody has used the page for 30 minutes, and after 8 hours in any case. The page says so shortly
+  before, and the sign-in page says why. Until now a page left open stayed signed in for ever.
+- Operations that change what the PCE enforces (quarantine, rule schedules), who gets in (keys, certificate, allowed
+  addresses, sign-out times) or where alerts and records go (channels, SIEM, clearing collected data, emptying the DLQ) ask
+  for the password again when it was typed more than 10 minutes ago.
+- The operator log also records automatic sign-outs, the password entered again, and backups made and restored.
+
 ## [6.28.0] - 2026-12-23
 
 ### Added

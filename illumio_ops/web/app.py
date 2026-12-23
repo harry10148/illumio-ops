@@ -16,9 +16,10 @@ from werkzeug.exceptions import HTTPException, MethodNotAllowed, NotFound
 from werkzeug.routing import Map, Rule
 from werkzeug.wrappers import Response as WerkzeugResponse
 
+from illumio_ops.services import operator_log
 from illumio_ops.services.context import AppContext
-from illumio_ops.web import oplog, security
-from illumio_ops.web.auth import AdminUser, make_auth_blueprint, session_is_active
+from illumio_ops.web import oplog, security, sessions, stepup
+from illumio_ops.web.auth import AdminUser, make_auth_blueprint
 from illumio_ops.web.contract import op_id_for_endpoint
 from illumio_ops.web.errors import api_error
 from illumio_ops.web.ipallow import RstDrop, is_allowed, rst_drop
@@ -55,6 +56,9 @@ PUBLIC_OPS = frozenset({"auth.login", "auth.csrf", "i18n.dictionary"})
 # While the admin must change the password, only these respond.
 PASSWORD_CHANGE_OPS = frozenset({"auth.password", "auth.logout", "auth.me", "auth.csrf"})
 
+# Why a session is gone, said on the sign-in page.
+ENDED_KEYS = {"idle": "err_session_idle", "lifetime": "err_session_lifetime"}
+
 
 def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = None) -> Flask:
     static_root = (static_dir or DEFAULT_STATIC_DIR).resolve()
@@ -88,7 +92,14 @@ def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = No
     @login_manager.user_loader
     def _load_user(user_id: str) -> AdminUser | None:
         name = ctx.settings.current().web.username
-        return AdminUser(name) if user_id == name and session_is_active() else None
+        return AdminUser(name) if user_id == name and sessions.is_live() else None
+
+    # 3a. A session nobody uses ends, before anything below asks who is signed in
+    @app.before_request
+    def end_session_in_time() -> None:
+        now = ctx.settings.current().web
+        if request.path.startswith("/api/") and (why := sessions.check(now)) is not None:
+            operator_log.record(ctx, "auth.timeout", actor=now.username, source_ip=request.remote_addr, reason=why)
 
     # 3b. The operator log: before the hooks below that can refuse a request, so a refusal is recorded too
     oplog.install(app, ctx)
@@ -119,9 +130,13 @@ def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = No
         if not request.path.startswith("/api/") or op_id in PUBLIC_OPS:
             return None
         if not current_user.is_authenticated:
-            return api_error(401, "auth_required", "err_auth_required")
+            return api_error(401, "auth_required", ENDED_KEYS.get(sessions.ended() or "", "err_auth_required"))
         if ctx.settings.current().web.must_change_password and op_id not in PASSWORD_CHANGE_OPS:
             return api_error(423, "password_change_required", "err_password_change_required")
+        if sessions.BACKGROUND_HEADER not in request.headers:
+            sessions.use()
+        if op_id in stepup.ASK_AGAIN and not sessions.is_confirmed():
+            return api_error(403, "confirm_password", "err_confirm_password")
         return None
 
     app.register_blueprint(make_auth_blueprint(csrf, limiter))

@@ -161,8 +161,14 @@ def report_reading(v: AlertView, lang: Language) -> str | None:
     return translate(lang, key, {"reason": " ".join(x for x in (reason, detail) if x) or "?"})
 
 
-def job_message(v: AlertView) -> str:
-    """A job that does not end is another sentence than one that fails."""
+CERTIFICATE_KEYS: Mapping[str, str] = {"web": "alert_certificate_web", "pce": "alert_certificate_pce",
+                                       "siem": "alert_certificate_siem", "smtp": "alert_certificate_smtp"}
+
+
+def message_key(v: AlertView) -> str:
+    """A job that does not end is another sentence than one that fails, and a certificate past its date than one near it."""
+    if v.message_key == "alert_system_certificate_expiring" and (v.params.get("days") or 0) < 0:
+        return "alert_system_certificate_expired"
     stuck = v.message_key == "alert_system_job_failing" and v.params.get("stuck_minutes")
     return "alert_system_job_stuck" if stuck else v.message_key
 
@@ -200,6 +206,10 @@ def _system_words(v: AlertView, lang: Language, zone: Zone) -> dict[str, str]:
         out["channel"] = translate(lang, CHANNEL_NAME_KEYS[p["channel"]])
     if p.get("source") in SOURCE_KEYS:
         out["source"] = translate(lang, SOURCE_KEYS[p["source"]])
+    if v.message_key == "alert_system_certificate_expiring":
+        out["certificate"] = translate(lang, CERTIFICATE_KEYS.get(str(p.get("place")), "alert_certificate_web"),
+                                       {"name": str(p.get("name") or "")})
+        out["date"] = f"{datetime.fromisoformat(str(p['not_after'])).astimezone(zone[0]):%Y-%m-%d}"
     if v.message_key != "alert_system_data_loss":
         return out
     if p.get("kind") in GAP_KEYS:
@@ -228,8 +238,8 @@ def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
                                        for f in v.params["failures"])
     values |= _system_words(v, lang, zone)
     reading = tamper_reading(v, lang) or pce_health_reading(v, lang) or report_reading(v, lang) \
-        or siem_reading(v, lang)
-    text = translate(lang, job_message(v), values)
+        or siem_reading(v, lang) or (translate(lang, "alert_certificate_renewed") if v.params.get("renewed") else None)
+    text = translate(lang, message_key(v), values)
     return f"{text} {reading}" if reading else text
 
 

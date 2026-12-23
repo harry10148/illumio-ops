@@ -943,7 +943,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -2251,7 +2252,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -3559,7 +3561,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -4964,7 +4967,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -6281,7 +6285,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -7473,7 +7478,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -8601,7 +8607,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -9959,7 +9966,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -11273,7 +11281,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -12581,7 +12590,8 @@
               "disk_low",
               "siem_backlog",
               "report_failing",
-              "channel_failing"
+              "channel_failing",
+              "certificate_expiring"
             ],
             "title": "SystemCheck",
             "type": "string"
@@ -15486,6 +15496,29 @@
           "device_facts"
         ],
         "title": "AlertDetail",
+        "type": "object"
+      }
+    },
+    "auth.confirm": {
+      "method": "POST",
+      "path": "/api/auth/confirm",
+      "request_schema": {
+        "properties": {
+          "password": {
+            "maxLength": 1024,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "ConfirmRequest",
+        "type": "object"
+      },
+      "response_schema": {
+        "properties": {},
+        "title": "Empty",
         "type": "object"
       }
     },
@@ -39279,6 +39312,18 @@
             "title": "Pce Configured",
             "type": "boolean"
           },
+          "signs_out_for": {
+            "enum": [
+              "idle",
+              "lifetime"
+            ],
+            "title": "Signs Out For",
+            "type": "string"
+          },
+          "signs_out_in_seconds": {
+            "title": "Signs Out In Seconds",
+            "type": "integer"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -39298,9 +39343,11 @@
           "channels_on",
           "channels_failing",
           "channels_partial",
-          "version"
+          "version",
+          "signs_out_in_seconds",
+          "signs_out_for"
         ],
-        "title": "ShellStatus",
+        "title": "ShellView",
         "type": "object"
       }
     },
@@ -46298,6 +46345,14 @@
             "title": "Allowed Ips",
             "type": "array"
           },
+          "idle_timeout_minutes": {
+            "title": "Idle Timeout Minutes",
+            "type": "integer"
+          },
+          "lifetime_hours": {
+            "title": "Lifetime Hours",
+            "type": "integer"
+          },
           "requester_ip": {
             "title": "Requester Ip",
             "type": "string"
@@ -46315,7 +46370,81 @@
           "revision",
           "username",
           "allowed_ips",
-          "requester_ip"
+          "requester_ip",
+          "idle_timeout_minutes",
+          "lifetime_hours"
+        ],
+        "title": "SecurityView",
+        "type": "object"
+      }
+    },
+    "system.security.session": {
+      "method": "PUT",
+      "path": "/api/system/security/session",
+      "request_schema": {
+        "properties": {
+          "idle_timeout_minutes": {
+            "maximum": 480,
+            "minimum": 5,
+            "title": "Idle Timeout Minutes",
+            "type": "integer"
+          },
+          "lifetime_hours": {
+            "maximum": 24,
+            "minimum": 1,
+            "title": "Lifetime Hours",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "idle_timeout_minutes",
+          "lifetime_hours"
+        ],
+        "title": "SessionUpdate",
+        "type": "object"
+      },
+      "response_schema": {
+        "properties": {
+          "allowed_ips": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Ips",
+            "type": "array"
+          },
+          "idle_timeout_minutes": {
+            "title": "Idle Timeout Minutes",
+            "type": "integer"
+          },
+          "lifetime_hours": {
+            "title": "Lifetime Hours",
+            "type": "integer"
+          },
+          "requester_ip": {
+            "title": "Requester Ip",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "username",
+          "allowed_ips",
+          "requester_ip",
+          "idle_timeout_minutes",
+          "lifetime_hours"
         ],
         "title": "SecurityView",
         "type": "object"
@@ -46360,6 +46489,14 @@
             "title": "Allowed Ips",
             "type": "array"
           },
+          "idle_timeout_minutes": {
+            "title": "Idle Timeout Minutes",
+            "type": "integer"
+          },
+          "lifetime_hours": {
+            "title": "Lifetime Hours",
+            "type": "integer"
+          },
           "requester_ip": {
             "title": "Requester Ip",
             "type": "string"
@@ -46377,7 +46514,9 @@
           "revision",
           "username",
           "allowed_ips",
-          "requester_ip"
+          "requester_ip",
+          "idle_timeout_minutes",
+          "lifetime_hours"
         ],
         "title": "SecurityView",
         "type": "object"
@@ -52642,6 +52781,7 @@
       "udp"
     ],
     "SystemCheck": [
+      "certificate_expiring",
       "channel_failing",
       "collection_failing",
       "data_loss",

@@ -1,6 +1,7 @@
 // The only way the UI talks to the server: one typed call per contract operation.
 // Every outcome comes back as an Envelope — non-2xx and network failures included;
 // call() never throws for a server answer.
+import { recentlyUsed } from "./activity";
 import { OPERATIONS, type OpId, type Requests, type Responses } from "./generated";
 
 export interface ApiError {
@@ -23,8 +24,22 @@ export interface Envelope<T> {
   meta: Meta;
 }
 
-/** Fired when the server says the session is gone; the app returns to sign-in. */
+/** Fired when the server says the session is gone, with the i18n key of why; the app returns to sign-in. */
 export const AUTH_REQUIRED_EVENT = "illumio-ops:auth-required";
+
+let askPassword: (() => Promise<boolean>) | null = null;
+let asking: Promise<boolean> | null = null;
+
+/** Who asks for the password when an operation needs it typed again (shell/ConfirmPassword). */
+export function onPasswordNeeded(ask: (() => Promise<boolean>) | null): void {
+  askPassword = ask;
+}
+
+/** One question for however many requests wait for it. */
+function passwordTyped(): Promise<boolean> {
+  asking ??= (askPassword?.() ?? Promise.resolve(false)).finally(() => { asking = null; });
+  return asking;
+}
 
 let csrfToken: string | null = null;
 
@@ -92,6 +107,7 @@ export async function call<Op extends OpId>(
 
   const send = async (): Promise<Response> => {
     const headers: Record<string, string> = { Accept: "application/json" };
+    if (!recentlyUsed()) headers["X-Illumio-Ops-Background"] = "1";
     if (method !== "GET") {
       headers["Content-Type"] = "application/json";
       const token = csrfToken ?? (await refreshCsrf());
@@ -108,7 +124,7 @@ export async function call<Op extends OpId>(
 
   let res: Response;
   let env: Envelope<Responses[Op]>;
-  try {
+  const attempt = async (): Promise<void> => {
     res = await send();
     env = await parse<Responses[Op]>(res);
     if (!env.ok && env.error?.code === "csrf_error") {
@@ -118,11 +134,15 @@ export async function call<Op extends OpId>(
       res = await send();
       env = await parse<Responses[Op]>(res);
     }
+  };
+  try {
+    await attempt();
+    if (env!.error?.code === "confirm_password" && await passwordTyped()) await attempt();
   } catch {
     return networkFailure<Responses[Op]>();
   }
-  if (res.status === 401 && op !== "auth.login") {
-    window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+  if (res!.status === 401 && op !== "auth.login") {
+    window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT, { detail: env!.error?.message_key }));
   }
-  return env;
+  return env!;
 }

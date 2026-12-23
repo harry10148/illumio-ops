@@ -81,6 +81,60 @@ function AllowedAddresses({ view, onSaved, onReload }: AllowedProps) {
   );
 }
 
+/** How long a sign-in lasts: unused, and at the longest. */
+function SessionLimits({ view, onSaved, onReload }: AllowedProps) {
+  const [idle, setIdle] = useState(String(view.idle_timeout_minutes));
+  const [hours, setHours] = useState(String(view.lifetime_hours));
+  const [error, setError] = useState<ApiError | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  useUnsavedChanges(idle !== String(view.idle_timeout_minutes) || hours !== String(view.lifetime_hours), formRef);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const env = await call("system.security.session", {
+      revision: view.revision, idle_timeout_minutes: Number(idle), lifetime_hours: Number(hours),
+    });
+    setBusy(false);
+    setSaved(env.ok);
+    setError(env.error);
+    if (env.ok && env.data) onSaved(env.data);
+  }
+
+  return (
+    <form ref={formRef} className="card" onSubmit={submit} data-role="session-limits">
+      <h2>{t("security_session_title")}</h2>
+      <div className="row">
+        <label>
+          {t("security_session_idle")}
+          <input type="number" name="idle_timeout_minutes" min={5} max={480} step={1} required value={idle}
+                 onChange={(e) => { setIdle(e.target.value); setSaved(false); }} />
+        </label>
+        <label>
+          {t("security_session_lifetime")}
+          <input type="number" name="lifetime_hours" min={1} max={24} step={1} required value={hours}
+                 onChange={(e) => { setHours(e.target.value); setSaved(false); }} />
+        </label>
+      </div>
+      <p className="hint">{t("security_session_hint")}</p>
+      {error && (
+        <div className="form-error" role="alert">
+          {t(error.message_key, error.params)}
+          {error.code === "stale_revision" && (
+            <button type="button" className="btn-quiet inline-action" onClick={onReload}>{t("btn_reload")}</button>
+          )}
+        </div>
+      )}
+      {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
+      <div className="actions spaced">
+        <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("security_session_save")}</button>
+      </div>
+    </form>
+  );
+}
+
 /** 5.x changed the admin name in its security settings; here it takes the current password and, like a password
  * change, signs everyone else out. */
 function Username({ view, onChanged }: { view: SecurityView; onChanged: () => void }) {
@@ -168,6 +222,7 @@ export function Security() {
             {changed && <p className="form-ok" role="status">{t("security_password_changed")}</p>}
           </div>
           </div>
+          <SessionLimits view={view} onSaved={setView} onReload={() => void load()} />
           <AllowedAddresses view={view} onSaved={setView} onReload={() => void load()} />
         </>
       )}

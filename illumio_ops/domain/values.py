@@ -56,6 +56,7 @@ class SystemCheck(StrEnum):
     SIEM_BACKLOG = "siem_backlog"  # a SIEM destination far behind, failing, or its DLQ full (P7)
     REPORT_FAILING = "report_failing"  # a schedule's report was not made, or made and not emailed (6.16.0)
     CHANNEL_FAILING = "channel_failing"  # a notification channel does not take the alerts (6.27.0)
+    CERTIFICATE_EXPIRING = "certificate_expiring"  # the web UI's, or one of a server it connects to (6.29.0)
 
 
 class DeliveryStatus(StrEnum):

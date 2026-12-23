@@ -12,7 +12,7 @@ from loguru import logger
 
 from illumio_ops.domain.values import SystemCheck
 from illumio_ops.pce.client import PceNotConfigured
-from illumio_ops.services import operator_log, pce_health
+from illumio_ops.services import certificates, operator_log, pce_health
 from illumio_ops.services.alerts.dispatch import run_dispatch
 from illumio_ops.services.alerts.evaluate import (
     evaluate_events,
@@ -83,6 +83,7 @@ def job_intervals(settings: Settings) -> dict[str, int]:
     return {
         "pce_probe": PCE_PROBE_SECONDS,
         "tls_renew_check": TLS_RENEW_SECONDS,
+        "certificates_check": DAILY_SECONDS,
         "collect_traffic": c.traffic_interval_seconds,
         "collect_events": c.events_interval_seconds,
         "collect_inventory": c.inventory_interval_seconds,
@@ -221,6 +222,9 @@ def _collector_jobs(ctx: AppContext) -> dict[str, Callable[[], None]]:
         operator_log.say_suppressed(ctx)
         evaluate_system(ctx, checks=[c for c in SystemCheck if c is not SystemCheck.PCE_HEALTH])
 
+    def certificates_check() -> None:
+        certificates.run_check(ctx)
+
     def alerts_retention() -> None:
         run_steps(lambda: run_alert_retention(ctx), lambda: operator_log.run_retention(ctx))
 
@@ -244,7 +248,7 @@ def _collector_jobs(ctx: AppContext) -> dict[str, Callable[[], None]]:
         run_siem(ctx)
 
     # Archive runs before retention so that, with archiving on, expiring days are written first.
-    return {"collect_traffic": traffic, "collect_events": events, "collect_inventory": inventory,
+    return {"certificates_check": certificates_check, "collect_traffic": traffic, "collect_events": events, "collect_inventory": inventory,
             "collect_backfill": backfill, "collect_archive": archive, "collect_retention": retention,
             "flows_checkpoint": checkpoint, "analysis_hourly": hourly_analysis, "alerts_system": alerts_system,
             "alerts_retention": alerts_retention, "alerts_dispatch": alerts_dispatch,

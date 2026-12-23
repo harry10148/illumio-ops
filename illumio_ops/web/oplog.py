@@ -53,8 +53,8 @@ def install(app: Flask, ctx: AppContext) -> None:
         reason = None
         if outcome != "done" and resp.is_json and isinstance(said := resp.get_json(silent=True), dict):
             reason = (said.get("error") or {}).get("code")
-            if reason == "csrf_error":
-                return resp  # nothing ran, and the console asks again at once with a new token: that is recorded
+            if reason in ("csrf_error", "confirm_password"):
+                return resp  # nothing ran, and the console asks again with a new token or the password: that is recorded
         if action == SIGN_IN:
             # The name typed is kept only when it is the account's: people type their password there by mistake.
             body = request.get_json(silent=True)

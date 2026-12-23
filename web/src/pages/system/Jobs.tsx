@@ -10,6 +10,7 @@ import { registerNav } from "../../shell/nav";
 const JOB_LABEL_KEYS: Record<string, string> = {
   pce_probe: "job_name_pce_probe",
   tls_renew_check: "job_name_tls_renew_check",
+  certificates_check: "job_name_certificates_check",
   collect_traffic: "job_name_collect_traffic",
   collect_events: "job_name_collect_events",
   collect_inventory: "job_name_collect_inventory",

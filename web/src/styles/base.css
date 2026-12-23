@@ -386,6 +386,11 @@ textarea { width: 100%; padding: var(--space-4); border: 1px solid var(--line-co
 .kv-list dd { margin: 0; }
 
 .shell-banner { margin-bottom: var(--space-6); }
+.confirm-password { width: min(440px, calc(100% - 2 * var(--space-6))); padding: var(--space-7); border: 1px solid var(--line-strong);
+                    border-radius: var(--radius-m); background: var(--surface-0); color: var(--text-1); }
+.confirm-password .auth-card { width: auto; }
+.confirm-password h2, .confirm-password p { margin: 0; }
+.confirm-password::backdrop { background: var(--backdrop); }
 .shell-banner a { color: inherit; font-weight: var(--fw-strong); }
 .spaced { margin-top: var(--space-6); }
 

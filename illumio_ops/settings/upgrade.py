@@ -21,6 +21,7 @@ from illumio_ops.domain.alertpack import (
     unwatched_rules,
 )
 from illumio_ops.settings.schema import (
+    DEFAULT_IDLE_MINUTES,
     SCHEMA_VERSION,
     default_alerts,
     default_collection,
@@ -395,6 +396,19 @@ def _v18_to_v19(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _v19_to_v20(data: dict[str, Any]) -> dict[str, Any]:
+    # A sign-in nobody uses ends (6.29.0), and the check on certificates joins the pack like the other system checks.
+    web = data.get("web")
+    if isinstance(web, dict):
+        web.setdefault("idle_timeout_minutes", DEFAULT_IDLE_MINUTES)
+    alerts = data.get("alerts")
+    if isinstance(alerts, dict) and isinstance(alerts.get("rules"), list):
+        have = {r.get("pack_key") for r in alerts["rules"] if isinstance(r, dict)}
+        if "rule_system_certificate_expiring" not in have:
+            alerts["rules"].append(system_rule("rule_system_certificate_expiring").model_dump(mode="json"))
+    return data
+
+
 # source version -> function producing source version + 1
 UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _v1_to_v2,
@@ -415,6 +429,7 @@ UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     16: _v16_to_v17,
     17: _v17_to_v18,
     18: _v18_to_v19,
+    19: _v19_to_v20,
 }
 
 

@@ -16,7 +16,8 @@
      --surface-{0,1,2}  --text-{1,2,3}  --line-control  --space-{1..8}  --font-{ui,display,num,mono}
      --radius-{s,m,l,pill}  --fs-*  --fw-*  --ls-*  --dur-*
    EXTENDED SET: --line, --line-soft, --line-strong, --surface-hover, --surface-active, --accent*, --focus-*,
-   --brand-deep, --ctl-h, --ctl-h-sm, --nav-w, --lead, --rule-w, --ring-w, --underline-offset, --disabled-opacity.
+   --brand-deep, --ctl-h, --ctl-h-sm, --nav-w, --lead, --rule-w, --ring-w, --underline-offset, --disabled-opacity,
+   --backdrop.
    ============================================================================ */
 
 @font-face {
@@ -35,6 +36,8 @@
   --font-display: "Montserrat", var(--font-ui);
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
   --font-num: var(--font-ui);  /* figures: the reading face, set with font-variant-numeric: tabular-nums */
+
+  --backdrop: rgb(30 28 24 / 45%);  /* behind the one dialog set over the page (the password asked for again) */
 
   --radius-s: 4px;
   --radius-m: 6px;

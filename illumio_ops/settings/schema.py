@@ -41,7 +41,7 @@ from illumio_ops.domain.values import (
     SiemTransport,
 )
 
-SCHEMA_VERSION: Literal[19] = 19
+SCHEMA_VERSION: Literal[20] = 20
 _UTC_OFFSET = re.compile(r"UTC([+-])(\d+)(?::([0-5]\d)|\.(\d+))?")
 
 
@@ -142,6 +142,10 @@ class TlsSettings(StrictModel):
     ciphers: str | None
 
 
+IDLE_MINUTES = (5, 480)
+DEFAULT_IDLE_MINUTES = 30
+
+
 class WebSettings(StrictModel):
     host: str = Field(min_length=1)
     port: int = Field(ge=1, le=65535)
@@ -149,7 +153,8 @@ class WebSettings(StrictModel):
     password_hash: str
     secret_key: str
     allowed_ips: tuple[AllowedIp, ...]
-    session_lifetime_seconds: int = Field(ge=60)
+    session_lifetime_seconds: int = Field(ge=60)  # the longest a sign-in lasts, used or not
+    idle_timeout_minutes: int = Field(ge=IDLE_MINUTES[0], le=IDLE_MINUTES[1])  # a sign-in nobody uses ends after this
     must_change_password: bool
     tls: TlsSettings
 
@@ -658,7 +663,7 @@ class SiemSettings(StrictModel):
 
 
 class Settings(StrictModel):
-    schema_version: Literal[19]
+    schema_version: Literal[20]
     revision: int = Field(ge=0)
     pce: PceSettings
     web: WebSettings
@@ -761,7 +766,7 @@ def default_settings(*, password_hash: str, secret_key: str, port: int = 5001) -
         ),
         web=WebSettings(
             host="0.0.0.0", port=port, username="illumio", password_hash=password_hash,
-            secret_key=secret_key, allowed_ips=(), session_lifetime_seconds=28800,
+            secret_key=secret_key, allowed_ips=(), session_lifetime_seconds=28800, idle_timeout_minutes=DEFAULT_IDLE_MINUTES,
             must_change_password=False,
             tls=TlsSettings(
                 enabled=True, mode="self_signed", cert_file="", key_file="", auto_renew=True,

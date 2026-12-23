@@ -39,7 +39,7 @@ READS = frozenset({
 # not listed is not recorded: a field may hold a password.
 DETAILS: Mapping[str, tuple[str, ...]] = {
     "alert_rules.evaluate_now": (), "alert_rules.reset_state": (), "alerts.mark_known": ("scope", "reason"),
-    "alerts.note_add": (), "auth.login": (), "auth.logout": (), "auth.password": (), "auth.username": (),
+    "alerts.note_add": (), "auth.confirm": (), "auth.login": (), "auth.logout": (), "auth.password": (), "auth.username": (),
     "custom_reports.add_section": ("report_id", "name", "title"), "custom_reports.delete": (),
     "custom_reports.remove_section": (), "custom_reports.rename": ("name",), "fleet.rate_apply": ("keys",),
     "hosts.tamper_note_add": ("key", "pattern", "process", "reason"), "hosts.tamper_note_remove": ("key",),
@@ -58,16 +58,17 @@ SETTINGS_OPS = frozenset({
     "alert_rules.create", "alert_rules.delete", "alert_rules.pack", "alert_rules.update", "report_schedules.create",
     "report_schedules.delete", "report_schedules.update", "siem.settings.update", "system.channels.update",
     "system.collection.update", "system.display.update", "system.lateral.update", "system.pce.update",
-    "system.reports.update", "system.security.update", "system.tls.update"})
-SHELL_ACTIONS = ("rescue.reset_password", "rescue.clear_allowed_ips", "rescue.reset_tls")
-SERVICE_ACTIONS = ("service.start", "auth.flood")
+    "system.reports.update", "system.security.session", "system.security.update", "system.tls.update"})
+SHELL_ACTIONS = ("rescue.reset_password", "rescue.clear_allowed_ips", "rescue.reset_tls", "backup.create",
+                 "backup.restore")
+SERVICE_ACTIONS = ("service.start", "auth.flood", "auth.timeout")
 # Files taken out of the product, by the endpoint that hands them over.
 DOWNLOADS: Mapping[str, str] = {"reports.download": "reports.download", "reports.open_inline": "reports.view",
                                 "siem.export": "siem.dlq.export"}
 # The groups the page filters by, each by the first part of its actions' names.
 GROUPS: Mapping[str, tuple[str, ...]] = {
     "sign_in": ("auth",), "alerts": ("alerts", "alert_rules", "hosts"), "pce_writes": ("quarantine", "fleet", "rule_schedules", "rhc"),
-    "reports": ("reports", "report_schedules", "custom_reports"), "siem": ("siem",), "system": ("system", "rescue", "service")}
+    "reports": ("reports", "report_schedules", "custom_reports"), "siem": ("siem",), "system": ("system", "rescue", "service", "backup")}
 
 
 class Change(BaseModel):
@@ -113,11 +114,15 @@ ACTION_KEYS: Mapping[str, str] = {
     "alert_rules.update": "op_alert_rules_update",
     "alerts.mark_known": "op_alerts_mark_known",
     "alerts.note_add": "op_alerts_note_add",
+    "auth.confirm": "op_auth_confirm",
     "auth.flood": "op_auth_flood",
     "auth.login": "op_auth_login",
     "auth.logout": "op_auth_logout",
     "auth.password": "op_auth_password",
+    "auth.timeout": "op_auth_timeout",
     "auth.username": "op_auth_username",
+    "backup.create": "op_backup_create",
+    "backup.restore": "op_backup_restore",
     "custom_reports.add_section": "op_custom_reports_add_section",
     "custom_reports.delete": "op_custom_reports_delete",
     "custom_reports.remove_section": "op_custom_reports_remove_section",
@@ -163,6 +168,7 @@ ACTION_KEYS: Mapping[str, str] = {
     "system.lateral.update": "op_system_lateral_update",
     "system.pce.update": "op_system_pce_update",
     "system.reports.update": "op_system_reports_update",
+    "system.security.session": "op_system_security_session",
     "system.security.update": "op_system_security_update",
     "system.tls.csr": "op_system_tls_csr",
     "system.tls.import": "op_system_tls_import",

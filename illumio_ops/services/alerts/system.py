@@ -61,6 +61,7 @@ def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[
         channels=tuple(ChannelFact(c, st["consecutive_failures"], st["last_error"],
                                    datetime.fromisoformat(st["last_ok_at"]) if st["last_ok_at"] else None)
                        for c in on if (st := states.get(c)) is not None and st["consecutive_failures"]),
+        certificates=ctx.certificates,
     ), newest
 
 

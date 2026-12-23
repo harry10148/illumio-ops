@@ -11,7 +11,7 @@ import { setDisplayZone } from "./time";
 
 const DICTIONARY_TRIES = 4;
 
-type Auth = { state: "checking" } | { state: "signed-out" } | { state: "signed-in"; me: Me };
+type Auth = { state: "checking" } | { state: "signed-out"; why?: string } | { state: "signed-in"; me: Me };
 
 export function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
@@ -27,7 +27,8 @@ export function App() {
       setLang(env.data.language); // the server-side display setting wins once signed in
     } else {
       setDisplayZone(null);
-      setAuth({ state: "signed-out" });
+      const why = env.error?.message_key;
+      setAuth((was) => was.state === "signed-out" ? was : { state: "signed-out", why });
     }
   }, []);
 
@@ -53,7 +54,9 @@ export function App() {
 
   useEffect(() => {
     void refreshMe();
-    const onAuthRequired = () => setAuth({ state: "signed-out" });
+    // the first answer says why the session is gone; requests that were on the way with it do not take it back
+    const onAuthRequired = (e: Event) => setAuth((was) => was.state === "signed-out" ? was
+      : { state: "signed-out", why: was.state === "signed-in" ? (e as CustomEvent<string | undefined>).detail : undefined });
     const onMeChanged = () => void refreshMe();
     window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
     window.addEventListener(ME_CHANGED_EVENT, onMeChanged);
@@ -72,7 +75,7 @@ export function App() {
 
   let body;
   if (auth.state === "signed-out") {
-    body = <Login onSignedIn={(result) => { setDisplayZone(result.display_zone); void refreshMe(); }} />;
+    body = <Login why={auth.why} onSignedIn={(result) => { setDisplayZone(result.display_zone); void refreshMe(); }} />;
   } else if (auth.me.must_change_password) {
     body = (
       <div className="center-page">
