@@ -58,6 +58,7 @@ def resend(ctx: AppContext, *, ids: Sequence[int] | None, destination_id: str | 
         ok: list[int] = []
         failed_here = 0
         transport = (transport_factory or transport_for)(dest)
+        transport.each = True  # these are the ones that were refused: which goes through is told one by one
         try:
             for d in letters:
                 try:

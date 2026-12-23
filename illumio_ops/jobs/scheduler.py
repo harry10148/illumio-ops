@@ -5,6 +5,7 @@ from __future__ import annotations
 import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
+from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from loguru import logger
@@ -102,17 +103,24 @@ def job_intervals(settings: Settings) -> dict[str, int]:
 
 
 def instrument(job_id: str, fn: Callable[[], None], ctx: AppContext) -> Callable[[], None]:
+    def keep(what: Callable[..., None], *args: Any) -> None:
+        """Job health is about the job, not a condition of it: with a database that could not be written (a full disk, a
+        lock) no job ran at all, the alerts among them, and nothing said so (6.28.0)."""
+        try:
+            with ctx.db() as conn:
+                what(conn, job_id, *args)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("job {}: its state could not be recorded: {}: {}", job_id, type(exc).__name__, exc)
+
     def run() -> None:
-        with ctx.db() as conn:
-            record_start(conn, job_id, datetime.now(UTC))
+        keep(record_start, datetime.now(UTC))
         error: str | None = None
         try:
             fn()
         except Exception as exc:  # noqa: BLE001 - job boundary: record every failure, never propagate
             logger.error("job {} failed: {}", job_id, traceback.format_exc())
             error = f"{type(exc).__name__}: {exc}"[:500]
-        with ctx.db() as conn:
-            record_finish(conn, job_id, datetime.now(UTC), error)
+        keep(record_finish, datetime.now(UTC), error)
         if error is not None:
             _retry_sooner(ctx, job_id)
 
@@ -210,6 +218,7 @@ def _collector_jobs(ctx: AppContext) -> dict[str, Callable[[], None]]:
         run_hourly_analysis(ctx)
 
     def alerts_system() -> None:
+        operator_log.say_suppressed(ctx)
         evaluate_system(ctx, checks=[c for c in SystemCheck if c is not SystemCheck.PCE_HEALTH])
 
     def alerts_retention() -> None:

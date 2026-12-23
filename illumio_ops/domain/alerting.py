@@ -56,6 +56,11 @@ FAILURES_TO_REPORT = 3
 # The PCE health probe (every 5 minutes) failing this many times in a row is reported: a PCE reporting itself
 # unhealthy for a minute or two (lab 2026-11-08: a service restarting) is not.
 PROBE_FAILURES_TO_REPORT = 2
+# A run that takes this long is not coming back: its job is skipped every time from then on, without a failure. The
+# jobs that can take hours by themselves (a backfill, a report over weeks, a clean-up of a large store) are given a day.
+STUCK_MINUTES, LONG_STUCK_MINUTES = 120, 24 * 60
+LONG_JOBS = frozenset({"collect_backfill", "collect_archive", "collect_retention", "collect_traffic", "reports_run",
+                       "reports_run_pce"})
 # A SIEM destination that has taken nothing for this long is reported, however little waits for it: on .106 the backlog
 # warning (50,000 records) is two months of its events.
 SIEM_DOWN_MINUTES = 30
@@ -249,6 +254,7 @@ class JobFact:
     job_id: str
     consecutive_failures: int
     last_error: str | None
+    running_minutes: int = 0  # how long its current run has taken; 0: none is going on
 
 
 @dataclass(frozen=True)
@@ -565,7 +571,9 @@ def evaluate_system(rule: SystemRule, facts: SystemFacts, *, now: datetime) -> l
     if check is SystemCheck.JOB_FAILING:
         return [_system(rule, f"{check.value}:{j.job_id}", now,
                         {"job": j.job_id, "failures": j.consecutive_failures, "error": j.last_error})
-                for j in facts.jobs if j.consecutive_failures >= FAILURES_TO_REPORT]
+                for j in facts.jobs if j.consecutive_failures >= FAILURES_TO_REPORT] + [
+                    _system(rule, f"{check.value}:{j.job_id}:stuck", now, {"job": j.job_id, "stuck_minutes": j.running_minutes})
+                    for j in facts.jobs if j.running_minutes >= (LONG_STUCK_MINUTES if j.job_id in LONG_JOBS else STUCK_MINUTES)]
     if check is SystemCheck.DISK_LOW:
         if facts.disk_free_bytes is None or facts.disk_warn_bytes is None or facts.disk_free_bytes >= facts.disk_warn_bytes:
             return []

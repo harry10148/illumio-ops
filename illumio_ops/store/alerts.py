@@ -464,6 +464,13 @@ def set_eval_watermark(conn: sqlite3.Connection, source: str, value: str, *, pce
                  "watermark = excluded.watermark", (source, pce_url, org_id, value))
 
 
+def rewind_events(conn: sqlite3.Connection, newest: int) -> bool:
+    """The event rules' watermark, when it is past the newest id the store ever gave: back to it."""
+    with conn:
+        return conn.execute("UPDATE alert_eval_state SET watermark = ? WHERE source = 'events' AND watermark NOT LIKE 't:%' "
+                            "AND CAST(watermark AS INTEGER) > ?", (str(newest), newest)).rowcount > 0
+
+
 def clear_eval_state(conn: sqlite3.Connection) -> None:
     """Forget every evaluation watermark: they point into a flow database that a PCE switch has just cleared."""
     with conn:

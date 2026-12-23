@@ -43,7 +43,7 @@ def _mask_action(event: dict[str, Any]) -> None:
         action["src_ip"] = REDACTED
 
 
-_USER_KEYS = ("username", "name", "full_name", "email")
+_USER_KEYS = ("username", "name", "full_name", "display_name", "email")
 
 
 def _redact_before_after(node: Any) -> None:
@@ -64,7 +64,7 @@ def _redact_users(node: Any) -> None:
     and email."""
     if isinstance(node, dict):
         for k, v in node.items():
-            if k == "user" and isinstance(v, dict):
+            if k in ("user", "auth_security_principal") and isinstance(v, dict):  # the latter: a directory's user or group
                 for key in _USER_KEYS:
                     if v.get(key):
                         v[key] = REDACTED
@@ -154,7 +154,7 @@ def _redact_people(node: Any) -> Any:
     if isinstance(node, list):
         return [_redact_people(x) for x in node]
     if isinstance(node, str):
-        return _EMAIL.sub(REDACTED, node)
+        return mask_text(node, [])
     return node
 
 
@@ -163,7 +163,12 @@ def is_person(subject: str) -> bool:
     return bool(subject) and not subject.startswith(("/orgs/", "ip:"))
 
 
+# A program's path names whose it is: C:\\Users\\alice\\x.exe, /home/alice/x
+_HOME = re.compile(r"(?i)((?:[a-z]:)?[\\/](?:users|home|documents and settings)[\\/])[^\\/\"',;]+(?=[\\/])")
+
+
 def mask_text(text: str, people: list[str]) -> str:
+    text = _HOME.sub(lambda m: m.group(1) + REDACTED, text)
     for p in sorted({p for p in people if p}, key=len, reverse=True):
         text = text.replace(p, REDACTED)
     return _EMAIL.sub(REDACTED, text)

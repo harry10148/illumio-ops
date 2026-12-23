@@ -155,7 +155,10 @@ def run_siem(ctx: AppContext, *, now: datetime | None = None, budget_seconds: fl
         deadline = clock() + (budget_seconds if budget_seconds is not None else s.siem.tick_seconds * BUDGET_SHARE)
         gen = ctx.flows().generation  # noted with the settings snapshot: a PCE switch after it stops the run
         out = SiemRun()
-        enabled = [d for d in s.siem.destinations if d.enabled]
+        # Those that take what they are sent go first: one that does not answer uses up its time and more.
+        with ctx.db() as conn:
+            down = {c.destination_id for c in store.cursors(conn).values() if c.failing_since is not None}
+        enabled = sorted((d for d in s.siem.destinations if d.enabled), key=lambda d: d.id in down)
         for i, dest in enumerate(enabled):
             # An even share of what is left: a destination with a large backlog cannot starve the ones after it.
             share = clock() + max(0.0, deadline - clock()) / (len(enabled) - i)
@@ -289,6 +292,7 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
         at = (now or datetime.now(UTC)).astimezone(UTC)
         consumed, sent, failure = last, 0, None
         payloads: dict[int, str] = {}
+        whole: Exception | None = None  # what the batch as a whole met: none of it counts as sent (at least once)
         for rec in records:
             if clock() >= deadline:  # out of time mid-batch: what went out is advanced, the rest waits
                 break
@@ -310,6 +314,9 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
             try:
                 transport.send_record(payload, _event_time(rec))
             except Exception as exc:  # noqa: BLE001 — classified below; the cursor stays on it
+                if transport.batches and not transport.each:  # the events gathered before this one, not this one
+                    whole = exc
+                    break
                 if shut_out(exc) and let_in is None:
                     let_in = _lets_us_in(transport, fmt, at)  # asked once a run
                 if permanent(exc) or (shut_out(exc) and let_in):
@@ -324,20 +331,26 @@ def _run_source(ctx: AppContext, s: Settings, dest: SiemDestination, source: str
                 break
             sent += 1
             consumed = rec.record_id
-        if sent:
+        if sent and whole is None:
             try:
                 transport.finish_batch()
-            except OSError as exc:  # not confirmed: nothing of this batch counts as sent (at least once)
-                first = next(r for r in records if r.record_id in payloads)
-                failure = (first, f"delivery_unconfirmed: {exc}")
-                consumed = max([last, *(r.record_id for r in records if r.record_id < first.record_id)])
-                sent = 0
+            except OSError as exc:
+                whole = exc
+        if whole is not None:
+            if transport.batches and not transport.each and (permanent(whole) or shut_out(whole)):
+                transport.each = True  # refused as a whole: once more, one by one, to learn which record it is
+                continue
+            first = next(r for r in records if r.record_id in payloads)
+            failure = (first, f"delivery_unconfirmed: {whole}")
+            consumed = max([last, *(r.record_id for r in records if r.record_id < first.record_id)])
+            sent = 0
         with ctx.db() as conn:
             if not store.advance(conn, dest.id, source, pce_url=pce.url, org_id=pce.org_id, last_id=consumed,
                                  sent=sent, at=at):
                 return run  # the PCE was switched while the batch was out: its cursors start over
         run.sent += sent
         last = consumed
+        transport.each = False
         if run.dlq_full:
             run.error = "dlq_full"
             return run

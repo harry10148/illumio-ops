@@ -161,6 +161,12 @@ def report_reading(v: AlertView, lang: Language) -> str | None:
     return translate(lang, key, {"reason": " ".join(x for x in (reason, detail) if x) or "?"})
 
 
+def job_message(v: AlertView) -> str:
+    """A job that does not end is another sentence than one that fails."""
+    stuck = v.message_key == "alert_system_job_failing" and v.params.get("stuck_minutes")
+    return "alert_system_job_stuck" if stuck else v.message_key
+
+
 def siem_reading(v: AlertView, lang: Language) -> str | None:
     """Why a SIEM destination is reported: it takes nothing, its DLQ is full, or it is too far behind."""
     p = v.params
@@ -223,7 +229,7 @@ def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
     values |= _system_words(v, lang, zone)
     reading = tamper_reading(v, lang) or pce_health_reading(v, lang) or report_reading(v, lang) \
         or siem_reading(v, lang)
-    text = translate(lang, v.message_key, values)
+    text = translate(lang, job_message(v), values)
     return f"{text} {reading}" if reading else text
 
 

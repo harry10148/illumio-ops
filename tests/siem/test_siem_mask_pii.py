@@ -192,3 +192,19 @@ def test_mask_redacts_user_resource_and_nested_before_after():
     assert user["username"] == REDACTED and user["full_name"] == REDACTED and user["href"] == "/users/7"
     nested = out["resource_changes"][0]["changes"]["labels"]["added"][0]
     assert nested["before"] == REDACTED and nested["after"] == REDACTED
+
+
+@pytest.mark.parametrize(("path", "masked"), [
+    (r"C:\Users\alice\AppData\psexec.exe", r"C:\Users\[REDACTED]\AppData\psexec.exe"),
+    ("/home/alice/bin/nmap", "/home/[REDACTED]/bin/nmap"), (r"C:\Windows\System32\svchost.exe", r"C:\Windows\System32\svchost.exe"),
+    ("sshd", "sshd")])
+def test_a_programs_path_does_not_name_its_user(path, masked):
+    from illumio_ops.siem.mask import mask_facts, mask_text
+    assert mask_text(path, []) == masked and mask_facts({"process": path, "x": [path]}) == {"process": masked, "x": [masked]}
+
+
+def test_a_directory_principal_is_masked():
+    event = {"resource_changes": [{"resource": {"auth_security_principal": {
+        "href": "/orgs/1/auth_security_principals/1", "name": "CORP\\alice", "display_name": "Alice Wang", "type": "user"}}}]}
+    out = mask_event(event, mask_pii=True)["resource_changes"][0]["resource"]["auth_security_principal"]
+    assert (out["name"], out["display_name"], out["type"]) == ("[REDACTED]", "[REDACTED]", "user")

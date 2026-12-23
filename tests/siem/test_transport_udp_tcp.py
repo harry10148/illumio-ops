@@ -1,5 +1,8 @@
+import socket
 import socketserver
 import threading
+
+import pytest
 
 # ── UDP ──────────────────────────────────────────────────────────────────────
 
@@ -87,3 +90,35 @@ def test_tcp_transport_reconnects_after_close():
     tr.close()
     srv2.server_close()
     assert any("msg2" in m for m in srv2.received)
+
+
+@pytest.mark.parametrize("host", ["::1", "[::1]"])
+def test_ipv6(host):
+    from illumio_ops.siem.transports.syslog_tcp import SyslogTCPTransport
+    from illumio_ops.siem.transports.syslog_udp import SyslogUDPTransport
+    try:
+        srv = socket.create_server(("::1", 0), family=socket.AF_INET6)
+    except OSError:
+        pytest.skip("no IPv6 here")
+    got = []
+
+    def serve():
+        c, _ = srv.accept()
+        while d := c.recv(4096):
+            got.append(d)
+        c.close()
+    th = threading.Thread(target=serve, daemon=True)
+    th.start()
+    tr = SyslogTCPTransport(host, srv.getsockname()[1])
+    tr.send("hello")
+    tr.finish_batch()
+    th.join(3)
+    srv.close()
+    assert b"".join(got) == b"hello\n"
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as u:
+        u.bind(("::1", 0))
+        u.settimeout(3)
+        t = SyslogUDPTransport(host, u.getsockname()[1])
+        t.send("over udp")
+        assert u.recv(100) == b"over udp"
+        t.close()

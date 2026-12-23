@@ -12,6 +12,11 @@ from illumio_ops.web.contract import REGISTRY
 from tests.web.conftest import ADMIN_PASSWORD, LOCAL, login
 
 
+@pytest.fixture(autouse=True)
+def _fresh_budget(monkeypatch):
+    monkeypatch.setattr(operator_log, "_strangers", operator_log._Strangers())
+
+
 def entries(ctx, action=None):
     with ctx.db() as conn:
         rows = store.after(conn, 0, 1000)
@@ -73,12 +78,39 @@ def test_a_sign_in_refused_for_too_many_tries_is_recorded(client, ctx):
     assert [e.reason for e in entries(ctx)][-1] == "rate_limited"
 
 
-def test_strangers_cannot_fill_the_log(ctx, monkeypatch):
-    monkeypatch.setattr(operator_log, "_strangers", [])
-    for i in range(operator_log.STRANGERS_PER_MINUTE + 40):
-        operator_log.record(ctx, "auth.login", actor="?", source_ip=f"10.0.0.{i}", outcome="refused", stranger=True)
-    operator_log.record(ctx, "auth.login", actor="illumio", source_ip="10.0.0.1")  # one who got in always is
-    assert len(entries(ctx)) == operator_log.STRANGERS_PER_MINUTE + 1
+def test_strangers_cannot_fill_the_log_nor_hide_one_another(ctx):
+    """One address that hammers the sign-in must not use up what another one's attempts are recorded with."""
+    for i in range(500):  # an IPv6 user changing address within its own network
+        operator_log.record(ctx, "auth.login", actor="?", source_ip=f"2001:db8:1:2::{i:x}", outcome="refused", stranger=True)
+    operator_log.record(ctx, "auth.login", actor="?", source_ip="10.0.0.9", outcome="refused", stranger=True)
+    assert [e.source_ip for e in entries(ctx)][-1] == "10.0.0.9"
+    assert len(entries(ctx)) == operator_log.STRANGERS_PER_ADDRESS + 1
+    operator_log.say_suppressed(ctx)
+    operator_log.say_suppressed(ctx)  # once
+    [e] = entries(ctx, "auth.flood")
+    assert {c.field: c.after for c in e.changes} == {"attempts": 494, "addresses": 1, "most_from": ["2001:db8:1:2::/64 (494)"]}
+
+
+@pytest.mark.parametrize("body", ["[1, 2]", '"x"', "7", "{", ""])
+def test_a_sign_in_that_makes_no_sense_is_recorded_and_answered(client, ctx, body):
+    r = client.post("/api/auth/login", data=body, content_type="application/json", environ_overrides=LOCAL)
+    assert r.status_code == 400
+    [e] = entries(ctx)
+    assert (e.action, e.actor, e.outcome) == ("auth.login", "?", "refused")
+
+
+def test_an_entry_that_cannot_be_made_does_not_lose_the_answer(client, ctx, monkeypatch):
+    def boom(*a, **kw):
+        raise ValueError("x")
+    monkeypatch.setattr(operator_log, "record", boom)
+    assert login(client).status_code == 200
+
+
+def test_every_way_a_file_leaves_is_recorded(app):
+    """An endpoint outside the API answers with a file or with the console itself."""
+    from illumio_ops.web.contract import op_id_for_endpoint
+    files = {r.endpoint for r in app.url_map.iter_rules() if op_id_for_endpoint(r.endpoint) is None} - {"spa", "static"}
+    assert files == set(operator_log.DOWNLOADS)
 
 
 def test_a_request_without_a_session_leaves_nothing(client, ctx):
@@ -208,12 +240,15 @@ def test_the_siem_gets_them_as_operations_across_a_pce_switch(ctx, mask):
     run_siem(ctx, transport_factory=lambda d: FakeTransport())
     ctx.settings.update(ctx.settings.current().revision, lambda d: d["pce"].update(url="https://other.test:8443"))
     operator_log.record(ctx, "system.pce.update", actor="ann@example.com", source_ip="10.1.1.1",
-                        changes=[operator_log.Change(field="pce.url", before="a", after="b")])
+                        changes=[operator_log.Change(field="pce.url", before="a", after="b"),
+                                 operator_log.Change(field="web.rules[Ann's rule]", before=True, after=False)])
     t = FakeTransport()
     run_siem(ctx, transport_factory=lambda d: t)  # the cursor follows the switch where it is
     run_siem(ctx, transport_factory=lambda d: t)
     [line] = map(json.loads, t.lines)
     assert (line["kind"], line["signature"], line["decision"]) == ("operation", "operation.system.pce.update", "done")
-    assert line["facts"]["changes"] == [{"field": "pce.url", "before": "a", "after": "b"}]
+    shown = "[REDACTED]" if mask else None
+    assert line["facts"]["changes"] == [{"field": "pce.url", "before": shown or "a", "after": shown or "b"},
+                                        {"field": "web.rules[]" if mask else "web.rules[Ann's rule]", "before": True, "after": False}]
     assert (line["user"], line.get("src_ip")) == (("[REDACTED]", None) if mask else ("ann@example.com", "10.1.1.1"))
-    assert ("ann@" in t.lines[0]) is not mask
+    assert any(x in t.lines[0] for x in ("ann@", "Ann's")) is not mask

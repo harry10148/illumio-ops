@@ -93,6 +93,17 @@ def test_a_v6_prefix_is_upgraded_in_place(bundle, v6):
     assert not (v6 / "previous" / "data" / "flows.sqlite").exists()  # no schema change: nothing to go back to
 
 
+def test_the_same_version_again_keeps_the_one_before_it(bundle, v6):
+    """Installed again to put its files right, it became its own "previous": nothing was left to go back to (6.28.0)."""
+    assert _install(bundle, "--prefix", v6, "--accept-report").returncode == 0
+    (v6 / "illumio_ops" / "__main__.py").unlink()
+    r = _install(bundle, "--prefix", v6, "--accept-report")
+    assert r.returncode == 0, r.stderr
+    assert (v6 / "illumio_ops" / "__main__.py").exists() and not (v6 / ".replaced").exists()
+    assert _version(v6 / "previous") == "6.0.0"
+    assert _run("bash", v6 / "restore-previous.sh").returncode == 0 and _version(v6) == "6.0.0"
+
+
 def test_restore_previous_brings_the_old_version_and_settings_back(bundle, v6):
     settings = (v6 / "config" / "settings.json").read_bytes()
     _db(v6 / "data" / "flows.sqlite", FLOW_LATEST - 1)  # the bundle migrates flows at its first start

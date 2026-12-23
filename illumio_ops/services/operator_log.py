@@ -5,9 +5,11 @@ starts record themselves. Nobody signed in can change or delete an entry: there 
 entries are kept is not a setting."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import threading
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -58,9 +60,10 @@ SETTINGS_OPS = frozenset({
     "system.collection.update", "system.display.update", "system.lateral.update", "system.pce.update",
     "system.reports.update", "system.security.update", "system.tls.update"})
 SHELL_ACTIONS = ("rescue.reset_password", "rescue.clear_allowed_ips", "rescue.reset_tls")
-SERVICE_ACTIONS = ("service.start",)
+SERVICE_ACTIONS = ("service.start", "auth.flood")
 # Files taken out of the product, by the endpoint that hands them over.
-DOWNLOADS: Mapping[str, str] = {"reports.download": "reports.download", "siem.export": "siem.dlq.export"}
+DOWNLOADS: Mapping[str, str] = {"reports.download": "reports.download", "reports.open_inline": "reports.view",
+                                "siem.export": "siem.dlq.export"}
 # The groups the page filters by, each by the first part of its actions' names.
 GROUPS: Mapping[str, tuple[str, ...]] = {
     "sign_in": ("auth",), "alerts": ("alerts", "alert_rules", "hosts"), "pce_writes": ("quarantine", "fleet", "rule_schedules", "rhc"),
@@ -102,35 +105,70 @@ OUTCOME_KEYS: Mapping[Outcome, str] = {"done": "op_outcome_done", "refused": "op
 
 # The i18n key of each action's name.
 ACTION_KEYS: Mapping[str, str] = {
-    "alert_rules.create": "op_alert_rules_create", "alert_rules.delete": "op_alert_rules_delete",
-    "alert_rules.evaluate_now": "op_alert_rules_evaluate_now", "alert_rules.pack": "op_alert_rules_pack",
-    "alert_rules.reset_state": "op_alert_rules_reset_state", "alert_rules.update": "op_alert_rules_update",
-    "alerts.mark_known": "op_alerts_mark_known", "alerts.note_add": "op_alerts_note_add", "auth.login":
-    "op_auth_login", "auth.logout": "op_auth_logout", "auth.password": "op_auth_password", "auth.username":
-    "op_auth_username", "custom_reports.add_section": "op_custom_reports_add_section", "custom_reports.delete":
-    "op_custom_reports_delete", "custom_reports.remove_section": "op_custom_reports_remove_section",
-    "custom_reports.rename": "op_custom_reports_rename", "fleet.rate_apply": "op_fleet_rate_apply",
-    "hosts.tamper_note_add": "op_hosts_tamper_note_add", "hosts.tamper_note_remove": "op_hosts_tamper_note_remove",
-    "quarantine.apply": "op_quarantine_apply", "quarantine.remove": "op_quarantine_remove", "report_schedules.create":
-    "op_report_schedules_create", "report_schedules.delete": "op_report_schedules_delete", "report_schedules.run_now":
-    "op_report_schedules_run_now", "report_schedules.update": "op_report_schedules_update", "reports.bulk_delete":
-    "op_reports_bulk_delete", "reports.delete": "op_reports_delete", "reports.download": "op_reports_download",
-    "reports.generate": "op_reports_generate", "rescue.clear_allowed_ips": "op_rescue_clear_allowed_ips",
-    "rescue.reset_password": "op_rescue_reset_password", "rescue.reset_tls": "op_rescue_reset_tls", "rhc.enable":
-    "op_rhc_enable", "rule_schedules.create": "op_rule_schedules_create", "rule_schedules.delete":
-    "op_rule_schedules_delete", "rule_schedules.pause": "op_rule_schedules_pause", "rule_schedules.resume":
-    "op_rule_schedules_resume", "rule_schedules.update": "op_rule_schedules_update", "service.start":
-    "op_service_start", "siem.destination.test": "op_siem_destination_test", "siem.dlq.export": "op_siem_dlq_export",
-    "siem.dlq.purge": "op_siem_dlq_purge", "siem.dlq.resend": "op_siem_dlq_resend", "siem.settings.update":
-    "op_siem_settings_update", "system.channels.test": "op_system_channels_test", "system.channels.test_all":
-    "op_system_channels_test_all", "system.channels.update": "op_system_channels_update", "system.collection.backfill":
-    "op_system_collection_backfill", "system.collection.clear": "op_system_collection_clear",
-    "system.collection.retention_run": "op_system_collection_retention_run", "system.collection.update":
-    "op_system_collection_update", "system.display.update": "op_system_display_update", "system.lateral.known_delete":
-    "op_system_lateral_known_delete", "system.lateral.update": "op_system_lateral_update", "system.pce.update":
-    "op_system_pce_update", "system.reports.update": "op_system_reports_update", "system.security.update":
-    "op_system_security_update", "system.tls.csr": "op_system_tls_csr", "system.tls.import": "op_system_tls_import",
-    "system.tls.renew": "op_system_tls_renew", "system.tls.update": "op_system_tls_update"}
+    "alert_rules.create": "op_alert_rules_create",
+    "alert_rules.delete": "op_alert_rules_delete",
+    "alert_rules.evaluate_now": "op_alert_rules_evaluate_now",
+    "alert_rules.pack": "op_alert_rules_pack",
+    "alert_rules.reset_state": "op_alert_rules_reset_state",
+    "alert_rules.update": "op_alert_rules_update",
+    "alerts.mark_known": "op_alerts_mark_known",
+    "alerts.note_add": "op_alerts_note_add",
+    "auth.flood": "op_auth_flood",
+    "auth.login": "op_auth_login",
+    "auth.logout": "op_auth_logout",
+    "auth.password": "op_auth_password",
+    "auth.username": "op_auth_username",
+    "custom_reports.add_section": "op_custom_reports_add_section",
+    "custom_reports.delete": "op_custom_reports_delete",
+    "custom_reports.remove_section": "op_custom_reports_remove_section",
+    "custom_reports.rename": "op_custom_reports_rename",
+    "fleet.rate_apply": "op_fleet_rate_apply",
+    "hosts.tamper_note_add": "op_hosts_tamper_note_add",
+    "hosts.tamper_note_remove": "op_hosts_tamper_note_remove",
+    "quarantine.apply": "op_quarantine_apply",
+    "quarantine.remove": "op_quarantine_remove",
+    "report_schedules.create": "op_report_schedules_create",
+    "report_schedules.delete": "op_report_schedules_delete",
+    "report_schedules.run_now": "op_report_schedules_run_now",
+    "report_schedules.update": "op_report_schedules_update",
+    "reports.bulk_delete": "op_reports_bulk_delete",
+    "reports.delete": "op_reports_delete",
+    "reports.download": "op_reports_download",
+    "reports.generate": "op_reports_generate",
+    "reports.view": "op_reports_view",
+    "rescue.clear_allowed_ips": "op_rescue_clear_allowed_ips",
+    "rescue.reset_password": "op_rescue_reset_password",
+    "rescue.reset_tls": "op_rescue_reset_tls",
+    "rhc.enable": "op_rhc_enable",
+    "rule_schedules.create": "op_rule_schedules_create",
+    "rule_schedules.delete": "op_rule_schedules_delete",
+    "rule_schedules.pause": "op_rule_schedules_pause",
+    "rule_schedules.resume": "op_rule_schedules_resume",
+    "rule_schedules.update": "op_rule_schedules_update",
+    "service.start": "op_service_start",
+    "siem.destination.test": "op_siem_destination_test",
+    "siem.dlq.export": "op_siem_dlq_export",
+    "siem.dlq.purge": "op_siem_dlq_purge",
+    "siem.dlq.resend": "op_siem_dlq_resend",
+    "siem.settings.update": "op_siem_settings_update",
+    "system.channels.test": "op_system_channels_test",
+    "system.channels.test_all": "op_system_channels_test_all",
+    "system.channels.update": "op_system_channels_update",
+    "system.collection.backfill": "op_system_collection_backfill",
+    "system.collection.clear": "op_system_collection_clear",
+    "system.collection.retention_run": "op_system_collection_retention_run",
+    "system.collection.update": "op_system_collection_update",
+    "system.display.update": "op_system_display_update",
+    "system.lateral.known_delete": "op_system_lateral_known_delete",
+    "system.lateral.update": "op_system_lateral_update",
+    "system.pce.update": "op_system_pce_update",
+    "system.reports.update": "op_system_reports_update",
+    "system.security.update": "op_system_security_update",
+    "system.tls.csr": "op_system_tls_csr",
+    "system.tls.import": "op_system_tls_import",
+    "system.tls.renew": "op_system_tls_renew",
+    "system.tls.update": "op_system_tls_update",
+}
 
 
 def action_key(action: str) -> str:
@@ -196,29 +234,63 @@ def settings_changes(before: Settings, after: Settings) -> list[Change]:
 
 # ── recording ────────────────────────────────────────────────────────────────
 
-# Entries of people not signed in (failed sign-ins) are bounded: anybody who reaches the page can make them.
-STRANGERS_PER_MINUTE = 60
+# Entries of people not signed in (failed sign-ins) are bounded, per address and in all: anybody who reaches the page can
+# make them. What goes over is counted, and said in one entry a minute (say_suppressed).
+STRANGERS_PER_ADDRESS, STRANGERS_IN_ALL = 6, 300  # a minute
 _strangers_lock = threading.Lock()
-_strangers: list[float] = []
 
 
-def _too_many_strangers() -> bool:
-    now = time.monotonic()
-    with _strangers_lock:
-        _strangers[:] = [t for t in _strangers if t > now - 60]
-        if len(_strangers) >= STRANGERS_PER_MINUTE:
+class _Strangers:
+    def __init__(self) -> None:
+        self.began, self.seen, self.total = time.monotonic(), Counter[str](), 0
+        self.left_out = Counter[str]()
+
+    def take(self, address: str) -> bool:
+        with _strangers_lock:
+            if time.monotonic() - self.began >= 60:
+                self.began, self.seen, self.total = time.monotonic(), Counter(), 0
+            if self.seen[address] >= STRANGERS_PER_ADDRESS or self.total >= STRANGERS_IN_ALL:
+                if address in self.left_out or len(self.left_out) < 1000:
+                    self.left_out[address] += 1
+                else:
+                    self.left_out["…"] += 1
+                return False
+            self.seen[address] += 1
+            self.total += 1
             return True
-        _strangers.append(now)
-        return False
+
+    def drain(self) -> Counter[str]:
+        with _strangers_lock:
+            out, self.left_out = self.left_out, Counter()
+            return out
+
+
+_strangers = _Strangers()
+
+
+def _network(source_ip: str | None) -> str:
+    """One IPv6 user holds a /64 and changes address at will: it counts as one."""
+    try:
+        ip = ipaddress.ip_address(source_ip or "")
+    except ValueError:
+        return str(source_ip)
+    return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
+
+
+def say_suppressed(ctx: AppContext) -> None:
+    """One entry for the failed sign-ins that were only counted (the system checks call this every minute)."""
+    left_out = _strangers.drain()
+    if left_out:
+        record(ctx, "auth.flood", actor="?", outcome="refused", changes=[
+            Change(field="attempts", after=sum(left_out.values())), Change(field="addresses", after=len(left_out)),
+            Change(field="most_from", after=[f"{a} ({n})" for a, n in left_out.most_common(20)])])
 
 
 def record(ctx: AppContext, action: str, *, actor: str, channel: Channel = "web", source_ip: str | None = None,
            target: str | None = None, outcome: Outcome = "done", reason: str | None = None,
            changes: Sequence[Change] = (), stranger: bool = False) -> None:
     """Never raises: what was done is done. An entry that cannot be written goes to the log file as an error."""
-    if stranger and _too_many_strangers():
-        logger.warning("operator log: more than {} failed sign-ins in a minute; this one ({} from {}) is only here",
-                       STRANGERS_PER_MINUTE, action, source_ip)
+    if stranger and not _strangers.take(_network(source_ip)):
         return
     text, was_cut = fit_json([c.model_dump(mode="json") for c in changes], CHANGES_LIMIT)
     entry = store.Entry(at=datetime.now(UTC), actor=cut(clean(actor), 256)[0], channel=channel, source_ip=source_ip,

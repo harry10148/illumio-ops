@@ -70,8 +70,9 @@ def test_hec_sends_json_as_object_not_string():
 
         payload = '{"src_ip":"10.0.0.1","dst_ip":"10.0.0.2","pd":"allowed"}'
         t.send(payload)
+        t.finish_batch()
         _, kwargs = session_inst.post.call_args
-        event_val = kwargs["json"]["event"]
+        event_val = json.loads(kwargs["data"])["event"]
         assert isinstance(event_val, dict), "JSON payload should be sent as object"
         assert event_val["src_ip"] == "10.0.0.1"
 
@@ -94,8 +95,9 @@ def test_hec_sends_cef_as_string():
 
         cef_payload = "CEF:0|Illumio|PCE|3.11|traffic.flow|traffic.flow|3|src=10.0.0.1"
         t.send(cef_payload)
+        t.finish_batch()
         _, kwargs = session_inst.post.call_args
-        event_val = kwargs["json"]["event"]
+        event_val = json.loads(kwargs["data"])["event"]
         assert isinstance(event_val, str), "CEF payload should remain a string"
         assert event_val.startswith("CEF:0")
 

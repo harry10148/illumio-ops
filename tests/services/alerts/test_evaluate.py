@@ -784,3 +784,19 @@ def test_a_bigger_harmless_burst_does_not_hide_a_severe_one_in_the_same_batch(ct
     [a] = _alerts(ctx)
     facts = json.loads(a["facts_json"])
     assert (facts["matches"], facts["new_matches"], a["severity"], a["late"]) == (8, 13, "high", 0)
+
+
+def test_a_job_that_does_not_end_is_reported(ctx):
+    from illumio_ops.domain.values import Language
+    from illumio_ops.services.alerts.messages import alert_view, summary
+    from illumio_ops.store.job_health import record_finish, record_start
+    evaluate_system(ctx, now=NOW)
+    with ctx.db() as conn:
+        for job in ("alerts_dispatch", "collect_backfill", "siem_dispatch"):
+            record_start(conn, job, NOW)
+        record_finish(conn, "siem_dispatch", NOW + minutes(1), None)
+    assert evaluate_system(ctx, now=NOW + minutes(119)).fired == 0
+    assert evaluate_system(ctx, now=NOW + minutes(121)).fired == 1  # a backfill may take a day
+    [a] = _alerts(ctx)
+    assert a["subject_key"] == "job_failing:alerts_dispatch:stuck"
+    assert summary(alert_view(a), Language.EN).startswith("Background job alerts_dispatch has been running for 121 minutes")

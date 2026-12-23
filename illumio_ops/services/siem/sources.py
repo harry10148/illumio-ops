@@ -5,7 +5,9 @@ its own connection: the dispatcher sends with none open, so a PCE switch never w
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -29,6 +31,7 @@ from illumio_ops.services.alerts.messages import (
     rule_title,
     summary,
 )
+from illumio_ops.services.analysis.settle import SETTLE
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.eventsource import (
     live_events_after,
@@ -36,7 +39,7 @@ from illumio_ops.services.eventsource import (
     newest_event_id,
 )
 from illumio_ops.services.hosts import display_names
-from illumio_ops.services.operator_log import OUTCOME_KEYS, action_key, entry_of
+from illumio_ops.services.operator_log import OUTCOME_KEYS, Change, action_key, entry_of
 from illumio_ops.services.reports.common import (
     DECISION_IN_SENTENCE_KEYS,
     DETECTOR_NAME_KEYS,
@@ -55,6 +58,7 @@ from illumio_ops.siem.records import Endpoint, SiemRecord
 from illumio_ops.store import alerts as alert_store
 from illumio_ops.store import operator_log as operator_store
 from illumio_ops.store.flowdb.analysis import LIVE
+from illumio_ops.store.flowdb.db import db_time
 from illumio_ops.store.flowdb.labels import label_sets
 from illumio_ops.store.siem import FLOW_SOURCES
 
@@ -90,10 +94,21 @@ def _endpoint(key: str, names: Mapping[str, str], **extra: Any) -> Endpoint:
     return Endpoint(host=key, **extra)
 
 
+NAMES_SECONDS, NAMES_KEPT = 3600.0, 20_000
+_NAMES: dict[tuple[str, int, str], tuple[float, str | None]] = {}
+
+
 def _names(ctx: AppContext, lang: Language, keys: set[str]) -> dict[str, str]:
     """The hosts' names. One nobody knows has none: the pages say so in words, which a SIEM would take for its name."""
-    return {k: n for k, n in display_names(ctx, keys, lang=lang).items()
-            if n not in {unnamed_host(k, lang, managed=m) for m in (None, True, False)}}
+    # A host the inventory does not hold is looked for in the flows, a scan of them each: once an hour is enough.
+    db, gen, now = str(ctx.paths.flows_db), ctx.flows().generation, time.monotonic()
+    known = {k: hit[1] for k in keys if (hit := _NAMES.get((db, gen, k))) and hit[0] > now}
+    for k, n in display_names(ctx, keys - known.keys(), lang=lang).items():
+        known[k] = None if n in {unnamed_host(k, lang, managed=m) for m in (None, True, False)} else n
+        if len(_NAMES) > NAMES_KEPT:
+            _NAMES.clear()
+        _NAMES[(db, gen, k)] = (now + NAMES_SECONDS, known[k])
+    return {k: n for k, n in known.items() if n}
 
 
 def _text(value: Any) -> str:
@@ -150,6 +165,11 @@ def _one(value: Any) -> str | None:
     return str(value) if value else None
 
 
+def _program(found: Mapping[str, Any], dest: SiemDestination) -> str | None:
+    name = _one(found.get("process"))
+    return mask_text(name, []) if name and dest.mask_pii else name
+
+
 def _link(s: Settings, path: str) -> str | None:
     base = s.reports.gui_external_url
     return f"{base.rstrip('/')}{path}" if base else None
@@ -200,7 +220,7 @@ def _alerts(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDest
             kind="alert", record_id=v.id, time=v.fired_at, signature=f"alert.{r['rule_type']}",
             name=rule_title(v, lang), severity=v.severity, summary=text, src=hosts.src, dst=hosts.dst,
             port=_int(p.get("port")), proto=_int(p.get("proto")), decision=_one(p.get("decision")), user=user,
-            process=_one(p.get("process")), link=_link(s, f"/alerts/{v.id}"),
+            process=_program(p, dest), link=_link(s, f"/alerts/{v.id}"),
             first_seen=_t(r["first_seen"]), last_seen=_t(r["last_seen"]), facts=facts, pce_fqdn=fqdn))
     return out
 
@@ -270,7 +290,7 @@ def _detection_records(ctx: AppContext, s: Settings, rows: Sequence[sqlite3.Row]
             name=translate(lang, DETECTOR_NAME_KEYS[kind]), severity=Severity(r["severity_to"] if rise else r["severity"]),
             summary=text, src=src, dst=hosts.dst, port=_int(found.get("port")), proto=_int(found.get("proto")),
             decision=found.get("decision") if isinstance(found.get("decision"), str) else None, user=user,
-            process=_one(found.get("process")), link=_link(s, "/detect"),
+            process=_program(found, dest), link=_link(s, "/detect"),
             first_seen=_t(r["first_seen"]), last_seen=_t(r["last_seen"]), facts=facts, pce_fqdn=fqdn))
     return out
 
@@ -310,11 +330,18 @@ def decision_clause(dest: SiemDestination) -> tuple[str, list[Any]]:
     return f" AND decision IN ({','.join('?' * len(decisions))}){public}", decisions
 
 
+def _judged() -> str:
+    """A flow device reports a connection's replies as connections of their own; which half is which is known when the
+    other one is stored, a collection or two later, and the log's line goes then. Read at once, one in five that .106
+    sent its SIEM in two weeks was a reply, its ends the wrong way round (6.28.0)."""
+    return db_time(datetime.now(UTC) - SETTLE)
+
+
 def _new_connections(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
     clause, args = decision_clause(dest)
     with ctx.flows().connect() as conn:
-        rows = conn.execute(f"SELECT * FROM new_connection_log WHERE id > ?{clause} ORDER BY id LIMIT ?",
-                            (after, *args, limit)).fetchall()
+        rows = conn.execute(f"SELECT * FROM new_connection_log WHERE id > ? AND recorded_at <= ?{clause} ORDER BY id LIMIT ?",
+                            (after, _judged(), *args, limit)).fetchall()
         sets = label_sets(conn, {s for r in rows for s in (r["src_label_set"], r["dst_label_set"]) if s is not None})
     if not rows:
         return []
@@ -346,6 +373,13 @@ def _new_connections(ctx: AppContext, s: Settings, after: int, limit: int, dest:
 _OUTCOME_SEVERITY = {"done": Severity.LOW, "refused": Severity.MEDIUM, "failed": Severity.MEDIUM}
 
 
+def _masked(c: Change) -> dict[str, Any]:
+    def value(v: Any) -> Any:
+        return v if v is None or isinstance(v, bool | int | float) else REDACTED
+    # A list's item is named by its name, which can be a person's
+    return {"field": re.sub(r"\[[^\]]*\]", "[]", c.field), "before": value(c.before), "after": value(c.after)}
+
+
 def _operations(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:
     with ctx.db() as conn:
         rows = operator_store.after(conn, after, limit)
@@ -359,8 +393,10 @@ def _operations(ctx: AppContext, s: Settings, after: int, limit: int, dest: Siem
         text = translate(lang, "siem_operation_summary", {
             "actor": e.actor, "action": name, "outcome": translate(lang, OUTCOME_KEYS[e.outcome])})
         user, ip = e.actor, e.source_ip
-        if dest.mask_pii:
-            text, facts = mask_text(text, [e.actor]), mask_facts(facts)
+        if dest.mask_pii:  # which setting changed is said, never the values: names, addresses and notes are in them
+            text = mask_text(text, [e.actor])
+            facts = mask_facts({**facts, **({"target": mask_text(e.target, [e.actor])} if e.target else {}),
+                                **({"changes": [_masked(c) for c in e.changes]} if e.changes else {})})
             user, ip = REDACTED, None
         out.append(SiemRecord(
             kind="operation", record_id=e.id, time=e.at, signature=f"operation.{e.action}", name=name,
@@ -394,7 +430,7 @@ SOURCES: Mapping[str, Source] = {
     OPERATIONS: Source(OPERATIONS, _operations, "SELECT COALESCE(MAX(id), 0) FROM operator_log",
                        "SELECT COUNT(*) FROM operator_log WHERE id > ?", False, pce_bound=False),
     NEW_CONNECTIONS: Source(NEW_CONNECTIONS, _new_connections, "SELECT COALESCE(MAX(id), 0) FROM new_connection_log",
-                            "SELECT COUNT(*) FROM new_connection_log WHERE id > ?", True),
+                            "SELECT COUNT(*) FROM new_connection_log WHERE id > ? AND recorded_at <= ?", True),
 }
 assert {s for s in SOURCES if SOURCES[s].in_flow_store} == set(FLOW_SOURCES)
 
@@ -418,6 +454,6 @@ def pending(ctx: AppContext, name: str, after: int, dest: SiemDestination) -> in
     pce = ctx.settings.current().pce
     if name == NEW_CONNECTIONS:
         clause, extra = decision_clause(dest)
-        return _scalar(ctx, SOURCES[name], SOURCES[name].pending_sql + clause, (after, *extra))
+        return _scalar(ctx, SOURCES[name], SOURCES[name].pending_sql + clause, (after, _judged(), *extra))
     args: tuple[Any, ...] = (after, pce.url, pce.org_id) if name == ALERTS else (after,)
     return _scalar(ctx, SOURCES[name], SOURCES[name].pending_sql, args)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from flask import Flask, Response, g, request
 from flask_login import current_user
+from loguru import logger
 
 from illumio_ops.services import operator_log
 from illumio_ops.services.context import AppContext
@@ -37,18 +38,27 @@ def install(app: Flask, ctx: AppContext) -> None:
 
     @app.after_request
     def end(resp: Response) -> Response:
+        try:
+            return note(resp)
+        except Exception as exc:  # noqa: BLE001 — what was asked for has been answered: its answer is not lost for this
+            logger.error("operator log: {} from {} could not be recorded: {}", g.get("op_action"), request.remote_addr,
+                         type(exc).__name__)
+            return resp
+
+    def note(resp: Response) -> Response:
         action, actor = g.get("op_action"), g.get("op_actor")
         if action is None or (actor is None and action != SIGN_IN):
             return resp  # nothing was asked of us, or by somebody not signed in: refused with 401 before anything ran
         outcome: Outcome = "done" if resp.status_code < 400 else "refused" if resp.status_code < 500 else "failed"
         reason = None
-        if outcome != "done" and resp.is_json:
-            reason = ((resp.get_json(silent=True) or {}).get("error") or {}).get("code")
+        if outcome != "done" and resp.is_json and isinstance(said := resp.get_json(silent=True), dict):
+            reason = (said.get("error") or {}).get("code")
             if reason == "csrf_error":
                 return resp  # nothing ran, and the console asks again at once with a new token: that is recorded
         if action == SIGN_IN:
             # The name typed is kept only when it is the account's: people type their password there by mistake.
-            asked = str((request.get_json(silent=True) or {}).get("username", "")).strip()
+            body = request.get_json(silent=True)
+            asked = str(body.get("username", "")).strip() if isinstance(body, dict) else ""
             name = ctx.settings.current().web.username
             actor = name if asked == name else "?"
         changes: list[Change] = []

@@ -222,6 +222,15 @@ if (( V6_UPGRADE )); then
     fi
     BACK="$OLD_VERSION is stopped and unchanged in $PREFIX"
     (( WAS_ACTIVE )) && BACK="$BACK; to start it again: systemctl start $SERVICE"
+    REPAIR=0
+    [[ "$OLD_VERSION" == "$NEW_VERSION" && -f "$PREV/previous.env" && -d "$PREV/illumio_ops" ]] && (( ! ${#COPIES[@]} )) && REPAIR=1
+    if (( REPAIR )); then
+        # The same version again (to put its files right): the version to go back to stays the one before it.
+        echo "==> Putting $NEW_VERSION's program files right; the version kept in $PREV stays"
+        rm -rf "$PREFIX/.replaced" && mkdir -m 700 "$PREFIX/.replaced" \
+            && mv "$PREFIX/illumio_ops" "$PREFIX/.replaced/illumio_ops" && mv "$PREFIX/python" "$PREFIX/.replaced/python" \
+            || die "could not move the program files aside into $PREFIX/.replaced; $BACK"
+    else
     echo "==> Keeping $OLD_VERSION in $PREV"
     rm -rf "$PREV"  # one previous version is kept: the one this upgrade replaces
     mkdir -p "$PREV/data" && chmod 700 "$PREV" || die "could not make $PREV; $BACK"
@@ -244,9 +253,11 @@ if (( V6_UPGRADE )); then
     mv "$PREFIX/illumio_ops" "$PREV/illumio_ops" && mv "$PREFIX/python" "$PREV/python" \
         || die "could not move $OLD_VERSION into $PREV; $PREFIX/restore-previous.sh puts it back"
     echo "==> If anything below fails: $PREFIX/restore-previous.sh brings $OLD_VERSION back"
+    fi
 
     echo "==> Installing illumio-ops $NEW_VERSION into $PREFIX"
     install_program
+    rm -rf "$PREFIX/.replaced"
     if (( NO_SYSTEMD )); then
         echo "==> Upgraded to $NEW_VERSION (no systemd)."
         say_url
@@ -264,7 +275,11 @@ if (( V6_UPGRADE )); then
     sleep 5
     systemctl is-active --quiet "$SERVICE" \
         || die "$SERVICE stopped after starting; journalctl -u $SERVICE says why, and $PREFIX/restore-previous.sh brings $OLD_VERSION back"
-    echo "==> Upgraded to $NEW_VERSION and running. $OLD_VERSION is kept in $PREV until the next upgrade."
+    if (( REPAIR )); then
+        echo "==> $NEW_VERSION is installed again and running. The version kept in $PREV is still there."
+    else
+        echo "==> Upgraded to $NEW_VERSION and running. $OLD_VERSION is kept in $PREV until the next upgrade."
+    fi
     exit 0
 fi
 if [[ -n "$UPGRADE_FROM" ]]; then

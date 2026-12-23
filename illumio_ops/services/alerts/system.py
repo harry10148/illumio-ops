@@ -23,7 +23,7 @@ from illumio_ops.services.siem.status import siem_status
 from illumio_ops.store import alerts as alert_store
 from illumio_ops.store import reports as report_store
 from illumio_ops.store.flowdb import ingest_state
-from illumio_ops.store.job_health import list_health
+from illumio_ops.store.job_health import JobHealth, list_health
 
 # A probe older than this is not news: the probe job runs every 5 minutes.
 PROBE_FRESH = timedelta(minutes=15)
@@ -56,12 +56,19 @@ def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[
         sources=tuple(SourceFact(s.source, s.consecutive_failures, s.last_error, s.last_ok_at)
                       for s in status.sources if s.collected),
         new_gaps=tuple(GapFact(g.id, g.source, g.kind, g.window_start, g.window_end) for g in gaps),
-        jobs=tuple(JobFact(j.job_id, j.consecutive_failures, j.last_error) for j in jobs),
+        jobs=tuple(JobFact(j.job_id, j.consecutive_failures, j.last_error, _running(j, now)) for j in jobs),
         disk_free_bytes=status.disk_free_bytes, disk_warn_bytes=warn, siem=_siem_facts(ctx, now),
         channels=tuple(ChannelFact(c, st["consecutive_failures"], st["last_error"],
                                    datetime.fromisoformat(st["last_ok_at"]) if st["last_ok_at"] else None)
                        for c in on if (st := states.get(c)) is not None and st["consecutive_failures"]),
     ), newest
+
+
+def _running(j: JobHealth, now: datetime) -> int:
+    """Minutes since the run going on began (one a stop cut off counts until the job starts again, seconds after)."""
+    if j.last_finished_at is not None and j.last_finished_at >= j.last_started_at:
+        return 0
+    return max(0, int((now - j.last_started_at).total_seconds() // 60))
 
 
 def _siem_facts(ctx: AppContext, now: datetime) -> tuple[SiemFact, ...]:

@@ -14,6 +14,7 @@ def test_hec_sends_post_with_token():
     )
     tr = SplunkHECTransport("https://splunk.example.com", token="mytoken", verify_tls=False)
     tr.send("test event payload")
+    tr.finish_batch()
     assert len(responses_lib.calls) == 1
     assert "Splunk mytoken" in responses_lib.calls[0].request.headers["Authorization"]
 
@@ -30,6 +31,7 @@ def test_hec_raises_on_400():
     tr = SplunkHECTransport("https://splunk.example.com", token="bad", verify_tls=False)
     with pytest.raises(requests.HTTPError):
         tr.send("payload")
+        tr.finish_batch()
 
 
 @responses_lib.activate
@@ -50,6 +52,7 @@ def test_hec_retries_on_503():
     )
     tr = SplunkHECTransport("https://splunk.example.com", token="tok", verify_tls=False)
     tr.send("retry payload")
+    tr.finish_batch()
     assert len(responses_lib.calls) == 3
 
 
@@ -64,6 +67,7 @@ def test_hec_send_record_carries_event_time():
                       json={"text": "Success", "code": 0}, status=200)
     tr = SplunkHECTransport("https://splunk.example.com", token="t", verify_tls=False)
     tr.send_record('{"a": 1}', event_time=1757559845.123)
+    tr.finish_batch()
     body = _json.loads(responses_lib.calls[0].request.body)
     assert body["time"] == 1757559845.123
     assert body["event"] == {"a": 1}
@@ -89,3 +93,48 @@ def test_hec_retries_only_when_event_was_not_accepted():
     assert retry.read == 0
 
 
+
+
+# ── many events in a POST, and time kept for the others (6.28.0) ──
+
+@responses_lib.activate
+def test_hec_sends_a_batch_as_one_post():
+    import json as _json
+
+    from illumio_ops.siem.transports.splunk_hec import BATCH_BYTES, SplunkHECTransport
+    responses_lib.add(responses_lib.POST, "https://splunk.example.com/services/collector/event", json={"code": 0}, status=200)
+    tr = SplunkHECTransport("https://splunk.example.com", token="t", verify_tls=False)
+    for i in range(300):
+        tr.send_record(_json.dumps({"n": i, "名": "值"}), event_time=1.0)
+    assert len(responses_lib.calls) == 0
+    tr.finish_batch()
+    [call] = responses_lib.calls
+    assert [_json.loads(x)["event"]["n"] for x in call.request.body.decode().split("\n")] == list(range(300))
+    for _ in range(3):  # what does not fit in one POST is sent as it fills up
+        tr.send_record("x" * (BATCH_BYTES // 2 + 1))
+    tr.finish_batch()
+    assert len(responses_lib.calls) == 4
+
+
+def test_a_splunk_that_does_not_answer_costs_seconds_not_the_whole_run(monkeypatch):
+    from illumio_ops.siem.transports.splunk_hec import SplunkHECTransport
+    tr = SplunkHECTransport("https://splunk.example.com", token="t")
+    retry = tr._session.get_adapter("https://x").max_retries
+    assert (retry.connect, retry.respect_retry_after_header) == (0, False)
+    seen = {}
+
+    def post(url, **kw):
+        seen.update(kw)
+        raise requests.ConnectTimeout("no answer")
+    monkeypatch.setattr(tr._session, "post", post)
+    tr.send("x")
+    with pytest.raises(OSError):
+        tr.finish_batch()
+    assert seen["timeout"][0] <= 5
+
+
+@pytest.mark.parametrize(("host", "url"), [("::1", "https://[::1]:8088"), ("[::1]", "https://[::1]:8088"),
+                                           ("splunk.example", "https://splunk.example:8088")])
+def test_hec_address(host, url):
+    from illumio_ops.siem.transports.splunk_hec import hec_endpoint
+    assert hec_endpoint(host, 8088) == url

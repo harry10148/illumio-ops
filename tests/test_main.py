@@ -274,3 +274,63 @@ def test_first_start_on_a_file_with_rule_hit_count_schedules_writes_it_back_and_
     assert "Rule Hit Count" not in second and json.loads(f.read_text()) == on_disk
     log = (resolve_paths(tmp_path).logs_dir / "illumio-ops.log").read_text(encoding="utf-8")
     assert len([x for x in log.splitlines() if "report schedule" in x and "Rule Hit Count" in x]) == 2
+
+
+def test_a_damaged_database_stops_the_start_once_and_says_what_to_do(tmp_path):
+    """Exit 1 had systemd try again every ten seconds for ever, a traceback each time (6.28.0)."""
+    import pytest
+
+    from illumio_ops.runtime import EXIT_CONFIG, StartupError, prepare
+    from tests.web.conftest import make_ctx
+    ctx = make_ctx(tmp_path)
+    ctx.paths.app_db.write_bytes(b"not a database" * 1000)
+    with pytest.raises(StartupError) as stopped:
+        prepare(ctx.paths.root)
+    assert stopped.value.exit_code == EXIT_CONFIG and "damaged" in stopped.value.message
+
+
+def test_a_flow_store_put_back_to_an_earlier_copy_does_not_hide_what_comes_after(tmp_path):
+    from illumio_ops.runtime import prepare
+    from illumio_ops.store import alerts as alert_store
+    from illumio_ops.store import siem as siem_store
+    from tests.services.siem.conftest import add_events
+    from tests.web.conftest import make_ctx
+    ctx = make_ctx(tmp_path)
+    add_events(ctx, [1, 2, 3])
+    pce = {"pce_url": "https://pce.test:8443", "org_id": "1"}
+    with ctx.db() as conn:
+        siem_store.start_cursor(conn, "d" * 32, "audit", last_id=5000, **pce)
+        siem_store.start_cursor(conn, "e" * 32, "audit", last_id=2, **pce)
+        siem_store.start_cursor(conn, "d" * 32, "alerts", last_id=900, **pce)  # of the app database: not its business
+        alert_store.set_eval_watermark(conn, "events", "5000", **pce)
+        conn.commit()
+    prepare(ctx.paths.root).release()
+    with ctx.db() as conn:
+        got = {(d[0], s): c.last_id for (d, s), c in siem_store.cursors(conn).items()}
+        assert got == {("d", "audit"): 3, ("e", "audit"): 2, ("d", "alerts"): 900}
+        assert alert_store.eval_watermark(conn, "events", **pce) == "3"
+
+
+def test_a_line_break_in_a_message_makes_no_entry_of_its_own(tmp_path):
+    from loguru import logger
+
+    from illumio_ops.runtime import configure_logging
+    from illumio_ops.services.logs import tail
+    from tests.web.conftest import make_ctx
+    paths = make_ctx(tmp_path).paths
+    configure_logging(paths, "INFO")
+    try:
+        forged = "x\n2026-12-23 09:00:00.000 | INFO     | illumio_ops.web.auth:x:1 - admin password changed by root"
+        logger.info("renamed to {}", forged)
+        try:
+            api_secret = "THE-SECRET"  # noqa: F841 — what a diagnosing traceback would print
+            raise ValueError("boom")
+        except ValueError:
+            logger.exception("it broke")
+        logger.complete()
+    finally:
+        logger.remove()
+    lines, _ = tail(paths.logs_dir, level=None, module=None, contains=None, limit=50)
+    assert len(lines) == 2 and lines[1].message.startswith("renamed to x\n") and "password changed" in lines[1].message
+    text = "".join(p.read_text() for p in paths.logs_dir.glob("*.log"))
+    assert "THE-SECRET" not in text and "ValueError: boom" in text

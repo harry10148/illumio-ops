@@ -21,7 +21,11 @@ from abc import abstractmethod
 
 from loguru import logger
 
-from illumio_ops.siem.transports.base import Transport
+from illumio_ops.siem.transports.base import (
+    CONNECT_TIMEOUT,
+    Transport,
+    bare_host,
+)
 
 
 def peer_closed(sock: socket.socket) -> bool:
@@ -122,6 +126,12 @@ class StreamTransport(Transport):
     @abstractmethod
     def _open(self) -> socket.socket:
         """A connected socket, or an exception with nothing left open."""
+
+    def _reach(self) -> socket.socket:
+        """A TCP connection to the first of the host's addresses that answers, IPv4 or IPv6."""
+        sock = socket.create_connection((bare_host(self._host), self._port), timeout=min(self._timeout, CONNECT_TIMEOUT))
+        sock.settimeout(self._timeout)
+        return sock
 
     def _connect(self) -> socket.socket:
         self._sock, self._unconfirmed = self._open(), 0

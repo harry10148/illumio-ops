@@ -3,7 +3,7 @@ from __future__ import annotations
 from illumio_ops.domain.values import SiemTransport
 from illumio_ops.settings.schema import SiemDestination
 from illumio_ops.siem.transports.base import Transport
-from illumio_ops.siem.transports.splunk_hec import SplunkHECTransport
+from illumio_ops.siem.transports.splunk_hec import SplunkHECTransport, hec_endpoint
 from illumio_ops.siem.transports.syslog_tcp import SyslogTCPTransport
 from illumio_ops.siem.transports.syslog_tls import SyslogTLSTransport
 from illumio_ops.siem.transports.syslog_udp import SyslogUDPTransport
@@ -18,5 +18,5 @@ def transport_for(dest: SiemDestination) -> Transport:
         return SyslogTCPTransport(dest.host, dest.port, framing=dest.framing)
     if dest.transport is SiemTransport.TLS:
         return SyslogTLSTransport(dest.host, dest.port, tls_verify=verify, ca_bundle=bundle, framing=dest.framing)
-    return SplunkHECTransport(f"https://{dest.host}:{dest.port}", token=dest.hec_token, verify_tls=verify,
+    return SplunkHECTransport(hec_endpoint(dest.host, dest.port), token=dest.hec_token, verify_tls=verify,
                               ca_bundle=bundle)

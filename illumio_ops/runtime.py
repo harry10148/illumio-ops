@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import fcntl
 import os
+import sqlite3
 import ssl
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
 from illumio_ops.paths import InstallPaths, resolve_paths
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.ondemand import sweep_leftovers
+from illumio_ops.services.siem.cursors import rewind_cursors
 from illumio_ops.settings.schema import Settings
 from illumio_ops.settings.secrets import (
     DEFAULT_ADMIN_PASSWORD,
@@ -52,9 +55,19 @@ def acquire_service_lock(paths: InstallPaths) -> int:
 def configure_logging(paths: InstallPaths | None, level: str) -> None:
     """stderr only while paths is None (before the settings are known to be valid)."""
     logger.remove()
-    logger.add(sys.stderr, level=level)
+    # A message is one entry: a line break in a name or in what a server answered would write another one, made up, under
+    # any module's name (a traceback, ours, keeps its lines). diagnose would write the values of variables, keys too.
+    logger.configure(patcher=_one_entry)
+    logger.add(sys.stderr, level=level, diagnose=False)
     if paths is not None:
-        logger.add(paths.logs_dir / "illumio-ops.log", level=level, rotation="10 MB", retention=10, enqueue=True)
+        logger.add(paths.logs_dir / "illumio-ops.log", level=level, rotation="10 MB", retention=10, enqueue=True,
+                   diagnose=False)
+
+
+def _one_entry(record: Any) -> None:
+    lines = str(record["message"]).splitlines()
+    # What follows is written as a continuation, which the log page reads as part of this entry.
+    record["message"] = "\n    | ".join(lines) if len(lines) > 1 else "".join(lines)
 
 
 def load_settings(store: SettingsStore) -> Settings:
@@ -168,7 +181,17 @@ def prepare(root: Path | None) -> Runtime:
             ctx.flows().connect().close()
         except RuntimeError as exc:
             raise StartupError(EXIT_CONFIG, str(exc)) from None
+        rewind_cursors(ctx)
         return Runtime(paths, ctx, ssl_ctx, lock_fd)
+    except sqlite3.DatabaseError as exc:
+        os.close(lock_fd)
+        if isinstance(exc, sqlite3.OperationalError):
+            raise  # locked, or the disk: a later start may do better
+        # Not one a restart changes: systemd stops trying (EXIT_CONFIG), and says why once instead of every ten seconds.
+        raise StartupError(EXIT_CONFIG, f"A database in {paths.data_dir} is damaged ({exc}). Nothing was changed. Restore "
+                                        "app.sqlite and flows.sqlite from a backup, or move the damaged file away to start "
+                                        "with an empty one: flows.sqlite is collected again, app.sqlite holds alerts, "
+                                        "report records and schedules.") from None
     except BaseException:
         os.close(lock_fd)
         raise

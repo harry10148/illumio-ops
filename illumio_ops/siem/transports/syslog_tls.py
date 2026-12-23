@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import socket
 import ssl
 
 from loguru import logger
 
 from illumio_ops.siem.transports._stream import StreamTransport
+from illumio_ops.siem.transports.base import bare_host
 
 
 class SyslogTLSTransport(StreamTransport):
@@ -26,12 +26,9 @@ class SyslogTLSTransport(StreamTransport):
             logger.warning("TLS verification disabled — plaintext risk")
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-        raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        raw.settimeout(self._timeout)
-        sock = ctx.wrap_socket(raw, server_hostname=self._host)
+        raw = self._reach()
         try:
-            sock.connect((self._host, self._port))
+            return ctx.wrap_socket(raw, server_hostname=bare_host(self._host))
         except Exception:
-            sock.close()
+            raw.close()
             raise
-        return sock

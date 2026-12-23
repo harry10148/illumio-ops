@@ -228,3 +228,16 @@ def test_a_daily_job_that_fails_is_tried_again_within_the_hour(tmp_path):
         assert all(j.misfire_grace_time >= 60 for j in sched.get_jobs())  # one second late is not missed
     finally:
         sched.shutdown(wait=False)
+
+
+def test_a_job_runs_though_its_state_cannot_be_recorded(tmp_path, monkeypatch):
+    """A full disk or a locked database kept every job from running, the alerts about it among them (6.28.0)."""
+    import sqlite3
+    ctx, ran = make_ctx(tmp_path), []
+
+    def locked(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr("illumio_ops.jobs.scheduler.record_start", locked)
+    monkeypatch.setattr("illumio_ops.jobs.scheduler.record_finish", locked)
+    instrument("alerts_dispatch", lambda: ran.append(1), ctx)()
+    assert ran == [1]

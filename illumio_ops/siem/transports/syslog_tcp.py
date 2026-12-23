@@ -10,11 +10,4 @@ class SyslogTCPTransport(StreamTransport):
         super().__init__(host, port, timeout, framing)
 
     def _open(self) -> socket.socket:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(self._timeout)
-        try:
-            s.connect((self._host, self._port))
-        except Exception:
-            s.close()  # don't leak the fd
-            raise
-        return s
+        return self._reach()

@@ -260,3 +260,83 @@ def test_a_hard_cap_moves_the_head_even_when_nothing_can_tell(ctx):
         run(ctx, bad)
     with ctx.db() as conn:
         assert store.dlq_count(conn, DEST) == 1
+
+
+# ── destinations that gather a batch, and one that is down beside others (6.28.0) ──
+
+class Gathering(FakeTransport):
+    """Sends when the batch is finished, as HEC does: `fail` judges each POST's lines."""
+    batches = True
+
+    def __init__(self, fail):
+        super().__init__()
+        self.refuse, self.waiting, self.posts, self.each = fail, [], 0, False
+
+    def send(self, payload):
+        self.waiting.append(payload)
+        if self.each:
+            self.finish_batch()
+
+    def finish_batch(self):
+        lines, self.waiting = self.waiting, []
+        if not lines:
+            return
+        self.posts += 1
+        exc = next((e for e in map(self.refuse, lines) if e is not None), None)
+        if exc is not None:
+            raise exc
+        self.lines += lines
+
+
+def test_a_batch_goes_in_one_post_and_a_refused_record_alone_goes_to_the_dlq(ctx):
+    run(ctx, FakeTransport())
+    add_events(ctx, range(1, 9))
+    t = Gathering(lambda line: http_error(400) if "events/e5" in line else None)
+    r = run(ctx, t).destinations["graylog"]["audit"]
+    assert sent_ids(t) == ["1", "2", "3", "4", "6", "7", "8"] and (r.sent, r.quarantined) == (7, 1)
+    add_events(ctx, [10, 11, 12])
+    before = t.posts
+    run(ctx, t)
+    assert t.posts == before + 1  # back to one POST a batch
+
+
+def test_a_gathered_batch_that_did_not_arrive_is_sent_again_whole(ctx):
+    run(ctx, FakeTransport())
+    add_events(ctx, [1, 2, 3])
+    down = Gathering(lambda line: ConnectionError("no answer"))
+    r = run(ctx, down).destinations["graylog"]["audit"]
+    assert r.unreachable and r.sent == 0
+    ok = Gathering(lambda line: None)
+    run(ctx, ok)
+    assert sent_ids(ok) == ["1", "2", "3"]
+
+
+def test_an_expired_token_holds_a_gathering_destination(ctx):
+    run(ctx, FakeTransport())
+    add_events(ctx, [1, 2, 3])
+    for _ in range(6):
+        run(ctx, Gathering(lambda line: http_error(403)))
+    with ctx.db() as conn:
+        assert store.dlq_count(conn, DEST) == 0
+
+
+def test_one_that_does_not_answer_goes_after_those_that_do(ctx):
+    from datetime import UTC, datetime
+    other = "e" * 32
+    configure(ctx, destination(name="down"), destination(id=other, name="up"))
+    run(ctx, FakeTransport())
+    add_events(ctx, [1, 2])
+    order, now = [], [0.0]
+
+    def factory(d):
+        def fail(n, line):
+            order.append(d.name)
+            if d.name == "down":
+                now[0] += 100  # longer than the whole run
+                return REFUSED
+            return None
+        return FakeTransport(fail)
+    run_siem(ctx, now=datetime.now(UTC), transport_factory=factory, clock=lambda: now[0])
+    order.clear()
+    run_siem(ctx, now=datetime.now(UTC), transport_factory=factory, clock=lambda: now[0])
+    assert order == ["up", "up", "down"]
