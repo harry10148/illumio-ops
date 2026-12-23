@@ -5,7 +5,6 @@ its own connection: the dispatcher sends with none open, so a PCE switch never w
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -169,7 +168,7 @@ def _one(value: Any) -> str | None:
 
 def _program(found: Mapping[str, Any], dest: SiemDestination) -> str | None:
     name = _one(found.get("process"))
-    return mask_path(name) if name and dest.mask_pii else name
+    return mask_text(mask_path(name), []) if name and dest.mask_pii else name
 
 
 def _link(s: Settings, path: str) -> str | None:
@@ -375,11 +374,17 @@ def _new_connections(ctx: AppContext, s: Settings, after: int, limit: int, dest:
 _OUTCOME_SEVERITY = {"done": Severity.LOW, "refused": Severity.MEDIUM, "failed": Severity.MEDIUM}
 
 
+def _unnamed(path: str) -> str:
+    """Without the names of a list's items: from the first bracket to the last, or to the end when that one is missing."""
+    head, opened, rest = path.partition("[")
+    return head if not opened else f"{head}[]{rest.rpartition(']')[2] if ']' in rest else ''}"
+
+
 def _masked(c: Change) -> dict[str, Any]:
     def value(v: Any) -> Any:
         return v if v is None or isinstance(v, bool | int | float) else REDACTED
     # A list's item is named by its name, which can be a person's, and can hold brackets: all of it goes
-    return {"field": re.sub(r"\[.*\]", "[]", c.field), "before": value(c.before), "after": value(c.after)}
+    return {"field": _unnamed(c.field), "before": value(c.before), "after": value(c.after)}
 
 
 def _operations(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDestination) -> list[SiemRecord]:

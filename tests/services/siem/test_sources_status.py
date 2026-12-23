@@ -378,3 +378,14 @@ def test_a_line_that_does_not_hold_to_the_contract_goes_to_the_dlq_with_the_reas
     with ctx.db() as conn:
         [dead] = store.dlq_page(conn, destination_id=DEST, limit=10, offset=0)
     assert dead.error == "format: unknown field sUser"
+
+
+def test_a_masked_setting_names_no_item_whatever_its_name_holds():
+    from illumio_ops.services.siem.sources import _unnamed
+    assert [_unnamed(x) for x in ("a.b", "a[Ann].on", "a[An\nn [x] y].on", "a[Ann cut off")] == ["a.b", "a[].on", "a[].on", "a[]"]
+
+
+def test_a_masked_program_loses_an_address_outside_a_home_too():
+    from illumio_ops.services.siem.sources import _program
+    dest = SiemDestination.model_validate(destination(mask_pii=True))
+    assert _program({"process": "/opt/ann@example.com/run"}, dest) == "/opt/[REDACTED]/run"
