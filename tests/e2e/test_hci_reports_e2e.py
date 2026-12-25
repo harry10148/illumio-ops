@@ -60,7 +60,7 @@ def test_section_removal_asks_by_name_and_acts_once(context, live_app):
     expect(rep.locator("[data-role=custom-section]")).to_have_count(2)
     assert _titles(live_app.ctx, rid) == ["B", "C"] and len(removes) == 1
     # the focus goes on to the section that took its place
-    assert page.evaluate("document.activeElement.dataset.role") == "custom-section-remove"
+    expect(page.locator("[data-role=custom-section-remove]:focus")).to_have_count(1)
     expect(page.locator("[data-role=announcer]")).to_contain_text("Removed “A”")
 
 
@@ -228,7 +228,7 @@ def test_typed_while_saving_stays_and_a_new_schedule_is_saved_once(context, live
     [saved] = live_app.ctx.settings.current().reports.schedules  # the second save updated it
     assert saved.name == "Second name"
     expect(page.locator("[data-role=announcer]")).to_contain_text("Saved the schedule “Second name”")
-    assert page.evaluate("document.activeElement.dataset.role") == "schedule-edit"
+    expect(page.locator("[data-role=schedule-edit]:focus")).to_have_count(1)
 
 
 def test_a_two_day_lookback_is_kept(context, live_app):
@@ -333,10 +333,10 @@ def test_schedule_delete_asks_by_name_cancel_first_escape_and_names_on_buttons(c
     row.locator("[data-role=schedule-delete]").click()
     ask = row.locator("[data-role=schedule-delete-confirm]")
     expect(ask).to_contain_text("“Weekly audit”")
-    assert page.evaluate("document.activeElement.dataset.role") == "confirm-no"  # Enter twice deletes nothing
+    expect(page.locator("[data-role=confirm-no]:focus")).to_have_count(1)  # Enter twice deletes nothing
     page.keyboard.press("Escape")
     expect(ask).to_have_count(0)
-    assert page.evaluate("document.activeElement.dataset.role") == "schedule-delete"
+    expect(page.locator("[data-role=schedule-delete]:focus")).to_have_count(1)
     row.locator("[data-role=schedule-delete]").click()
     deletes = []
     page.on("request", lambda r: deletes.append(r) if r.method == "DELETE" else None)
@@ -345,7 +345,7 @@ def test_schedule_delete_asks_by_name_cancel_first_escape_and_names_on_buttons(c
     page.wait_for_timeout(300)
     assert len(deletes) == 1
     expect(page.locator("[data-role=announcer]")).to_contain_text("Deleted the schedule “Weekly audit”")
-    assert page.evaluate("document.activeElement.dataset.role") == "schedule-add"
+    expect(page.locator("[data-role=schedule-add]:focus")).to_have_count(1)
 
 
 def test_schedule_recipients_split_on_full_width_and_wrong_ones_named(context, live_app):

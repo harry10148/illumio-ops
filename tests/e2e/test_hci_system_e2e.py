@@ -493,6 +493,14 @@ def _siem(context, live_app, *dests):
 SAVED = "[data-role=siem-settings] p.form-ok"
 
 
+def test_not_removing_a_destination_goes_back_to_the_button_that_asked(context, live_app):
+    page = _siem(context, live_app, _siem_dest(DEST, "graylog"), _siem_dest("f" * 32, "splunk"))
+    remove = page.locator("[data-name=splunk] [data-role=siem-remove]")
+    remove.click()
+    page.keyboard.press("Escape")  # the question stood in the button's place: it is another button now
+    expect(remove).to_be_focused()
+
+
 def test_the_siem_port_keeps_what_is_typed(context, live_app):
     page = _siem(context, live_app, _siem_dest(DEST, "graylog"))
     port = page.locator("[data-name=graylog] input[name=siem_port]")

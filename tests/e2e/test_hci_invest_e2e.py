@@ -363,7 +363,7 @@ def test_a_known_cause_is_added_once_and_a_command_copied_says_so(browser, live_
     with live_app.ctx.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM tamper_annotations").fetchone()[0] == 1
     notes.locator("[data-role=tamper-remove]").click()
-    assert page.evaluate("document.activeElement.dataset.role") == "confirm-no"
+    expect(page.locator("[data-role=confirm-no]:focus")).to_have_count(1)
     notes.locator("[data-role=confirm-yes]").click()
     expect(notes).to_have_count(0)
     page.locator("[data-role=tamper-guidance]").evaluate("e => { e.closest('details').open = true; }")

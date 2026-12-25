@@ -30,6 +30,10 @@ moving and upgrading the hosts.
 - "Not notified" in the detection report counts alerts that no channel had.
 - Setting or changing a maintenance window asks for the password again when it was typed more than ten minutes ago.
 
+### Fixed
+
+- Answering "Cancel" to removing a SIEM destination left a keyboard at the top of the page instead of on the button.
+
 ## [6.31.0] - 2026-12-25
 
 What two days in service showed, and what people ran into while operating the pages: a review of every page's code, and

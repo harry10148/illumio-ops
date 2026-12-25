@@ -117,8 +117,18 @@ def test_back_returns_to_where_the_page_was_left_and_a_new_page_starts_at_its_to
 def test_the_focus_a_page_or_its_reader_placed_is_left_alone(context, live_app):
     page = context.new_page()
     sign_in(page, live_app.url)
-    page.click(".sidenav .nav-item[data-nav='/reports']")
-    page.focus(".nav-user .btn-text")
+    # placed the moment the page is drawn, before its heading is given the focus: later proves nothing, and before (a slow
+    # machine) it is where the focus was when the page changed
+    page.evaluate("""() => new Promise((done) => {
+      const drawn = new MutationObserver(() => {
+        if (location.pathname !== "/reports") return;
+        drawn.disconnect();
+        document.querySelector(".nav-user .btn-text").focus();
+        done();
+      });
+      drawn.observe(document.getElementById("main-content"), {childList: true, subtree: true});
+      document.querySelector(".sidenav .nav-item[data-nav='/reports']").click();
+    })""")
     page.wait_for_timeout(600)
     assert page.evaluate("document.activeElement.closest('.nav-user') !== null")
 

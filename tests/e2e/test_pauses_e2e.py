@@ -72,6 +72,10 @@ def test_a_window_is_set_seen_everywhere_changed_and_ended(context, live_app):
 
     page.locator("[data-role=pause-end]").click()
     expect(page.locator("[data-role=confirm-no]")).to_be_focused()
+    page.keyboard.press("Escape")  # back on the button that asked, which was drawn anew
+    expect(page.locator("[data-role=pause-end]")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("[data-role=confirm-no]")).to_be_focused()
     page.locator("[data-role=confirm-yes]").click()
     expect(page.locator("[data-role=pause-none]")).to_be_visible()
     expect(page.locator("[data-role=shell-paused]")).to_have_count(0)
