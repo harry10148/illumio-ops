@@ -121,8 +121,9 @@ def _capture_backfill(monkeypatch):
 
 
 def _days_ago(n):
-    from datetime import UTC, datetime, timedelta
-    return (datetime.now(UTC).date() - timedelta(days=n)).isoformat()
+    """In the display zone, the server's own here: at 00:20 in Taipei the UTC day is the one before."""
+    from datetime import datetime, timedelta
+    return (datetime.now().astimezone().date() - timedelta(days=n)).isoformat()
 
 
 def test_backfill_reads_only_what_was_asked(client, ctx, monkeypatch):

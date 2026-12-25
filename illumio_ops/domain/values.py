@@ -67,6 +67,8 @@ class DeliveryStatus(StrEnum):
     NOT_NOTIFIED = "not_notified"   # the rule records only
     GROUPED = "grouped"             # tampering with a known cause
     NO_CHANNEL = "no_channel"       # no channel was enabled
+    BELOW_SEVERITY = "below_severity"  # the channel takes more severe alerts only (6.32.0)
+    PAUSED = "paused"               # held in a maintenance window: its end says how many (6.32.0)
 
 
 class DeploymentType(StrEnum):

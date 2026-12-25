@@ -53,7 +53,8 @@ TOP_HOSTS = 5
 _DETECTION_CATEGORIES = ("lateral", "anomaly")
 _SEVERITIES = tuple(reversed(SEVERITY_ORDER))
 _DELIVERY_NOT_NOTIFIED = frozenset({DeliveryStatus.GROUPED.value, DeliveryStatus.NO_CHANNEL.value,
-                                    DeliveryStatus.NOT_NOTIFIED.value})
+                                    DeliveryStatus.NOT_NOTIFIED.value, DeliveryStatus.BELOW_SEVERITY.value,
+                                    DeliveryStatus.PAUSED.value})
 
 
 def _host_rows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[sqlite3.Row]:
@@ -77,7 +78,7 @@ def _deliveries(ctx: AppContext, alert_ids: list[int]) -> list[sqlite3.Row]:
         return []
     with ctx.db() as conn:
         return [row for i in range(0, len(alert_ids), 500)
-                for row in alert_store.deliveries(conn, alert_ids[i:i + 500])]
+                for row in alert_store.deliveries(conn, alert_ids[i:i + 500]) if row["about"] == "alert"]
 
 
 def _local_day(at: str, tz: Any) -> date:
@@ -118,7 +119,7 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
 
     failed = [d for d in deliveries if d["status"] == DeliveryStatus.FAILED.value]
     known_alerts = sum(1 for a in alerts if a["grouped_annotation"] is not None)
-    # All counters are delivery rows; pending is kept separate from a rule that does not notify.
+    # Counted per channel, but for "not notified": alerts that went to none. Pending is kept separate from those.
     rule_stats: dict[str, dict[str, Any]] = {}
     for rule in settings.alerts.rules:
         if rule.type == "lateral":
@@ -134,12 +135,15 @@ def detection_content(inp: BuildInput, base: AppContext | None = None) -> Report
         info["fired"] += 1
         info["severity"][str(alert["severity"])] += 1
         info["known"] += int(alert["grouped_annotation"] is not None)
+        kept = 0
         for delivery in deliveries_by_alert[int(alert["id"])]:
             status = str(delivery["status"])
-            if status in info:
+            if status in _DELIVERY_NOT_NOTIFIED:
+                kept += 1
+            elif status in info:
                 info[status] += 1
-            elif status in _DELIVERY_NOT_NOTIFIED:
-                info["not_notified"] += 1
+        # one that went to a channel was notified, whichever others it was too minor for: counted when none had it
+        info["not_notified"] += int(kept > 0 and kept == len(deliveries_by_alert[int(alert["id"])]))
 
     by_kind_hosts: dict[str, set[str]] = defaultdict(set)
     host_kinds: dict[str, Counter[str]] = defaultdict(Counter)

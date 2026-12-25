@@ -39,6 +39,8 @@ READS = frozenset({
 # What of a request is recorded when it is not the settings it changes (those are compared, before and after). A name
 # not listed is not recorded: a field may hold a password.
 DETAILS: Mapping[str, tuple[str, ...]] = {
+    "alert_pauses.create": ("starts_at", "ends_at", "note", "keep_critical"), "alert_pauses.end": (),
+    "alert_pauses.update": ("starts_at", "ends_at", "note", "keep_critical"),
     "alert_rules.evaluate_now": (), "alert_rules.reset_state": (), "alerts.mark_known": ("scope", "reason"),
     "alerts.note_add": (), "auth.confirm": (), "auth.login": (), "auth.logout": (), "auth.password": (), "auth.username": (),
     "custom_reports.add_section": ("report_id", "name", "title"), "custom_reports.delete": (),
@@ -70,7 +72,7 @@ DOWNLOADS: Mapping[str, str] = {"reports.download": "reports.download", "reports
                                 "siem.export": "siem.dlq.export", "system_jobs.export_diagnostics": "diagnostics.export"}
 # The groups the page filters by, each by the first part of its actions' names.
 GROUPS: Mapping[str, tuple[str, ...]] = {
-    "sign_in": ("auth",), "alerts": ("alerts", "alert_rules", "hosts"), "pce_writes": ("quarantine", "fleet", "rule_schedules", "rhc"),
+    "sign_in": ("auth",), "alerts": ("alerts", "alert_rules", "alert_pauses", "hosts"), "pce_writes": ("quarantine", "fleet", "rule_schedules", "rhc"),
     "reports": ("reports", "report_schedules", "custom_reports"), "siem": ("siem",), "system": ("system", "rescue", "service", "backup", "diagnostics")}
 
 
@@ -118,6 +120,9 @@ OUTCOME_KEYS: Mapping[Outcome, str] = {"done": "op_outcome_done", "refused": "op
 
 # The i18n key of each action's name.
 ACTION_KEYS: Mapping[str, str] = {
+    "alert_pauses.create": "op_alert_pauses_create",
+    "alert_pauses.end": "op_alert_pauses_end",
+    "alert_pauses.update": "op_alert_pauses_update",
     "alert_rules.create": "op_alert_rules_create",
     "alert_rules.delete": "op_alert_rules_delete",
     "alert_rules.evaluate_now": "op_alert_rules_evaluate_now",

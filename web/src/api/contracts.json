@@ -1,5 +1,504 @@
 {
   "operations": {
+    "alert_pauses.create": {
+      "method": "POST",
+      "path": "/api/alert-pauses",
+      "request_schema": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "keep_critical": {
+            "title": "Keep Critical",
+            "type": "boolean"
+          },
+          "note": {
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "note",
+          "keep_critical"
+        ],
+        "title": "PauseWrite",
+        "type": "object"
+      },
+      "response_schema": {
+        "$defs": {
+          "PauseView": {
+            "properties": {
+              "created_by": {
+                "title": "Created By",
+                "type": "string"
+              },
+              "ended_by": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Ended By"
+              },
+              "ends_at": {
+                "format": "date-time",
+                "title": "Ends At",
+                "type": "string"
+              },
+              "held": {
+                "title": "Held",
+                "type": "integer"
+              },
+              "id": {
+                "title": "Id",
+                "type": "integer"
+              },
+              "keep_critical": {
+                "title": "Keep Critical",
+                "type": "boolean"
+              },
+              "note": {
+                "title": "Note",
+                "type": "string"
+              },
+              "starts_at": {
+                "format": "date-time",
+                "title": "Starts At",
+                "type": "string"
+              },
+              "version": {
+                "title": "Version",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "starts_at",
+              "ends_at",
+              "note",
+              "keep_critical",
+              "created_by",
+              "ended_by",
+              "held",
+              "version"
+            ],
+            "title": "PauseView",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "past": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Past",
+            "type": "array"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PauseView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upcoming": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Upcoming",
+            "type": "array"
+          }
+        },
+        "required": [
+          "running",
+          "upcoming",
+          "past"
+        ],
+        "title": "PausesView",
+        "type": "object"
+      }
+    },
+    "alert_pauses.end": {
+      "method": "POST",
+      "path": "/api/alert-pauses/<int:pause_id>/end",
+      "request_schema": {
+        "properties": {},
+        "title": "Empty",
+        "type": "object"
+      },
+      "response_schema": {
+        "$defs": {
+          "PauseView": {
+            "properties": {
+              "created_by": {
+                "title": "Created By",
+                "type": "string"
+              },
+              "ended_by": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Ended By"
+              },
+              "ends_at": {
+                "format": "date-time",
+                "title": "Ends At",
+                "type": "string"
+              },
+              "held": {
+                "title": "Held",
+                "type": "integer"
+              },
+              "id": {
+                "title": "Id",
+                "type": "integer"
+              },
+              "keep_critical": {
+                "title": "Keep Critical",
+                "type": "boolean"
+              },
+              "note": {
+                "title": "Note",
+                "type": "string"
+              },
+              "starts_at": {
+                "format": "date-time",
+                "title": "Starts At",
+                "type": "string"
+              },
+              "version": {
+                "title": "Version",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "starts_at",
+              "ends_at",
+              "note",
+              "keep_critical",
+              "created_by",
+              "ended_by",
+              "held",
+              "version"
+            ],
+            "title": "PauseView",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "past": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Past",
+            "type": "array"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PauseView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upcoming": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Upcoming",
+            "type": "array"
+          }
+        },
+        "required": [
+          "running",
+          "upcoming",
+          "past"
+        ],
+        "title": "PausesView",
+        "type": "object"
+      }
+    },
+    "alert_pauses.list": {
+      "method": "GET",
+      "path": "/api/alert-pauses",
+      "request_schema": null,
+      "response_schema": {
+        "$defs": {
+          "PauseView": {
+            "properties": {
+              "created_by": {
+                "title": "Created By",
+                "type": "string"
+              },
+              "ended_by": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Ended By"
+              },
+              "ends_at": {
+                "format": "date-time",
+                "title": "Ends At",
+                "type": "string"
+              },
+              "held": {
+                "title": "Held",
+                "type": "integer"
+              },
+              "id": {
+                "title": "Id",
+                "type": "integer"
+              },
+              "keep_critical": {
+                "title": "Keep Critical",
+                "type": "boolean"
+              },
+              "note": {
+                "title": "Note",
+                "type": "string"
+              },
+              "starts_at": {
+                "format": "date-time",
+                "title": "Starts At",
+                "type": "string"
+              },
+              "version": {
+                "title": "Version",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "starts_at",
+              "ends_at",
+              "note",
+              "keep_critical",
+              "created_by",
+              "ended_by",
+              "held",
+              "version"
+            ],
+            "title": "PauseView",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "past": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Past",
+            "type": "array"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PauseView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upcoming": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Upcoming",
+            "type": "array"
+          }
+        },
+        "required": [
+          "running",
+          "upcoming",
+          "past"
+        ],
+        "title": "PausesView",
+        "type": "object"
+      }
+    },
+    "alert_pauses.update": {
+      "method": "PUT",
+      "path": "/api/alert-pauses/<int:pause_id>",
+      "request_schema": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "keep_critical": {
+            "title": "Keep Critical",
+            "type": "boolean"
+          },
+          "note": {
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "note",
+          "keep_critical",
+          "version"
+        ],
+        "title": "PauseChange",
+        "type": "object"
+      },
+      "response_schema": {
+        "$defs": {
+          "PauseView": {
+            "properties": {
+              "created_by": {
+                "title": "Created By",
+                "type": "string"
+              },
+              "ended_by": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Ended By"
+              },
+              "ends_at": {
+                "format": "date-time",
+                "title": "Ends At",
+                "type": "string"
+              },
+              "held": {
+                "title": "Held",
+                "type": "integer"
+              },
+              "id": {
+                "title": "Id",
+                "type": "integer"
+              },
+              "keep_critical": {
+                "title": "Keep Critical",
+                "type": "boolean"
+              },
+              "note": {
+                "title": "Note",
+                "type": "string"
+              },
+              "starts_at": {
+                "format": "date-time",
+                "title": "Starts At",
+                "type": "string"
+              },
+              "version": {
+                "title": "Version",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "starts_at",
+              "ends_at",
+              "note",
+              "keep_critical",
+              "created_by",
+              "ended_by",
+              "held",
+              "version"
+            ],
+            "title": "PauseView",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "past": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Past",
+            "type": "array"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PauseView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upcoming": {
+            "items": {
+              "$ref": "#/$defs/PauseView"
+            },
+            "title": "Upcoming",
+            "type": "array"
+          }
+        },
+        "required": [
+          "running",
+          "upcoming",
+          "past"
+        ],
+        "title": "PausesView",
+        "type": "object"
+      }
+    },
     "alert_rules.condition_choices": {
       "method": "GET",
       "path": "/api/alert-rules/condition-choices",
@@ -13760,7 +14259,8 @@
               "about": {
                 "enum": [
                   "alert",
-                  "recovery"
+                  "recovery",
+                  "pause"
                 ],
                 "title": "About",
                 "type": "string"
@@ -14816,7 +15316,8 @@
               "about": {
                 "enum": [
                   "alert",
-                  "recovery"
+                  "recovery",
+                  "pause"
                 ],
                 "title": "About",
                 "type": "string"
@@ -15198,7 +15699,8 @@
               "about": {
                 "enum": [
                   "alert",
-                  "recovery"
+                  "recovery",
+                  "pause"
                 ],
                 "title": "About",
                 "type": "string"
@@ -40019,6 +40521,22 @@
             "title": "New Alerts",
             "type": "integer"
           },
+          "pause_keeps_critical": {
+            "title": "Pause Keeps Critical",
+            "type": "boolean"
+          },
+          "paused_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Until"
+          },
           "pce_configured": {
             "title": "Pce Configured",
             "type": "boolean"
@@ -40052,6 +40570,8 @@
           "write_key",
           "pce_configured",
           "channels_on",
+          "paused_until",
+          "pause_keeps_critical",
           "channels_failing",
           "channels_partial",
           "version",
@@ -41718,6 +42238,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "target_id": {
                 "title": "Target Id",
                 "type": "string"
@@ -41725,11 +42248,22 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "access_token",
               "target_id"
             ],
             "title": "LineInput",
             "type": "object"
+          },
+          "Severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
           },
           "SmtpInput": {
             "properties": {
@@ -41740,6 +42274,9 @@
               "host": {
                 "title": "Host",
                 "type": "string"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               },
               "password": {
                 "title": "Password",
@@ -41776,6 +42313,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "host",
               "port",
               "security",
@@ -41793,6 +42331,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "webhook_url": {
                 "title": "Webhook Url",
                 "type": "string"
@@ -41800,6 +42341,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "webhook_url"
             ],
             "title": "TeamsInput",
@@ -41818,10 +42360,14 @@
               "enabled": {
                 "title": "Enabled",
                 "type": "boolean"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               }
             },
             "required": [
               "enabled",
+              "min_severity",
               "bot_token",
               "chat_id"
             ],
@@ -41834,6 +42380,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "url": {
                 "title": "Url",
                 "type": "string"
@@ -41841,6 +42390,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "url"
             ],
             "title": "WebhookInput",
@@ -41931,6 +42481,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "target_id": {
                 "title": "Target Id",
                 "type": "string"
@@ -41938,11 +42491,22 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "access_token",
               "target_id"
             ],
             "title": "LineInput",
             "type": "object"
+          },
+          "Severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
           },
           "SmtpInput": {
             "properties": {
@@ -41953,6 +42517,9 @@
               "host": {
                 "title": "Host",
                 "type": "string"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               },
               "password": {
                 "title": "Password",
@@ -41989,6 +42556,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "host",
               "port",
               "security",
@@ -42006,6 +42574,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "webhook_url": {
                 "title": "Webhook Url",
                 "type": "string"
@@ -42013,6 +42584,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "webhook_url"
             ],
             "title": "TeamsInput",
@@ -42031,10 +42603,14 @@
               "enabled": {
                 "title": "Enabled",
                 "type": "boolean"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               }
             },
             "required": [
               "enabled",
+              "min_severity",
               "bot_token",
               "chat_id"
             ],
@@ -42047,6 +42623,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "url": {
                 "title": "Url",
                 "type": "string"
@@ -42054,6 +42633,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "url"
             ],
             "title": "WebhookInput",
@@ -42151,6 +42731,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "target_id": {
                 "title": "Target Id",
                 "type": "string"
@@ -42158,11 +42741,22 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "access_token",
               "target_id"
             ],
             "title": "LineInput",
             "type": "object"
+          },
+          "Severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
           },
           "SmtpInput": {
             "properties": {
@@ -42173,6 +42767,9 @@
               "host": {
                 "title": "Host",
                 "type": "string"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               },
               "password": {
                 "title": "Password",
@@ -42209,6 +42806,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "host",
               "port",
               "security",
@@ -42226,6 +42824,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "webhook_url": {
                 "title": "Webhook Url",
                 "type": "string"
@@ -42233,6 +42834,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "webhook_url"
             ],
             "title": "TeamsInput",
@@ -42251,10 +42853,14 @@
               "enabled": {
                 "title": "Enabled",
                 "type": "boolean"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               }
             },
             "required": [
               "enabled",
+              "min_severity",
               "bot_token",
               "chat_id"
             ],
@@ -42267,6 +42873,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "url": {
                 "title": "Url",
                 "type": "string"
@@ -42274,6 +42883,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "url"
             ],
             "title": "WebhookInput",
@@ -42398,6 +43008,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "target_id": {
                 "title": "Target Id",
                 "type": "string"
@@ -42405,11 +43018,22 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "access_token",
               "target_id"
             ],
             "title": "LineInput",
             "type": "object"
+          },
+          "Severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
           },
           "SmtpInput": {
             "properties": {
@@ -42420,6 +43044,9 @@
               "host": {
                 "title": "Host",
                 "type": "string"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               },
               "password": {
                 "title": "Password",
@@ -42456,6 +43083,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "host",
               "port",
               "security",
@@ -42473,6 +43101,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "webhook_url": {
                 "title": "Webhook Url",
                 "type": "string"
@@ -42480,6 +43111,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "webhook_url"
             ],
             "title": "TeamsInput",
@@ -42498,10 +43130,14 @@
               "enabled": {
                 "title": "Enabled",
                 "type": "boolean"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               }
             },
             "required": [
               "enabled",
+              "min_severity",
               "bot_token",
               "chat_id"
             ],
@@ -42514,6 +43150,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "url": {
                 "title": "Url",
                 "type": "string"
@@ -42521,6 +43160,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "url"
             ],
             "title": "WebhookInput",
@@ -42639,6 +43279,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "target_id": {
                 "title": "Target Id",
                 "type": "string"
@@ -42646,11 +43289,22 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "access_token",
               "target_id"
             ],
             "title": "LineInput",
             "type": "object"
+          },
+          "Severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
           },
           "SmtpInput": {
             "properties": {
@@ -42661,6 +43315,9 @@
               "host": {
                 "title": "Host",
                 "type": "string"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               },
               "password": {
                 "title": "Password",
@@ -42697,6 +43354,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "host",
               "port",
               "security",
@@ -42714,6 +43372,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "webhook_url": {
                 "title": "Webhook Url",
                 "type": "string"
@@ -42721,6 +43382,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "webhook_url"
             ],
             "title": "TeamsInput",
@@ -42739,10 +43401,14 @@
               "enabled": {
                 "title": "Enabled",
                 "type": "boolean"
+              },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
               }
             },
             "required": [
               "enabled",
+              "min_severity",
               "bot_token",
               "chat_id"
             ],
@@ -42755,6 +43421,9 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "min_severity": {
+                "$ref": "#/$defs/Severity"
+              },
               "url": {
                 "title": "Url",
                 "type": "string"
@@ -42762,6 +43431,7 @@
             },
             "required": [
               "enabled",
+              "min_severity",
               "url"
             ],
             "title": "WebhookInput",
@@ -53663,10 +54333,12 @@
       "ingest"
     ],
     "DeliveryStatus": [
+      "below_severity",
       "failed",
       "grouped",
       "no_channel",
       "not_notified",
+      "paused",
       "pending",
       "sent"
     ],

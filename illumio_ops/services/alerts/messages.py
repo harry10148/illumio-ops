@@ -7,6 +7,7 @@ import html
 import json
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
@@ -66,6 +67,32 @@ class AlertView:
     facts: Mapping[str, Any]
     confidence: Mapping[str, Any]
     over: Recovery | None = None  # this is not the alert but the word that what it reported is over
+    held: Held | None = None      # this is not the alert but what a maintenance window held back
+    released: bool = False        # held in a maintenance window, and still going on when that ended
+
+
+@dataclass(frozen=True)
+class Held:
+    """What a maintenance window held back on one channel, said once it is over."""
+    window: Recovery  # from when to when
+    note: str
+    severities: Mapping[Severity, int]
+    rules: Sequence[tuple[tuple[str, str | None, str], int]]  # (rule name, pack key, message key), the most frequent first
+    recovered: int    # of them, system alerts whose state was over again
+
+    @property
+    def total(self) -> int:
+        return sum(self.severities.values())
+
+
+def held_of(pause: sqlite3.Row, alerts: Sequence[sqlite3.Row]) -> Held:
+    # by the rule, not by what it said: one rule reads several detectors, each with its own sentence
+    rules = Counter(a["rule_id"] for a in alerts)
+    names = {a["rule_id"]: (a["rule_name"], a["pack_key"], a["message_key"]) for a in alerts}
+    return Held(window=Recovery(datetime.fromisoformat(pause["starts_at"]), datetime.fromisoformat(pause["ends_at"]), None),
+                note=pause["note"], severities=Counter(Severity(a["severity"]) for a in alerts),
+                rules=[(names[rule], n) for rule, n in rules.most_common()],
+                recovered=sum(a["recovered_at"] is not None for a in alerts))
 
 
 def recovery_of(row: sqlite3.Row) -> Recovery | None:
@@ -311,6 +338,27 @@ def _what_recovered(v: AlertView, over: Recovery, lang: Language, zone: Zone) ->
     return translate(lang, "alert_recovered_of", {"what": what, "text": said}) if what else said
 
 
+HELD_RULES = 3  # rules named in the word about a maintenance window; the others are counted
+
+
+def held_text(held: Held, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
+    """From when to when, how many of each severity, and which rules raised the most."""
+    between = translate(lang, "list_separator")
+    levels = between.join(translate(lang, "alerts_level_count", {"level": translate(lang, SEVERITY_KEYS[s]), "n": str(n)})
+                          for s in reversed(list(SEVERITY_KEYS)) if (n := held.severities.get(s)))
+    named = [translate(lang, "alert_held_rule", {"rule": rule_words(name, pack, key, lang), "n": str(n)})
+             for (name, pack, key), n in held.rules[:HELD_RULES]]
+    if rest := sum(n for _, n in held.rules[HELD_RULES:]):
+        named.append(translate(lang, "alert_held_rest", {"n": str(rest)}))
+    said = [recovery_text(held.window, lang, zone), translate(lang, "alert_held_levels", {"levels": levels}),
+            translate(lang, "alert_held_rules", {"rules": between.join(named)})]
+    if held.recovered:
+        said.append(translate(lang, "alert_held_recovered", {"n": str(held.recovered)}))
+    if held.note:
+        said.append(translate(lang, "alert_held_note", {"note": held.note}))
+    return " ".join(said)
+
+
 def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
     """The alert's one sentence: its message with the facts and parameters filled in (and a tampering alert's
     reading after it). zone: display_zone, for the times in it."""
@@ -347,6 +395,8 @@ def alert_url(base: str, alert_id: int | None = None) -> str | None:
 def caveats(v: AlertView, lang: Language) -> list[str]:
     """What the reader must weigh (anti-goal 8): late data, a gap in the window, partial field coverage."""
     out = []
+    if v.released:
+        out.append(translate(lang, "alert_msg_released"))
     if v.late:
         out.append(translate(lang, "alert_msg_late"))
     c = v.confidence
@@ -373,6 +423,9 @@ def _parts(v: AlertView, lang: Language, tz: tzinfo | None, label: str | None) -
     if v.over is not None:
         return _Parts(severity=translate(lang, "alert_recovered_label"), title=rule_title(v, lang),
                       summary=_what_recovered(v, v.over, lang, (tz, label)), when="", caveats=[], steps=[])
+    if v.held is not None:
+        return _Parts(severity=translate(lang, "alert_held_label"), title=translate(lang, "alert_held_title", {"n": str(v.held.total)}),
+                      summary=held_text(v.held, lang, (tz, label)), when="", caveats=[], steps=[])
     return _Parts(severity=translate(lang, SEVERITY_KEYS[v.severity]), title=rule_title(v, lang),
                   summary=summary(v, lang, (tz, label)), when=_when(v.fired_at, tz, label), caveats=caveats(v, lang),
                   steps=next_steps(v, lang))
@@ -392,14 +445,15 @@ def _mail_html(subj: str, alerts: Sequence[AlertView], lang: Language, tz: tzinf
     cards = []
     for v in alerts:
         p = _parts(v, lang, tz, label)
-        border = t["tone-ok-border" if v.over is not None else SEVERITY_BORDER.get(v.severity, "tone-neutral-border")]
+        border = t["tone-ok-border" if v.over is not None else "tone-neutral-border" if v.held is not None
+                   else SEVERITY_BORDER.get(v.severity, "tone-neutral-border")]
         meta = " · ".join(x for x in (p.when, *p.caveats) if x)
         steps = "".join(f'<div style="color:{t["text-2"]};margin-top:4px">→ {e(s)}</div>' for s in p.steps)
-        if url := alert_url(gui_base, v.id):
+        if url := alert_url(gui_base, _opens(v)):
             steps += (f'<div style="margin-top:6px"><a style="color:{t["accent-fg"]}" href="{e(url)}">'
-                      f'{e(translate(lang, "alert_msg_open"))}</a></div>')
+                      f'{e(translate(lang, "alert_msg_open" if v.held is None else "alert_msg_open_list"))}</a></div>')
         cards.append(
-            f'<div data-severity="{e("recovered" if v.over is not None else v.severity.value)}" style="border-left:4px solid {border};'
+            f'<div data-severity="{e(_status(v) if _aside(v) else v.severity.value)}" style="border-left:4px solid {border};'
             f'background:{t["surface-2"]};padding:8px 12px;margin:8px 0">'
             f'<div style="color:{t["text-1"]};font-weight:600">[{e(p.severity)}] {e(p.title)}</div>'
             f'<div style="color:{t["text-1"]};margin-top:2px">{e(p.summary)}</div>'
@@ -414,12 +468,26 @@ def _mail_html(subj: str, alerts: Sequence[AlertView], lang: Language, tz: tzinf
     return f'<!DOCTYPE html><html lang="{lang_attr}"><head><meta charset="utf-8"></head><body>{body}</body></html>'
 
 
+def _aside(v: AlertView) -> bool:
+    """Not an alert itself: the word that one is over, or what a maintenance window held back."""
+    return v.over is not None or v.held is not None
+
+
+def _status(v: AlertView) -> str:
+    return "recovered" if v.over is not None else "held" if v.held is not None else "firing"
+
+
+def _opens(v: AlertView) -> int | None:
+    """The alert a link about it opens; None (the alerts page) for what is about several."""
+    return v.id if v.held is None else None
+
+
 def subject(alerts: Sequence[AlertView], lang: Language) -> str:
-    # what is over names the message only when there is nothing else in it
-    top = max(alerts, key=lambda a: (a.over is None, list(SEVERITY_KEYS).index(a.severity)))
-    sev = translate(lang, SEVERITY_KEYS[top.severity] if top.over is None else "alert_recovered_label").upper()
+    # what is over, or was held back, names the message only when there is no alert in it
+    top = max(alerts, key=lambda a: (not _aside(a), a.held is not None, list(SEVERITY_KEYS).index(a.severity)))
+    p = _parts(top, lang, None, None)
     more = f" (+{len(alerts) - 1})" if len(alerts) > 1 else ""
-    return f"[illumio-ops] {sev} {rule_title(top, lang)}{more}"
+    return f"[illumio-ops] {p.severity.upper()} {p.title}{more}"
 
 
 def _fit(lines: list[str], limit: int, lang: Language, *, escape: bool) -> str:
@@ -452,9 +520,19 @@ def _fit(lines: list[str], limit: int, lang: Language, *, escape: bool) -> str:
 
 
 def _with_steps(line: str, v: AlertView, lang: Language, url: str | None = None) -> str:
-    steps = [] if v.over is not None else next_steps(v, lang)
+    steps = [] if _aside(v) else next_steps(v, lang)
     return "\n".join([line, *(f"→ {s}" for s in steps),
                       *([translate(lang, "alert_msg_open_url", {"url": url})] if url else [])])
+
+
+def _held_payload(v: AlertView, held: Held, lang: Language, zone: Zone, gui_base: str) -> dict[str, Any]:
+    """The webhook's entry for what a maintenance window held back: the same keys as an alert's, no alert's id."""
+    p = _parts(v, lang, *zone)
+    return {"id": None, "rule": p.title, "severity": v.severity.value, "subject": None, "status": _status(v),
+            "fired_at": held.window.ended.isoformat(), "late": False, "summary": p.summary,
+            "facts": {"held": held.total, "from": held.window.began.isoformat(), "to": held.window.ended.isoformat(),
+                      "severities": {s.value: n for s, n in held.severities.items()}},
+            "caveats": [], "next_steps": [], "url": alert_url(gui_base)}
 
 
 def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language, tz: tzinfo | None,
@@ -463,7 +541,7 @@ def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language,
     where there is no room for a link each, the message says it once."""
     subj = subject(alerts, lang)
     # the message's one link: the alert it is about, or the alerts page when it is about several
-    link = alert_url(gui_base, alerts[0].id if len(alerts) == 1 else None)
+    link = alert_url(gui_base, _opens(alerts[0]) if len(alerts) == 1 else None)
     lines = [_line(a, lang, tz, tz_label) for a in alerts]
     if channel in LIMITS:
         # Short channels carry the next steps only for a message about one alert; with several, room goes to them.
@@ -491,26 +569,27 @@ def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language,
         for a in shown:
             items.append({"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": _line(a, lang, tz, tz_label)}]})
             items += [{"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": f"→ {step}", "isSubtle": True}]}
-                      for step in ([] if a.over is not None else next_steps(a, lang))]
+                      for step in ([] if _aside(a) else next_steps(a, lang))]
         if more:
             items.append({"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": more, "isSubtle": True}]})
         actions = {"actions": [{"type": "Action.OpenUrl", "url": link, "title": translate(
-            lang, "alert_msg_open" if len(alerts) == 1 else "alert_msg_open_list")}]} if link else {}
+            lang, "alert_msg_open" if len(alerts) == 1 and alerts[0].held is None else "alert_msg_open_list")}]} if link else {}
         card = {"type": "message", "attachments": [{
             "contentType": "application/vnd.microsoft.card.adaptive",
             "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
                         "version": "1.4", "body": items, **actions}}]}
         return Rendered(subject=subj, text="\n".join(lines[:cap]), html=None, card=card, payload=None)
     if channel is ChannelKind.SMTP:
-        plain = "\n".join([subj, "", *(_with_steps(line, a, lang, alert_url(gui_base, a.id))
+        plain = "\n".join([subj, "", *(_with_steps(line, a, lang, alert_url(gui_base, _opens(a)))
                                        for line, a in zip(lines[:cap], shown, strict=True)),
                            *([more] if more else []),
                            *([translate(lang, "alert_msg_console", {"url": console_url})] if console_url else [])])
         page = _mail_html(subj, shown, lang, tz, tz_label, more, console_url, gui_base)
         return Rendered(subject=subj, text=plain, html=page, card=None, payload=None)
     payload = {"subject": subj, "truncated": rest, "alerts": [
+        _held_payload(a, a.held, lang, (tz, tz_label), gui_base) if a.held is not None else
         {"id": a.id, "rule": rule_title(a, lang), "severity": a.severity.value, "subject": a.subject_key,
-         "status": "firing" if a.over is None else "recovered",
+         "status": _status(a),
          "fired_at": a.fired_at.isoformat(), "late": a.late,
          "summary": summary(a, lang, (tz, tz_label)) if a.over is None else _what_recovered(a, a.over, lang, (tz, tz_label)),
          "facts": dict(a.facts), "caveats": caveats(a, lang), "next_steps": [] if a.over is not None else next_steps(a, lang),

@@ -19,6 +19,7 @@ TABLE_OWNERS: dict[str, str] = {
     "alert_rule_status": "illumio_ops.store.alerts",
     "alert_eval_state": "illumio_ops.store.alerts",
     "channel_state": "illumio_ops.store.alerts",
+    "notification_pauses": "illumio_ops.store.pauses",
     "reports": "illumio_ops.store.reports",
     "report_schedule_state": "illumio_ops.store.reports",
     "report_kpi_history": "illumio_ops.store.reports",

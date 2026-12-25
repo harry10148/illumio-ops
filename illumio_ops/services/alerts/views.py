@@ -64,7 +64,8 @@ class DeliveryView(BaseModel):
     attempts: int
     last_error: str | None
     sent_at: datetime | None
-    about: Literal["alert", "recovery"]  # recovery: the word that what the alert reported is over
+    # recovery: the word that what the alert reported is over; pause: the summary of a maintenance window (on the last it held)
+    about: Literal["alert", "recovery", "pause"]
 
 
 class AlertDevice(BaseModel):

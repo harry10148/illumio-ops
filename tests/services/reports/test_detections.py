@@ -69,6 +69,27 @@ def _alert(ctx, at, detector, *, status, error=None, known=False):
     return alert_id
 
 
+def test_an_alert_too_minor_for_one_channel_is_not_counted_as_not_notified_when_another_had_it(tmp_path):
+    """6.32.0: "not notified" counts alerts no channel had; the summary of a maintenance window is no alert's delivery."""
+    ctx = configured_ctx(tmp_path)
+    _host_inventory(ctx)
+    at = START + timedelta(days=1)
+    ids = [_alert(ctx, at, "fanout", status=None) for _ in range(3)]
+    with ctx.db() as conn:
+        def more(alert, channel, status, about="alert"):
+            conn.execute("INSERT INTO alert_deliveries (alert_id, channel, status, attempts, about) VALUES (?, ?, ?, 0, ?)",
+                         (alert, channel, status, about))
+        conn.execute("UPDATE alert_deliveries SET status = 'below_severity'")
+        more(ids[0], "smtp", "sent")            # LINE takes only more severe ones, the mail had it
+        more(ids[1], "smtp", "below_severity")  # neither
+        conn.execute("UPDATE alert_deliveries SET status = 'paused' WHERE alert_id = ?", (ids[2],))
+        more(ids[2], "line", "sent", "pause")   # held; its window's summary went out
+        conn.commit()
+    history = _table(detections.detection_content(_input(ctx), ctx), "Detection rules in the period")
+    row = next(row for row in history.rows if row[0].startswith("Fanout rule"))
+    assert row[1] == 3 and row[-5:] == (0, 1, 0, 2, 0)  # known, sent, failed, not notified, pending
+
+
 def _table(doc, title_key):
     return next(b for section in doc.sections for b in section.blocks
                 if isinstance(b, TableBlock) and b.title == title_key)

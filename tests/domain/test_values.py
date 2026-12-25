@@ -90,6 +90,7 @@ def test_alert_value_domains():
     assert d["SystemCheck"] == ["certificate_expiring", "channel_failing", "collection_failing", "data_loss", "disk_low", "job_failing", "pce_health", "report_failing",
                        "siem_backlog"]
     assert d["ThresholdType"] == ["count", "immediate"]
-    assert set(d["DeliveryStatus"]) == {"pending", "sent", "failed", "not_notified", "grouped", "no_channel"}
+    assert set(d["DeliveryStatus"]) == {"pending", "sent", "failed", "not_notified", "grouped", "no_channel",
+                                        "below_severity", "paused"}
     assert [alert_severity_of_event(s) for s in ("err", "error", "warning", "info", None, "odd")] == [
         Severity.HIGH, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.MEDIUM, Severity.MEDIUM]

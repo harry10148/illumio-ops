@@ -158,7 +158,7 @@ def test_old_alerts_json_channel_shape(tmp_path):
     assert rules is None and channels == legacy
     raw = {"rules": [rule()], "alerts": {"active": []}}
     section, items = migrate_alerts(raw, rules, channels)
-    assert section["channels"]["line"] == {"enabled": True, "access_token": "T", "target_id": "U1"}
+    assert section["channels"]["line"] == {"enabled": True, "min_severity": "low", "access_token": "T", "target_id": "U1"}
     assert len([r for r in section["rules"] if r["name"] == "r"]) == 1  # from config.json "rules"
     assert any(i.source == "alerts.json.line_token" and i.reason_key == "migrate_alias_key" for i in items)
 

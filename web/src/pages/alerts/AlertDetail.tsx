@@ -314,6 +314,7 @@ export function AlertDetail() {
             <li key={`${x.about}|${x.channel}`} data-delivery={x.status} data-about={x.about}>
               <span className="badge" data-tone={DELIVERY_TONES[x.status]}>{deliveryText(x)}</span>
               {x.about === "recovery" && <span className="hint"> {t("alert_delivery_recovery")}</span>}
+              {x.about === "pause" && <span className="hint"> {t("alert_delivery_pause")}</span>}
               {x.attempts > 0 && <span className="hint"> {t("delivery_attempts", { n: String(x.attempts) })}</span>}
               {x.last_error && <span className="hint" data-role="delivery-error"> {x.status === "sent" ? t("delivery_not_reached", { who: x.last_error }) : x.last_error}</span>}
             </li>

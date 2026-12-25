@@ -18,7 +18,7 @@ from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid
 from urllib.parse import urlsplit
 
-from illumio_ops.domain.values import ChannelKind
+from illumio_ops.domain.values import SEVERITY_ORDER, ChannelKind, Severity
 from illumio_ops.services.alerts.messages import Rendered
 from illumio_ops.settings.schema import AlertChannels, SmtpChannel
 from illumio_ops.settings.secrets import CredentialsRequired
@@ -43,6 +43,12 @@ def enabled_channels(cfg: AlertChannels) -> list[str]:
     on = {"smtp": cfg.smtp.enabled, "line": cfg.line.enabled, "telegram": cfg.telegram.enabled,
           "teams": cfg.teams.enabled, "webhook": cfg.webhook.enabled}
     return [name for name, enabled in on.items() if enabled]
+
+
+def takes(cfg: AlertChannels, channel: str, severity: Severity) -> bool:
+    """Whether alerts this severe go to the channel (its own lowest severity)."""
+    floor: Severity = getattr(cfg, channel).min_severity
+    return SEVERITY_ORDER.index(severity) >= SEVERITY_ORDER.index(floor)
 
 
 def _secrets(cfg: AlertChannels) -> list[str]:

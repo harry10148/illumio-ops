@@ -8,7 +8,7 @@ from typing import Any, Literal
 from flask import Blueprint
 from pydantic import BaseModel, ValidationError
 
-from illumio_ops.domain.values import ChannelKind
+from illumio_ops.domain.values import ChannelKind, Severity
 from illumio_ops.services.alerts.channels import merge_channels
 from illumio_ops.services.alerts.dispatch import send_test
 from illumio_ops.settings.schema import AlertChannels
@@ -20,8 +20,12 @@ from illumio_ops.web.contract import ApiFailure, api_route, invalid, operation
 
 # The page's copy of AlertChannels: the same fields as plain values, because a masked URL is not a URL. What is
 # saved or sent is validated as AlertChannels after the secrets are merged back in.
-class SmtpInput(BaseModel):
+class _ChannelInput(BaseModel):
     enabled: bool
+    min_severity: Severity  # alerts less severe are not sent to it (low: all are)
+
+
+class SmtpInput(_ChannelInput):
     host: str
     port: int
     security: Literal["none", "starttls", "tls"]
@@ -31,25 +35,21 @@ class SmtpInput(BaseModel):
     recipients: list[str]
 
 
-class LineInput(BaseModel):
-    enabled: bool
+class LineInput(_ChannelInput):
     access_token: str
     target_id: str
 
 
-class TelegramInput(BaseModel):
-    enabled: bool
+class TelegramInput(_ChannelInput):
     bot_token: str
     chat_id: str
 
 
-class TeamsInput(BaseModel):
-    enabled: bool
+class TeamsInput(_ChannelInput):
     webhook_url: str
 
 
-class WebhookInput(BaseModel):
-    enabled: bool
+class WebhookInput(_ChannelInput):
     url: str
 
 

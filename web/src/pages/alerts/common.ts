@@ -6,6 +6,15 @@ import { t } from "../../i18n";
 export const SEVERITY_KEYS: Record<string, string> = {
   low: "severity_low", medium: "severity_medium", high: "severity_high", critical: "severity_critical",
 };
+export const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+
+/** Which alerts go to a channel whose own lowest severity is this. */
+export function channelTakes(severity: string): string {
+  if (severity === "low") return t("rule_notify_from_all");
+  const level = word(SEVERITY_KEYS, severity);
+  return severity === "critical" ? t("channel_from_only", { level }) : t("channel_from_and_up", { level });
+}
+
 export const SEVERITY_TONES: Record<string, Tone> = { low: "low", medium: "med", high: "high", critical: "crit" };
 export const TYPE_KEYS: Record<string, string> = {
   event: "alert_type_event", traffic: "alert_type_traffic", bandwidth: "alert_type_bandwidth",
@@ -14,9 +23,11 @@ export const TYPE_KEYS: Record<string, string> = {
 export const DELIVERY_KEYS: Record<string, string> = {
   pending: "delivery_pending", sent: "delivery_sent", failed: "delivery_failed",
   not_notified: "delivery_not_notified", grouped: "delivery_grouped", no_channel: "delivery_no_channel",
+  below_severity: "delivery_below_severity", paused: "delivery_paused",
 };
 export const DELIVERY_TONES: Record<string, Tone> = {
   pending: "info", sent: "ok", failed: "crit", not_notified: "neutral", grouped: "neutral", no_channel: "warn",
+  below_severity: "neutral", paused: "neutral",
 };
 export const CHANNEL_KEYS: Record<string, string> = {
   smtp: "channel_smtp", line: "channel_line", telegram: "channel_telegram", teams: "channel_teams",
@@ -68,4 +79,10 @@ export function word(keys: Record<string, string>, value: string): string {
 export function deliveryText(d: DeliveryView): string {
   const channel = d.channel === "-" ? "" : `${word(CHANNEL_KEYS, d.channel)}: `;
   return `${channel}${word(DELIVERY_KEYS, d.status)}`;
+}
+
+/** A channel by its name, with which alerts it takes when that is not all of them. */
+export function channelWord(channel: string, minSeverity: string): string {
+  const name = word(CHANNEL_KEYS, channel);
+  return minSeverity === "low" ? name : t("channel_word_from", { channel: name, which: channelTakes(minSeverity) });
 }

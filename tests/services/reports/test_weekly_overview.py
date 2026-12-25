@@ -556,7 +556,8 @@ def test_the_alerts_are_counted_as_alerts_and_how_many_went_out_is_said_beside_t
         conn.commit()
     k = _kpi(_build(ctx), "new_alerts")
     assert (k.label, k.value) == ("Alerts this period", 3)
-    assert k.note.startswith("Notifications went out for 1; 1 was only recorded; 1 waits, failed or had no channel.")
+    assert k.note.startswith("Notifications went out for 1; 1 was only recorded; 1 was not sent (waiting, failed, "
+                             "no channel, in a maintenance window, or below the channel's lowest severity).")
     with ctx.db() as conn:
         conn.execute("UPDATE alerts SET notify = 0 WHERE id = ?", (ids[2],))
         conn.commit()

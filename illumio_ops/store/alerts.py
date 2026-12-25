@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -36,9 +36,11 @@ def evidence_json(trigger: Trigger) -> str | None:
 
 
 def insert_alert(conn: sqlite3.Connection, *, pce_url: str, org_id: str, rule_name: str, pack_key: str | None,
-                 trigger: Trigger, at: datetime, channels: Sequence[str], hold: DeliveryStatus | None) -> int:
+                 trigger: Trigger, at: datetime, channels: Sequence[str], hold: DeliveryStatus | None,
+                 kept: Mapping[str, DeliveryStatus] | None = None, pause_id: int | None = None) -> int:
     """One alert and its delivery rows: a pending row per channel; with hold (not_notified, grouped) one row
     saying so; with no channel enabled one no_channel row. An alert is never stored without a delivery row.
+    kept: the channels it does not go to now, with why; pause_id: the maintenance window that holds it on the paused ones.
     The caller commits (the evaluation records a batch's alerts, rule states and watermark together)."""
     # Above every id ever used (alert_id_floor): the SIEM reads alerts after the last id it sent, so a deleted newest
     # alert's id is never given again (0012).
@@ -54,26 +56,38 @@ def insert_alert(conn: sqlite3.Connection, *, pce_url: str, org_id: str, rule_na
          json.dumps(asdict(trigger.confidence), default=str), trigger.devices_more, int(trigger.ongoing)))
     alert_id = int(cur.lastrowid or 0)
     _write_devices(conn, alert_id, trigger.devices)
-    rows: list[tuple[int, str, str, int, str | None]]
+    kept = kept or {}
+    rows: list[tuple[int, str, str, int, str | None, int | None]]
     if hold is not None:
-        rows = [(alert_id, NOT_SENT, hold.value, 0, None)]
+        rows = [(alert_id, NOT_SENT, hold.value, 0, None, None)]
     elif not channels:
-        rows = [(alert_id, NOT_SENT, DeliveryStatus.NO_CHANNEL.value, 0, None)]
+        rows = [(alert_id, NOT_SENT, DeliveryStatus.NO_CHANNEL.value, 0, None, None)]
     else:
-        rows = [(alert_id, c, DeliveryStatus.PENDING.value, 0, _t(at)) for c in channels]
-    conn.executemany("INSERT INTO alert_deliveries (alert_id, channel, status, attempts, next_attempt_at) "
-                     "VALUES (?, ?, ?, ?, ?)", rows)
+        rows = [(alert_id, c, kept[c].value, 0, None, pause_id if kept[c] is DeliveryStatus.PAUSED else None) if c in kept
+                else (alert_id, c, DeliveryStatus.PENDING.value, 0, _t(at), None) for c in channels]
+    conn.executemany("INSERT INTO alert_deliveries (alert_id, channel, status, attempts, next_attempt_at, pause_id) "
+                     "VALUES (?, ?, ?, ?, ?, ?)", rows)
     return alert_id
 
 
 def ongoing_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str) -> list[sqlite3.Row]:
-    """The system alerts whose state was still going on when it was last looked at, oldest first. told: somebody was
-    told of it, or a channel is still to be tried again."""
+    """The system alerts whose state was still going on when it was last looked at, oldest first."""
     return conn.execute(
-        "SELECT id, rule_id, subject_key, fired_at, params_json, EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.alert_id = "
-        "alerts.id AND d.about = 'alert' AND d.status IN (?, ?)) AS told FROM alerts WHERE ongoing = 1 AND pce_url = ? "
-        "AND org_id = ? ORDER BY id",
-        (DeliveryStatus.SENT.value, DeliveryStatus.PENDING.value, pce_url, org_id)).fetchall()
+        "SELECT id, rule_id, subject_key, fired_at, params_json FROM alerts WHERE ongoing = 1 AND pce_url = ? AND org_id = ? "
+        "ORDER BY id", (pce_url, org_id)).fetchall()
+
+
+def reach(conn: sqlite3.Connection, alert_ids: Sequence[int]) -> tuple[set[str], set[str]]:
+    """(the channels told of any of these alerts, or still to be tried again; those a maintenance window holds one of
+    them back on, to send it when it ends)."""
+    marks = ",".join("?" * len(alert_ids))
+    told = {str(r[0]) for r in conn.execute(
+        f"SELECT DISTINCT channel FROM alert_deliveries WHERE alert_id IN ({marks}) AND about = 'alert' AND status IN (?, ?)",
+        [*alert_ids, DeliveryStatus.SENT.value, DeliveryStatus.PENDING.value])}
+    held = {str(r[0]) for r in conn.execute(
+        f"SELECT DISTINCT channel FROM alert_deliveries WHERE alert_id IN ({marks}) AND status = ? AND pause_id IN "
+        "(SELECT id FROM notification_pauses WHERE settled_at IS NULL)", [*alert_ids, DeliveryStatus.PAUSED.value])}
+    return told, held
 
 
 def end_ongoing(conn: sqlite3.Connection, ended: Sequence[sqlite3.Row], over: Recovery | None, at: datetime) -> None:
@@ -312,7 +326,7 @@ def notified_counts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, sinc
     the rules only record). The others wait, failed or had no channel to go to."""
     where, params = _where(pce_url=pce_url, org_id=org_id, since=since, until=until)
     row = conn.execute("SELECT COALESCE(SUM(EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.alert_id = alerts.id "
-                       "AND d.status = 'sent')), 0), COALESCE(SUM(notify = 0), 0) "
+                       "AND d.status = 'sent' AND d.about = 'alert')), 0), COALESCE(SUM(notify = 0), 0) "
                        f"FROM alerts WHERE {where}", params).fetchone()
     return int(row[0]), int(row[1])
 
@@ -613,6 +627,61 @@ def mark_deliveries(conn: sqlite3.Connection, ids: Sequence[int], *, status: Del
                       _t(sent_at) if sent_at else None, error, *ids])
 
 
+def release_held(conn: sqlite3.Connection, pause_id: int, at: datetime) -> int:
+    """A maintenance window is over: what a system alert it held reported and still goes on is sent now, once for each
+    state and channel however often it was said again meanwhile, and not where an alert after the window already says it
+    (the caller commits). The earlier alerts of that state are not counted among what was held: they leave the window. One
+    that ended and began again was two."""
+    released = conn.execute(
+        "UPDATE alert_deliveries SET status = ?, next_attempt_at = ? WHERE id IN (SELECT g.delivery FROM ("
+        "SELECT MAX(d.id) AS delivery, MAX(a.id) AS alert, a.pce_url, a.org_id, a.rule_id, a.subject_key, d.channel "
+        "FROM alert_deliveries d JOIN alerts a ON a.id = d.alert_id WHERE d.pause_id = ? AND d.status = ? AND a.ongoing = 1 "
+        "GROUP BY a.pce_url, a.org_id, a.rule_id, a.subject_key, d.channel) g WHERE NOT EXISTS (SELECT 1 FROM alerts later "
+        "JOIN alert_deliveries l ON l.alert_id = later.id WHERE later.ongoing = 1 AND later.id > g.alert AND later.pce_url = g.pce_url "
+        "AND later.org_id = g.org_id AND later.rule_id = g.rule_id AND later.subject_key = g.subject_key AND l.channel = g.channel "
+        "AND l.about = 'alert' AND l.status IN ('pending', 'sent')))",
+        (DeliveryStatus.PENDING.value, _t(at), pause_id, DeliveryStatus.PAUSED.value)).rowcount
+    conn.execute("UPDATE alert_deliveries SET pause_id = NULL WHERE pause_id = ? AND status = ? AND alert_id IN "
+                 "(SELECT id FROM alerts WHERE ongoing = 1)", (pause_id, DeliveryStatus.PAUSED.value))
+    return released
+
+
+# What a window held and nobody was sent.
+_HELD = ("FROM alert_deliveries d JOIN alerts a ON a.id = d.alert_id WHERE d.pause_id = ? AND d.status = 'paused' "
+         "AND a.withdrawn_at IS NULL")
+
+
+def say_held(conn: sqlite3.Connection, pause_id: int, at: datetime) -> int:
+    """One message on each channel the window held alerts for, about what it held and did not release (the caller
+    commits). Alerts withdrawn since are not counted: one that held nothing else says nothing."""
+    return conn.execute(
+        "INSERT INTO alert_deliveries (alert_id, channel, status, attempts, next_attempt_at, about, pause_id) "
+        f"SELECT MAX(d.alert_id), d.channel, ?, 0, ?, 'pause', ? {_HELD} GROUP BY d.channel",
+        (DeliveryStatus.PENDING.value, _t(at), pause_id, pause_id)).rowcount
+
+
+def held(conn: sqlite3.Connection, pause_id: int, channel: str) -> list[sqlite3.Row]:
+    """The alerts a window held back on a channel and did not release, oldest first."""
+    return conn.execute("SELECT a.id, a.severity, a.rule_id, a.rule_name, a.pack_key, a.message_key, a.recovered_at "
+                        f"{_HELD} AND d.channel = ? ORDER BY a.id", (pause_id, channel)).fetchall()
+
+
+def forget_deliveries(conn: sqlite3.Connection, ids: Sequence[int]) -> None:
+    """Words about a window that have nothing left to say: every alert it held was withdrawn since."""
+    if ids:
+        with conn:
+            conn.execute(f"DELETE FROM alert_deliveries WHERE about = 'pause' AND id IN ({','.join('?' * len(ids))})", list(ids))
+
+
+def held_counts(conn: sqlite3.Connection, pause_ids: Sequence[int]) -> dict[int, int]:
+    """How many alerts each window held back on at least one channel, those it released included."""
+    if not pause_ids:
+        return {}
+    return {int(r[0]): int(r[1]) for r in conn.execute(
+        "SELECT pause_id, COUNT(DISTINCT alert_id) FROM alert_deliveries WHERE about = 'alert' AND pause_id IN "
+        f"({','.join('?' * len(pause_ids))}) GROUP BY pause_id", list(pause_ids))}
+
+
 def make_due(conn: sqlite3.Connection, channel: str, at: datetime) -> None:
     """The channel works again: what waits for its next attempt is tried with the next run."""
     with conn:
@@ -644,16 +713,21 @@ def channel_put_right(conn: sqlite3.Connection, channel: str, at: datetime, *, r
     make_due(conn, channel, at)
 
 
+# Not held in a maintenance window whose word is still to be sent: a window may be longer than alerts are kept.
+_SAID = ("id NOT IN (SELECT alert_id FROM alert_deliveries WHERE pause_id IN (SELECT id FROM notification_pauses WHERE settled_at "
+         "IS NULL UNION SELECT pause_id FROM alert_deliveries WHERE status = 'pending' AND pause_id IS NOT NULL))")
+
+
 def count_notified_alerts_before(conn: sqlite3.Connection, cutoff: datetime, *, pce_url: str, org_id: str,
                                 after_id: int) -> int:
     """Alerts the SIEM sends that delete_alerts_before would delete with an id above after_id (P7)."""
     return int(conn.execute("SELECT COUNT(*) FROM alerts WHERE id > ? AND notify = 1 AND pce_url = ? AND org_id = ? "
-                            "AND withdrawn_at IS NULL AND fired_at < ?", (after_id, pce_url, org_id, _t(cutoff))).fetchone()[0])
+                            f"AND withdrawn_at IS NULL AND fired_at < ? AND {_SAID}", (after_id, pce_url, org_id, _t(cutoff))).fetchone()[0])
 
 
 def delete_alerts_before(conn: sqlite3.Connection, cutoff: datetime) -> int:
     with conn:
-        return conn.execute("DELETE FROM alerts WHERE fired_at < ?", (_t(cutoff),)).rowcount
+        return conn.execute(f"DELETE FROM alerts WHERE fired_at < ? AND {_SAID}", (_t(cutoff),)).rowcount
 
 
 def row_params(row: sqlite3.Row) -> dict[str, Any]:

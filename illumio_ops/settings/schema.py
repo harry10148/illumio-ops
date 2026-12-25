@@ -36,12 +36,13 @@ from illumio_ops.domain.values import (
     PortClass,
     ReportFormat,
     ReportType,
+    Severity,
     SiemFormat,
     SiemSource,
     SiemTransport,
 )
 
-SCHEMA_VERSION: Literal[20] = 20
+SCHEMA_VERSION: Literal[21] = 21
 _BETWEEN_ADDRESSES = re.compile(r"[\s,;，；、]+")
 _UTC_OFFSET = re.compile(r"UTC([+-])(\d+)(?::([0-5]\d)|\.(\d+))?")
 
@@ -416,8 +417,14 @@ def _mail_addresses(v: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(out))
 
 
-class SmtpChannel(StrictModel):
+class _Channel(StrictModel):
+    """min_severity: alerts less severe than this are not sent to the channel (low: every one that is notified is). The
+    rule still decides whether an alert notifies at all."""
     enabled: bool
+    min_severity: Severity
+
+
+class SmtpChannel(_Channel):
     host: str
     port: int = Field(ge=1, le=65535)
     security: Literal["none", "starttls", "tls"]
@@ -437,8 +444,7 @@ class SmtpChannel(StrictModel):
         return self
 
 
-class LineChannel(StrictModel):
-    enabled: bool
+class LineChannel(_Channel):
     access_token: Secret
     target_id: str
 
@@ -448,8 +454,7 @@ class LineChannel(StrictModel):
         return self
 
 
-class TelegramChannel(StrictModel):
-    enabled: bool
+class TelegramChannel(_Channel):
     bot_token: Secret
     chat_id: str
 
@@ -459,8 +464,7 @@ class TelegramChannel(StrictModel):
         return self
 
 
-class TeamsChannel(StrictModel):
-    enabled: bool
+class TeamsChannel(_Channel):
     webhook_url: HttpsUrl
 
     @model_validator(mode="after")
@@ -469,8 +473,7 @@ class TeamsChannel(StrictModel):
         return self
 
 
-class WebhookChannel(StrictModel):
-    enabled: bool
+class WebhookChannel(_Channel):
     url: HttpsUrl
 
     @model_validator(mode="after")
@@ -668,7 +671,7 @@ class SiemSettings(StrictModel):
 
 
 class Settings(StrictModel):
-    schema_version: Literal[20]
+    schema_version: Literal[21]
     revision: int = Field(ge=0)
     pce: PceSettings
     web: WebSettings
@@ -688,12 +691,12 @@ def default_alerts(*, notify_new_defaults: bool) -> AlertSettings:
     """Every channel off, alert records kept 90 days, the best-practice pack (spec §6.5.2)."""
     return AlertSettings(
         channels=AlertChannels(
-            smtp=SmtpChannel(enabled=False, host="", port=25, security="none", username="", password="", sender="",
+            smtp=SmtpChannel(enabled=False, min_severity=Severity.LOW, host="", port=25, security="none", username="", password="", sender="",
                              recipients=()),
-            line=LineChannel(enabled=False, access_token="", target_id=""),
-            telegram=TelegramChannel(enabled=False, bot_token="", chat_id=""),
-            teams=TeamsChannel(enabled=False, webhook_url=""),
-            webhook=WebhookChannel(enabled=False, url=""),
+            line=LineChannel(enabled=False, min_severity=Severity.LOW, access_token="", target_id=""),
+            telegram=TelegramChannel(enabled=False, min_severity=Severity.LOW, bot_token="", chat_id=""),
+            teams=TeamsChannel(enabled=False, min_severity=Severity.LOW, webhook_url=""),
+            webhook=WebhookChannel(enabled=False, min_severity=Severity.LOW, url=""),
         ),
         rules=best_practice_rules(notify_new_defaults=notify_new_defaults),
         retention_days=90,

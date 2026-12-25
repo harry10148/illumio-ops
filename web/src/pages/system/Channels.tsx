@@ -14,6 +14,7 @@ import { useAct } from "../../shell/requests";
 import { ConflictNote, useSavedForm } from "../../shell/savedForm";
 import { notifyShellStatus } from "../../shell/status";
 import { splitList } from "../../typed";
+import { SEVERITIES, channelTakes } from "../alerts/common";
 import { afterSave } from "./afterSave";
 
 type Kind = keyof ChannelsInput;
@@ -209,6 +210,13 @@ export function Channels({ embedded = false }: { embedded?: boolean }) {
                     {secret && Boolean((view.channels[kind] as unknown as Record<string, unknown>)[field]) && <span className="hint">{t("channel_secret_hint")}</span>}
                   </label>
                 ))}
+                <label>
+                  {t("channel_from")}
+                  <select name={`${kind}_min_severity`} value={String(c.min_severity)} onChange={(e) => set(kind, "min_severity", e.target.value)}>
+                    {SEVERITIES.map((s) => <option key={s} value={s}>{channelTakes(s)}</option>)}
+                  </select>
+                  <span className="hint">{t("channel_from_hint")}</span>
+                </label>
                 {kind === "smtp" && (
                   <label>
                     {t("smtp_security")}

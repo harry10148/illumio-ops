@@ -9,14 +9,20 @@ from __future__ import annotations
 
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from loguru import logger
 from pydantic import BaseModel
 
-from illumio_ops.domain.values import ChannelKind, DeliveryStatus, Language, Severity
+from illumio_ops.domain.values import (
+    SEVERITY_ORDER,
+    ChannelKind,
+    DeliveryStatus,
+    Language,
+    Severity,
+)
 from illumio_ops.services.alerts.channels import (
     SendResult,
     enabled_channels,
@@ -25,15 +31,19 @@ from illumio_ops.services.alerts.channels import (
 )
 from illumio_ops.services.alerts.messages import (
     AlertView,
+    Held,
     alert_view,
     console_url,
     display_zone,
+    held_of,
     recovery_of,
     render,
 )
+from illumio_ops.services.alerts.pauses import settle_pauses
 from illumio_ops.services.context import AppContext
 from illumio_ops.settings.schema import AlertChannels
 from illumio_ops.store import alerts as store
+from illumio_ops.store import pauses
 
 DUE_LIMIT = 200
 BACKOFF = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))  # the last one repeats
@@ -46,12 +56,21 @@ CHANNEL_REST = timedelta(minutes=5)
 Item = tuple[int, int, int]  # delivery, alert, attempts so far
 
 
-def _said(delivery: sqlite3.Row, alert: sqlite3.Row) -> AlertView:
-    """What a delivery says: its alert, or that what the alert reported is over."""
+def _said(delivery: sqlite3.Row, alert: sqlite3.Row, held: Held | None) -> AlertView:
+    """What a delivery says: its alert, that what the alert reported is over, or what a maintenance window held back."""
     view = alert_view(alert)
-    if delivery["about"] != "recovery":
-        return view
-    return replace(view, over=recovery_of(alert))
+    if delivery["about"] == "recovery":
+        return replace(view, over=recovery_of(alert))
+    if held is not None:
+        return replace(view, held=held, severity=max(held.severities, key=SEVERITY_ORDER.index, default=view.severity))
+    return replace(view, released=delivery["pause_id"] is not None)
+
+
+def _news_since(delivery: sqlite3.Row, alert: sqlite3.Row, windows: Mapping[int, sqlite3.Row | None]) -> datetime:
+    window = windows.get(delivery["pause_id"])
+    if window is not None:
+        return datetime.fromisoformat(window["ends_at"])
+    return datetime.fromisoformat(alert["recovered_at" if delivery["about"] == "recovery" else "fired_at"])
 
 
 class DispatchRun(BaseModel):
@@ -64,14 +83,23 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
     at = (now or datetime.now(UTC)).astimezone(UTC)
     s = ctx.settings.current()
     enabled = set(enabled_channels(s.alerts.channels))
+    settle_pauses(ctx, now=at)
     with ctx.db() as conn:
         due = store.due_deliveries(conn, at, limit=DUE_LIMIT)
         states = store.channel_state(conn)
-        by_channel: dict[str, list[Item]] = defaultdict(list)
-        for d in due:
-            by_channel[d["channel"]].append((d["id"], d["alert_id"], d["attempts"]))
         rows = {r["id"]: r for r in store.alerts_by_id(conn, sorted({d["alert_id"] for d in due}))}
         about = {d["id"]: d for d in due}
+        windows = {p: pauses.get(conn, p) for p in {d["pause_id"] for d in due if d["pause_id"] is not None}}
+        held = {d["id"]: held_of(w, store.held(conn, d["pause_id"], d["channel"])) for d in due
+                if d["about"] == "pause" and (w := windows.get(d["pause_id"])) is not None}
+        nothing = {i for i, h in held.items() if not h.total}
+        store.forget_deliveries(conn, sorted(nothing))
+    by_channel: dict[str, list[Item]] = defaultdict(list)
+    for d in due:
+        if d["id"] not in nothing:
+            by_channel[d["channel"]].append((d["id"], d["alert_id"], d["attempts"]))
+    for items in by_channel.values():  # first, what a window held: a message with no room left leaves out the last ones
+        items.sort(key=lambda item: about[item[0]]["about"] != "pause")
     out = DispatchRun(sent=0, failed=0, waiting=0)
     lang, link = s.display.language, console_url(s.pce)
     tz, label = display_zone(s.display)
@@ -91,7 +119,7 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
 
         def attempt(some: Sequence[Item], kind: ChannelKind = kind) -> SendResult:
             try:
-                views = [_said(about[i], rows[a]) for i, a, _ in some]
+                views = [_said(about[i], rows[a], held.get(i)) for i, a, _ in some]
                 return send(kind, s.alerts.channels,
                             render(views, kind, lang=lang, tz=tz, tz_label=label, console_url=link,
                                    gui_base=s.reports.gui_external_url))
@@ -100,8 +128,8 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
                                   refused=True)
 
         # when each became something to say: a recovery is as old as the recovery, however long the trouble was
-        fired = {i: datetime.fromisoformat(rows[a]["recovered_at" if about[i]["about"] == "recovery" else "fired_at"])
-                 if a in rows else at for i, a, _ in items}
+        # and what a maintenance window held as old as the window's end, however long that was
+        fired = {i: _news_since(about[i], rows[a], windows) if a in rows else at for i, a, _ in items}
         result = attempt(items)
         if result.refused and len(items) > 1 and max(n for _, _, n in items) + 1 >= SPLIT_AFTER:
             sent, failed = _one_by_one(ctx, channel, items, attempt, fired, at, strikes)

@@ -67,6 +67,7 @@ function StatusLine({ status, unread }: { status: ShellStatus | null; unread: st
       <span data-tone={COLLECTION_TONES[status.collection]} className="nav-status-collection">
         {t(COLLECTION_KEYS[status.collection])}
       </span>
+      {status.paused_until && <Link className="nav-status-paused" data-role="shell-paused" to="/alert-rules?tab=channels">{t(status.pause_keeps_critical ? "shell_paused_keep" : "shell_paused", { end: shortTime(status.paused_until) })}</Link>}
     </div>
   );
 }

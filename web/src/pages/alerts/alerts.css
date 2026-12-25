@@ -6,3 +6,9 @@
   margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); background: var(--surface-0);
   color: var(--accent-text); border: 1px solid var(--line-control); border-radius: var(--radius-m); }
 .alerts-new-banner { display: flex; gap: var(--space-4); align-items: center; flex-wrap: wrap; }
+/* Maintenance windows (Pauses.tsx) */
+.pause-form { max-width: 44rem; }
+.pause-form input[type=datetime-local] { justify-self: start; width: 15em; max-width: 100%; }
+.pause-line { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.pause-list { list-style: none; margin: 0; padding: 0; }
+.pause-list > li + li { border-top: 1px solid var(--line); padding-top: var(--space-4); }

@@ -71,7 +71,8 @@ from illumio_ops.domain.values import (
     ThresholdType,
 )
 from illumio_ops.services.alerts import known
-from illumio_ops.services.alerts.channels import enabled_channels
+from illumio_ops.services.alerts.channels import enabled_channels, takes
+from illumio_ops.services.alerts.pauses import held_back, sends_through
 from illumio_ops.services.alerts.system import (
     GapMark,
     mark_reports_checked,
@@ -152,7 +153,8 @@ class _Recorder:
         self.ctx, self.now = ctx, now
         self.pce = (s.pce.url, s.pce.org_id)
         self.generation = ctx.flows().generation  # what was read is this flow database's
-        self.channels = enabled_channels(s.alerts.channels)
+        self.cfg = s.alerts.channels
+        self.channels = enabled_channels(self.cfg)
         self.fired = self.suppressed = 0
         self.pending: list[tuple[AlertRule, list[Trigger]]] = []
         self.seen: list[tuple[str, str, str]] = []  # (rule, detection fingerprint, its severity) evaluated
@@ -180,9 +182,11 @@ class _Recorder:
                         continue
                     hold = (DeliveryStatus.GROUPED if t.grouped_annotation is not None
                             else None if notifies(rule, t.severity) else DeliveryStatus.NOT_NOTIFIED)
+                    # after save_rule_state: the write lock is held, so a window's end is dealt with before this or after
+                    kept, pause_id = held_back(conn, self.cfg, self.channels, t.severity, self.now)
                     store.insert_alert(conn, pce_url=self.pce[0], org_id=self.pce[1], rule_name=rule.name,
                                        pack_key=rule.pack_key, trigger=t, at=self.now, channels=self.channels,
-                                       hold=hold)
+                                       hold=hold, kept=kept, pause_id=pause_id)
                     fired += 1
             for rule_id, fingerprint, severity in self.seen:
                 if (rule_id, fingerprint) not in held:  # a rise held back stays a rise until it is alerted
@@ -540,18 +544,30 @@ def evaluate_system(ctx: AppContext, *, now: datetime | None = None,
         return run
     # Only the run that evaluates data loss moves the gap watermark (a probe-only run must not skip gaps).
     watches_gaps = checks is None or SystemCheck.DATA_LOSS in checks
-    facts, gaps = system_facts(ctx, gaps=GapMark.read(mark), now=at,
-                               pce_told=any(r["told"] and _check_of(r) is SystemCheck.PCE_HEALTH for r in going_on))
+    facts, gaps = system_facts(ctx, gaps=GapMark.read(mark), now=at)
     facts = dataclasses.replace(facts, reports=reports)
     rec = _Recorder(ctx, s, at)
+    pce_down = [int(r["id"]) for r in going_on if _check_of(r) is SystemCheck.PCE_HEALTH]
     for rule in rules:
-        rec.record(rule, evaluate_system_rule(rule, facts, now=at))
+        rec.record(rule, evaluate_system_rule(
+            rule, dataclasses.replace(facts, pce_told=bool(pce_down) and _said_by(ctx, s, rule, pce_down, at)), now=at))
         run.evaluated += 1
     rec.commit(SOURCE_SYSTEM, gaps.text() if watches_gaps else None)
     _say_what_is_over(ctx, facts, [r for r in going_on if checks is None or _check_of(r) in checks], at)
     if looked_at:  # after the alerts are recorded: a stop in between says a report twice, never not at all
         mark_reports_checked(ctx, looked_at)
     return run.model_copy(update={"fired": rec.fired, "suppressed": rec.suppressed})
+
+
+def _said_by(ctx: AppContext, s: Settings, rule: SystemRule, pce_down: Sequence[int], at: datetime) -> bool:
+    """Whether the alert that the PCE does not answer already speaks for one of this rule's: it reached, or a maintenance
+    window will send it to, every channel the rule's would go to. A held one does not speak for one that goes out now."""
+    severity = rule.severity or Severity.HIGH
+    with ctx.db() as conn:
+        told, held = store.reach(conn, pce_down)
+        covered = told if sends_through(conn, severity, at) else told | held
+    channels = s.alerts.channels
+    return bool(covered) and {c for c in enabled_channels(channels) if takes(channels, c, severity)} <= covered
 
 
 def _check_of(row: Any) -> SystemCheck:

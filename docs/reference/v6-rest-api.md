@@ -10,7 +10,7 @@ verified_against:
 
 > 本頁由 `scripts/gen_api_reference.py` 從 API 契約產生，請勿手改。新增或修改操作後重新執行該腳本。
 
-這些是網頁介面自己使用的 API，共 127 個操作。每個操作的請求與回應欄位（JSON Schema）在
+這些是網頁介面自己使用的 API，共 131 個操作。每個操作的請求與回應欄位（JSON Schema）在
 `web/src/api/contracts.json`，以下只列操作、方法、路徑與模型名稱。
 
 ## 共通規則
@@ -29,6 +29,15 @@ verified_against:
 
 - `error.message_key` 是介面字典的鍵，文字由 `GET /api/i18n/<語系>` 取得。
 - 請求欄位不符合模型時回 400；`error.field` 指出是哪一欄。
+
+## alert_pauses
+
+| 操作 | 方法 | 路徑 | 請求模型 | 回應模型 |
+|---|---|---|---|---|
+| `alert_pauses.create` | POST | `/api/alert-pauses` | `PauseWrite` | `PausesView` |
+| `alert_pauses.end` | POST | `/api/alert-pauses/<int:pause_id>/end` | `Empty` | `PausesView` |
+| `alert_pauses.list` | GET | `/api/alert-pauses` | — | `PausesView` |
+| `alert_pauses.update` | PUT | `/api/alert-pauses/<int:pause_id>` | `PauseChange` | `PausesView` |
 
 ## alert_rules
 

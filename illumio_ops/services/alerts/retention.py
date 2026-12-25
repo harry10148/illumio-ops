@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.siem import guard as siem_guard
 from illumio_ops.store import alerts as store
+from illumio_ops.store import pauses
 
 
 def run_alert_retention(ctx: AppContext, *, now: datetime | None = None) -> int:
@@ -24,5 +25,6 @@ def run_alert_retention(ctx: AppContext, *, now: datetime | None = None) -> int:
     dropped = siem_guard.expiring(ctx, "alerts", unsent)
     with ctx.db() as conn:
         n = store.delete_alerts_before(conn, cutoff)  # notes and deliveries cascade
+        pauses.delete_before(conn, cutoff)
     siem_guard.record_dropped(ctx, dropped)
     return n

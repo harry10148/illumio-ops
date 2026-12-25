@@ -16,10 +16,18 @@ from illumio_ops.domain.alertrules import (
     event_matches,
     notifies,
 )
-from illumio_ops.domain.values import DetectorKind, Language, Severity, ThresholdType
+from illumio_ops.domain.values import (
+    DeliveryStatus,
+    DetectorKind,
+    Language,
+    Severity,
+    ThresholdType,
+    alert_severity_of_event,
+)
 from illumio_ops.i18n import translate
 from illumio_ops.services.alerts.channels import enabled_channels
 from illumio_ops.services.alerts.evaluate import detection_fact, event_fact, inventory
+from illumio_ops.services.alerts.pauses import held_back
 from illumio_ops.services.collect.guard import require_same_pce
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.eventsource import events_after, max_event_id
@@ -82,7 +90,7 @@ def _event_host(ctx: AppContext, event: object) -> str:
 
 
 def _result(ctx: AppContext, rule: LateralRule | EventRule, subject: str, miss: str | None, *, now: datetime,
-            params: dict[str, str] | None = None, severity: Severity | None = None) -> RuleMatch:
+            severity: Severity, params: dict[str, str] | None = None) -> RuleMatch:
     s = ctx.settings.current()
     lang = s.display.language
     name = _name(rule, lang)
@@ -98,11 +106,17 @@ def _result(ctx: AppContext, rule: LateralRule | EventRule, subject: str, miss: 
     if not g.allowed:
         return RuleMatch(rule_id=rule.id, rule_name=name, would_alert=False, reason_key=GATE_KEYS[g.reason],
                          params={}, channels=[])
-    if not (rule.notify if severity is None else notifies(rule, severity)):
+    if not notifies(rule, severity):
         return RuleMatch(rule_id=rule.id, rule_name=name, would_alert=True, reason_key="rule_test_record_only",
                          params={}, channels=[])
-    return RuleMatch(rule_id=rule.id, rule_name=name, would_alert=True, reason_key=None, params={},
-                     channels=enabled_channels(s.alerts.channels))
+    on = enabled_channels(s.alerts.channels)
+    with ctx.db() as conn:
+        kept, _ = held_back(conn, s.alerts.channels, on, severity, now)
+    paused = DeliveryStatus.PAUSED in kept.values()
+    # below every channel's own severity, or held in the maintenance window that runs
+    why = "rule_test_paused" if paused else "rule_test_below_channels" if on and len(kept) == len(on) else None
+    return RuleMatch(rule_id=rule.id, rule_name=name, would_alert=True, reason_key=why, params={},
+                     channels=[c for c in on if c not in kept])
 
 
 def _detection(ctx: AppContext, record_id: int, now: datetime) -> RuleTestResult:
@@ -134,15 +148,16 @@ def _event(ctx: AppContext, record_id: int, now: datetime) -> RuleTestResult:
         raise LookupError(record_id)
     fact = event_fact(found[0])
     items = []
+    of_event = alert_severity_of_event(fact.severity)
     for rule in (r for r in s.alerts.rules if isinstance(r, EventRule)):
         subject = rule.id if rule.threshold is ThresholdType.COUNT else event_cooldown_key(rule, fact)
         if not event_matches(rule, fact.raw):
-            items.append(_result(ctx, rule, subject, "rule_test_no_match", now=now))
+            items.append(_result(ctx, rule, subject, "rule_test_no_match", now=now, severity=rule.severity or of_event))
         elif rule.threshold is ThresholdType.COUNT or rule.threshold_count > 1:
-            items.append(_result(ctx, rule, subject, "rule_test_needs_count", now=now,
+            items.append(_result(ctx, rule, subject, "rule_test_needs_count", now=now, severity=rule.severity or of_event,
                                  params={"count": str(rule.threshold_count), "minutes": str(rule.window_minutes)}))
         else:
-            items.append(_result(ctx, rule, subject, None, now=now))
+            items.append(_result(ctx, rule, subject, None, now=now, severity=rule.severity or of_event))
     return RuleTestResult(source="event", record_id=record_id,
                           title=f"{fact.event_type} · {_event_host(ctx, found[0])}",
                           items=items)

@@ -7,7 +7,7 @@ import { NO_CHOICES } from "../../../components/ConditionEditor";
 import { Confirm } from "../../../components/Confirm";
 import { Disclosure } from "../../../components/ui";
 import { t } from "../../../i18n";
-import { CHANNEL_KEYS, SEVERITY_KEYS, TYPE_KEYS, word } from "../common";
+import { CHANNEL_KEYS, SEVERITIES, SEVERITY_KEYS, TYPE_KEYS, channelWord, word } from "../common";
 import { announce } from "../../../shell/announce";
 import { focusSoon } from "../../../shell/focus";
 import { useSearchParamsHere } from "../../../shell/here";
@@ -22,7 +22,6 @@ import { choiceKeys } from "./keys";
 
 type Rule = RuleWrite["rule"];
 type FlowType = FlowRule["type"];
-const SEVERITIES: Severity[] = ["low", "medium", "high", "critical"];
 const WHY_KEYS: Record<string, string> = {
   rule_agent_tampering: "rule_why_agent_tampering",
   rule_agent_suspend: "rule_why_agent_suspend",
@@ -600,7 +599,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, onD
       {channelsFailed ? <p className="notice" data-role="notify-channels" data-failed="">{t("rule_channels_unread")}{" "}
         <button type="button" className="btn-text" onClick={loadChannels}>{t("btn_try_again")}</button></p>
         : channels && <p className="hint" data-role="notify-channels">
-        {channelsOn.length ? t("scn_channels_on", { channels: channelsOn.map((key) => word(CHANNEL_KEYS, key)).join(t("list_separator")) }) : t("scn_channels_none")} {" "}
+        {channelsOn.length ? t("scn_channels_on", { channels: channelsOn.map((key) => channelWord(key, channels?.[key].min_severity ?? "low")).join(t("list_separator")) }) : t("scn_channels_none")} {" "}
         <Link to="/alert-rules?tab=channels">{t("nav_system_channels")}</Link>
       </p>}
     </Step>

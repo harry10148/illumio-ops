@@ -11,14 +11,13 @@ import { t } from "../../i18n";
 import { useNavigateHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { useUnsavedChanges } from "../../shell/unsaved";
-import { CHANNEL_KEYS, CHECK_KEYS, CHECKS, DETECTOR_GROUPS, DETECTOR_KEYS, SEVERITY_KEYS, word } from "./common";
+import { CHANNEL_KEYS, CHECK_KEYS, CHECKS, DETECTOR_GROUPS, DETECTOR_KEYS, SEVERITIES, SEVERITY_KEYS, channelWord, word } from "./common";
 import { blank } from "./rules/model";
 import { ScenarioList } from "./ScenarioList";
 import "./alerts.css";
 import { type Scenario, scenarioOf } from "./scenarios";
 
 type Rule = RuleWrite["rule"];
-const SEVERITIES: Severity[] = ["low", "medium", "high", "critical"];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** A scenario starts from a blank rule with the detector or system check it names chosen and named after it. */
@@ -273,7 +272,7 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
   const channelsOn = channels ? (Object.keys(CHANNEL_KEYS) as (keyof ChannelsInput)[]).filter((key) => channels[key]?.enabled) : [];
   const channelsLine = channels && (
     <p className="hint" data-role="notify-channels">
-      {channelsOn.length > 0 ? t("scn_channels_on", { channels: channelsOn.map((key) => word(CHANNEL_KEYS, key)).join(t("list_separator")) })
+      {channelsOn.length > 0 ? t("scn_channels_on", { channels: channelsOn.map((key) => channelWord(key, channels[key].min_severity)).join(t("list_separator")) })
         : t("scn_channels_none")} {" "}
       <Link to="/alert-rules?tab=channels">{t("nav_system_channels")}</Link>
     </p>

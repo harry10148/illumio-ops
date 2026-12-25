@@ -13,6 +13,7 @@ import { useLatest } from "../../shell/requests";
 import { confirmLeave } from "../../shell/unsaved";
 import { Channels } from "../system/Channels";
 import { CHANNEL_KEYS, word } from "./common";
+import { Pauses } from "./Pauses";
 import { RulesPage } from "./rules/RulesPage";
 
 type Tab = "rules" | "channels";
@@ -105,7 +106,7 @@ export function RulesAndChannels() {
             <RulesPage embedded />
             <RuleTest />
           </div>
-        ) : <Channels embedded />}
+        ) : <div className="stack"><Pauses /><Channels embedded /></div>}
       </TabPanel>
     </section>
   );

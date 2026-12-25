@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.32.0] - 2026-12-26
+
+Fewer notifications, without losing an alert: most of what one installation sent in four days came while its owner was
+moving and upgrading the hosts.
+
+### Added
+
+- Maintenance windows (Alert rules and notifications › Notification channels): alerts are recorded and not sent, from now or
+  from a set time, for 7 days at most. Critical alerts still go out unless that is turned off. When a window ends, each
+  channel gets one message about what was held, and a system problem still going on is sent as usual. The console says on
+  every page that a window is running.
+- Each notification channel has its own lowest severity: LINE for high and above, mail for everything. An upgrade leaves
+  every channel taking all alerts, as before.
+- The rule test, the alert's page, the weekly report and the diagnostics say when an alert was held in a window or was too
+  minor for a channel.
+
+### Changed
+
+- The webhook can receive an entry about a maintenance window: `status` is `held`, `id` and `subject` are null, and `facts`
+  has the numbers.
+- "Not notified" in the detection report counts alerts that no channel had.
+- Setting or changing a maintenance window asks for the password again when it was typed more than ten minutes ago.
+
 ## [6.31.0] - 2026-12-25
 
 What two days in service showed, and what people ran into while operating the pages: a review of every page's code, and

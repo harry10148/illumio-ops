@@ -409,6 +409,17 @@ def _v19_to_v20(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _v20_to_v21(data: dict[str, Any]) -> dict[str, Any]:
+    # Each notification channel says from which severity it takes alerts (6.32.0): every one, as before.
+    alerts = data.get("alerts")
+    channels = alerts.get("channels") if isinstance(alerts, dict) else None
+    if isinstance(channels, dict):
+        for channel in channels.values():
+            if isinstance(channel, dict):
+                channel.setdefault("min_severity", "low")
+    return data
+
+
 # source version -> function producing source version + 1
 UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _v1_to_v2,
@@ -430,6 +441,7 @@ UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     17: _v17_to_v18,
     18: _v18_to_v19,
     19: _v19_to_v20,
+    20: _v20_to_v21,
 }
 
 

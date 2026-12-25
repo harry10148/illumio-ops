@@ -48,7 +48,7 @@ def _reason(model, data):
 
 
 def test_a_channel_turned_on_half_filled_names_what_is_missing():
-    smtp = {"enabled": True, "host": "", "port": 25, "username": "", "password": "", "sender": "", "recipients": [],
+    smtp = {"enabled": True, "min_severity": "low", "host": "", "port": 25, "username": "", "password": "", "sender": "", "recipients": [],
             "security": "none"}
     assert _reason(SmtpChannel, smtp) == ("err_v_channel_incomplete", {"missing": "host, sender, recipients"})
     key, params = _reason(SmtpChannel, {**smtp, "enabled": False, "port": 70000})

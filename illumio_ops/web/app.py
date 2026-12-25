@@ -24,6 +24,7 @@ from illumio_ops.web.contract import op_id_for_endpoint
 from illumio_ops.web.errors import api_error
 from illumio_ops.web.ipallow import RstDrop, is_allowed, rst_drop
 from illumio_ops.web.routes import (
+    alert_pauses,
     alert_rules,
     alerts,
     custom_reports,
@@ -153,6 +154,7 @@ def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = No
     app.register_blueprint(system_channels.bp)
     app.register_blueprint(alerts.bp)
     app.register_blueprint(alert_rules.bp)
+    app.register_blueprint(alert_pauses.bp)
     app.register_blueprint(reports.bp)
     app.register_blueprint(report_schedules.bp)
     app.register_blueprint(rhc.bp)

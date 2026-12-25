@@ -11,7 +11,7 @@ ASK_AGAIN = frozenset({
     # keys, certificates and who gets in
     "system.pce.update", "system.security.update", "system.security.session", "system.tls.import", "system.tls.update",
     # where alerts, reports and records go, and records that would be gone (how long they are kept too)
-    "report_schedules.create", "report_schedules.update", "reports.bulk_delete", "reports.delete", "siem.dlq.purge",
+    "alert_pauses.create", "alert_pauses.update", "report_schedules.create", "report_schedules.update", "reports.bulk_delete", "reports.delete", "siem.dlq.purge",
     "siem.settings.update", "system.channels.update", "system.collection.clear", "system.collection.retention_run",
     "system.collection.update", "system.reports.update"})
 
@@ -19,7 +19,7 @@ NOT_ASKED = frozenset({
     # signing in and out; the password and the user name take the current password themselves
     "auth.confirm", "auth.login", "auth.logout", "auth.password", "auth.username",
     # what this product watches and reports: recorded in the operator log, and put back in the same place
-    "alert_rules.create", "alert_rules.delete", "alert_rules.evaluate_now", "alert_rules.pack", "alert_rules.reset_state",
+    "alert_pauses.end", "alert_rules.create", "alert_rules.delete", "alert_rules.evaluate_now", "alert_rules.pack", "alert_rules.reset_state",
     "alert_rules.update", "alerts.mark_known", "alerts.note_add", "custom_reports.add_section", "custom_reports.delete",
     "custom_reports.remove_section", "custom_reports.rename", "hosts.tamper_note_add", "hosts.tamper_note_remove",
     "report_schedules.delete", "report_schedules.run_now", "system.collection.backfill", "system.display.update",

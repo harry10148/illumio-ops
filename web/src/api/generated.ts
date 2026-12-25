@@ -191,6 +191,58 @@ export type ProbeName = ("noop" | "health" | "node_available")
 
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "PauseWrite".
+ */
+export interface PauseWrite {
+ends_at: string
+keep_critical: boolean
+note: string
+starts_at: (string | null)
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "PauseView".
+ */
+export interface PauseView {
+created_by: string
+ended_by: (string | null)
+ends_at: string
+held: number
+id: number
+keep_critical: boolean
+note: string
+starts_at: string
+version: number
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "PausesView".
+ */
+export interface PausesView {
+past: PauseView[]
+running: (PauseView | null)
+upcoming: PauseView[]
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "Empty".
+ */
+export interface Empty {
+
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "PauseChange".
+ */
+export interface PauseChange {
+ends_at: string
+keep_critical: boolean
+note: string
+starts_at: (string | null)
+version: number
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "IpListChoice".
  */
 export interface IpListChoice {
@@ -795,7 +847,7 @@ summary: string
  * via the `definition` "DeliveryView".
  */
 export interface DeliveryView {
-about: ("alert" | "recovery")
+about: ("alert" | "recovery" | "pause")
 attempts: number
 channel: string
 last_error: (string | null)
@@ -1020,13 +1072,6 @@ body: string
  */
 export interface ConfirmRequest {
 password: string
-}
-/**
- * This interface was referenced by `ContractRoot`'s JSON-Schema
- * via the `definition` "Empty".
- */
-export interface Empty {
-
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2737,6 +2782,8 @@ collection: ("ok" | "degraded" | "failing" | "not_started" | "no_pce" | "off")
 collection_mode: CollectionMode
 mode: ("basic" | "advanced")
 new_alerts: number
+pause_keeps_critical: boolean
+paused_until: (string | null)
 pce_configured: boolean
 signs_out_for: ("idle" | "lifetime")
 signs_out_in_seconds: number
@@ -2984,6 +3031,7 @@ webhook: WebhookInput
 export interface LineInput {
 access_token: string
 enabled: boolean
+min_severity: Severity
 target_id: string
 }
 /**
@@ -2993,6 +3041,7 @@ target_id: string
 export interface SmtpInput {
 enabled: boolean
 host: string
+min_severity: Severity
 password: string
 port: number
 recipients: string[]
@@ -3006,6 +3055,7 @@ username: string
  */
 export interface TeamsInput {
 enabled: boolean
+min_severity: Severity
 webhook_url: string
 }
 /**
@@ -3016,6 +3066,7 @@ export interface TelegramInput {
 bot_token: string
 chat_id: string
 enabled: boolean
+min_severity: Severity
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -3023,6 +3074,7 @@ enabled: boolean
  */
 export interface WebhookInput {
 enabled: boolean
+min_severity: Severity
 url: string
 }
 /**
@@ -3958,9 +4010,13 @@ pulled: (PullInfo | null)
 result: SegmentResult
 }
 
-export type OpId = "alert_rules.condition_choices" | "alert_rules.create" | "alert_rules.delete" | "alert_rules.evaluate_now" | "alert_rules.event_catalog" | "alert_rules.list" | "alert_rules.pack" | "alert_rules.pack_rules" | "alert_rules.preview" | "alert_rules.reset_state" | "alert_rules.test" | "alert_rules.test_candidates" | "alert_rules.update" | "alerts.by_host" | "alerts.evidence" | "alerts.explain" | "alerts.get" | "alerts.list" | "alerts.mark_known" | "alerts.mark_seen" | "alerts.note_add" | "auth.confirm" | "auth.csrf" | "auth.login" | "auth.logout" | "auth.me" | "auth.password" | "auth.username" | "custom_reports.add_section" | "custom_reports.delete" | "custom_reports.list" | "custom_reports.remove_section" | "custom_reports.rename" | "custom_reports.section_request" | "fleet.history" | "fleet.hosts" | "fleet.overview" | "fleet.rate_apply" | "fleet.rate_check" | "home.attention" | "home.focus" | "hosts.profile" | "hosts.ransomware_allows" | "hosts.search" | "hosts.tamper_note_add" | "hosts.tamper_note_remove" | "i18n.dictionary" | "lateral.compute" | "lateral.initiators" | "lateral.simulate" | "lateral.view" | "quarantine.apply" | "quarantine.current" | "quarantine.history" | "quarantine.preview" | "quarantine.remove" | "report_schedules.create" | "report_schedules.delete" | "report_schedules.list" | "report_schedules.run_now" | "report_schedules.update" | "reports.bulk_delete" | "reports.catalog" | "reports.delete" | "reports.generate" | "reports.get" | "reports.list" | "rhc.enable" | "rhc.status" | "rule_schedules.check" | "rule_schedules.create" | "rule_schedules.delete" | "rule_schedules.list" | "rule_schedules.pause" | "rule_schedules.resume" | "rule_schedules.rulesets" | "rule_schedules.runs" | "rule_schedules.targets" | "rule_schedules.update" | "shell.status" | "siem.destination.test" | "siem.dlq.get" | "siem.dlq.list" | "siem.dlq.purge" | "siem.dlq.resend" | "siem.settings.get" | "siem.settings.update" | "siem.status" | "system.channels.get" | "system.channels.test" | "system.channels.test_all" | "system.channels.update" | "system.collection.backfill" | "system.collection.clear" | "system.collection.data" | "system.collection.get" | "system.collection.retention_run" | "system.collection.status" | "system.collection.update" | "system.display.get" | "system.display.update" | "system.jobs.list" | "system.lateral.get" | "system.lateral.known" | "system.lateral.known_delete" | "system.lateral.update" | "system.logs.query" | "system.operations.list" | "system.pce.get" | "system.pce.latest" | "system.pce.probe" | "system.pce.update" | "system.reports.get" | "system.reports.update" | "system.security.get" | "system.security.session" | "system.security.update" | "system.tls.csr" | "system.tls.import" | "system.tls.renew" | "system.tls.status" | "system.tls.update" | "workbench.dimension" | "workbench.from_alert" | "workbench.meta" | "workbench.predicted" | "workbench.run";
+export type OpId = "alert_pauses.create" | "alert_pauses.end" | "alert_pauses.list" | "alert_pauses.update" | "alert_rules.condition_choices" | "alert_rules.create" | "alert_rules.delete" | "alert_rules.evaluate_now" | "alert_rules.event_catalog" | "alert_rules.list" | "alert_rules.pack" | "alert_rules.pack_rules" | "alert_rules.preview" | "alert_rules.reset_state" | "alert_rules.test" | "alert_rules.test_candidates" | "alert_rules.update" | "alerts.by_host" | "alerts.evidence" | "alerts.explain" | "alerts.get" | "alerts.list" | "alerts.mark_known" | "alerts.mark_seen" | "alerts.note_add" | "auth.confirm" | "auth.csrf" | "auth.login" | "auth.logout" | "auth.me" | "auth.password" | "auth.username" | "custom_reports.add_section" | "custom_reports.delete" | "custom_reports.list" | "custom_reports.remove_section" | "custom_reports.rename" | "custom_reports.section_request" | "fleet.history" | "fleet.hosts" | "fleet.overview" | "fleet.rate_apply" | "fleet.rate_check" | "home.attention" | "home.focus" | "hosts.profile" | "hosts.ransomware_allows" | "hosts.search" | "hosts.tamper_note_add" | "hosts.tamper_note_remove" | "i18n.dictionary" | "lateral.compute" | "lateral.initiators" | "lateral.simulate" | "lateral.view" | "quarantine.apply" | "quarantine.current" | "quarantine.history" | "quarantine.preview" | "quarantine.remove" | "report_schedules.create" | "report_schedules.delete" | "report_schedules.list" | "report_schedules.run_now" | "report_schedules.update" | "reports.bulk_delete" | "reports.catalog" | "reports.delete" | "reports.generate" | "reports.get" | "reports.list" | "rhc.enable" | "rhc.status" | "rule_schedules.check" | "rule_schedules.create" | "rule_schedules.delete" | "rule_schedules.list" | "rule_schedules.pause" | "rule_schedules.resume" | "rule_schedules.rulesets" | "rule_schedules.runs" | "rule_schedules.targets" | "rule_schedules.update" | "shell.status" | "siem.destination.test" | "siem.dlq.get" | "siem.dlq.list" | "siem.dlq.purge" | "siem.dlq.resend" | "siem.settings.get" | "siem.settings.update" | "siem.status" | "system.channels.get" | "system.channels.test" | "system.channels.test_all" | "system.channels.update" | "system.collection.backfill" | "system.collection.clear" | "system.collection.data" | "system.collection.get" | "system.collection.retention_run" | "system.collection.status" | "system.collection.update" | "system.display.get" | "system.display.update" | "system.jobs.list" | "system.lateral.get" | "system.lateral.known" | "system.lateral.known_delete" | "system.lateral.update" | "system.logs.query" | "system.operations.list" | "system.pce.get" | "system.pce.latest" | "system.pce.probe" | "system.pce.update" | "system.reports.get" | "system.reports.update" | "system.security.get" | "system.security.session" | "system.security.update" | "system.tls.csr" | "system.tls.import" | "system.tls.renew" | "system.tls.status" | "system.tls.update" | "workbench.dimension" | "workbench.from_alert" | "workbench.meta" | "workbench.predicted" | "workbench.run";
 
 export interface Requests {
+  "alert_pauses.create": PauseWrite;
+  "alert_pauses.end": Empty;
+  "alert_pauses.list": undefined;
+  "alert_pauses.update": PauseChange;
   "alert_rules.condition_choices": undefined;
   "alert_rules.create": RuleWrite;
   "alert_rules.delete": RuleDelete;
@@ -4091,6 +4147,10 @@ export interface Requests {
 }
 
 export interface Responses {
+  "alert_pauses.create": PausesView;
+  "alert_pauses.end": PausesView;
+  "alert_pauses.list": PausesView;
+  "alert_pauses.update": PausesView;
   "alert_rules.condition_choices": ConditionChoices;
   "alert_rules.create": RulesView;
   "alert_rules.delete": RulesView;
@@ -4221,6 +4281,10 @@ export interface Responses {
 }
 
 export const OPERATIONS = {
+  "alert_pauses.create": { method: "POST", path: "/api/alert-pauses" },
+  "alert_pauses.end": { method: "POST", path: "/api/alert-pauses/<int:pause_id>/end" },
+  "alert_pauses.list": { method: "GET", path: "/api/alert-pauses" },
+  "alert_pauses.update": { method: "PUT", path: "/api/alert-pauses/<int:pause_id>" },
   "alert_rules.condition_choices": { method: "GET", path: "/api/alert-rules/condition-choices" },
   "alert_rules.create": { method: "POST", path: "/api/alert-rules" },
   "alert_rules.delete": { method: "DELETE", path: "/api/alert-rules/<rule_id>" },
@@ -4386,10 +4450,12 @@ export const VALUES = {
     "ingest"
   ],
   "DeliveryStatus": [
+    "below_severity",
     "failed",
     "grouped",
     "no_channel",
     "not_notified",
+    "paused",
     "pending",
     "sent"
   ],

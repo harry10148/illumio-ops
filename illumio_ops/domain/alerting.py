@@ -342,7 +342,8 @@ class SystemFacts:
     certificates: tuple[CertificateFact, ...] = ()
     channels_on: tuple[str, ...] = ()        # the enabled ones, failing or not
     missing: tuple[GapFact, ...] = ()        # the data that is not here now, for whatever reason
-    pce_told: bool = False                   # an alert that the PCE fails its health checks went out and still stands
+    # an alert that the PCE fails its health checks still stands, on every channel the rule being evaluated would go to
+    pce_told: bool = False
 
 
 # ── events ───────────────────────────────────────────────────────────────────

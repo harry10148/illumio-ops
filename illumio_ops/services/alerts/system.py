@@ -72,8 +72,7 @@ def _lost(conn: sqlite3.Connection, mark: GapMark, now: datetime) -> tuple[list[
     return lost, GapMark(newest, tuple(sorted(waiting.values())))
 
 
-def system_facts(ctx: AppContext, *, gaps: GapMark, now: datetime,
-                 pce_told: bool = False) -> tuple[SystemFacts, GapMark]:
+def system_facts(ctx: AppContext, *, gaps: GapMark, now: datetime) -> tuple[SystemFacts, GapMark]:
     """(the facts, how far the gaps have now been looked at)."""
     status = collection_status(ctx, now=now)
     probe = None
@@ -103,7 +102,7 @@ def system_facts(ctx: AppContext, *, gaps: GapMark, now: datetime,
         channels=tuple(ChannelFact(c, st["consecutive_failures"], st["last_error"],
                                    datetime.fromisoformat(st["last_ok_at"]) if st["last_ok_at"] else None)
                        for c in on if (st := states.get(c)) is not None and st["consecutive_failures"]),
-        certificates=ctx.certificates, channels_on=tuple(on), pce_told=pce_told,
+        certificates=ctx.certificates, channels_on=tuple(on),
         missing=tuple(GapFact(g.id, g.source, g.kind, g.window_start, g.window_end) for g in missing),
     ), looked_at
 

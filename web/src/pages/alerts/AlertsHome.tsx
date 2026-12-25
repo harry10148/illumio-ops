@@ -37,7 +37,11 @@ const BASIC_CATEGORIES: Category[] = ["", "event", "system"];
 const ALL_CATEGORIES: Category[] = ["", "lateral", "anomaly", "traffic", "event", "system"];
 const DELIVERY_TONE: Record<string, Tone> = {
   sent: "ok", failed: "crit", pending: "accum", not_notified: "muted", grouped: "muted", no_channel: "high",
+  paused: "muted", below_severity: "muted",
 };
+
+// why no channel had it, short: the alert's page says it for each channel
+const KEPT_KEYS: Record<string, string> = { paused: "alerts_delivery_paused", below_severity: "alerts_delivery_below" };
 
 /** What the period's alerts come to, from the counts the list came with: only the levels that have any. */
 function conclusion(data: Pick<AlertListData, "counts" | "new">, days: string): string {
@@ -79,7 +83,10 @@ function Deliveries({ item }: { item: AlertItem }) {
     return <span data-delivery="failed"><Tag tone="crit">{t("alerts_delivery_failed", { n: String(failed.length) })}</Tag></span>;
   }
   if (sent > 0) return <span data-delivery="sent"><Tag tone="ok">{t("alerts_delivery_sent", { n: String(sent) })}</Tag></span>;
-  const [first] = own;
+  // on several channels: what is still to come before what was held, and that before what the channel does not take
+  const first = own.find((d) => d.status === "pending") ?? own.find((d) => d.status === "paused") ?? own[0];
+  const short = first && KEPT_KEYS[first.status];
+  if (first && short) return <span data-delivery={first.status}><Tag tone="muted">{t(short)}</Tag></span>;
   // recorded only is a setting, not an outcome: said in words, not as a tag
   // (a line above the list says what an empty cell means)
   if (first?.status === "not_notified") return <span className="sr-only" data-delivery="not_notified">{deliveryText(first)}</span>;
@@ -370,6 +377,7 @@ export function AlertsHome() {
   return (
     <section className="page" data-role="alerts-home">
       <PageHead title={t("nav_alerts")} purpose={t("purpose_alerts")}>
+        {status?.channels_on && !status.paused_until && <Link to="/alert-rules?tab=channels" data-role="pause-link">{t("pause_add")}</Link>}
         {period}
       </PageHead>
       {head && !error && <p className="page-conclusion" data-role="page-conclusion">{conclusion(head, days)}</p>}
@@ -382,6 +390,10 @@ export function AlertsHome() {
       <Attention />
       {status && status.pce_configured && !status.channels_on && (
         <p className="notice" data-role="no-channel">{t("alerts_no_channel")} <Link to="/alert-rules?tab=channels">{t("alerts_no_channel_link")}</Link></p>
+      )}
+      {status?.paused_until && (
+        <p className="notice" data-role="alerts-paused">{t(status.pause_keeps_critical ? "alerts_paused_keep" : "alerts_paused", { end: shortTime(status.paused_until) })}{" "}
+          <Link to="/alert-rules?tab=channels">{t("alerts_paused_link")}</Link></p>
       )}
       {status && (["failing", "partial"] as const).map((how) => {
         const channels = how === "failing" ? status.channels_failing : status.channels_partial;

@@ -134,7 +134,20 @@ def _alerts(path: Path, store: SettingsStore, now: datetime) -> dict[str, Any]:
         for r in store.current().alerts.rules
     ]
     since = store_time(now - timedelta(days=7))
+    channels = store.current().alerts.channels
     return {
+        # why nobody was told: what each channel takes, and the windows notifications were held in (not what for)
+        "channel_settings": {name: {"enabled": c.enabled, "min_severity": c.min_severity} for name, c in channels},
+        "maintenance_windows": _rows(
+            path, "SELECT starts_at,ends_at,keep_critical,ended_by IS NOT NULL AS ended_early,settled_at FROM notification_pauses "
+            "ORDER BY ends_at DESC LIMIT 20"
+        ),
+        "deliveries_7d": _rows(
+            path,
+            "SELECT d.channel,d.status,d.about,count(*) AS count FROM alert_deliveries d JOIN alerts a ON a.id=d.alert_id "
+            "WHERE a.fired_at BETWEEN ? AND ? GROUP BY 1,2,3",
+            (since, store_time(now)),
+        ),
         "channels": _rows(
             path, "SELECT channel,consecutive_failures,cooldown_until,last_error,last_ok_at FROM channel_state"
         ),

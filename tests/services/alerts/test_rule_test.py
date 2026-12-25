@@ -101,6 +101,21 @@ def test_cooldown_reported(ctx):
     assert r["1"].would_alert  # no state for rule 1
 
 
+def test_a_channel_that_takes_only_more_severe_alerts_and_a_maintenance_window(ctx):
+    from illumio_ops.services.alerts import pauses
+
+    def result():
+        r = rule_test.run(ctx, "detection", 1, now=NOW).items[0]  # the detection is high
+        return r.would_alert, r.reason_key, r.channels
+    assert result() == (True, None, ["line"])
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["alerts"]["channels"]["line"].update(min_severity="critical"))
+    assert result() == (True, "rule_test_below_channels", [])
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["alerts"]["channels"]["line"].update(min_severity="high"))
+    assert result() == (True, None, ["line"])
+    pauses.create(ctx, starts_at=None, ends_at=NOW + timedelta(hours=1), note="", keep_critical=True, by="a", now=NOW)
+    assert result() == (True, "rule_test_paused", [])
+
+
 def test_event_against_event_rules(ctx):
     r = _by_rule(rule_test.run(ctx, "event", _event_id(ctx), now=NOW))
     assert set(r) == {"8", "9", "10"}
