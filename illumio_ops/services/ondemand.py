@@ -73,6 +73,11 @@ class OnDemandFailed(Exception):
     """The PCE could not answer part of the period; nothing was built from a partial read."""
 
 
+class Superseded(Exception):
+    """Nobody wants the period any more (the page that asked for it has asked for another since): reading stopped
+    before the next piece, and the throwaway store is deleted."""
+
+
 @dataclass(frozen=True)
 class OnDemandResult:
     ctx: AppContext  # the caller's context with the throwaway store in place of the install's
@@ -95,6 +100,7 @@ class _Pull:
     piece: timedelta = WINDOW  # the size the next day is read in
     reading: tuple[datetime, datetime] = (datetime.min.replace(tzinfo=UTC), datetime.min.replace(tzinfo=UTC))
     fit: timedelta | None = None  # the smallest halved window of the day being read that came back whole
+    wanted: Callable[[], bool] = lambda: True  # asked before each piece is read from the PCE
 
 
 def ondemand_dir(paths: InstallPaths) -> Path:
@@ -144,6 +150,8 @@ def _walk(ctx: AppContext, fdb: FlowDb, client: object, spec: FilterSpec | None,
     if state.rows >= ONDEMAND_MAX_ROWS:
         state.stopped_at = a
         return
+    if not state.wanted():
+        raise Superseded
     state.reading = (a, b)
     result = run_traffic_query(client, _payload(spec, a, b),  # type: ignore[arg-type]
                                deadline=time.monotonic() + QUERY_DEADLINE_SECONDS)
@@ -194,13 +202,15 @@ def _read_day(ctx: AppContext, fdb: FlowDb, client: object, spec: FilterSpec | N
 
 
 def open_period(ctx: AppContext, *, start: datetime, end: datetime, spec: FilterSpec | None = None,
-                now: datetime | None = None, about: datetime | None = None
-                ) -> tuple[OnDemandResult, Callable[[], None]]:
+                now: datetime | None = None, about: datetime | None = None,
+                wanted: Callable[[], bool] | None = None) -> tuple[OnDemandResult, Callable[[], None]]:
     """Read [start, end) from the PCE into a throwaway store; returns the result and the function that closes and
     deletes it (the workbench keeps one open across requests, services/workbench_store.py). Raises OnDemandFailed
     when the PCE could not answer a window; nothing is left behind then.
     about: where the period asked about starts, when `start` is earlier (the days before it are what it is compared
-    with): [about, end) is read first, then the days before it, the latest first."""
+    with): [about, end) is read first, then the days before it, the latest first.
+    wanted: asked before each piece is read from the PCE; once it says no, Superseded is raised and the store deleted
+    (the workbench: the page asked for another period since). Reports and background work leave it out."""
     at = (now or datetime.now(UTC)).astimezone(UTC)
     settings = ctx.settings.current()
     d = ondemand_dir(ctx.paths)
@@ -213,7 +223,7 @@ def open_period(ctx: AppContext, *, start: datetime, end: datetime, spec: Filter
         for suffix in ("", "-wal", "-shm", "-journal"):
             Path(f"{path}{suffix}").unlink(missing_ok=True)
     try:
-        state = _Pull()
+        state = _Pull(wanted=wanted or (lambda: True))
         # from the UTC midnight at or before it: the same windows whatever is read first
         first = max(start, day_end(about) - timedelta(days=1)) if about is not None else start
         read_from: datetime | None = None

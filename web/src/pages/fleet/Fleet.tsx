@@ -1,6 +1,6 @@
 // VEN fleet overview, filters, traffic reporting rate and action history.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { FleetAction, FleetHost, FleetHostList, FleetOutcome, FleetOverview, FleetTarget, HostHit, RateCheck, Tally } from "../../api/generated";
@@ -9,7 +9,10 @@ import { HostLink } from "../../components/HostLink";
 import { DataTable, Disclosure, InlineDialog, KpiStrip, PageHead, Panel, Segmented, Tag } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { syncWord, modeWord as plainMode } from "../../terms";
+import { announce } from "../../shell/announce";
+import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
+import { useLatest } from "../../shell/requests";
 import { word } from "../alerts/common";
 
 const MAX = 50;
@@ -63,7 +66,7 @@ function TallyTable({ title, rows, wordOf, role }: {
       <DataTable<Tally>
         rows={rows} rowKey={(r) => r.value ?? "\u0000"} empty={t("fleet_none_hosts")}
         columns={[
-          { key: "v", label: "", render: (r) => wordOf(r.value) },
+          { key: "v", label: title, render: (r) => wordOf(r.value) },
           { key: "n", label: t("fleet_col_hosts"), kind: "num", render: (r) => r.hosts.toLocaleString() },
         ]}
       />
@@ -139,6 +142,8 @@ function RateDialog({ chosen, onClose, onDone }: { chosen: FleetHost[]; onClose:
     setBusy(false);
     if (env.ok && env.data) {
       setOutcome(env.data);
+      announce(t("fleet_rate_done", { ok: String(env.data.results.filter((r) => r.status === "ok").length),
+        n: String(env.data.results.length) }));
       onDone();
     } else {
       setError(env.error);
@@ -200,65 +205,124 @@ function Addresses({ all }: { all: string[] }) {
   const sorted = [...all].sort((a, b) => rank(a) - rank(b));
   const rest = sorted.slice(ADDRESSES_SHOWN);
   return (
+    // one address a line: a triple click copies the one under it, not the two together
     <div className="hint" data-role="host-addresses">
-      <span className="mono">{sorted.slice(0, ADDRESSES_SHOWN).join("  ")}</span>
-      {rest.length > 0 && <Disclosure summary={t("fleet_more_addresses", { n: String(rest.length) })}><span className="mono wrap-any">{rest.join("  ")}</span></Disclosure>}
+      {sorted.slice(0, ADDRESSES_SHOWN).map((a) => <div key={a} className="mono">{a}</div>)}
+      {rest.length > 0 && <Disclosure summary={t("fleet_more_addresses", { n: String(rest.length) })}>{rest.map((a) => <div key={a} className="mono wrap-any">{a}</div>)}</Disclosure>}
     </div>
   );
 }
 
+/** The filter as the address holds it: what is chosen here can be shared, reloaded and come back to. ?q= and ?group=
+ * are also what another page asks to be found here (the old host search led to /hosts?…). */
+function filterOf(params: URLSearchParams): Filter {
+  const group = params.get("group");
+  return { mode: params.get("mode") ?? "", env: params.get("no_env") === "1" ? "\u0000" : params.get("env") ?? "",
+    online: params.get("online") ?? "", q: params.get("q") ?? "",
+    group: group === "alerted" || group === "lost" || group === "quarantined" ? group : "" };
+}
+
+function addressOf(f: Filter): URLSearchParams {
+  const out = new URLSearchParams();
+  if (f.q) out.set("q", f.q);
+  if (f.group) out.set("group", f.group);
+  if (f.mode) out.set("mode", f.mode);
+  if (f.env === "\u0000") out.set("no_env", "1");
+  else if (f.env) out.set("env", f.env);
+  if (f.online) out.set("online", f.online);
+  return out;
+}
+
+const same = (a: Filter, b: Filter) => JSON.stringify(a) === JSON.stringify(b);
+
 function Fleet() {
   const lang = useLang();
-  const [overview, setOverview] = useState<FleetOverview | null>(null);
-  const [list, setList] = useState<FleetHostList | null>(null);
+  // undefined while it is read (the counts say "loading"), null when it could not be read ("cannot compute")
+  const [overview, setOverview] = useState<FleetOverview | null | undefined>(undefined);
+  // the list and the filter it answers: under a filter changed since, it is not offered to choose from
+  const [list, setList] = useState<{ filter: Filter; data: FleetHostList } | null>(null);
   const [actions, setActions] = useState<FleetAction[]>([]);
   const [error, setError] = useState<ApiError | null>(null);
-  // ?q= and ?group=: what another page asked to be found here (the old host search led to /hosts?…)
-  const [params] = useSearchParams();
-  const asked = params.get("group");
-  const [filter, setFilter] = useState<Filter>({
-    mode: "", env: "", online: "", q: params.get("q") ?? "",
-    group: asked === "alerted" || asked === "lost" || asked === "quarantined" ? asked : "" });
-  // a searched address the inventory does not hold: offered as the unmanaged address it then is
+  const [listError, setListError] = useState<ApiError | null>(null);
+  // a searched address the inventory does not hold: offered as the unmanaged address it then is; the lookup for it can
+  // fail too, which is said (an empty answer would read as "nothing by that address")
   const [loose, setLoose] = useState<HostHit[]>([]);
+  const [looseError, setLooseError] = useState<ApiError | null>(null);
+  const [params, setParams] = useSearchParamsHere();
+  // typed into here first (a box bound to the address loses letters an input method is still composing), then written
+  // to the address; an address this page did not write (a link, back and forward) is read back
+  const [filter, setFilter] = useState<Filter>(() => filterOf(params));
+  const written = useRef(addressOf(filter).toString());
+  const address = params.toString();
+  useEffect(() => {
+    if (address !== written.current) {
+      written.current = address;
+      setFilter(filterOf(new URLSearchParams(address)));
+    }
+  }, [address]);
+  useEffect(() => {
+    const next = addressOf(filter);
+    if (next.toString() === written.current) return;
+    written.current = next.toString();
+    setParams(next, { replace: true });
+  }, [filter, setParams]);
+  const [typed, setTyped] = useState(filter.q);
+  const composing = useRef(false);
+  useEffect(() => { if (!composing.current) setTyped(filter.q); }, [filter.q]);
   const [chosen, setChosen] = useState<Map<string, FleetHost>>(new Map());
-  const [open, setOpen] = useState<"rate" | null>(null);
+  // the hosts the dialog was opened for: choosing others meanwhile does not take its answer away
+  const [rateFor, setRateFor] = useState<FleetHost[] | null>(null);
+  const [rateSeq, setRateSeq] = useState(0);
 
   const load = useCallback(async () => {
     const [o, h] = await Promise.all([call("fleet.overview"), call("fleet.history")]);
     if (o.ok && o.data) setOverview(o.data);
-    else setError(o.error);
+    else {
+      setOverview((was) => was ?? null);  // counts read before stay; never read is said as such
+      setError(o.error);
+    }
     if (h.ok && h.data) setActions(h.data.actions);
     else setError(h.error);
+    if (o.ok && h.ok) setError(null);
   }, []);
 
   // Only the newest filter's answer is shown (review 2026-11-06): a slower answer to an earlier filter arriving
   // last showed and chose another filter's hosts.
-  const latest = useRef(0);
+  const listLatest = useLatest();
   const loadList = useCallback(async (f: Filter) => {
-    const seq = ++latest.current;
+    const latest = listLatest();
     const query: Record<string, string> = { mode: f.mode, online: f.online, q: f.q.trim() };
     if (f.group) query.group = f.group;
     if (f.env === "\u0000") query.no_env = "true";
     else query.env = f.env;
     const env = await call("fleet.hosts", undefined, undefined, query);
-    if (seq !== latest.current) return;
-    if (env.ok && env.data) setList(env.data);
-    else setError(env.error);
+    if (!latest()) return;
+    setLooseError(null);
+    if (env.ok && env.data) {
+      setList({ filter: f, data: env.data });
+      setListError(null);
+    } else {
+      setList(null);  // another filter's hosts are not left to be chosen under this one
+      setListError(env.error);
+    }
     let found: HostHit[] = [];
     if (env.ok && env.data && env.data.total === 0 && env.data.unmanaged.length === 0 && f.q.trim() && !f.group) {
       const hits = await call("hosts.search", undefined, undefined, { q: f.q.trim() });
-      if (seq !== latest.current) return;
-      found = hits.ok && hits.data ? hits.data.items.filter((h) => !h.managed) : [];
+      if (!latest()) return;
+      if (hits.ok && hits.data) found = hits.data.items.filter((h) => !h.managed);
+      else setLooseError(hits.error);
     }
     setLoose(found);
-  }, []);
+    if (env.ok && env.data) announce(t("fleet_list_count", { n: env.data.total.toLocaleString() }));
+  }, [listLatest]);
 
   useEffect(() => { void load(); }, [load]);
+  const asked = JSON.stringify(filter);
   useEffect(() => {
-    const timer = window.setTimeout(() => void loadList(filter), 300);
+    const timer = window.setTimeout(() => void loadList(JSON.parse(asked) as Filter), 300);
     return () => window.clearTimeout(timer);
-  }, [filter, loadList]);
+  }, [asked, loadList]);
+  const current = list && same(list.filter, filter) ? list.data : null;
 
   function toggle(h: FleetHost) {
     const next = new Map(chosen);
@@ -268,8 +332,9 @@ function Fleet() {
   }
 
   function chooseShown() {
+    if (!current) return;
     const next = new Map(chosen);
-    for (const h of list?.hosts ?? []) if (next.size < MAX) next.set(h.key, h);
+    for (const h of current.hosts) if (next.size < MAX) next.set(h.key, h);
     setChosen(next);
   }
 
@@ -279,35 +344,48 @@ function Fleet() {
   }
 
   const o = overview;
-  const lost = o ? (o.online.lost_24h ?? 0) + (o.online.lost_48h ?? 0) + (o.online.long_offline ?? 0) : null;
+  const none = o === undefined ? undefined : null;  // what a count is while there is no overview
+  const lost = o ? (o.online.lost_24h ?? 0) + (o.online.lost_48h ?? 0) + (o.online.long_offline ?? 0) : none;
   const picked = [...chosen.values()];
   const set = (k: keyof Filter) => (v: string) => setFilter({ ...filter, [k]: v });
+  const updating = list !== null && !current;
   return (
     <section className="page" data-role="fleet">
       <PageHead title={t("nav_fleet")} purpose={t("purpose_fleet")} />
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && (
+        <div className="form-error" role="alert" data-role="fleet-error">
+          {t(error.message_key, error.params)}{" "}
+          <button type="button" className="btn-quiet" data-role="fleet-retry" onClick={() => void load()}>{t("btn_try_again")}</button>
+        </div>
+      )}
       <div className="fleet-find" data-role="fleet-find">
         <label>{t("fleet_search_label")}
-          <input name="q" type="search" value={filter.q} placeholder={t("fleet_search_placeholder")} maxLength={200}
-                 onChange={(e) => set("q")(e.target.value)} autoFocus />
+          {/* letters an input method is still composing are not searched for: only the word it ends with is */}
+          <input name="q" type="search" value={typed} placeholder={t("fleet_search_placeholder")} maxLength={200}
+                 onCompositionStart={() => { composing.current = true; }}
+                 onCompositionEnd={(e) => { composing.current = false; set("q")(e.currentTarget.value); }}
+                 onChange={(e) => {
+                   setTyped(e.target.value);
+                   if (!composing.current && !(e.nativeEvent as InputEvent).isComposing) set("q")(e.target.value);
+                 }} />
         </label>
         <Segmented<Group> label={t("fleet_group_label")} role="fleet-groups" value={filter.group}
                           onChange={(g) => setFilter({ ...filter, group: g })}
-                          options={[{ value: "", label: t("fleet_any"), count: list?.groups.all },
+                          options={[{ value: "", label: t("fleet_any"), count: current?.groups.all },
                                     ...(["alerted", "lost", "quarantined"] as const).map((g) => (
-                                      { value: g as Group, label: t(GROUP_KEYS[g]), count: list?.groups[g] }))]} />
+                                      { value: g as Group, label: t(GROUP_KEYS[g]), count: current?.groups[g] }))]} />
       </div>
       {o && <p className="hint" data-role="fleet-fetched">{o.fetched_at ? t("fleet_inventory_at", { at: formatTime(o.fetched_at, lang) }) : t("fleet_inventory_never")}</p>}
       <KpiStrip items={[
-        { key: "total", label: t("fleet_kpi_total"), value: o ? o.total : null },
-        { key: "online", label: t("fleet_online_online"), value: o ? o.online.online ?? 0 : null, tone: "ok" },
+        { key: "total", label: t("fleet_kpi_total"), value: o ? o.total : none },
+        { key: "online", label: t("fleet_online_online"), value: o ? o.online.online ?? 0 : none, tone: "ok" },
         { key: "lost", label: t("fleet_kpi_lost"), value: lost, tone: lost ? "high" : "muted" },
-        { key: "unknown", label: t("fleet_online_unknown"), value: o ? o.online.unknown ?? 0 : null },
-        { key: "sync", label: t("fleet_kpi_sync"), value: o ? o.sync_problems : null, tone: o?.sync_problems ? "high" : "muted" },
+        { key: "unknown", label: t("fleet_online_unknown"), value: o ? o.online.unknown ?? 0 : none },
+        { key: "sync", label: t("fleet_kpi_sync"), value: o ? o.sync_problems : none, tone: o?.sync_problems ? "high" : "muted" },
       ]} />
       <Disclosure summary={t("fleet_online_title")}><p className="hint">{t("fleet_online_rule")}</p></Disclosure>
       <Panel title={t("fleet_list_title")} role="fleet-list"
-             meta={list ? t("fleet_list_count", { n: list.total.toLocaleString() }) : undefined}>
+             meta={current ? t("fleet_list_count", { n: current.total.toLocaleString() }) : undefined}>
         <div className="row" data-role="fleet-filter">
           <label>{t("hosts_mode")}
             <select name="mode" value={filter.mode} onChange={(e) => set("mode")(e.target.value)}>
@@ -330,18 +408,27 @@ function Fleet() {
             </select>
           </label>
         </div>
-        {list?.limit_hit && <p className="notice">{t("fleet_list_limit", { shown: String(list.hosts.length), n: list.total.toLocaleString() })}</p>}
+        {listError && (
+          <div className="stack" data-role="fleet-list-error">
+            <p className="form-error" role="alert">{t("fleet_list_unread")} {t(listError.message_key, listError.params)}</p>
+            <p><button type="button" className="btn-quiet" onClick={() => void loadList(filter)}>{t("btn_try_again")}</button></p>
+          </div>
+        )}
+        {updating && <p className="hint" data-role="fleet-updating">{t("fleet_list_updating")}</p>}
+        {current?.limit_hit && <p className="notice">{t("fleet_list_limit", { shown: String(current.hosts.length), n: current.total.toLocaleString() })}</p>}
         <div className="row" data-role="fleet-actions">
           <span data-role="fleet-chosen">{t("fleet_chosen", { n: String(chosen.size), max: String(MAX) })}</span>
-          <button type="button" className="btn-quiet" onClick={chooseShown}>{t("fleet_choose_shown")}</button>
+          <button type="button" className="btn-quiet" disabled={!current || current.hosts.length === 0} onClick={chooseShown}>{t("fleet_choose_shown")}</button>
           <button type="button" className="btn-quiet" disabled={!chosen.size} onClick={() => setChosen(new Map())}>{t("fleet_clear")}</button>
-          <button type="button" className="btn-quiet" data-role="fleet-open-rate" disabled={!chosen.size} onClick={() => setOpen("rate")}>{t("fleet_btn_rate")}</button>
+          <button type="button" className="btn-quiet" data-role="fleet-open-rate" disabled={!chosen.size}
+                  onClick={() => { setRateFor(picked); setRateSeq((n) => n + 1); }}>{t("fleet_btn_rate")}</button>
         </div>
-        {open === "rate" && picked.length > 0 && (
-          <RateDialog key={JSON.stringify([...chosen.keys()])} chosen={picked} onClose={() => setOpen(null)} onDone={refresh} />
+        {rateFor && rateFor.length > 0 && (
+          <RateDialog key={rateSeq} chosen={rateFor} onClose={() => setRateFor(null)} onDone={refresh} />
         )}
         <DataTable<FleetHost>
-          rows={list?.hosts ?? []} rowKey={(h) => h.key} empty={list ? t("fleet_none") : t("loading")}
+          rows={current?.hosts ?? []} rowKey={(h) => h.key}
+          empty={current ? t("fleet_none") : listError ? t("fleet_list_unread") : t("loading")}
           columns={[
             { key: "pick", label: t("fleet_col_pick"), render: (h) => (
               <label className="hit-target">
@@ -370,11 +457,11 @@ function Fleet() {
             { key: "app", label: t("fleet_col_app"), render: (h) => h.app ?? "—" },
           ]}
         />
-        {(list?.unmanaged.length ?? 0) > 0 && (
+        {(current?.unmanaged.length ?? 0) > 0 && (
           <div className="stack" data-role="fleet-unmanaged">
             <h3 className="side-h">{t("fleet_unmanaged_title")}</h3>
             <ul className="plain-list">
-              {list?.unmanaged.map((u) => (
+              {current?.unmanaged.map((u) => (
                 <li key={u.key}>
                   <HostLink hostKey={u.key} name={u.name} section="alerts" />{" "}
                   <span className="hint">{t("fleet_host_alerts", { n: String(u.alerts) })}</span>
@@ -383,7 +470,13 @@ function Fleet() {
             </ul>
           </div>
         )}
-        {loose.length > 0 && (
+        {looseError && current && (
+          <p className="notice" data-role="fleet-unmanaged-unread">
+            {t("fleet_unmanaged_unread")} {t(looseError.message_key, looseError.params)}{" "}
+            <button type="button" className="btn-quiet" onClick={() => void loadList(filter)}>{t("btn_try_again")}</button>
+          </p>
+        )}
+        {current && loose.length > 0 && (
           <p data-role="fleet-open-unmanaged">
             {t("fleet_open_unmanaged")}{" "}
             {loose.map((h) => <HostLink key={h.key} hostKey={h.key} name={h.name} />)}

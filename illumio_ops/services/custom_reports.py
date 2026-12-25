@@ -6,6 +6,7 @@ SECTIONS_MAX sections, names and titles at most TITLE_MAX characters, each secti
 section saved with more says so in the report, as every ranking does when it reaches its limit)."""
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime
 from typing import Any, Literal
@@ -37,6 +38,14 @@ class InUse(Exception):
     def __init__(self, schedules: list[str]) -> None:
         super().__init__(", ".join(schedules))
         self.schedules = schedules
+
+
+class Stale(Exception):
+    """The report's sections are no longer the ones the page showed: changed, or the section already removed."""
+
+
+class Duplicate(Exception):
+    """The same section (title and conditions) is already in that report: a save sent twice."""
 
 
 class CustomSegment(BaseModel):
@@ -112,6 +121,10 @@ class CustomReport(BaseModel):
     created_by: str
     updated_at: AwareDatetime
     schedules: list[str]  # the schedules that make it
+    # Of its sections as stored: what the page sends back with a section it removes or reopens, so a section that
+    # moved into the place shown (a second click, another administrator's removal) is not the one acted on. A rename
+    # leaves it as it was.
+    version: str
 
 
 def _name(name: str) -> str:
@@ -133,7 +146,11 @@ def _view(row: Any, schedules: dict[int, list[str]]) -> CustomReport:
     return CustomReport(id=row["id"], name=row["name"],
                         sections=[CustomSection.model_validate(s) for s in json.loads(row["sections_json"])],
                         created_by=row["created_by"], updated_at=datetime.fromisoformat(row["updated_at"]),
-                        schedules=schedules.get(row["id"], []))
+                        schedules=schedules.get(row["id"], []), version=_version(row["sections_json"]))
+
+
+def _version(sections_json: str) -> str:
+    return hashlib.sha256(sections_json.encode()).hexdigest()[:16]
 
 
 def _dump(sections: list[CustomSection]) -> str:
@@ -160,23 +177,34 @@ def add_section(ctx: AppContext, *, report_id: int | None, name: str | None, tit
     with ctx.db() as conn:
         conn.execute("BEGIN IMMEDIATE")  # read and write as one: a save in between is not lost
         if report_id is None:
-            new_id = store.insert(conn, name=_name(name or ""), sections_json=_dump([section]), by=by, at=now)
+            new_name = _name(name or "")
+            if any(r["name"] == new_name and _view(r, {}).sections == [section] for r in store.all_rows(conn)):
+                raise Duplicate(new_name)
+            new_id = store.insert(conn, name=new_name, sections_json=_dump([section]), by=by, at=now)
             return _view(store.get(conn, new_id), _schedules(ctx))
         row = store.get(conn, report_id)
         if row is None:
             raise LookupError("no such custom report")
         current = _view(row, {})
+        if section in current.sections:
+            raise Duplicate(current.name)
         if len(current.sections) >= SECTIONS_MAX:
             raise ValueError(f"at most {SECTIONS_MAX} sections")
         store.update(conn, report_id, name=current.name, sections_json=_dump([*current.sections, section]), at=now)
         return _view(store.get(conn, report_id), _schedules(ctx))
 
 
-def section_request(ctx: AppContext, report_id: int, index: int, *, now: datetime) -> FlowRequest | EventRequest:
+def section_request(ctx: AppContext, report_id: int, index: int, *, now: datetime,
+                    version: str | None = None) -> FlowRequest | EventRequest:
     """A saved section reopened in the workbench (5.x saved queries): its request on the workbench's default period,
-    since a section keeps no period. LookupError: no such report or section."""
+    since a section keeps no period. LookupError: no such report or section. Stale: not the version given (a link
+    without one, bookmarked before 6.31, opens what is at that place now)."""
     rep = get(ctx, report_id)
-    if rep is None or not 0 <= index < len(rep.sections):
+    if rep is None:
+        raise LookupError("no such section")
+    if version is not None and version != rep.version:
+        raise Stale(rep.name)
+    if not 0 <= index < len(rep.sections):
         raise LookupError("no such section")
     req = rep.sections[index].segment.request(*default_period(now))
     if req is None:  # cannot happen on the default period; said rather than shown as an empty workbench
@@ -184,13 +212,16 @@ def section_request(ctx: AppContext, report_id: int, index: int, *, now: datetim
     return req
 
 
-def remove_section(ctx: AppContext, report_id: int, index: int, *, now: datetime) -> CustomReport:
+def remove_section(ctx: AppContext, report_id: int, index: int, *, version: str, now: datetime) -> CustomReport:
+    """Stale: the sections are no longer of `version`, the one the page showed."""
     with ctx.db() as conn:
         conn.execute("BEGIN IMMEDIATE")  # read and write as one: a save in between is not lost
         row = store.get(conn, report_id)
         if row is None:
             raise LookupError("no such custom report")
         current = _view(row, {})
+        if current.version != version:
+            raise Stale(current.name)
         if not 0 <= index < len(current.sections):
             raise ValueError("no such section")
         if len(current.sections) == 1:

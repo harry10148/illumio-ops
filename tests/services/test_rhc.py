@@ -394,3 +394,31 @@ def test_csv_rule_name_leaves_out_the_schedule_note():
     rows, _ = rhc.parse_rhc_csv("Rule HREF,Rule Hit Count,Rule Name\n"
                                 "/orgs/1/x/1,3,old [📅 Recurring: Mon 09:00-17:00 (Asia/Taipei) Enable in window]\n")
     assert rows[0].description == "old"
+
+
+# ── what was confirmed is what is done (6.31.0 review A17) ──────────────────
+
+@responses.activate
+def test_a_step_the_confirmation_did_not_list_writes_nothing(wctx):
+    """The page found the VENs' half on and listed only the template; it was turned off before the confirmation."""
+    _off()
+    r = rhc.enable_rhc(wctx, confirmed=["pce_report_template"], pce_url=wctx.settings.current().pce.url)
+    assert not r.ok and r.error_key == "rhc_err_steps_changed" and r.steps_done == []
+    assert not [c for c in responses.calls if c.request.method in ("PUT", "POST")]
+
+
+@responses.activate
+def test_the_steps_confirmed_are_done(wctx):
+    _off()
+    responses.add(responses.PUT, TPL, status=204)
+    responses.add(responses.PUT, DRAFT_FW, status=204)
+    responses.add(responses.POST, f"{ORG}/sec_policy", status=201, json={})
+    r = rhc.enable_rhc(wctx, confirmed=list(rhc.STEPS), pce_url=wctx.settings.current().pce.url)
+    assert r.ok and r.steps_done == list(rhc.STEPS)
+
+
+@responses.activate
+def test_a_confirmation_for_another_pce_writes_nothing(wctx):
+    _off()
+    r = rhc.enable_rhc(wctx, confirmed=list(rhc.STEPS), pce_url="https://other.example.com:8443")
+    assert not r.ok and r.error_key == "rhc_err_pce_changed" and not responses.calls

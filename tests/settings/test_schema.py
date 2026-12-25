@@ -352,3 +352,13 @@ def test_added_port_category():
 def test_new_install_is_lightweight():
     """Spec §6.4 (2026-10-29): a new install collects no traffic until the operator picks alert or full."""
     assert default_settings(password_hash=HASH, secret_key=KEY).collection.mode.value == "lightweight"
+
+
+def test_recipients_pasted_as_one_are_taken_apart(initial):
+    """"a@x；b@x，c@x" was kept as one address, "saved" was said, and no alert was delivered (6.30.0). The settings
+    that hold one still load: taken apart, not refused."""
+    pasted = ["a@x.com；b@x.com，c@x.com", " d@x.com ", "e@x.com; a@x.com、f@x.com"]
+    got = Settings.model_validate(_with_alerts(initial, smtp={"recipients": pasted})).alerts.channels.smtp.recipients
+    assert got == ("a@x.com", "b@x.com", "c@x.com", "d@x.com", "e@x.com", "f@x.com")
+    with pytest.raises(ValidationError):
+        Settings.model_validate(_with_alerts(initial, smtp={"recipients": ["a@x.com；ops"]}))

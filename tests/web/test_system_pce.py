@@ -20,7 +20,16 @@ def _form(**kw):
 
 def _save(client, **kw):
     rev = client.get("/api/system/pce", environ_overrides=LOCAL).get_json()["data"]["revision"]
-    return _put(client, _form(**kw) | {"revision": rev})
+    form = _form(**kw)
+    if "data_choice" in kw and "data_choice_target" not in kw:  # the answer to the question asked about this target
+        form["data_choice_target"] = _target(form["url"], form["org_id"])
+    return _put(client, form | {"revision": rev})
+
+
+def _target(url, org):
+    from illumio_ops.services.collect.guard import normalize_target
+    u, o = normalize_target(url, org)
+    return f"{u}#{o}"
 
 
 def test_get_masks_secrets(client, ctx):
@@ -176,7 +185,7 @@ def test_pce_update_new_org_resets(client, ctx):
     login(client)
     _save(client)
     _bind(ctx)
-    r = _save(client, org_id="2")
+    r = _save(client, org_id="2", data_choice="clear")
     assert r.status_code == 200
     reset = r.get_json()["data"]["reset"]
     assert reset is not None and "flows" in reset["cleared"]
@@ -199,7 +208,7 @@ def test_a_switch_that_must_wait_for_a_reader_says_so_in_words(client, ctx, monk
     _save(client)
     _bind(ctx)
     reader = ctx.flows().connect()  # a lock-free read still open on the old file
-    r = _save(client, org_id="2")
+    r = _save(client, org_id="2", data_choice="clear")
     reader.close()
     body = r.get_json()
     assert r.status_code == 503 and body["error"]["code"] == "pce_switch_pending"
@@ -300,7 +309,7 @@ def test_a_new_address_of_a_bound_store_asks_what_to_do(client, ctx):
     r = _save(client, url=NEW, api_key="k2", api_secret="s2")
     err = r.get_json()["error"]
     assert r.status_code == 409 and err["code"] == "pce_target_needs_choice"
-    assert err["params"] == {"old": BASE, "new": NEW}
+    assert err["params"] == {"old": BASE, "new": NEW, "target": _target(NEW, "1")}
     assert ctx.settings.current().pce.url == BASE and _bound(ctx) is not None
 
 
@@ -386,3 +395,45 @@ def test_keep_for_an_unbound_store_at_a_new_address_is_not_called_another_org(cl
     _save(client)  # nothing collected: no choice is asked, the address simply changes
     r = _save(client, url=NEW, api_key="k2", api_secret="s2", data_choice="keep")
     assert r.status_code == 200 and ctx.settings.current().pce.url == NEW
+
+
+# ── what was confirmed is what is saved (6.31.0 review A01, A02) ─────────────
+
+def test_another_org_of_a_bound_store_is_asked_before_anything_is_cleared(client, ctx):
+    login(client)
+    _save(client)
+    _bind(ctx)
+    _stored_workload(ctx)
+    r = _save(client, org_id="2")
+    err = r.get_json()["error"]
+    assert r.status_code == 409 and err["code"] == "pce_other_org_needs_clear" and err["field"] == "org_id"
+    assert err["params"]["old_org"] == "1" and err["params"]["new_org"] == "2"
+    assert ctx.settings.current().pce.org_id == "1" and _bound(ctx) is not None and _workload_count(ctx) == 1
+
+
+def test_another_org_of_a_store_never_bound_is_saved_without_asking(client, ctx):
+    login(client)
+    _save(client)
+    assert _save(client, org_id="2").status_code == 200 and ctx.settings.current().pce.org_id == "2"
+
+
+def test_a_clear_confirmed_for_one_address_is_asked_again_for_another(client, ctx):
+    login(client)
+    _save(client)
+    _bind(ctx)
+    _stored_workload(ctx)
+    other = "https://third.example.com:8443"
+    r = _save(client, url=other, api_key="k2", api_secret="s2", data_choice="clear", data_choice_target=_target(NEW, "1"))
+    err = r.get_json()["error"]
+    assert r.status_code == 409 and err["code"] == "pce_target_needs_choice"
+    assert err["params"]["new"] == other and err["params"]["target"] == _target(other, "1")
+    assert ctx.settings.current().pce.url == BASE and _workload_count(ctx) == 1
+
+
+def test_a_clear_confirmed_for_one_org_is_asked_again_for_another(client, ctx):
+    login(client)
+    _save(client)
+    _bind(ctx)
+    r = _save(client, org_id="3", data_choice="clear", data_choice_target=_target(BASE, "2"))
+    assert r.status_code == 409 and r.get_json()["error"]["params"]["new_org"] == "3"
+    assert ctx.settings.current().pce.org_id == "1" and _bound(ctx) is not None

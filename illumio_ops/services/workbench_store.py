@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -20,7 +21,12 @@ from pydantic import BaseModel
 from illumio_ops.domain.values import CollectionMode
 from illumio_ops.services import archive_read
 from illumio_ops.services.context import AppContext
-from illumio_ops.services.ondemand import INTERACTIVE_PULL, OnDemandResult, open_period
+from illumio_ops.services.ondemand import (
+    INTERACTIVE_PULL,
+    OnDemandResult,
+    Superseded,
+    open_period,
+)
 from illumio_ops.store.flowdb.db import StaleGeneration
 
 KEEP = timedelta(minutes=30)
@@ -64,6 +70,40 @@ _held: _Held | None = None
 _lock = threading.Lock()  # bookkeeping only, never held while the PCE answers
 _pull_lock = INTERACTIVE_PULL  # one pull at a time, shared with the lateral page (a pull no longer blocks readers)
 
+# What each browser tab asked for last (6.31.0): a pull for a period the tab has since stopped asking for is stopped
+# before its next piece, unless another request still waits for that period. A tab is the signed-in user and the
+# random name the page gives itself when it loads (X-Illumio-Ops-Tab); a request without one is always wanted.
+Tab = tuple[str, str]
+TABS_KEPT = 1000
+_asked: OrderedDict[Tab, tuple[int, tuple[datetime, datetime]]] = OrderedDict()  # tab -> (its latest query, period)
+_waiting: dict[tuple[datetime, datetime], list[Callable[[], bool]]] = {}  # a period -> the requests that want it
+
+
+def asked(tab: Tab | None, start: datetime, end: datetime) -> Callable[[], bool]:
+    """A query from `tab` for [start, end): it becomes the tab's latest. Returns whether the period is still the one
+    the tab asks for — its later queries of the same period want the same pull."""
+    if tab is None:
+        return lambda: True
+    period = (_floor(start), _ceil(end))
+    with _lock:
+        seq = _asked[tab][0] + 1 if tab in _asked else 1
+        _asked[tab] = (seq, period)
+        _asked.move_to_end(tab)
+        while len(_asked) > TABS_KEPT:
+            _asked.popitem(last=False)
+
+    def wanted() -> bool:
+        with _lock:
+            latest = _asked.get(tab)
+        return latest is None or latest[1] == period
+    return wanted
+
+
+def _wanted_by_any(period: tuple[datetime, datetime]) -> bool:
+    with _lock:
+        waiting = list(_waiting.get(period, []))
+    return any(w() for w in waiting)
+
 
 def _floor(t: datetime) -> datetime:
     return t.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
@@ -89,7 +129,8 @@ def from_archive(ctx: AppContext, start: datetime, now: datetime) -> bool:
     return start < archive_read.floors(ctx, now)["flows"] and archive_read.earliest(ctx, "flows", now) <= start
 
 
-def _open(ctx: AppContext, a: datetime, b: datetime, at: datetime) -> tuple[AppContext, PullInfo, Callable[[], None]]:
+def _open(ctx: AppContext, a: datetime, b: datetime, at: datetime,
+          wanted: Callable[[], bool] | None = None) -> tuple[AppContext, PullInfo, Callable[[], None]]:
     if from_archive(ctx, a, at):
         held = ExitStack()  # the throwaway store stays open until the pull is retired
         arc = held.enter_context(archive_read.archive_period(ctx, start=a, end=b, now=at, kinds=("flows",)))
@@ -100,7 +141,7 @@ def _open(ctx: AppContext, a: datetime, b: datetime, at: datetime) -> tuple[AppC
             archive_first=days[0] if days else None, archive_last=days[-1] if days else None,
             missing_days=list(arc.missing_days.get("flows") or []),
             unreadable=arc.unreadable), held.close
-    result, close = open_period(ctx, start=a, end=b, now=at)
+    result, close = open_period(ctx, start=a, end=b, now=at, wanted=wanted)
     return result.ctx, _pce_info(result, a, b, at), close
 
 
@@ -153,13 +194,15 @@ def drop() -> None:
 
 
 @contextmanager
-def lease(ctx: AppContext, start: datetime, end: datetime, *,
-          now: datetime | None = None) -> Iterator[tuple[AppContext, PullInfo | None, Callable[[], None]]]:
+def lease(ctx: AppContext, start: datetime, end: datetime, *, now: datetime | None = None,
+          wanted: Callable[[], bool] | None = None) -> Iterator[tuple[AppContext, PullInfo | None, Callable[[], None]]]:
     """The context a workbench request reads, for the length of the request — the install's own, or the held pull
     covering [start, end) (read now if none does) — and a check to call once the answer is computed: it raises
     StaleGeneration when the PCE changed meanwhile and retires the pull (final review #1: the pull's own store
     cannot see the install's reset). Raises OnDemandFailed when the PCE could not answer. An archived period is
-    read from the archive (from_archive), held and dropped the same way."""
+    read from the archive (from_archive), held and dropped the same way. wanted: whether the page still asks for the
+    period (asked); a request no longer wanted raises Superseded when its turn to pull comes, and a pull stops before
+    its next piece once no request waiting for the period wants it."""
     global _held
     at = (now or datetime.now(UTC)).astimezone(UTC)
     if not needs_pull(ctx, start, at):
@@ -168,18 +211,31 @@ def lease(ctx: AppContext, start: datetime, end: datetime, *,
     pce = ctx.settings.current().pce
     key = (pce.url, pce.org_id, ctx.flows().generation)
     clock = time.monotonic() if now is None else at.timestamp()
-    h = _covering(key, start, end, clock)
-    if h is None:
-        with _pull_lock:
-            h = _covering(key, start, end, clock)  # pulled while this request waited
-            if h is None:
-                a, b = _floor(start), _ceil(end)
-                read, info, close = _open(ctx, a, b, at)
-                with _lock:
-                    if _held is not None:
-                        _retire(_held)
-                    h = _held = _Held(key=key, start=a, end=b, ctx=read, info=info, close=close, since=clock,
-                                      refs=1)
+    mine = wanted or (lambda: True)
+    period = (_floor(start), _ceil(end))
+    with _lock:
+        _waiting.setdefault(period, []).append(mine)
+    try:
+        h = _covering(key, start, end, clock)
+        if h is None:
+            with _pull_lock:
+                h = _covering(key, start, end, clock)  # pulled while this request waited
+                if h is None:
+                    if not mine():
+                        raise Superseded  # asked for another period while this one waited its turn
+                    a, b = period
+                    read, info, close = _open(ctx, a, b, at, wanted=lambda: _wanted_by_any(period))
+                    with _lock:
+                        if _held is not None:
+                            _retire(_held)
+                        h = _held = _Held(key=key, start=a, end=b, ctx=read, info=info, close=close, since=clock,
+                                          refs=1)
+    finally:
+        with _lock:
+            left = _waiting.get(period, [])
+            left.remove(mine)
+            if not left:
+                _waiting.pop(period, None)
     held = h
 
     def check() -> None:

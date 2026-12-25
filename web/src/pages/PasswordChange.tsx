@@ -6,11 +6,13 @@ import { t } from "../i18n";
 interface Props {
   requireOld: boolean;
   onChanged: () => void;
+  /** Something is typed again: a "changed" said beside the form is about the change before. */
+  onEdit?: () => void;
 }
 
 const LIMITS = { min: "12", max: "512" };
 
-export function PasswordChange({ requireOld, onChanged }: Props) {
+export function PasswordChange({ requireOld, onChanged, onEdit }: Props) {
   const [oldPassword, setOld] = useState("");
   const [newPassword, setNew] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -28,6 +30,11 @@ export function PasswordChange({ requireOld, onChanged }: Props) {
     setBusy(false);
     if (env.ok && env.data) {
       setCsrfToken(env.data.csrf_token);
+      // the passwords typed are not left in the boxes, nor an earlier refusal under them (review C30)
+      setOld("");
+      setNew("");
+      setConfirm("");
+      setError(null);
       onChanged();
     } else {
       setError(env.error);
@@ -43,19 +50,19 @@ export function PasswordChange({ requireOld, onChanged }: Props) {
         <label>
           {t("pw_old")}
           <input type="password" autoComplete="current-password" value={oldPassword}
-                 onChange={(e) => setOld(e.target.value)} required />
+                 onChange={(e) => { setOld(e.target.value); onEdit?.(); }} required />
         </label>
       )}
       <label>
         {t("pw_new")}
         <input type="password" autoComplete="new-password" value={newPassword}
-               onChange={(e) => setNew(e.target.value)} required minLength={12} maxLength={512} />
+               onChange={(e) => { setNew(e.target.value); onEdit?.(); }} required minLength={12} maxLength={512} />
         <span className="hint">{t("pw_rule", LIMITS)}</span>
       </label>
       <label>
         {t("pw_confirm")}
         <input type="password" autoComplete="new-password" value={confirm}
-               onChange={(e) => setConfirm(e.target.value)} required />
+               onChange={(e) => { setConfirm(e.target.value); onEdit?.(); }} required />
       </label>
       {error && (
         <p className="form-error" role="alert">

@@ -113,7 +113,7 @@ say_url() {
     fi
 }
 
-for need in python wheels illumio_ops requirements.lock illumio-ops.service.in rollback.sh restore-previous.sh uninstall.sh backup.sh; do
+for need in python wheels illumio_ops requirements.lock illumio-ops.service.in rollback.sh restore-previous.sh uninstall.sh backup.sh diagnostics.sh; do
     [[ -e "$BUNDLE_DIR/$need" ]] || die "bundle is incomplete: $need is missing next to install.sh"
 done
 
@@ -143,6 +143,7 @@ install_program() {
     chmod -R go-w "$PREFIX/python" "$PREFIX/illumio_ops"
     cp "$BUNDLE_DIR/uninstall.sh" "$PREFIX/uninstall.sh" && chmod 755 "$PREFIX/uninstall.sh"
     cp "$BUNDLE_DIR/backup.sh" "$PREFIX/backup.sh" && chmod 755 "$PREFIX/backup.sh"
+    cp "$BUNDLE_DIR/diagnostics.sh" "$PREFIX/diagnostics.sh" && chmod 755 "$PREFIX/diagnostics.sh"
     cd "$PREFIX"  # a directory we own: never let python -m pick modules up from the caller's cwd
     echo "==> Installing locked dependencies (hash-checked, offline)"
     "$PREFIX/python/bin/python3" -I -m pip install --quiet --no-index --no-warn-script-location --root-user-action=ignore \

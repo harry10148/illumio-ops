@@ -17,7 +17,7 @@ from illumio_ops.domain.alert_devices import (
     devices_of_events,
 )
 from illumio_ops.domain.alertcategory import CATEGORIES, category_filter
-from illumio_ops.domain.alerting import RuleState, Trigger
+from illumio_ops.domain.alerting import Recovery, RuleState, Trigger
 from illumio_ops.domain.segment import EventSegment
 from illumio_ops.domain.values import DeliveryStatus
 
@@ -45,13 +45,13 @@ def insert_alert(conn: sqlite3.Connection, *, pce_url: str, org_id: str, rule_na
     cur = conn.execute(
         "INSERT INTO alerts (id, pce_url, org_id, rule_id, rule_type, rule_name, pack_key, severity, subject_key, "
         "fired_at, first_seen, last_seen, late, notify, grouped_annotation, message_key, params_json, facts_json, "
-        "evidence_json, confidence_json, devices_more) VALUES ((SELECT MAX(COALESCE((SELECT MAX(id) FROM alerts), 0), "
-        "COALESCE((SELECT id FROM alert_id_floor), 0)) + 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "evidence_json, confidence_json, devices_more, ongoing) VALUES ((SELECT MAX(COALESCE((SELECT MAX(id) FROM alerts), 0), "
+        "COALESCE((SELECT id FROM alert_id_floor), 0)) + 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (pce_url, org_id, trigger.rule_id, trigger.rule_type.value, rule_name, pack_key, trigger.severity.value,
          trigger.subject_key, _t(at), _t(trigger.first_seen), _t(trigger.last_seen), int(trigger.late),
          int(hold is None), trigger.grouped_annotation, trigger.message_key,
          json.dumps(trigger.params, default=str), json.dumps(trigger.facts, default=str), evidence_json(trigger),
-         json.dumps(asdict(trigger.confidence), default=str), trigger.devices_more))
+         json.dumps(asdict(trigger.confidence), default=str), trigger.devices_more, int(trigger.ongoing)))
     alert_id = int(cur.lastrowid or 0)
     _write_devices(conn, alert_id, trigger.devices)
     rows: list[tuple[int, str, str, int, str | None]]
@@ -64,6 +64,40 @@ def insert_alert(conn: sqlite3.Connection, *, pce_url: str, org_id: str, rule_na
     conn.executemany("INSERT INTO alert_deliveries (alert_id, channel, status, attempts, next_attempt_at) "
                      "VALUES (?, ?, ?, ?, ?)", rows)
     return alert_id
+
+
+def ongoing_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str) -> list[sqlite3.Row]:
+    """The system alerts whose state was still going on when it was last looked at, oldest first. told: somebody was
+    told of it, or a channel is still to be tried again."""
+    return conn.execute(
+        "SELECT id, rule_id, subject_key, fired_at, params_json, EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.alert_id = "
+        "alerts.id AND d.about = 'alert' AND d.status IN (?, ?)) AS told FROM alerts WHERE ongoing = 1 AND pce_url = ? "
+        "AND org_id = ? ORDER BY id",
+        (DeliveryStatus.SENT.value, DeliveryStatus.PENDING.value, pce_url, org_id)).fetchall()
+
+
+def end_ongoing(conn: sqlite3.Connection, ended: Sequence[sqlite3.Row], over: Recovery | None, at: datetime) -> None:
+    """These alerts of one state end together (rows of ongoing_alerts). over: how it ended, said once, on the last of
+    them, on every channel one of them went to or still waits for; None: nobody can tell any more, and nothing is said.
+    Said to be over, the next time is news: the rule's cooldown for it starts again, or a PCE down again half an hour
+    later would be kept quiet about after "recovered"."""
+    alert_ids = [int(r["id"]) for r in ended]
+    marks = ",".join("?" * len(alert_ids))
+    with conn:
+        if over is None:
+            conn.execute(f"UPDATE alerts SET ongoing = 0 WHERE id IN ({marks})", list(alert_ids))
+            return
+        said = json.dumps({"began": _t(over.began), "ended": _t(over.ended), "whole": over.whole})
+        conn.execute(f"UPDATE alerts SET ongoing = 0, recovered_at = ?, recovery_json = ? WHERE id IN ({marks})",
+                     [_t(over.ended), said, *alert_ids])
+        conn.executemany("UPDATE alert_rule_state SET last_fired_at = NULL WHERE rule_id = ? AND subject_key = ?",
+                         {(r["rule_id"], r["subject_key"]) for r in ended})
+        channels = [r[0] for r in conn.execute(
+            f"SELECT DISTINCT channel FROM alert_deliveries WHERE alert_id IN ({marks}) AND status IN (?, ?) "
+            "AND about = 'alert' ORDER BY channel", [*alert_ids, DeliveryStatus.SENT.value, DeliveryStatus.PENDING.value])]
+        conn.executemany("INSERT INTO alert_deliveries (alert_id, channel, status, attempts, next_attempt_at, about) "
+                         "VALUES (?, ?, ?, 0, ?, 'recovery')",
+                         [(max(alert_ids), c, DeliveryStatus.PENDING.value, _t(at)) for c in channels])
 
 
 def _write_devices(conn: sqlite3.Connection, alert_id: int, found: Sequence[Device]) -> None:
@@ -117,7 +151,7 @@ NO_HOST = "none"  # a host key is a path or ip:<address>, never this
 
 
 def _where(*, pce_url: str, org_id: str, since: datetime, rule_types: Sequence[str] | None = None,
-           severity: str | None = None, rule_id: str | None = None, detectors_in: Sequence[str] | None = None,
+           severity: str | Sequence[str] | None = None, rule_id: str | None = None, detectors_in: Sequence[str] | None = None,
            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
            device: str | None = None, fired_after: datetime | None = None,
            until: datetime | None = None, withdrawn: bool = False,
@@ -130,10 +164,13 @@ def _where(*, pce_url: str, org_id: str, since: datetime, rule_types: Sequence[s
     if until is not None:  # a period's end, not included
         clauses.append("fired_at < ?")
         params.append(_t(until))
-    for column, value in (("severity", severity), ("rule_id", rule_id)):
-        if value:
-            clauses.append(f"{column} = ?")
-            params.append(value)
+    if rule_id:
+        clauses.append("rule_id = ?")
+        params.append(rule_id)
+    levels = [severity] if isinstance(severity, str) else list(severity or ())
+    if levels:  # one level, or any of several
+        clauses.append(f"severity IN ({','.join('?' * len(levels))})")
+        params.extend(levels)
     if rule_types:
         clauses.append(f"rule_type IN ({','.join('?' * len(rule_types))})")
         params.extend(rule_types)
@@ -213,7 +250,7 @@ def withdraw_alerts(conn: sqlite3.Connection, detections: Sequence[tuple[int, st
 
 
 def list_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime, rule_type: str | None = None,
-                severity: str | None = None, rule_id: str | None = None, rule_types: Sequence[str] | None = None,
+                severity: str | Sequence[str] | None = None, rule_id: str | None = None, rule_types: Sequence[str] | None = None,
                 detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                 ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
                 withdrawn: bool = False, main_host: str | None = None, text: TextMatch | None = None, limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
@@ -231,7 +268,7 @@ def list_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: d
 
 
 def alert_group_candidates(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime,
-                           rule_type: str | None = None, severity: str | None = None, rule_id: str | None = None,
+                           rule_type: str | None = None, severity: str | Sequence[str] | None = None, rule_id: str | None = None,
                            rule_types: Sequence[str] | None = None, detectors_in: Sequence[str] | None = None,
                            detectors_not_in: Sequence[str] | None = None, ungrouped_only: bool = False,
                            device: str | None = None, fired_after: datetime | None = None,
@@ -343,7 +380,7 @@ def count_new(conn: sqlite3.Connection, *, pce_url: str, org_id: str, after: dat
 
 
 def count_alerts(conn: sqlite3.Connection, *, pce_url: str, org_id: str, since: datetime,
-                 rule_types: Sequence[str] | None = None, severity: str | None = None, rule_id: str | None = None,
+                 rule_types: Sequence[str] | None = None, severity: str | Sequence[str] | None = None, rule_id: str | None = None,
                  detectors_in: Sequence[str] | None = None, detectors_not_in: Sequence[str] | None = None,
                  ungrouped_only: bool = False, device: str | None = None, fired_after: datetime | None = None,
                  until: datetime | None = None, withdrawn: bool = False, main_host: str | None = None, text: TextMatch | None = None) -> int:
@@ -393,6 +430,15 @@ def add_note(conn: sqlite3.Connection, alert_id: int, *, body: str, created_by: 
         cur = conn.execute("INSERT INTO alert_notes (alert_id, body, created_by, created_at) VALUES (?, ?, ?, ?)",
                            (alert_id, body, created_by, _t(at)))
     return int(cur.lastrowid or 0)
+
+
+def add_note_once(conn: sqlite3.Connection, alert_id: int, *, body: str, created_by: str, at: datetime) -> None:
+    """add_note, unless the alert's last note is these same words by the same person (Add pressed twice, or pressed
+    again after an answer that did not come back): one statement, so two at once make one."""
+    with conn:
+        conn.execute("INSERT INTO alert_notes (alert_id, body, created_by, created_at) SELECT ?, ?, ?, ? WHERE NOT EXISTS "
+                     "(SELECT 1 FROM alert_notes WHERE id = (SELECT MAX(id) FROM alert_notes WHERE alert_id = ?) "
+                     "AND body = ? AND created_by = ?)", (alert_id, body, created_by, _t(at), alert_id, body, created_by))
 
 
 def notes(conn: sqlite3.Connection, alert_id: int) -> list[sqlite3.Row]:
@@ -542,11 +588,18 @@ def clear_eval_state(conn: sqlite3.Connection) -> None:
 # ── deliveries and channels ──────────────────────────────────────────────────
 
 def due_deliveries(conn: sqlite3.Connection, now: datetime, *, limit: int) -> list[sqlite3.Row]:
-    """The oldest `limit` of each channel: what waits for a channel that is down does not crowd out the others'."""
+    """The oldest `limit` of each channel, in the order they came to be: what waits for a channel that is down does not
+    crowd out the others'. The word that something is over waits for the word that it began, by whichever rule said so
+    (end_ongoing ends the alerts of one subject together): a message that is still to be tried again came after its own end."""
+    pending = DeliveryStatus.PENDING.value
     return conn.execute(
-        "SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY channel ORDER BY next_attempt_at, id) AS n "
-        "FROM alert_deliveries WHERE status = ? AND next_attempt_at <= ?) WHERE n <= ? ORDER BY next_attempt_at, id",
-        (DeliveryStatus.PENDING.value, _t(now), limit)).fetchall()
+        "SELECT * FROM (SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.channel ORDER BY d.id) AS n "
+        "FROM alert_deliveries d WHERE d.status = ? AND d.next_attempt_at <= ? AND NOT (d.about = 'recovery' AND EXISTS ("
+        "SELECT 1 FROM alerts over JOIN alerts began ON began.subject_key = over.subject_key AND began.pce_url = over.pce_url "
+        "AND began.org_id = over.org_id AND began.id <= over.id JOIN alert_deliveries first ON first.alert_id = began.id WHERE over.id = d.alert_id "
+        "AND first.channel = d.channel AND first.about = 'alert' AND first.status = ? AND first.next_attempt_at > ?))"
+        ") WHERE n <= ? ORDER BY id",
+        (pending, _t(now), pending, _t(now), limit)).fetchall()
 
 
 def mark_deliveries(conn: sqlite3.Connection, ids: Sequence[int], *, status: DeliveryStatus, attempts_add: int,

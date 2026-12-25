@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field
 
 from illumio_ops.domain.alert_devices import Device, Role, is_host_key
 from illumio_ops.domain.alertcategory import AlertCategory, category, category_filter
@@ -21,12 +21,15 @@ from illumio_ops.domain.filter import FilterSpec, PortProto
 from illumio_ops.domain.segment import EventSegment, FlowSegment
 from illumio_ops.domain.values import AlertRuleType, DetectorKind, Language, Severity
 from illumio_ops.i18n import translate
+from illumio_ops.services.alerts.known import KnownState, known_state
 from illumio_ops.services.alerts.messages import (
     alert_view,
     caveats,
     console_url,
     display_zone,
     next_steps,
+    recovery_of,
+    recovery_text,
     rule_title,
     rule_words,
     summary,
@@ -61,6 +64,7 @@ class DeliveryView(BaseModel):
     attempts: int
     last_error: str | None
     sent_at: datetime | None
+    about: Literal["alert", "recovery"]  # recovery: the word that what the alert reported is over
 
 
 class AlertDevice(BaseModel):
@@ -89,6 +93,9 @@ class AlertItem(BaseModel):
     late: bool
     grouped: bool
     withdrawn: bool  # its connections turned out to be the reply halves of others (services/analysis/settle.py)
+    ongoing: bool          # a system alert whose state goes on (the PCE does not answer, a collection fails)
+    recovered_at: datetime | None  # when that was over
+    recovered: str | None  # from when to when, how long, and whether that time's data is whole, in words
     deliveries: list[DeliveryView]
     category: AlertCategory
     src: str | None  # the source and destination the alert's parameters name (none for rule-wide alerts)
@@ -206,6 +213,7 @@ class AlertDetail(AlertItem):
     quarantine: QuarantineEligibility
     next_steps: list[str]  # what to do next (domain.guidance); empty when there is nothing specific to say
     device_facts: dict[str, DeviceFacts]  # per workload among `devices`, what the inventory holds about it now
+    known: KnownState | None = None  # a lateral alert's: the marks that cover it now (services/alerts/known.py)
 
 
 # Why the rows are not the ones the alert was raised on: "reply" — those were a reply half, the rows are the same
@@ -222,12 +230,19 @@ class AlertEvidence(BaseModel):
     coverage: Coverage | None
 
 
+def _split_levels(value: object) -> object:
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return value
+
+
 class AlertQuery(BaseModel):
     days: int = Field(default=7, ge=1, le=3650)
     type: AlertRuleType | None = None
     category: AlertCategory | None = None
     unprocessed: bool = False
-    severity: Severity | None = None
+    # one or more levels ("critical,high" in the address): an alert of any of them
+    severity: Annotated[list[Severity], BeforeValidator(_split_levels)] = Field(default_factory=list)
     rule: str | None = Field(default=None, max_length=64)
     device: str | None = Field(default=None, max_length=256)  # only the alerts about this host (its key)
     # What is new is measured against the time the page was opened BEFORE this visit (alerts.mark_seen answers it):
@@ -240,6 +255,10 @@ class AlertQuery(BaseModel):
     text: Annotated[str, AfterValidator(str.strip)] = Field(default="", max_length=200)  # what the row must say
     group: bool = False
     page: int = Field(default=1, ge=1, le=100000)
+
+
+def _levels(q: AlertQuery) -> list[str] | None:
+    return [s.value for s in q.severity] or None
 
 
 class ExplainRequest(BaseModel):
@@ -262,7 +281,8 @@ def _pce(ctx: AppContext) -> tuple[str, str]:
 
 def _deliveries(rows: list[sqlite3.Row]) -> list[DeliveryView]:
     return [DeliveryView(channel=d["channel"], status=d["status"], attempts=d["attempts"], last_error=d["last_error"],
-                         sent_at=datetime.fromisoformat(d["sent_at"]) if d["sent_at"] else None) for d in rows]
+                         sent_at=datetime.fromisoformat(d["sent_at"]) if d["sent_at"] else None, about=d["about"])
+            for d in rows]
 
 
 def _named(value: Any) -> str | None:
@@ -320,11 +340,15 @@ def _item(ctx: AppContext, row: sqlite3.Row, deliveries: list[sqlite3.Row],
     said = summary(v, lang, display_zone(display))
     rule_type = AlertRuleType(row["rule_type"])
     src, dst = ends(params) if rule_type is AlertRuleType.LATERAL else (None, None)
+    over = recovery_of(row)
     return AlertItem(id=v.id, fired_at=v.fired_at, severity=v.severity, rule_id=row["rule_id"],
                      rule_type=rule_type, rule_name=rule_title(v, lang),
                      subject_key=v.subject_key, summary=said, caveats=caveats(v, lang), late=v.late,
                      grouped=row["grouped_annotation"] is not None,
-                     withdrawn=row["withdrawn_at"] is not None, deliveries=_deliveries(deliveries),
+                     withdrawn=row["withdrawn_at"] is not None, ongoing=bool(row["ongoing"]),
+                     recovered_at=over.ended if over else None,
+                     recovered=recovery_text(over, lang, display_zone(display)) if over else None,
+                     deliveries=_deliveries(deliveries),
                      category=category(rule_type, params.get("detector")), src=src, dst=dst,
                      pack_key=row["pack_key"], devices=_devices(found, names or {}),
                      devices_more=int(row["devices_more"]),
@@ -384,7 +408,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
             candidates = store.alert_group_candidates(
                 conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
                 rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
-                severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
+                severity=_levels(q), rule_id=q.rule, device=q.device,
                 fired_after=q.new_after if q.only_new else None, withdrawn=q.withdrawn, main_host=q.main_host, text=text)
             candidates.sort(key=lambda candidate: (datetime.fromisoformat(candidate["fired_at"]), candidate["id"]),
                             reverse=True)
@@ -405,7 +429,8 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
                             reverse=True)
             total = len(groups)
             alerts_total = len(candidates)
-            page_groups = groups[(q.page - 1) * PAGE:q.page * PAGE]
+            page = _last_page(q.page, total)
+            page_groups = groups[(page - 1) * PAGE:page * PAGE]
             group_data = [(members, [int(m["id"]) for m in members][:100]) for members in page_groups]
             wanted_ids = list(dict.fromkeys(alert_id for _, ids in group_data for alert_id in ids))
             rows_by_id: dict[int, sqlite3.Row] = {}
@@ -418,13 +443,22 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
             member_rows = [rows_by_id[alert_id] for alert_id in wanted_ids]
             page_group_members = group_data
         else:
+            page = q.page
             rows, total = store.list_alerts(conn, pce_url=url, org_id=org, since=since,
                                             rule_type=q.type.value if q.type else None, rule_types=types,
                                             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
-                                            severity=q.severity.value if q.severity else None, rule_id=q.rule,
+                                            severity=_levels(q), rule_id=q.rule,
                                             device=q.device, fired_after=q.new_after if q.only_new else None,
                                             withdrawn=q.withdrawn, main_host=q.main_host, text=text,
                                             limit=PAGE, offset=(q.page - 1) * PAGE)
+            if not rows and total and _last_page(q.page, total) != q.page:  # past the end: the last page instead
+                page = _last_page(q.page, total)
+                rows, total = store.list_alerts(
+                    conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
+                    rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
+                    severity=_levels(q), rule_id=q.rule, device=q.device,
+                    fired_after=q.new_after if q.only_new else None, withdrawn=q.withdrawn, main_host=q.main_host,
+                    text=text, limit=PAGE, offset=(page - 1) * PAGE)
             alerts_total = total
             member_rows = rows
             page_group_members = []
@@ -434,7 +468,7 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
         matching = (store.count_alerts(
             conn, pce_url=url, org_id=org, since=since, rule_types=types or ((q.type.value,) if q.type else None),
             detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
-            severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
+            severity=_levels(q), rule_id=q.rule, device=q.device,
             fired_after=q.new_after, withdrawn=q.withdrawn, main_host=q.main_host, text=text) if q.new_after is not None else 0)
         found = store.deliveries(conn, [r["id"] for r in rows])
         about = store.devices(conn, [r["id"] for r in member_rows])
@@ -461,8 +495,13 @@ def list_alerts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) 
     return AlertList(items=items, new=new,
                      hosts_recorded_since=recorded if recorded is not None and recorded > since else None,
                      new_matching=matching, device_name=names.get(q.device or q.main_host or ""),
-                     total=total, alerts_total=alerts_total, page=q.page,
+                     total=total, alerts_total=alerts_total, page=page,
                      page_size=PAGE, counts=counts)
+
+
+def _last_page(page: int, total: int) -> int:
+    """A page past the end (the list got shorter since the address was written) is the last one there is."""
+    return min(page, max(1, -(-total // PAGE)))
 
 
 HOST_RULES = 3
@@ -481,7 +520,7 @@ def list_hosts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) -
         matching = store.alert_group_candidates(
             conn, pce_url=url, org_id=org, since=since, rule_type=q.type.value if q.type else None,
             rule_types=types, detectors_in=inside, detectors_not_in=outside, ungrouped_only=q.unprocessed,
-            severity=q.severity.value if q.severity else None, rule_id=q.rule, device=q.device,
+            severity=_levels(q), rule_id=q.rule, device=q.device,
             withdrawn=q.withdrawn, main_host=q.main_host, text=text)
         new = (store.count_new(conn, pce_url=url, org_id=org, after=q.new_after, since=since)
                if q.new_after is not None else 0)
@@ -511,13 +550,14 @@ def list_hosts(ctx: AppContext, q: AlertQuery, *, now: datetime | None = None) -
             rules=[RuleCount(name=titles[rid], count=n) for rid, n in rules.most_common(HOST_RULES)],
             rules_more=max(0, len(rules) - HOST_RULES)))
     rows.sort(key=lambda r: (_RANK[r.severity], r.levels[r.severity], r.last_at), reverse=True)
-    shown = rows[(q.page - 1) * PAGE:q.page * PAGE]
+    page = _last_page(q.page, len(rows))
+    shown = rows[(page - 1) * PAGE:page * PAGE]
     # only the page's: the name of a workload the inventory no longer has is looked up in the flows, one by one
     names = display_names(ctx, {r.key for r in shown if r.key is not None and is_host_key(r.key)})
     for host in shown:
         host.name = names.get(host.key or "") or host.name
     return AlertHostList(items=shown, total=len(rows), alerts_total=len(found),
-                         page=q.page, page_size=PAGE, counts=counts, new=new, new_matching=len(fresh),
+                         page=page, page_size=PAGE, counts=counts, new=new, new_matching=len(fresh),
                          hosts_recorded_since=recorded if recorded is not None and recorded > since else None)
 
 
@@ -646,7 +686,7 @@ def alert_detail(ctx: AppContext, alert_id: int) -> AlertDetail | None:
         timeline=_timeline(ctx, row, item.rule_name, detection, lang),
         beyond_vendor=_beyond(ctx, params, lang) if item.rule_type is AlertRuleType.LATERAL else [],
         quarantine=_quarantine(ctx, detection), next_steps=next_steps(alert_view(row), lang, on_page=True),
-        device_facts=_device_facts(ctx, [d.key for d in about]))
+        device_facts=_device_facts(ctx, [d.key for d in about]), known=known_state(ctx, row))
 
 
 def _device_facts(ctx: AppContext, keys: Sequence[str]) -> dict[str, DeviceFacts]:
@@ -747,7 +787,7 @@ def add_note(ctx: AppContext, alert_id: int, *, body: str, by: str) -> AlertDeta
     if alert_detail(ctx, alert_id) is None:
         return None
     with ctx.db() as conn:
-        store.add_note(conn, alert_id, body=body, created_by=by, at=datetime.now(UTC))
+        store.add_note_once(conn, alert_id, body=body, created_by=by, at=datetime.now(UTC))
     return alert_detail(ctx, alert_id)
 
 

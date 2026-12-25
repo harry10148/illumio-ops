@@ -3,12 +3,17 @@ import { Link, useLocation } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { CollectionMode, CollectionSettings, CollectionStatus, CollectionView, SourceStatus } from "../../api/generated";
+import { NumberInput } from "../../components/NumberInput";
 import { formatTime } from "../../components/ProbeResults";
-import { today } from "../../time";
+import { today, zoneName } from "../../time";
 import { Purpose } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+import { announce } from "../../shell/announce";
+import { focusSoon } from "../../shell/focus";
 import { registerNav } from "../../shell/nav";
-import { useUnsavedChanges } from "../../shell/unsaved";
+import { useAct, useLatest } from "../../shell/requests";
+import { ConflictNote, SaveRow, useSavedForm } from "../../shell/savedForm";
+import { afterSave } from "./afterSave";
 import { AllGaps, DataFacts, DiskParts, GAP_KIND_KEYS, ModeCards, SOURCE_KEYS, useDataStatus } from "./Modes";
 
 type BackfillSources = "both" | "events" | "traffic";
@@ -81,46 +86,56 @@ function sourceLine(s: SourceStatus): { tone: string; text: string } {
 interface Form {
   enabled: boolean;
   mode: CollectionMode;
-  traffic_min: string;
-  events_min: string;
-  inventory_min: string;
-  rate: string;
-  backfill_days: string;
-  disk_gb: string;
-  flow_days: string;
-  event_days: string;
-  rollup_days: string;
-  baseline_days: string;
+  traffic_min: number | null;
+  events_min: number | null;
+  inventory_min: number | null;
+  rate: number | null;
+  backfill_days: number | null;
+  disk_gb: number | null;
+  flow_days: number | null;
+  event_days: number | null;
+  rollup_days: number | null;
+  baseline_days: number | null;
   archive_enabled: boolean;
-  archive_days: string;
-  alert_days: string;
-  report_days: string;
+  archive_days: number | null;
+  alert_days: number | null;
+  report_days: number | null;
 }
+type NumberKey = { [K in keyof Form]: Form[K] extends number | null ? K : never }[keyof Form];
+const RETENTION_KEYS: NumberKey[] = ["flow_days", "event_days", "rollup_days", "baseline_days", "archive_days", "alert_days", "report_days"];
+const LABEL_KEYS: Record<keyof Form, string> = {
+  enabled: "collection_enabled", mode: "collection_mode", traffic_min: "collection_traffic_minutes", events_min: "collection_events_minutes",
+  inventory_min: "collection_inventory_minutes", rate: "collection_rate_limit", backfill_days: "collection_backfill_days",
+  disk_gb: "collection_disk_warn_gb", flow_days: "retention_flow_days", event_days: "retention_event_days",
+  rollup_days: "retention_rollup_days", baseline_days: "retention_baseline_days", archive_enabled: "archive_enabled",
+  archive_days: "archive_retention_days", alert_days: "rules_retention", report_days: "gui_reports_retention",
+};
 
 function toForm(v: CollectionView): Form {
   const c = v.settings;
   return {
     enabled: c.enabled,
     mode: c.mode ?? "full",
-    traffic_min: String(c.traffic_interval_seconds / 60),
-    events_min: String(c.events_interval_seconds / 60),
-    inventory_min: String(c.inventory_interval_seconds / 60),
-    rate: String(c.rate_limit_per_minute),
-    backfill_days: String(c.backfill_days),
-    disk_gb: String(c.disk_free_warn_gb),
-    flow_days: String(c.retention.flow_days),
-    event_days: String(c.retention.event_days),
-    rollup_days: String(c.retention.rollup_days),
-    baseline_days: String(c.retention.baseline_days),
+    traffic_min: c.traffic_interval_seconds / 60,
+    events_min: c.events_interval_seconds / 60,
+    inventory_min: c.inventory_interval_seconds / 60,
+    rate: c.rate_limit_per_minute,
+    backfill_days: c.backfill_days,
+    disk_gb: c.disk_free_warn_gb,
+    flow_days: c.retention.flow_days,
+    event_days: c.retention.event_days,
+    rollup_days: c.retention.rollup_days,
+    baseline_days: c.retention.baseline_days,
     archive_enabled: c.archive.enabled,
-    archive_days: String(c.archive.retention_days),
-    alert_days: String(v.alert_retention_days),
-    report_days: String(v.report_retention_days),
+    archive_days: c.archive.retention_days,
+    alert_days: v.alert_retention_days,
+    report_days: v.report_retention_days,
   };
 }
 
+/** Only a form whose every number is there is sent (NumberInput: the browser says which box is empty first). */
 function fromForm(f: Form): CollectionSettings {
-  const n = (v: string) => Number(v.trim());
+  const n = (v: number | null) => v ?? NaN;
   return {
     enabled: f.enabled,
     mode: f.mode,
@@ -136,21 +151,49 @@ function fromForm(f: Form): CollectionSettings {
 }
 
 /** The two rules that span several fields are explained in words, not as "some fields are not valid". */
+/** The intervals are typed in minutes and kept in seconds (settings/schema.py CollectionSettings): their range is said
+ * in minutes, at the box (slip 11: "must not be below 300" read as "type 300"). */
+const INTERVALS: Partial<Record<keyof Form, { field: string; min: number; max: number }>> = {
+  traffic_min: { field: "traffic_interval_seconds", min: 5, max: 1440 },
+  events_min: { field: "events_interval_seconds", min: 1, max: 60 },
+  inventory_min: { field: "inventory_interval_seconds", min: 15, max: 1440 },
+};
+const intervalOf = (e: ApiError | null) =>
+  (Object.entries(INTERVALS) as [keyof Form, { field: string; min: number; max: number }][]).find(([, v]) => e?.field?.endsWith(`.${v.field}`));
+
 function settingsError(e: ApiError): string {
+  const interval = intervalOf(e);
+  if (interval) {
+    const [key, r] = interval;
+    return t("field_error", { field: t(LABEL_KEYS[key]), text: t("collection_interval_range", { min: String(r.min), max: String(r.max) }) });
+  }
   if (e.field === "settings.retention") return t("err_retention_order");
   if (e.field === "settings.archive") return t("err_archive_retention_short");
   return t(e.message_key, e.params);
 }
 
+/** What a mode suggests for how long traffic is kept, from the days the person had set themselves (`own`): back on
+ * the mode they came from, theirs are back too (review A08: they were replaced by another default). */
+function suggested(mode: CollectionMode, own: Pick<Form, "flow_days" | "rollup_days" | "baseline_days">): Pick<Form, "flow_days" | "rollup_days"> {
+  if (mode === "alert") return { flow_days: 8, rollup_days: 8 };  // a weekly report reads locally
+  if (mode === "full" && (own.flow_days ?? 0) < (own.baseline_days ?? 0)) {
+    return { flow_days: 35, rollup_days: Math.max(90, own.rollup_days ?? 0) };
+  }
+  return { flow_days: own.flow_days, rollup_days: own.rollup_days };
+}
+
 export function Collection() {
   const lang = useLang();
+  const at = useSavedForm<CollectionView, Form>({
+    read: () => call("system.collection.get"),
+    write: (revision, f) => call("system.collection.update", { revision, settings: fromForm(f),
+      alert_retention_days: f.alert_days ?? NaN, report_retention_days: f.report_days ?? NaN }),
+    toForm,
+  });
+  const { view, form, error } = at;
   const [status, setStatus] = useState<CollectionStatus | null>(null);
-  const [revision, setRevision] = useState<number | null>(null);
-  const [form, setForm] = useState<Form | null>(null);
-  const [loadedForm, setLoadedForm] = useState<Form | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [statusAt, setStatusAt] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<ApiError | null>(null);
   const [range, setRange] = useState<{ start: string; end: string; sources: BackfillSources }>(
     { start: today(), end: today(), sources: "both" });
   const [retentionNote, setRetentionNote] = useState(false);
@@ -158,135 +201,154 @@ export function Collection() {
   const [clearWord, setClearWord] = useState("");
   const [cleared, setCleared] = useState<{ moved: string | null } | null>(null);
   const [clearError, setClearError] = useState<ApiError | null>(null);
-  const [clearing, setClearing] = useState(false);
-  const [backfilling, setBackfilling] = useState(false);
-  const [runningRetention, setRunningRetention] = useState(false);
+  const [clearing, clear] = useAct();
+  const [backfilling, backfillAct] = useAct();
+  const [runningRetention, retentionAct] = useAct();
   const [backfillNote, setBackfillNote] = useState<string | null>(null);
   const [backfillError, setBackfillError] = useState<ApiError | null>(null);
-  const formRef = useRef<HTMLFormElement>(null);
-  useUnsavedChanges(Boolean(form && loadedForm && JSON.stringify(form) !== JSON.stringify(loadedForm)), formRef);
+  // the days the person set before a mode suggested others, and what the switch changed (said, not done silently)
+  const own = useRef<Pick<Form, "flow_days" | "rollup_days" | "baseline_days"> | null>(null);
+  const [modeNote, setModeNote] = useState<string | null>(null);
+  const latestStatus = useLatest();
 
   const refresh = useCallback(async () => {
+    const mine = latestStatus();
     const env = await call("system.collection.status");
-    if (env.ok && env.data) setStatus(env.data);
-  }, []);
+    if (!mine()) return;
+    if (env.ok && env.data) {
+      setStatus(env.data);
+      setStatusAt(new Date().toISOString());
+      setStatusError(null);
+    } else setStatusError(env.error);  // what was read before stays, said to be of then
+  }, [latestStatus]);
 
   useEffect(() => {
-    void call("system.collection.get").then((env) => {
-      if (env.ok && env.data) {
-        setRevision(env.data.revision);
-        setForm(toForm(env.data));
-        setLoadedForm(toForm(env.data));
-      } else setError(env.error);
-    });
     void refresh();
     const timer = window.setInterval(() => void refresh(), 30000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
-    if (!form) return;
-    setForm({ ...form, [key]: value });
-    setSaved(false);
+    if (key === "flow_days" || key === "rollup_days" || key === "baseline_days") { own.current = null; setModeNote(null); }
+    at.set({ [key]: value } as unknown as Partial<Form>);
   };
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!form || revision === null) return;
-    setBusy(true);
-    const env = await call("system.collection.update", { revision, settings: fromForm(form),
-      alert_retention_days: Number(form.alert_days.trim() || NaN), report_retention_days: Number(form.report_days.trim() || NaN) });
-    setBusy(false);
-    if (env.ok && env.data) {
-      setRevision(env.data.revision);
-      setForm(toForm(env.data));
-      setLoadedForm(toForm(env.data));
-      setError(null);
-      setSaved(true);
-    } else {
-      setError(env.error);
-      setSaved(false);
-    }
+    const kept = await at.submit();
+    afterSave(at.ref.current, kept !== null);
+    if (kept) { own.current = null; setModeNote(null); }
   }
 
-  async function startBackfill(e: FormEvent) {
+  function startBackfill(e: FormEvent) {
     e.preventDefault();
-    if (backfilling) return;
-    setBackfilling(true);
-    const env = await call("system.collection.backfill", { start: range.start, end: range.end, sources: range.sources });
-    setBackfilling(false);
-    if (env.ok && env.data) {
-      setBackfillError(null);
-      setBackfillNote(t("backfill_started", { start: range.start, end: range.end })
-        + " " + t("backfill_started_reads", { what: t(BACKFILL_SOURCE_KEYS[range.sources]) }));
-      void refresh();
-    } else {
-      setBackfillNote(null);
-      setBackfillError(env.error);
-    }
+    void backfillAct(async () => {
+      const asked = range;
+      const env = await call("system.collection.backfill", { start: asked.start, end: asked.end, sources: asked.sources });
+      if (env.ok && env.data) {
+        setBackfillError(null);
+        // what the server reads, in the display zone: not the dates as typed
+        const said = t("backfill_started", { start: formatTime(env.data.start, lang), end: formatTime(env.data.end, lang) })
+          + " " + t("backfill_started_reads", { what: t(BACKFILL_SOURCE_KEYS[asked.sources]) });
+        setBackfillNote(said);
+        announce(said);
+        void refresh();
+      } else {
+        setBackfillNote(null);
+        setBackfillError(env.error);
+      }
+    });
   }
 
-  async function runRetention() {
-    if (runningRetention) return;
-    setRunningRetention(true);
-    const env = await call("system.collection.retention_run", {});
-    setRunningRetention(false);
+  const loaded = view ? toForm(view) : null;
+  const retentionUnsaved = Boolean(form && loaded && RETENTION_KEYS.some((k) => form[k] !== loaded[k]));
+
+  const runRetention = () => retentionAct(async () => {
+    if (!form) return;
+    const shown = { flow_days: form.flow_days ?? NaN, event_days: form.event_days ?? NaN, rollup_days: form.rollup_days ?? NaN,
+      baseline_days: form.baseline_days ?? NaN, archive_days: form.archive_days ?? NaN, alert_days: form.alert_days ?? NaN,
+      report_days: form.report_days ?? NaN };
+    const env = await call("system.collection.retention_run", { expect: shown });
     setRetentionNote(Boolean(env.ok && env.data?.queued));
     setRetentionError(env.ok ? null : env.error);
-  }
+    if (env.ok && env.data?.queued) announce(t("retention_run_queued"));
+  });
 
-  async function clearCollected(e: FormEvent) {
+  function clearCollected(e: FormEvent) {
     e.preventDefault();
-    setClearing(true);
-    const env = await call("system.collection.clear", { confirm: clearWord });
-    setClearing(false);
-    setClearWord("");
-    if (env.ok && env.data) {
-      setCleared({ moved: env.data.archive_moved_to });
-      setClearError(null);
-      void refresh();
-    } else {
-      setCleared(null);
-      setClearError(env.error);
-    }
+    void clear(async () => {
+      const env = await call("system.collection.clear", { confirm: clearWord, pce_target: view?.pce_target ?? null });
+      setClearWord("");
+      if (env.ok && env.data) {
+        setCleared({ moved: env.data.archive_moved_to });
+        setClearError(null);
+        announce(t("collection_cleared"));
+        void refresh();
+      } else {
+        setCleared(null);
+        setClearError(env.error);
+      }
+      focusSoon("input[name=clear_confirm]");
+    });
   }
 
-  /** A mode brings its suggested retention with it; the operator can still change the numbers. */
+  /** A mode brings its suggested retention with it, from the days set before; what changes is said. */
   const chooseMode = (mode: CollectionMode) => {
     if (!form) return;
-    const next = { ...form, mode };
-    if (mode === "alert") Object.assign(next, { flow_days: "8", rollup_days: "8" });  // a weekly report reads locally
-    if (mode === "full" && Number(form.flow_days) < Number(form.baseline_days)) {
-      Object.assign(next, { flow_days: "35", rollup_days: String(Math.max(90, Number(form.rollup_days) || 0)) });
-    }
-    setForm(next);
-    setSaved(false);
+    own.current ??= { flow_days: form.flow_days, rollup_days: form.rollup_days, baseline_days: form.baseline_days };
+    const next = suggested(mode, own.current);
+    at.set({ mode, ...next });
+    const parts = (["flow_days", "rollup_days"] as const).filter((k) => next[k] !== form[k])
+      .map((k) => t("collection_mode_changed_one", { what: t(LABEL_KEYS[k]), from: String(form[k] ?? "—"), to: String(next[k] ?? "—") }));
+    const note = parts.length ? t("collection_mode_changed", { mode: t(MODES.find((m) => m.value === mode)?.labelKey ?? "mode_full"),
+      changes: parts.join(t("list_separator")) }) : null;
+    setModeNote(note);
+    if (note) announce(note);
   };
 
-  const num = (key: keyof Form, text: string, hint?: ReactNode) => (
-    <label>
-      {text}
-      <input name={key} inputMode="numeric" value={String(form?.[key] ?? "")}
-             onChange={(e) => set(key, e.target.value as Form[typeof key])} />
-      {hint && <span className="hint">{hint}</span>}
-    </label>
-  );
-  const { data, error: dataError } = useDataStatus(JSON.stringify([status?.open_gaps, status?.mode, status?.binding_host,
+  const num = (key: NumberKey, text: string, opts: { hint?: ReactNode; min?: number; whole?: boolean } = {}) => {
+    const range = INTERVALS[key];
+    const refused = range !== undefined && intervalOf(error)?.[0] === key;
+    return (
+      <label>
+        {text}
+        <NumberInput name={key} value={form?.[key] ?? null} min={range?.min ?? opts.min ?? 0} max={range?.max} whole={opts.whole ?? true}
+                     invalid={refused} describedBy={refused ? "collection-settings-error" : undefined} onChange={(v) => set(key, v)} />
+        {range && <span className="hint">{t("collection_interval_range", { min: String(range.min), max: String(range.max) })}</span>}
+        {opts.hint && <span className="hint">{opts.hint}</span>}
+      </label>
+    );
+  };
+  const { data, error: dataError, reload: reloadData } = useDataStatus(JSON.stringify([status?.open_gaps, status?.mode, status?.binding_host,
     status?.sources.map((s) => s.last_ok_at)]));
   // the alert rules and the reports pages send the reader here for how long they are kept
   const { hash } = useLocation();
-  const loaded = form !== null && (data !== null || dataError !== null);
+  const ready = form !== null && (data !== null || dataError !== null);
   useEffect(() => {
-    if (loaded && hash === "#retention") document.getElementById("retention")?.scrollIntoView({ block: "start" });
-  }, [loaded, hash]);
+    if (ready && hash === "#retention") document.getElementById("retention")?.scrollIntoView({ block: "start" });
+  }, [ready, hash]);
+  const [pceUrl, pceOrg] = (view?.pce_target ?? "").split("#");
 
   return (
     <section className="page stack">
       <div className="page-title"><h1>{t("nav_system_collection")}</h1><Purpose>{t("purpose_system_collection")}</Purpose></div>
-      {dataError && <p className="form-error" role="alert">{t(dataError.message_key, dataError.params)}</p>}
+      {dataError && (
+        <p className="form-error" role="alert" data-role="modes-unread">
+          {t(dataError.message_key, dataError.params)}{" "}
+          <button type="button" className="btn-quiet inline-action" onClick={reloadData}>{t("btn_try_again")}</button>
+        </p>
+      )}
       {data && <ModeCards data={data} />}
-      {form && (
-        <form ref={formRef} className="card stack" onSubmit={save} data-role="collection-settings">
+      {!data && !dataError && <p className="muted" data-role="modes-loading">{t("loading")}</p>}
+      {!form && !error && <p className="card muted" data-role="collection-settings-loading">{t("collection_settings_loading")}</p>}
+      {!form && error && (
+        <div className="form-error" role="alert" data-role="collection-settings-unread">
+          {t("collection_settings_unread", { why: t(error.message_key, error.params) })}{" "}
+          <button type="button" className="btn-quiet inline-action" onClick={() => void at.reload()}>{t("btn_try_again")}</button>
+        </div>
+      )}
+      {view && form && (
+        <form ref={at.ref} className="card stack" onSubmit={save} data-role="collection-settings">
           <h2>{t("collection_settings_title")}</h2>
           <div className="form-grid">
           <label className="check span-all">
@@ -299,13 +361,14 @@ export function Collection() {
               {MODES.map((m) => <option key={m.value} value={m.value}>{t(m.labelKey)}</option>)}
             </select>
             <span className="hint">{t(MODES.find((m) => m.value === form.mode)?.hintKey ?? "mode_full_hint")}</span>
+            {modeNote && <span className="notice" data-role="mode-changed-retention">{modeNote}</span>}
           </label>
           </div>
           <h3>{t("collection_group_reading")}</h3>
           <div className="form-grid">
-          {num("traffic_min", t("collection_traffic_minutes"))}
-          {num("events_min", t("collection_events_minutes"))}
-          {num("inventory_min", t("collection_inventory_minutes"))}
+          {num("traffic_min", t("collection_traffic_minutes"), { whole: false })}
+          {num("events_min", t("collection_events_minutes"), { whole: false })}
+          {num("inventory_min", t("collection_inventory_minutes"), { whole: false })}
           {num("rate", t("collection_rate_limit"))}
           {num("backfill_days", t("collection_backfill_days"))}
           {num("disk_gb", t("collection_disk_warn_gb"))}
@@ -316,8 +379,8 @@ export function Collection() {
           {num("event_days", t("retention_event_days"))}
           {num("rollup_days", t("retention_rollup_days"))}
           {num("baseline_days", t("retention_baseline_days"))}
-          {num("alert_days", t("rules_retention"), t(form.alert_days.trim() === "0" ? "rules_retention_forever" : "rules_retention_hint"))}
-          {num("report_days", t("gui_reports_retention"), t("gui_reports_retention_hint"))}
+          {num("alert_days", t("rules_retention"), { hint: t(form.alert_days === 0 ? "rules_retention_forever" : "rules_retention_hint") })}
+          {num("report_days", t("gui_reports_retention"), { hint: t("gui_reports_retention_hint"), min: 1 })}
           <label className="check">
             <input type="checkbox" name="archive_enabled" checked={form.archive_enabled}
                    onChange={(e) => set("archive_enabled", e.target.checked)} />
@@ -327,18 +390,25 @@ export function Collection() {
           </div>
           <p className="hint">{t("retention_dlq_elsewhere")} <Link to="/siem">{t("nav_siem")}</Link></p>
           {error && (
-            <div className="form-error" role="alert">
+            <div className="form-error" role="alert" id="collection-settings-error">
               {settingsError(error)}
             </div>
           )}
-          {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
-          <div className="actions">
-            <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
-          </div>
+          <ConflictNote at={at} labels={Object.fromEntries(Object.entries(LABEL_KEYS).map(([k, v]) => [k, t(v)]))}
+                        value={(key, theirs) => key === "mode" ? t(MODES.find((m) => m.value === theirs.mode)?.labelKey ?? "mode_full")
+                          : typeof theirs[key] === "boolean" ? t(theirs[key] ? "lateral_switch_on" : "lateral_switch_off") : String(theirs[key] ?? "")} />
+          <SaveRow at={at} />
         </form>
       )}
       <div className="card stack" data-role="data-status">
         <h2>{t("collection_state_title")}</h2>
+        {statusError && (
+          <p className="form-error" role="alert" data-role="collection-status-unread">
+            {t(statusAt ? "collection_status_unread_since" : "collection_status_unread",
+               { why: t(statusError.message_key, statusError.params), at: statusAt ? formatTime(statusAt, lang) : "" })}{" "}
+            <button type="button" className="btn-quiet inline-action" onClick={() => void refresh()}>{t("btn_try_again")}</button>
+          </p>
+        )}
         {status && (
           <div data-role="collection-status">
             {!status.enabled && <p className="notice">{t("collection_disabled")}</p>}
@@ -426,11 +496,11 @@ export function Collection() {
       <form className="card form-grid" onSubmit={startBackfill} data-role="backfill">
         <h2 className="span-all">{t("backfill_title")}</h2>
         <label>
-          {t("backfill_start")}
+          {t("backfill_start")} <span className="hint">{zoneName()}</span>
           <input type="date" name="start" value={range.start} onChange={(e) => setRange({ ...range, start: e.target.value })} />
         </label>
         <label>
-          {t("backfill_end")}
+          {t("backfill_end")} <span className="hint">{zoneName()}</span>
           <input type="date" name="end" value={range.end} onChange={(e) => setRange({ ...range, end: e.target.value })} />
         </label>
         <label>
@@ -456,11 +526,14 @@ export function Collection() {
           {retentionError && <div className="form-error" role="alert">{t(retentionError.message_key, retentionError.params)}</div>}
           {retentionNote && <p className="form-ok" role="status">{t("retention_run_queued")}</p>}
           <div className="actions">
-            <button type="button" className="btn-quiet" disabled={runningRetention} aria-busy={runningRetention || undefined} onClick={() => void runRetention()}>{t("btn_retention_run")}</button>
+            <button type="button" className="btn-quiet" disabled={runningRetention || retentionUnsaved || !form} aria-busy={runningRetention || undefined}
+                    aria-describedby={retentionUnsaved ? "retention-unsaved" : undefined} onClick={() => void runRetention()}>{t("btn_retention_run")}</button>
+            {retentionUnsaved && <span className="hint" id="retention-unsaved" data-role="retention-unsaved">{t("retention_run_unsaved")}</span>}
           </div>
         </div>
         <form onSubmit={(e) => void clearCollected(e)} data-role="collection-clear">
           <p className="muted">{t("collection_clear_intro")}</p>
+          {pceUrl && <p data-role="collection-clear-pce">{t("collection_clear_for", { pce: pceUrl, org: pceOrg ?? "" })}</p>}
           <label className="block">
             {t("collection_clear_type", { word: CLEAR_WORD })}
             <input name="clear_confirm" autoComplete="off" value={clearWord} onChange={(e) => setClearWord(e.target.value)} />
@@ -473,7 +546,7 @@ export function Collection() {
             </p>
           )}
           <div className="actions">
-            <button type="submit" className="btn-danger" disabled={clearing || clearWord.trim() !== CLEAR_WORD} aria-busy={clearing || undefined}>
+            <button type="submit" className="btn-danger" disabled={clearing || !view || clearWord.trim() !== CLEAR_WORD} aria-busy={clearing || undefined}>
               {t("btn_collection_clear")}
             </button>
           </div>

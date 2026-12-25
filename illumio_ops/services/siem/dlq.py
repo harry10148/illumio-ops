@@ -5,6 +5,7 @@ siem.dlq_retention_days are deleted by the daily retention job."""
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 
@@ -29,12 +30,31 @@ class ResendResult(BaseModel):
     error: str | None
 
 
+class DlqChanged(Exception):
+    """The lines a "resend all" or "purge all" was confirmed for are no longer as many: nothing was done."""
+
+    def __init__(self, seen: int, now: int) -> None:
+        super().__init__(f"confirmed for {seen} lines, {now} match now")
+        self.seen, self.now = seen, now
+
+
+def _as_confirmed(conn: sqlite3.Connection, destination_id: str | None, error: str | None, expect: int | None) -> None:
+    if expect is not None:
+        now = store.dlq_count(conn, destination_id, error=error)
+        if now != expect:
+            raise DlqChanged(expect, now)
+
+
 def resend(ctx: AppContext, *, ids: Sequence[int] | None, destination_id: str | None, error: str | None = None,
-           transport_factory: TransportFactory | None = None, now: datetime | None = None) -> ResendResult:
+           transport_factory: TransportFactory | None = None, now: datetime | None = None,
+           expect: int | None = None) -> ResendResult:
     """ids: those lines; None: the oldest RESEND_MAX of the destination (or of every destination). What went and what
-    failed again count in the destination's sends."""
+    failed again count in the destination's sends. expect: without ids, how many lines the person confirmed for (the
+    count they were shown): another number now raises DlqChanged and nothing is sent."""
     at = (now or datetime.now(UTC)).astimezone(UTC)
     with ctx.db() as conn:
+        if ids is None:
+            _as_confirmed(conn, destination_id, error, expect)
         dead = store.dlq_by_ids(conn, list(ids)) if ids is not None else store.dlq_after(
             conn, destination_id=destination_id, after_id=0, limit=RESEND_MAX, error=error)
     dead = dead[:RESEND_MAX]
@@ -94,12 +114,15 @@ def resend(ctx: AppContext, *, ids: Sequence[int] | None, destination_id: str | 
 
 
 def purge(ctx: AppContext, *, ids: Sequence[int] | None, destination_id: str | None,
-          older_than_days: int | None = None, error: str | None = None, now: datetime | None = None) -> int:
+          older_than_days: int | None = None, error: str | None = None, now: datetime | None = None,
+          expect: int | None = None) -> int:
     """ids: those lines; else every line of the destination (or of every destination) — moved to the DLQ more than
-    older_than_days days ago when given (5.x's purge by age)."""
+    older_than_days days ago when given (5.x's purge by age). expect: as for resend, for every line (not by age)."""
     with ctx.db() as conn:
         if ids is not None:
             return store.dlq_delete(conn, list(ids))
+        if older_than_days is None:
+            _as_confirmed(conn, destination_id, error, expect)
         if older_than_days is not None:
             at = (now or datetime.now(UTC)).astimezone(UTC)
             return store.dlq_purge_before(conn, destination_id, at - timedelta(days=older_than_days), error=error)

@@ -58,6 +58,9 @@ class PceConnectionUpdate(BaseModel):
     # When only the address changes (same org) and data has been collected: "keep" — the same PCE at a new address,
     # verified before anything is saved; "clear" — another PCE, its data cleared (decision D3, spec §6.4).
     data_choice: Literal["keep", "clear"] | None = None
+    # The PCE the question was about (its params.target): a choice made for one address or org is not taken for another
+    # typed meanwhile — the question is asked again for what is sent.
+    data_choice_target: str | None = Field(default=None, max_length=2100)
 
 
 class PceReset(BaseModel):
@@ -116,7 +119,7 @@ def get_connection() -> PceConnection:
 
 @api_route(bp, OP_UPDATE)
 def update_connection(body: PceConnectionUpdate) -> PceConnectionSaved:
-    fields = body.model_dump(mode="json", exclude={"revision", "clear_write_key", "data_choice"})
+    fields = body.model_dump(mode="json", exclude={"revision", "clear_write_key", "data_choice", "data_choice_target"})
     if "events_timeout_seconds" not in body.model_fields_set:
         del fields["events_timeout_seconds"]
     # A blank or masked secret means "keep what is saved": the form never receives
@@ -149,15 +152,20 @@ def update_connection(body: PceConnectionUpdate) -> PceConnectionSaved:
         d["pce"].update(fields)
 
     ctx = get_ctx()
+    other_org = bool(saved.url) and normalize_target(saved.url, saved.org_id)[1] != normalize_target(body.url, body.org_id)[1]
+    if body.data_choice == "keep" and other_org:
+        raise ApiFailure(400, "pce_keep_needs_same_org", "err_pce_keep_needs_same_org", field="org_id")
     if saved.url and _new_address_of_bound_store(saved, body):
-        if body.data_choice is None:
+        if body.data_choice is None or body.data_choice_target != _target(body):
             raise ApiFailure(409, "pce_target_needs_choice", "err_pce_target_needs_choice", field="url",
-                             params={"old": saved.url, "new": body.url.rstrip("/")})
+                             params={"old": saved.url, "new": body.url.rstrip("/"), "target": _target(body)})
         if body.data_choice == "keep":
             return _keep_for_new_address(body, saved, fields, mutate)
-    elif (body.data_choice == "keep" and saved.url
-          and normalize_target(saved.url, saved.org_id)[1] != normalize_target(body.url, body.org_id)[1]):
-        raise ApiFailure(400, "pce_keep_needs_same_org", "err_pce_keep_needs_same_org", field="org_id")
+    elif other_org and _bound() and (body.data_choice != "clear" or body.data_choice_target != _target(body)):
+        # Another org is another PCE's data: it cannot be kept, and it is not cleared before the person has read so.
+        raise ApiFailure(409, "pce_other_org_needs_clear", "err_pce_other_org_needs_clear", field="org_id",
+                         params={"old": saved.url, "old_org": saved.org_id, "new": body.url.rstrip("/"),
+                                 "new_org": body.org_id.strip(), "target": _target(body)})
     new = ctx.settings.update(body.revision, mutate).pce
     # Cleared only after the save succeeded: a rejected save must not cost the collected data.
     # In between, the collectors refuse to write (their database is still bound to the old PCE).
@@ -171,6 +179,12 @@ def update_connection(body: PceConnectionUpdate) -> PceConnectionSaved:
     elif other_pce:
         pce_health.forget(ctx)
     return PceConnectionSaved(**_view().model_dump(), reset=reset)
+
+
+def _target(body: PceConnectionUpdate) -> str:
+    """The PCE a save points at, as the data question names it back."""
+    url, org = normalize_target(body.url, body.org_id)
+    return f"{url}#{org}"
 
 
 def _bound() -> bool:

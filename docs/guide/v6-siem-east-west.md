@@ -57,7 +57,7 @@ illumio-ops 送的「新連線」事件**不帶連線次數或位元組**，只�
 | `externalId` | `<種類>:<編號>`，重送時相同，可用來排除重複 |
 | `cat` | `illumio_ops_detection`、`illumio_ops_detection_update`、`illumio_ops_alert`、`illumio_ops_new_connection` |
 | `msg` | 一句話說明（顯示語言） |
-| `src` / `shost` | 來源 IP／主機名稱。有多個來源時省略，位址在 `cs5` 的 `source_ips`（最多 50 個，總數在 `source_count`） |
+| `src` / `shost` | 來源 IP／主機名稱。有多個來源時省略，位址在 `cs5` 的 `source_ips`（最多 50 個，總數在 `source_count`）。與主機無關的事件告警（例如 API 驗證失敗）放的是送出請求的位址，帳號、API key 的 ID 與呼叫的端點在 `cs5` 的 `callers` |
 | `dst` / `dhost` | 目的 IP／主機名稱。有多個目的時省略，位址在 `cs5` 的 `target_ips`、總數在 `target_count` |
 | `suser` | 相關帳號，或做這項變更的人（只有一個時） |
 | `sproc` | 發起連線的程式 |

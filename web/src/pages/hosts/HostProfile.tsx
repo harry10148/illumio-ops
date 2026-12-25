@@ -1,22 +1,28 @@
 // Host profile (spec §6.5.3, P6b): what the store holds about one host, and its traffic and events as workbench
 // requests (the same numbers as the workbench; lightweight mode reads them from the PCE the same way).
-import { createContext, type FormEvent, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type FormEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type {
   AlertList, Coverage, DimensionTop, EndpointFilter, EventRow, FlowCondition1, FlowRow, HostProfile as Profile, HostRansomware, HostTamper, PullInfo, QuarantineAction, QuarantineOutcome, RankedValue, SegmentDimension,
 } from "../../api/generated";
+import { Confirm } from "../../components/Confirm";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
 import { Disclosure, HostName, NeedsAdvanced, Panel, Purpose, SeverityTag, shortTime } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { syncWord, modeWord, portWord, serviceWord } from "../../terms";
+import { announce } from "../../shell/announce";
+import { focusSoon } from "../../shell/focus";
 import { registerNav } from "../../shell/nav";
+import { useAct } from "../../shell/requests";
+import { useUnsavedChanges } from "../../shell/unsaved";
 import { SEVERITY_KEYS, word } from "../alerts/common";
 import type { Req } from "../workbench/conditions";
 import { DETAIL_KEYS, LEVEL_KEYS, Outcome, QuarantineDialog, STATUS_KEYS, nonEmpty } from "../quarantine/QuarantineDialog";
 import { Pulled } from "../workbench/Workbench";
+import "./hosts.css";
 
 // Literal maps: i18n keys are never built from data.
 const PATTERN_KEYS: Record<string, string> = {
@@ -104,6 +110,16 @@ function Caveats({ coverage, limitHit }: { coverage: Coverage; limitHit?: boolea
   );
 }
 
+/** A read that failed, said with a way to ask again: a failure stays on the page until it is asked again. */
+function Unread({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+  return (
+    <p className="form-error" role="alert">
+      {t(error.message_key, error.params)}{" "}
+      <button type="button" className="btn-quiet" data-role="host-retry" onClick={onRetry}>{t("btn_try_again")}</button>
+    </p>
+  );
+}
+
 function shownKey(key: string, display: string | null | undefined): string {
   return display ?? (key.startsWith("ip:") ? key.slice(3) : key || "—");
 }
@@ -120,6 +136,7 @@ function HostTop({ title, req, dimension, hostLinks, onPulled }: {
 }) {
   const [top, setTop] = useState<DimensionTop | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [tries, setTries] = useState(0);
   const body = useMemo(() => JSON.stringify(req), [req]);
 
   useEffect(() => {
@@ -136,7 +153,7 @@ function HostTop({ title, req, dimension, hostLinks, onPulled }: {
     });
     return () => { live = false; left.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [body, dimension]);
+  }, [body, dimension, tries]);
 
   return (
     <div className="card stack" data-section={dimension}>
@@ -146,7 +163,7 @@ function HostTop({ title, req, dimension, hostLinks, onPulled }: {
           {t("hosts_open_workbench")}
         </Link>
       </div>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && <Unread error={error} onRetry={() => setTries((n) => n + 1)} />}
       {!top && !error && <p className="muted">{t("loading")}</p>}
       {top && <Caveats coverage={top.coverage} />}
       {top && top.rows.length === 0 && <p className="muted">{t("wb_dim_none")}</p>}
@@ -177,14 +194,18 @@ function Events({ href, span, onPulled }: { href: string; span: { start: string;
   const [caveat, setCaveat] = useState<{ coverage: Coverage; limitHit: boolean } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const req = useMemo<Req>(() => ({ mode: "events", view: "detail", host_hrefs: [href], limit: 50, ...span }), [href, span]);
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let live = true;
     const left = new AbortController();
     setRows(null);
+    setCaveat(null);
+    setError(null);  // an earlier query's failure is not this one's
     void call("workbench.run", { request: req }, undefined, undefined, left.signal).then((env) => {
       if (!live) return;
       if (env.ok && env.data) {
+        setError(null);
         setRows((env.data.result.detail ?? []) as EventRow[]);
         setCaveat({ coverage: env.data.result.coverage, limitHit: env.data.result.limit_hit });
         if (env.data.pulled) onPulled(env.data.pulled);
@@ -192,12 +213,12 @@ function Events({ href, span, onPulled }: { href: string; span: { start: string;
     });
     return () => { live = false; left.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [req]);
+  }, [req, tries]);
 
   return (
     <div className="card stack" data-section="events">
       <div className="row"><h3>{t("hosts_events")}</h3><Link to={investigate(req)}>{t("hosts_open_workbench")}</Link></div>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && <Unread error={error} onRetry={() => setTries((n) => n + 1)} />}
       {!rows && !error && <p className="muted">{t("loading")}</p>}
       {caveat && <Caveats coverage={caveat.coverage} limitHit={caveat.limitHit} />}
       {rows && rows.length === 0 && <p className="muted">{t("wb_empty")}</p>}
@@ -233,21 +254,44 @@ function Tamper({ hostKey, href, tamper, onChange }: {
   const notes = tamper.annotations.filter((a) => a.host_href === href || a.host_href === null);
   const kind = tamper.pattern.kind;
 
-  const add = async (e: FormEvent) => {
+  const [busy, act] = useAct();
+  const [copied, setCopied] = useState<string | null>(null);
+  useUnsavedChanges(!busy && (reason.trim() !== "" || process.trim() !== ""));  // on its way: not lost by leaving
+  const typed = useRef({ reason, process });
+  typed.current = { reason, process };
+
+  const add = (e: FormEvent) => {
     e.preventDefault();
-    const env = await call("hosts.tamper_note_add", { key: hostKey, reason: reason.trim(),
-      process: process.trim() || null, pattern: onlyPattern ? kind : null });
-    if (env.ok && env.data) {
-      setReason("");
-      setProcess("");
+    void act(async () => {
+      const sent = { reason, process };
+      const env = await call("hosts.tamper_note_add", { key: hostKey, reason: reason.trim(),
+        process: process.trim() || null, pattern: onlyPattern ? kind : null });
+      if (!env.ok || !env.data) { setError(env.error); return; }
+      // what was typed while it was on its way is the next note's
+      if (typed.current.reason === sent.reason) setReason("");
+      if (typed.current.process === sent.process) setProcess("");
       setError(null);
+      announce(t("hosts_tamper_note_added"));
       onChange(env.data);
-    } else setError(env.error);
+    });
   };
-  const remove = async (id: number) => {
+  const remove = (id: number) => act(async () => {
     const env = await call("hosts.tamper_note_remove", { key: hostKey }, { note_id: String(id) });
-    if (env.ok && env.data) { onChange(env.data); setConfirmRemove(null); }
-    else setError(env.error);
+    if (!env.ok || !env.data) { setError(env.error); return; }
+    setConfirmRemove(null);
+    announce(t("hosts_tamper_note_removed"));
+    onChange(env.data);
+    focusSoon("[data-role=tamper-note-form] input[name=reason]");
+  });
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);  // not there on a page opened over plain http
+      setCopied(text);
+      announce(t("copied"));
+    } catch {
+      setCopied(null);
+      setError({ code: "copy_failed", message_key: "copy_failed", params: {}, field: null });
+    }
   };
 
   return (
@@ -314,8 +358,9 @@ function Tamper({ hostKey, href, tamper, onChange }: {
                 <p className="hint">{t(c.purpose_key)}</p>
                 <div className="row">
                   <code className="cmd">{c.text}</code>
-                  <button type="button" className="btn-quiet" onClick={() => void navigator.clipboard?.writeText(c.text)}>
-                    {t("hosts_copy")}
+                  <button type="button" className="btn-quiet" data-role="tamper-copy" aria-label={t("inv_named", { action: t("hosts_copy"), name: c.text })}
+                          onClick={() => void copy(c.text)}>
+                    {copied === c.text ? t("copied") : t("hosts_copy")}
                   </button>
                 </div>
               </li>
@@ -335,22 +380,22 @@ function Tamper({ hostKey, href, tamper, onChange }: {
             {n.process && <span className="badge">{n.process}</span>}
             {n.host_href === null && <span className="badge">{t("hosts_tamper_note_all")}</span>}
             <span className="hint">{t("hosts_tamper_explains", { n: String(tamper.explained[String(n.id)] ?? 0) })}</span>
-            {confirmRemove === n.id ? <>
-              <span>{t("hosts_tamper_note_remove_confirm")}</span>
-              <button type="button" className="btn-danger" data-role="tamper-remove-confirm" onClick={() => void remove(n.id)}>{t("hosts_tamper_note_remove")}</button>
-              <button type="button" className="btn-quiet" onClick={() => setConfirmRemove(null)}>{t("btn_cancel")}</button>
-            </> : <button type="button" className="btn-text" data-role="tamper-remove" onClick={() => setConfirmRemove(n.id)}>{t("wb_remove")}</button>}
+            {confirmRemove === n.id
+              ? <Confirm role="tamper-remove-confirm" busy={busy} text={t("hosts_tamper_note_remove_confirm")} action={t("hosts_tamper_note_remove")}
+                         onConfirm={() => void remove(n.id)} onCancel={() => setConfirmRemove(null)} />
+              : <button type="button" className="btn-text" data-role="tamper-remove" aria-label={t("inv_named", { action: t("wb_remove"), name: n.reason })}
+                        onClick={() => setConfirmRemove(n.id)}>{t("wb_remove")}</button>}
           </li>
         ))}
       </ul>
-      <form className="row" onSubmit={(e) => void add(e)} data-role="tamper-note-form">
+      <form className="row" onSubmit={add} data-role="tamper-note-form">
         <input name="reason" aria-label={t("hosts_tamper_reason")} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t("hosts_tamper_reason")} required />
         <input name="process" aria-label={t("hosts_tamper_process_opt")} value={process} onChange={(e) => setProcess(e.target.value)} placeholder={t("hosts_tamper_process_opt")} />
         <label className="row">
           <input type="checkbox" checked={onlyPattern} onChange={(e) => setOnlyPattern(e.target.checked)} />
           {t("hosts_tamper_only_pattern", { pattern: word(PATTERN_KEYS, kind) })}
         </label>
-        <button type="submit" className="btn-quiet">{t("hosts_tamper_note_add")}</button>
+        <button type="submit" className="btn-quiet" aria-busy={busy || undefined}>{t("hosts_tamper_note_add")}</button>
       </form>
     </div>
   );
@@ -526,19 +571,28 @@ export function HostProfile() {
   const [error, setError] = useState<ApiError | null>(null);
   const [hours, setHours] = useState(24);
   const [pulled, setPulled] = useState<PullInfo | null>(null);
-  const span = useMemo(() => period(hours), [hours]);
+  // "the last 24 hours" ends now: again for each host opened, not when the page was first drawn
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const span = useMemo(() => period(hours), [hours, key]);
   const [seenAs, setSeenAs] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<AlertList | null>(null);
+  const [alertsError, setAlertsError] = useState<ApiError | null>(null);
+  const [alertsTry, setAlertsTry] = useState(0);
+  // what was pulled from the PCE is said for this host and period only
+  useEffect(() => setPulled(null), [key, span]);
 
   // the alerts about this host in the last 7 days: its own section, and the count in the page's first sentence
   useEffect(() => {
     let live = true;
     setAlerts(null);
+    setAlertsError(null);
     void call("alerts.list", undefined, undefined, { device: key, days: String(ALERT_DAYS) }).then((env) => {
-      if (live && env.ok && env.data) setAlerts(env.data);
+      if (!live) return;
+      if (env.ok && env.data) setAlerts(env.data);
+      else setAlertsError(env.error);
     });
     return () => { live = false; };
-  }, [key]);
+  }, [key, alertsTry]);
   // Arriving with #section (from an alert, a report, a list): that section is brought into view and marked for a
   // moment — again when the page's data lands, as what comes late moves the sections above it.
   const { hash } = useLocation();
@@ -546,14 +600,18 @@ export function HostProfile() {
     if (!hash || !profile) return undefined;
     const el = document.getElementById(hash.slice(1));
     if (!el) return undefined;
-    el.scrollIntoView({ block: "start" });
+    // the line naming the host right above the section comes into view with it: landing in the middle of the page,
+    // the reader saw whose connections these were nowhere
+    (document.querySelector<HTMLElement>("[data-role=arrived-host]") ?? el).scrollIntoView({ block: "start" });
     el.setAttribute("data-arrived", "true");
     const timer = window.setTimeout(() => el.removeAttribute("data-arrived"), 1500);
     return () => window.clearTimeout(timer);
   // (keyed on which host and whether its alerts are in — not on the objects, which change when a note is added)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hash, profile?.key, alerts !== null]);
+  const arrivedAt = hash.slice(1);
 
+  const [profileTry, setProfileTry] = useState(0);
   useEffect(() => {
     let live = true;  // a slower answer for the host left behind must not replace this one
     setProfile(null);
@@ -564,7 +622,7 @@ export function HostProfile() {
       else setError(env.error);
     });
     return () => { live = false; };
-  }, [key]);
+  }, [key, profileTry]);
 
   // No name in the store (lightweight mode keeps no flows): the name or address its own traffic carries.
   useEffect(() => {
@@ -592,7 +650,7 @@ export function HostProfile() {
   }, []);
   const gapNotes = Object.keys(gapCounts).filter((g) => (gapCounts[g] ?? 0) > 0);
 
-  if (error) return <section className="page"><p className="form-error" role="alert">{t(error.message_key, error.params)}</p></section>;
+  if (error) return <section className="page" data-role="host-unread"><Unread error={error} onRetry={() => setProfileTry((n) => n + 1)} /></section>;
   if (!profile) return <section className="page"><p className="muted">{t("loading")}</p></section>;
 
   const side: EndpointFilter = profile.address ? { ips: [profile.address] } : { hrefs: [profile.key] };
@@ -646,6 +704,7 @@ export function HostProfile() {
           </p>
         )}
       </div>
+      {arrivedAt === "quarantine" && <Arrived name={seenAs ?? profile.name} />}
       <div id="quarantine" className="host-section">
         {profile.quarantine?.eligible ? (
           <QuarantineSection hostKey={profile.key} name={seenAs ?? profile.name} current={profile.labels["Quarantine"] ?? null}
@@ -656,29 +715,38 @@ export function HostProfile() {
           </p>
         )}
       </div>
+      {arrivedAt === "alerts" && <Arrived name={seenAs ?? profile.name} />}
       <div id="alerts" className="host-section">
-        <Panel title={t("hosts_alerts_title")} role="host-alerts"><HostAlerts hostKey={profile.key} alerts={alerts} /></Panel>
+        <Panel title={t("hosts_alerts_title")} role="host-alerts"><HostAlerts hostKey={profile.key} alerts={alerts}
+          error={alertsError} onRetry={() => setAlertsTry((n) => n + 1)} /></Panel>
       </div>
+      {arrivedAt === "different" && <Arrived name={seenAs ?? profile.name} />}
       <div id="different" className="host-section">
         <Panel title={t("hosts_different_title")} role="different-panel"><Different profile={profile} said={alerts?.items.slice(0, ALERTS_SHOWN).map((a) => `${a.detection_id}|${a.subject_key}`) ?? []} /></Panel>
       </div>
+      {arrivedAt === "tamper" && <Arrived name={seenAs ?? profile.name} />}
       <div id="tamper" className="host-section">
-        {profile.tamper && <Tamper hostKey={profile.key} href={profile.key} tamper={profile.tamper} onChange={setProfile} />}
+        {profile.tamper && <Tamper key={profile.key} hostKey={profile.key} href={profile.key} tamper={profile.tamper}
+          onChange={(p) => setProfile((now) => (now && now.key === p.key ? p : now))} />}
       </div>
+      {arrivedAt === "usual" && <Arrived name={seenAs ?? profile.name} />}
       <div id="usual" className="host-section">
         <Panel title={t("hosts_usual_title")} role="usual"><Usual profile={profile} /></Panel>
       </div>
       {pulled && <Pulled info={pulled} />}
+      {arrivedAt === "connections" && <Arrived name={seenAs ?? profile.name} />}
       <div className="host-grid host-section" id="connections">
         <HostTop title={t("hosts_who_connects")} req={into} dimension="src_host" hostLinks onPulled={setPulled} />
         <HostTop title={t("hosts_ports")} req={into} dimension="service" hostLinks={false} onPulled={setPulled} />
         <HostTop title={t("hosts_outbound")} req={flows({ src: side })} dimension="dst_host" hostLinks onPulled={setPulled} />
       </div>
+      {arrivedAt === "would-block" && <Arrived name={seenAs ?? profile.name} />}
       <div className="host-grid host-section" id="would-block">
         <HostTop title={t("hosts_mode_switch")} req={blocked} dimension="src_host" hostLinks onPulled={setPulled} />
         <HostTop title={t("hosts_mode_switch_ports")} req={blocked} dimension="service" hostLinks={false} onPulled={setPulled} />
       </div>
       {mode === "full" && <p className="hint">{t("hosts_mode_switch_full")}</p>}
+      {arrivedAt === "ransomware" && <Arrived name={seenAs ?? profile.name} />}
       <div id="ransomware" className="host-section stack">
         {profile.ransomware_unsupported && <p className="notice">{t("rpt_rw_unsupported")}</p>}
         {profile.ransomware_details && profile.ransomware_details !== "ok" && (
@@ -692,6 +760,11 @@ export function HostProfile() {
     </section>
     </GapsContext.Provider>
   );
+}
+
+/** Above the section a link landed on: whose page this is, which the page's head far above no longer says. */
+function Arrived({ name }: { name: string }) {
+  return <p className="host-arrived" data-role="arrived-host">{t("hosts_arrived", { name })}</p>;
 }
 
 /** The page's first sentence, from what the profile holds: the mode in plain words, whether its VEN is in contact,
@@ -717,8 +790,18 @@ function conclusion(profile: Profile, name: string, alerts: AlertList | null): s
   });
 }
 
-function HostAlerts({ hostKey, alerts }: { hostKey: string; alerts: AlertList | null }) {
+function HostAlerts({ hostKey, alerts, error, onRetry }: {
+  hostKey: string; alerts: AlertList | null; error: ApiError | null; onRetry: () => void;
+}) {
   const lang = useLang();
+  if (error) {
+    return (
+      <div className="stack" data-role="host-alerts-error">
+        <p className="form-error" role="alert">{t("hosts_alerts_unread")} {t(error.message_key, error.params)}</p>
+        <p><button type="button" className="btn-quiet" onClick={onRetry}>{t("btn_try_again")}</button></p>
+      </div>
+    );
+  }
   if (!alerts) return <p className="muted">{t("loading")}</p>;
   if (alerts.items.length === 0) return <p className="muted" data-role="host-alerts-none">{t("hosts_alerts_none")}</p>;
   const shown = alerts.items.slice(0, ALERTS_SHOWN);
@@ -757,7 +840,9 @@ function Usual({ profile }: { profile: Profile }) {
   );
   return (
     <div className="stack">
-      <p className="hint">{u.days_covered >= 30 ? t("hosts_usual_window") : t("hosts_usual_partial", { days: String(u.days_covered) })}</p>
+      <p className="hint" data-role="usual-days">{u.days_covered >= 30 ? t("hosts_usual_window")
+        : profile.usual_state === "accumulating" ? t("hosts_usual_partial", { days: String(u.days_covered) })
+        : t("hosts_usual_days", { days: String(u.days_covered) })}</p>
       <div className="host-grid">
         {list(t("hosts_usual_destinations"), u.top_destinations, "usual-destinations")}
         {list(t("hosts_usual_processes"), u.top_processes, "usual-processes")}
@@ -794,4 +879,4 @@ function HostRoute() {
   return <HostProfile />;
 }
 
-registerNav({ section: "devices", path: "/hosts", labelKey: "nav_hosts", order: 10, component: HostRoute, hidden: true });
+registerNav({ section: "devices", path: "/hosts", labelKey: "nav_hosts", order: 10, component: HostRoute, hidden: true, under: "/fleet" });

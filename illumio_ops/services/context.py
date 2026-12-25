@@ -40,6 +40,7 @@ class AppContext:
     # A throwaway store filled from the PCE for one period (services/ondemand.py): it holds that whole period
     # whatever the install's retention says, and its traffic counts as collected.
     ondemand: bool = False
+    _app_db_held: sqlite3.Connection | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.flowdb is None:
@@ -49,6 +50,21 @@ class AppContext:
 
     def db(self) -> sqlite3.Connection:
         return connect(self.paths.app_db, factory=ClosingConnection)  # `with ctx.db() as conn:` closes it
+
+    def hold_app_db(self) -> None:
+        """For the service: one idle connection to the application database, so that the one a writer closes is never
+        the file's last (FlowDb keeps its own). SQLite then copies the log back into the database and deletes it: five
+        disk syncs for one small write instead of two, all of them under the lock the other jobs wait for."""
+        if self._app_db_held is None:
+            held = sqlite3.connect(self.paths.app_db, check_same_thread=False)
+            held.execute("SELECT count(*) FROM sqlite_master").fetchone()  # a read is what attaches it to the log
+            self._app_db_held = held
+
+    def release_app_db(self) -> None:
+        """At the end of the service: closing the last connection puts the log away."""
+        held, self._app_db_held = self._app_db_held, None
+        if held is not None:
+            held.close()
 
     def pce_write_client(self, pce: PceSettings | None = None) -> PceClient:
         """A client on the optional write key (Rule Hit Count, quarantine); PceNotConfigured when it is not set."""

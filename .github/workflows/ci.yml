@@ -61,6 +61,10 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix web
 
+      - name: Security audit (npm audit)
+        # what the browser is given; the build tools are not shipped
+        run: npm audit --prefix web --omit=dev --audit-level=moderate
+
       - name: Generated contracts and types are committed and current
         run: |
           bash scripts/gen_contracts.sh

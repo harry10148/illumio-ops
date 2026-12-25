@@ -169,8 +169,10 @@ def test_latest_alert_filter_response_wins(context, live_app):
             break
         page.wait_for_timeout(50)
     assert len(delayed) == 1
+    page.locator('[data-kpi="high"]').click()  # 6.31.0: levels add up, so take high back and ask for critical
     page.locator('[data-kpi="critical"]').click()
     expect(page.locator('[data-kpi="critical"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator('[data-kpi="high"]')).to_have_attribute("aria-pressed", "false")
     expect(page.locator("[data-role=alert-list] tbody tr[data-row]")).to_have_count(1)
     assert page.locator("[data-role=alert-list] tbody tr[data-row]").get_attribute("data-row") == str(critical_id)
     expect(page.locator('[data-kpi="critical"] .kpi-value')).to_have_text("1")

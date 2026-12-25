@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -163,9 +164,10 @@ def open_gaps(conn: sqlite3.Connection, source: str | None = None) -> list[Gap]:
             for r in rows]
 
 
-def gaps_after(conn: sqlite3.Connection, after_id: int) -> list[Gap]:
-    """Every gap recorded after this id, resolved or not (a gap filled within a minute was still data loss)."""
-    rows = conn.execute("SELECT * FROM ingest_gaps WHERE id > ? ORDER BY id", (after_id,)).fetchall()
+def gaps_after(conn: sqlite3.Connection, after_id: int, and_ids: Sequence[int] = ()) -> list[Gap]:
+    """Every gap recorded after this id, and these earlier ones, resolved or not."""
+    rows = conn.execute(f"SELECT * FROM ingest_gaps WHERE id > ? OR id IN ({','.join('?' * len(and_ids))}) ORDER BY id",
+                        (after_id, *and_ids)).fetchall()
     return [Gap(id=r["id"], source=r["source"], window_start=datetime.fromisoformat(r["window_start"]),
                 window_end=datetime.fromisoformat(r["window_end"]), kind=r["kind"], detail=r["detail"],
                 recorded_at=datetime.fromisoformat(r["recorded_at"]), resolved_at=_t(r["resolved_at"]))

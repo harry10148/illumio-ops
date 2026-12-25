@@ -171,7 +171,12 @@ def set_schedule_last_due(conn: sqlite3.Connection, schedule_id: str, last_due: 
 
 
 def forget_schedules_except(conn: sqlite3.Connection, keep: list[str]) -> None:
-    conn.execute(f"DELETE FROM report_schedule_state WHERE schedule_id NOT IN ({','.join('?' * len(keep))})", keep)
+    """Asked every 30 seconds, and there is nearly never one to forget: looked first, as a DELETE takes the write lock
+    also when it deletes nothing (it failed the job while the disk was slow, .106 2026-12-25)."""
+    gone = f"FROM report_schedule_state WHERE schedule_id NOT IN ({','.join('?' * len(keep))})"
+    if conn.execute(f"SELECT 1 {gone} LIMIT 1", keep).fetchone() is None:
+        return
+    conn.execute(f"DELETE {gone}", keep)
     conn.commit()
 
 

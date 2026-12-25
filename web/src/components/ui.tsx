@@ -166,15 +166,15 @@ export function Reason({ text }: { text: string }) {
 export interface KpiItem {
   key: string;
   label: string;
-  value: string | number | null;
-  /** Shown instead of the value when the value is null. */
+  /** null: there is none, for `reason`; undefined: still being read. */
+  value: string | number | null | undefined;
   reason?: string;
   tone?: Tone;
   delta?: string;
 }
 
-export function KpiStrip({ items, selectedKey, onSelect, selectableKeys, groupLabel }: {
-  items: KpiItem[]; selectedKey?: string | null; onSelect?: (key: string) => void; selectableKeys?: string[];
+export function KpiStrip({ items, selectedKeys, onSelect, selectableKeys, groupLabel }: {
+  items: KpiItem[]; selectedKeys?: readonly string[]; onSelect?: (key: string) => void; selectableKeys?: string[];
   groupLabel?: string;  // with onSelect: the strip is one control, a group of toggles, named by this
 }) {
   return (
@@ -182,15 +182,15 @@ export function KpiStrip({ items, selectedKey, onSelect, selectableKeys, groupLa
       {items.map((k) => {
         const contents = <>
           <div className="kpi-label">{k.label}</div>
-          {k.value === null
-            ? <div className="kpi-reason"><Reason text={k.reason ?? t("value_not_computed")} /></div>
+          {k.value === undefined ? <div className="kpi-reason muted">{t("loading")}</div>
+            : k.value === null ? <div className="kpi-reason"><Reason text={k.reason ?? t("value_not_computed")} /></div>
             : <div className="kpi-value">{k.value}</div>}
           {k.delta && <div className="kpi-delta">{k.delta}</div>}
         </>;
         const selectable = onSelect && (!selectableKeys || selectableKeys.includes(k.key));
         return selectable
           ? <button key={k.key} type="button" className="kpi kpi-button" data-tone={k.tone ?? "muted"}
-                    data-kpi={k.key} aria-pressed={selectedKey === k.key} onClick={() => onSelect?.(k.key)}>{contents}</button>
+                    data-kpi={k.key} aria-pressed={selectedKeys?.includes(k.key) ?? false} onClick={() => onSelect?.(k.key)}>{contents}</button>
           : <div key={k.key} className="kpi" data-tone={k.tone ?? "muted"} data-kpi={k.key}>{contents}</div>;
       })}
     </div>
@@ -207,23 +207,27 @@ export interface Column<R> {
   render: (row: R) => ReactNode;
 }
 
-export function DataTable<R>({ columns, rows, rowKey, empty, onRowClick, selected }: {
+export function DataTable<R>({ columns, rows, rowKey, empty, onRowClick, selected, caption }: {
   columns: Column<R>[];
   rows: R[];
   rowKey: (row: R) => string;
   /** Why there is nothing: every empty table says it. */
   empty: string;
-  onRowClick?: (row: R) => void;
+  /** byKey: pressed with Enter or Space, not the mouse: what opens then takes the focus (see openedBy). */
+  onRowClick?: (row: R, byKey: boolean) => void;
   selected?: string | null;
+  /** What the table lists, for a screen reader. */
+  caption?: string;
 }) {
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const tabStopKey = focusedKey && rows.some((row) => rowKey(row) === focusedKey) ? focusedKey
     : selected && rows.some((row) => rowKey(row) === selected) ? selected : rows[0] ? rowKey(rows[0]) : null;
   return (
     <div className="table-wrap">
-      <table className="table data-table">
+      <table className="table data-table" data-narrow="cards">
+        {caption && <caption className="sr-only">{caption}</caption>}
         <thead>
-          <tr>{columns.map((c) => <th key={c.key} data-kind={c.kind ?? "text"}>{c.label}</th>)}</tr>
+          <tr>{columns.map((c) => <th key={c.key} data-kind={c.kind ?? "text"}>{c.label || <span className="sr-only">{t("table_actions")}</span>}</th>)}</tr>
         </thead>
         <tbody>
           {rows.length === 0 ? (
@@ -237,21 +241,22 @@ export function DataTable<R>({ columns, rows, rowKey, empty, onRowClick, selecte
                   onFocus={onRowClick ? () => setFocusedKey(key) : undefined}
                   onClick={onRowClick ? (event) => {
                     if (event.target instanceof Element && event.target.closest("a, button, input, select, textarea, [role='button']")) return;
-                    onRowClick(r);
+                    onRowClick(r, false);
                   } : undefined}
                   onKeyDown={onRowClick ? (event) => {
                     if (event.target !== event.currentTarget) return;
-                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    const siblings = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLTableRowElement>("tr[data-row]") ?? []);
+                    const index = siblings.indexOf(event.currentTarget);
+                    const to = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: siblings.length - 1 }[event.key];
+                    if (to !== undefined) {
                       event.preventDefault();
-                      const siblings = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLTableRowElement>("tr[data-row]") ?? []);
-                      const index = siblings.indexOf(event.currentTarget);
-                      siblings[Math.max(0, Math.min(siblings.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+                      siblings[Math.max(0, Math.min(siblings.length - 1, to))]?.focus();
                     } else if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      onRowClick(r);
+                      onRowClick(r, true);
                     }
                   } : undefined}>
-                {columns.map((c) => <td key={c.key} data-kind={c.kind ?? "text"} data-nowrap={c.nowrap || undefined}>{c.render(r)}</td>)}
+                {columns.map((c) => <td key={c.key} data-kind={c.kind ?? "text"} data-nowrap={c.nowrap || undefined} data-label={c.label || undefined}>{c.render(r)}</td>)}
               </tr>
             );
           })}

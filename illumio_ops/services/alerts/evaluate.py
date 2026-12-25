@@ -27,14 +27,18 @@ from illumio_ops.domain.alerting import (
     IncrementTopFact,
     ReportFact,
     Span,
+    SystemFacts,
     Trigger,
     evaluate_bandwidth_rule,
     evaluate_event_rule,
     evaluate_lateral_rule,
     evaluate_traffic_rule,
     evaluate_volume_rule,
+    event_cooldown_key,
     full_windows,
     gate,
+    recovery,
+    system_state,
 )
 from illumio_ops.domain.alerting import (
     evaluate_system as evaluate_system_rule,
@@ -52,6 +56,7 @@ from illumio_ops.domain.alertrules import (
     notifies,
     uses_regex,
 )
+from illumio_ops.domain.events import callers_of, event_caller
 from illumio_ops.domain.segment import FlowSegment
 from illumio_ops.domain.tamper import explained_by, interpret
 from illumio_ops.domain.values import (
@@ -68,6 +73,7 @@ from illumio_ops.domain.values import (
 from illumio_ops.services.alerts import known
 from illumio_ops.services.alerts.channels import enabled_channels
 from illumio_ops.services.alerts.system import (
+    GapMark,
     mark_reports_checked,
     max_gap_id,
     report_facts,
@@ -222,9 +228,10 @@ def event_fact(e: NewEvent) -> EventFact:
                      host_key=e.host_key, hostname=e.hostname, raw=e.raw, actor=e.actor, hosts=e.hosts)
 
 
-def _window_matches(ctx: AppContext, rule: EventRule, new: Sequence[EventFact]) -> tuple[int, list[Span]]:
-    """The most matches in any period of the rule's length around the new ones, and the periods that reach its
-    threshold."""
+def _window_matches(ctx: AppContext, rule: EventRule,
+                    new: Sequence[EventFact]) -> tuple[int, list[Span], list[NewEvent]]:
+    """The most matches in any period of the rule's length around the new ones, the periods that reach its threshold,
+    and the matches in those."""
     types = None if uses_regex(rule) else exact_types(rule)
     width, times = timedelta(minutes=rule.window_minutes), sorted(f.timestamp for f in new)
     spans: list[Span] = []  # around each, joined where they meet: a late event from weeks ago
@@ -233,9 +240,24 @@ def _window_matches(ctx: AppContext, rule: EventRule, new: Sequence[EventFact]) 
             spans[-1] = (spans[-1][0], t + width)
         else:
             spans.append((t - width, t + width))
-    found = [e.timestamp for a, b in spans for e in events_in_window(ctx, start=a, end=b, exact_types=types)
+    found = [e for a, b in spans for e in events_in_window(ctx, start=a, end=b, exact_types=types)
              if event_matches(rule, e.raw)]
-    return full_windows(found, times, width, rule.threshold_count)
+    most, full = full_windows([e.timestamp for e in found], times, width, rule.threshold_count)
+    return most, full, [e for e in found if any(a < e.timestamp <= b for a, b in full)]
+
+
+def _with_callers(rule: EventRule, trigger: Trigger, matched: Sequence[EventFact],
+                  counted: Sequence[NewEvent]) -> Trigger:
+    """An alert about no host says where its requests came from. counted: a count rule's events, the earlier ones of
+    its period with the new."""
+    if trigger.params.get("hosts"):
+        return trigger
+    own = [e.caller for e in counted] or [event_caller(e.raw) for e in matched
+                                          if event_cooldown_key(rule, e) == trigger.gate_key]
+    callers, more = callers_of(own)
+    if not callers:
+        return trigger
+    return Trigger(**{**trigger.__dict__, "params": {**dict(trigger.params), "callers": callers, "callers_more": more}})
 
 
 def _tamper_context(ctx: AppContext) -> tuple[dict[str, TamperPattern], list[Any]]:
@@ -298,9 +320,10 @@ def evaluate_events(ctx: AppContext, *, now: datetime | None = None) -> EvalRun:
             matched = [f for f in facts if event_matches(rule, f.raw)]
             if not matched:
                 continue
-            count, spans = _window_matches(ctx, rule, matched) if rule.threshold is ThresholdType.COUNT else (0, [])
+            count, spans, counted = _window_matches(ctx, rule, matched) if rule.threshold is ThresholdType.COUNT \
+                else (0, [], [])
             triggers = evaluate_event_rule(rule, matched, count, now=at, spans=spans)
-            rec.record(rule, [_tamper(t, matched, cache, ctx) for t in triggers])
+            rec.record(rule, [_with_callers(rule, _tamper(t, matched, cache, ctx), matched, counted) for t in triggers])
         run.evaluated += len(facts)
         after = rows[-1].id
         rec.commit(SOURCE_EVENTS, str(after))
@@ -457,7 +480,7 @@ def evaluate_lateral(ctx: AppContext, *, now: datetime | None = None) -> EvalRun
         names, labels = inventory(conn)
         nets = ip_lists.networks(conn, {h for r in rules if r.exclude for h in r.exclude.ip_lists})
         groups = policy_objects.label_groups(conn, {h for r in rules if r.exclude for h in r.exclude.label_groups})
-    marks = known.list_known(ctx).items
+    marks = known.marks(ctx)  # as stored: not what the settings page works out to show them
     for _ in range(DETECTION_BATCHES):
         with ctx.flows().connect() as conn:
             changed = analysis.detections_changed_since(conn, mark, limit=DETECTION_BATCH)
@@ -498,9 +521,9 @@ def evaluate_system(ctx: AppContext, *, now: datetime | None = None,
     run = EvalRun(source=SOURCE_SYSTEM, evaluated=0, fired=0, suppressed=0, statuses={})
     mark = _watermark(ctx, s, SOURCE_SYSTEM)
     if mark is None:
-        _set_watermark(ctx, s, SOURCE_SYSTEM, str(max_gap_id(ctx)))
         mark = str(max_gap_id(ctx))
-    rules = [r for r in _rules(s, SystemRule) if checks is None or r.check in checks]
+        _set_watermark(ctx, s, SOURCE_SYSTEM, mark)
+    rules: list[SystemRule] = [r for r in _rules(s, SystemRule) if checks is None or r.check in checks]
     # The schedules' reports that are over are looked at once each (a flag on the report, not a watermark on its
     # id: SQLite hands a deleted newest report's id to the next one), whether or not a rule watches them: a rule
     # turned on later speaks of the reports made after that, not of every failure before it.
@@ -511,17 +534,52 @@ def evaluate_system(ctx: AppContext, *, now: datetime | None = None,
         if not any(r.check is SystemCheck.REPORT_FAILING for r in rules):
             mark_reports_checked(ctx, looked_at)
             looked_at = []
-    if not rules:
+    with ctx.db() as conn:
+        going_on = store.ongoing_alerts(conn, pce_url=s.pce.url, org_id=s.pce.org_id)
+    if not rules and not going_on:
         return run
     # Only the run that evaluates data loss moves the gap watermark (a probe-only run must not skip gaps).
     watches_gaps = checks is None or SystemCheck.DATA_LOSS in checks
-    facts, newest = system_facts(ctx, since_gap_id=int(mark), now=at)
+    facts, gaps = system_facts(ctx, gaps=GapMark.read(mark), now=at,
+                               pce_told=any(r["told"] and _check_of(r) is SystemCheck.PCE_HEALTH for r in going_on))
     facts = dataclasses.replace(facts, reports=reports)
     rec = _Recorder(ctx, s, at)
     for rule in rules:
         rec.record(rule, evaluate_system_rule(rule, facts, now=at))
         run.evaluated += 1
-    rec.commit(SOURCE_SYSTEM, str(newest) if watches_gaps else None)
+    rec.commit(SOURCE_SYSTEM, gaps.text() if watches_gaps else None)
+    _say_what_is_over(ctx, facts, [r for r in going_on if checks is None or _check_of(r) in checks], at)
     if looked_at:  # after the alerts are recorded: a stop in between says a report twice, never not at all
         mark_reports_checked(ctx, looked_at)
     return run.model_copy(update={"fired": rec.fired, "suppressed": rec.suppressed})
+
+
+def _check_of(row: Any) -> SystemCheck:
+    return SystemCheck(str(row["subject_key"]).partition(":")[0])
+
+
+def _say_what_is_over(ctx: AppContext, facts: SystemFacts, going_on: Sequence[Any], at: datetime) -> None:
+    """Ends the alerts whose state is over, and tells whoever was told of it: once, however often it was said again
+    meanwhile (each time its cooldown ended). A rule turned off meanwhile changes nothing: the alert was sent."""
+    by_subject: dict[str, list[Any]] = {}
+    for r in going_on:
+        by_subject.setdefault(r["subject_key"], []).append(r)
+    for subject, rows in by_subject.items():
+        state = system_state(subject, facts, now=at)
+        if state in ("on", "unknown"):
+            continue
+        found = None
+        if state == "over":
+            began = min(_began(r) for r in rows)
+            found = recovery(subject, facts, began=began, now=at)
+        with ctx.db() as conn:
+            store.end_ongoing(conn, rows, found, at)
+
+
+def _began(row: Any) -> datetime:
+    """When the state an alert reports began, as far as it says: else when it was reported."""
+    params = json.loads(row["params_json"])
+    fired = datetime.fromisoformat(row["fired_at"])
+    if params.get("since"):
+        return min(fired, datetime.fromisoformat(str(params["since"])))
+    return fired - timedelta(minutes=int(params.get("down_minutes") or params.get("stuck_minutes") or 0))

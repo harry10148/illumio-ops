@@ -28,6 +28,11 @@ def _add(ctx):
     return sid
 
 
+def _rev(ctx):
+    """The version of the (only) schedule, as the page shows it."""
+    return rs.schedules(ctx)[1][0].revision
+
+
 def test_list_shows_overview(client, ctx):
     assert client.get("/api/rule-schedules", environ_overrides=LOCAL).status_code == 401
     login(client)
@@ -91,7 +96,8 @@ def test_pause_resume_local_only(client, ctx):
 def test_delete_without_write_key_reports_note_not_cleared(client, ctx):
     login(client)
     sid = _add(ctx)
-    r = client.delete(f"/api/rule-schedules/{sid}", environ_overrides=LOCAL, headers={"X-CSRFToken": csrf(client)})
+    r = client.delete(f"/api/rule-schedules/{sid}?revision={_rev(ctx)}", environ_overrides=LOCAL,
+                      headers={"X-CSRFToken": csrf(client)})
     assert r.status_code == 200 and r.get_json()["data"]["note_cleared"] is False
     assert client.get("/api/rule-schedules", environ_overrides=LOCAL).get_json()["data"]["items"] == []
 
@@ -106,7 +112,8 @@ def test_edit_and_check_now_need_the_write_key(client, ctx):
     """5.x edited a schedule in place and checked on demand (parity 2026-11-06); both write to the PCE."""
     login(client)
     sid = _add(ctx)
-    r = client.put(f"/api/rule-schedules/{sid}", json={"plan": PLAN, "provision": True}, environ_overrides=LOCAL,
+    r = client.put(f"/api/rule-schedules/{sid}", json={"plan": PLAN, "provision": True, "revision": _rev(ctx)},
+                   environ_overrides=LOCAL,
                    headers={"X-CSRFToken": csrf(client)})
     assert r.status_code == 412 and r.get_json()["error"]["code"] == "no_write_key"
     r = post(client, f"/api/rule-schedules/{sid}/check", {})
@@ -118,7 +125,7 @@ def test_check_now_answers_with_the_outcome(client, ctx, monkeypatch):
     login(client)
     sid = _add(ctx)
     view = rs.schedules(ctx)[1][0]
-    monkeypatch.setattr(rs, "check_now", lambda c, i, **kw: rs.CheckResult(outcome="none", item=view))
+    monkeypatch.setattr(rs, "check_now", lambda c, i, **kw: rs.CheckResult(outcome="none", item=view, provision=True))
     data = post(client, f"/api/rule-schedules/{sid}/check", {}).get_json()["data"]
     assert data["outcome"] == "none" and data["item"]["id"] == sid
     monkeypatch.setattr(rs, "check_now", lambda c, i, **kw: (_ for _ in ()).throw(rs.SchedulePaused()))
@@ -132,7 +139,8 @@ def test_edit_answers_with_the_schedule(client, ctx, monkeypatch):
     view = rs.schedules(ctx)[1][0]
     seen = {}
     monkeypatch.setattr(rs, "update", lambda c, i, plan, **kw: seen.update(id=i, plan=plan, provision=kw["provision"]) or view)
-    r = client.put(f"/api/rule-schedules/{sid}", json={"plan": PLAN, "provision": True}, environ_overrides=LOCAL,
+    r = client.put(f"/api/rule-schedules/{sid}", json={"plan": PLAN, "provision": True, "revision": _rev(ctx)},
+                   environ_overrides=LOCAL,
                    headers={"X-CSRFToken": csrf(client)})
     assert r.status_code == 200 and seen["id"] == sid and seen["plan"].kind == "weekly" and seen["provision"]
 
@@ -141,7 +149,8 @@ def test_edit_mode_mixed_is_409_and_names_other_schedule(client, ctx, monkeypatc
     login(client)
     sid = _add(ctx)
     monkeypatch.setattr(rs, "update", lambda *a, **kw: (_ for _ in ()).throw(rs.ModeMixed("Rule 9")))
-    r = client.put(f"/api/rule-schedules/{sid}", json={"plan": PLAN, "provision": False}, environ_overrides=LOCAL,
+    r = client.put(f"/api/rule-schedules/{sid}", json={"plan": PLAN, "provision": False, "revision": _rev(ctx)},
+                   environ_overrides=LOCAL,
                    headers={"X-CSRFToken": csrf(client)})
     error = r.get_json()["error"]
     assert r.status_code == 409 and error["code"] == "mode_mixed" and error["params"]["name"] == "Rule 9"

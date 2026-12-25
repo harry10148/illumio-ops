@@ -1,16 +1,22 @@
-import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
+import { type FormEvent, Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { type ApiError, call } from "../../api/client";
-import type { AdminPortView, DetectorStatusView, KnownView, LabelChoice, LabelSelector, LateralSettings, LateralView, PortClass, PortEntry } from "../../api/generated";
+import { call } from "../../api/client";
+import type { AdminPortView, DetectorStatusView, LabelChoice, LabelSelector, LateralSettings, LateralView, PortClass, PortEntry } from "../../api/generated";
+import { NumberInput } from "../../components/NumberInput";
 import { formatTime } from "../../components/ProbeResults";
 import type { Tone } from "../../components/ui";
 import { Disclosure, Purpose } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+import { announce } from "../../shell/announce";
+import { focusSoon } from "../../shell/focus";
 import { registerNav } from "../../shell/nav";
-import { useUnsavedChanges } from "../../shell/unsaved";
+import { ConflictNote, useSavedForm } from "../../shell/savedForm";
+import { parseNumber, splitLines, splitList } from "../../typed";
+import { afterSave } from "./afterSave";
 import { portWord } from "../../terms";
 import { DETECTOR_KEYS } from "../alerts/common";
+import { KnownMarks } from "./KnownMarks";
 
 // The allowed-traffic anomaly detectors (spec §6.5.8), listed apart from the lateral-movement ones.
 const ANOMALY_DETECTORS = new Set(["peer_deviation", "volume_surge", "account_new_source", "suspicious_tool", "new_process",
@@ -91,9 +97,49 @@ function asText(params: Record<string, unknown>): Record<string, string> {
   return Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]));
 }
 
-function toNumbers(s: LateralSettings): Record<string, string> {
+function toNumbers(s: LateralSettings): Record<string, number | null> {
   const d = s.detectors as unknown as Record<string, number>;
-  return Object.fromEntries(NUMBERS.map(({ key }) => [key, String(GRAPH_FIELDS.has(key) ? (s as unknown as Record<string, number>)[key] : d[key])]));
+  return Object.fromEntries(NUMBERS.map(({ key }) => [key, (GRAPH_FIELDS.has(key) ? (s as unknown as Record<string, number>)[key] : d[key]) ?? null]));
+}
+const FRACTIONS = new Set(["blocked_surge_factor", "volume_surge_factor"]);  // settings/schema.py DetectorSettings: floats
+
+/** The page's copy: the settings, each number as typed under its own key (none while a box is empty; one threshold
+ * changed elsewhere is no conflict with another changed here), the lists as typed. */
+type NumKey = `num_${string}`;
+type Form = LateralSettings & { [k: NumKey]: number | null } & { lists: Record<string, string>; processes: Record<string, string> };
+const nk = (key: string): NumKey => `num_${key}`;
+const numbersOf = (f: Form): Record<string, number | null> => Object.fromEntries(NUMBERS.map(({ key }) => [key, f[nk(key)] ?? null]));
+
+function toForm(v: LateralView): Form {
+  const s = v.settings;
+  return {
+    ...s,
+    ...Object.fromEntries(Object.entries(toNumbers(s)).map(([k, n]) => [nk(k), n])),
+    processes: Object.fromEntries(s.expected_initiators.map((e) => [portText(e), e.processes.join(", ")])),
+    lists: { peer_group_keys: listText(s.peer_group_keys), directory_server_ips: listText(s.directory_server_ips),
+             suspicious_tools: listText(s.suspicious_tools) },
+  };
+}
+
+/** The settings to send: a box left empty goes as no number, which the server refuses at that field. */
+function fromForm(f: Form): LateralSettings {
+  const { lists, processes, ...rest } = f;
+  const s = Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith("num_"))) as unknown as LateralSettings;
+  const n = (k: string) => f[nk(k)] ?? NaN;
+  const detectors = { ...s.detectors } as unknown as Record<string, number | boolean>;
+  for (const { key } of NUMBERS) if (!GRAPH_FIELDS.has(key)) detectors[key] = n(key);
+  return {
+    ...s,
+    graph_hops: n("graph_hops"),
+    observation_days: n("observation_days"),
+    detectors: detectors as unknown as LateralSettings["detectors"],
+    peer_group_keys: splitList(lists.peer_group_keys ?? "") as LateralSettings["peer_group_keys"],
+    directory_server_ips: splitList(lists.directory_server_ips ?? ""),
+    suspicious_tools: splitLines(lists.suspicious_tools ?? ""),  // a program's name may hold spaces
+    expected_initiators: s.expected_initiators.map((e) => ({
+      ...e, processes: splitLines(processes[portText(e)] ?? "") as [string, ...string[]],
+    })),
+  };
 }
 
 function detectorLine(d: DetectorStatusView): string {
@@ -102,10 +148,6 @@ function detectorLine(d: DetectorStatusView): string {
 
 function listText(items: readonly string[]): string {
   return items.join(", ");
-}
-
-function splitList(text: string): string[] {
-  return text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 }
 
 /** `said`: the page already says why no detector runs (no traffic kept), so a row shows only its state, not that
@@ -132,56 +174,6 @@ function DetectorList({ items, titleKey, said }: { items: DetectorStatusView[]; 
         </Disclosure>
       )}
     </>
-  );
-}
-
-/** Detections marked known from an alert (spec §6.5.8): still recorded, grouped instead of sent. */
-function KnownMarks() {
-  const lang = useLang();
-  const [items, setItems] = useState<KnownView[] | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [confirming, setConfirming] = useState<number | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
-  useEffect(() => {
-    void call("system.lateral.known").then((env) => {
-      if (env.ok && env.data) setItems(env.data.items);
-      else setError(env.error);
-    });
-  }, []);
-  async function remove(id: number) {
-    if (busyId !== null) return;
-    setBusyId(id);
-    const env = await call("system.lateral.known_delete", undefined, { mark_id: String(id) });
-    setBusyId(null);
-    if (env.ok && env.data) { setItems(env.data.items); setConfirming(null); }
-    else setError(env.error);
-  }
-  return (
-    <div className="card stack" data-role="known-detections">
-      <h2>{t("lateral_known_title")}</h2>
-      <p className="hint">{t("lateral_known_hint")}</p>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
-      {items !== null && items.length === 0 && <p className="muted">{t("lateral_known_none")}</p>}
-      {items !== null && items.length > 0 && (
-        <ul className="stack">
-          {items.map((m) => (
-            <li key={m.id} data-known={m.id}>
-              <strong>{label(DETECTOR_KEYS, m.detector)}</strong>{" "}
-              {m.fingerprint ? m.subject_key : t("lateral_known_scope_all", { subject: m.subject_key })}
-              <p>{m.reason}</p>
-              <p className="hint">
-                {t("alert_note_by", { who: m.created_by, at: formatTime(m.created_at, lang) })}{" "}
-                {confirming === m.id ? <>
-                  <span>{t("lateral_known_remove_confirm")}</span>{" "}
-                  <button type="button" className="btn-danger" data-role="known-delete-confirm" disabled={busyId !== null} aria-busy={busyId === m.id || undefined} onClick={() => void remove(m.id)}>{t("lateral_known_remove")}</button>{" "}
-                  <button type="button" className="btn-quiet" onClick={() => setConfirming(null)}>{t("btn_cancel")}</button>
-                </> : <button type="button" className="btn-text" data-role="known-delete" onClick={() => setConfirming(m.id)}>{t("lateral_known_remove")}</button>}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }
 
@@ -232,83 +224,40 @@ function LabelPicker({ name, choices, selected, onChange }: {
 
 export function Lateral() {
   const lang = useLang();
-  const [view, setView] = useState<LateralView | null>(null);
-  const [settings, setSettings] = useState<LateralSettings | null>(null);
-  const [numbers, setNumbers] = useState<Record<string, string>>({});
-  const [processes, setProcesses] = useState<Record<string, string>>({});
+  const at = useSavedForm<LateralView, Form>({
+    read: () => call("system.lateral.get"),
+    write: (revision, f) => call("system.lateral.update", { revision, settings: fromForm(f) }),
+    toForm,
+  });
+  const { view, form: settings, error } = at;
   const [newPort, setNewPort] = useState<{ port: string; proto: string; category: PortClass }>({ port: "", proto: "6", category: "remote" });
-  const [lists, setLists] = useState<Record<string, string>>({});
-  const [error, setError] = useState<ApiError | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  useUnsavedChanges(Boolean(view && settings && JSON.stringify(collect(settings)) !== JSON.stringify(view.settings)), formRef);
-
-  const load = (v: LateralView) => {
-    setView(v);
-    setSettings(v.settings);
-    setNumbers(toNumbers(v.settings));
-    setProcesses(Object.fromEntries(v.settings.expected_initiators.map((e) => [portText(e), e.processes.join(", ")])));
-    setLists({ peer_group_keys: listText(v.settings.peer_group_keys), directory_server_ips: listText(v.settings.directory_server_ips),
-               suspicious_tools: listText(v.settings.suspicious_tools) });
-  };
-
-  useEffect(() => {
-    void call("system.lateral.get").then((env) => {
-      if (env.ok && env.data) load(env.data);
-      else setError(env.error);
-    });
-  }, []);
-
-  const change = (next: LateralSettings) => {
-    setSettings(next);
-    setSaved(false);
-  };
-
-  function collect(s: LateralSettings): LateralSettings {
-    const n = (k: string) => Number((numbers[k] ?? "").trim());
-    const detectors = { ...s.detectors } as unknown as Record<string, number | boolean>;
-    for (const { key } of NUMBERS) if (!GRAPH_FIELDS.has(key)) detectors[key] = n(key);
-    return {
-      ...s,
-      graph_hops: n("graph_hops"),
-      observation_days: n("observation_days"),
-      detectors: detectors as unknown as LateralSettings["detectors"],
-      peer_group_keys: splitList(lists.peer_group_keys ?? "") as LateralSettings["peer_group_keys"],
-      directory_server_ips: splitList(lists.directory_server_ips ?? ""),
-      suspicious_tools: splitList(lists.suspicious_tools ?? ""),
-      expected_initiators: s.expected_initiators.map((e) => ({
-        ...e,
-        processes: (processes[portText(e)] ?? "").split(",").map((p) => p.trim()).filter(Boolean) as [string, ...string[]],
-      })),
-    };
-  }
+  const [portError, setPortError] = useState<string | null>(null);
+  const change = (next: Form) => at.set(next);
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!settings || !view) return;
-    setBusy(true);
-    setError(null);  // refused again, the thresholds open again
-    const env = await call("system.lateral.update", { revision: view.revision, settings: collect(settings) });
-    setBusy(false);
-    if (env.ok && env.data) {
-      load(env.data);
-      setError(null);
-      setSaved(true);
-    } else {
-      setError(env.error);
-      setSaved(false);
-    }
+    const kept = await at.submit();
+    afterSave(at.ref.current, kept !== null);
   }
 
   if (!view || !settings) {
     return (
       <section className="page">
         <div className="page-title"><h1>{t("nav_system_lateral")}</h1><Purpose>{t("purpose_system_lateral")}</Purpose></div>
-        {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+        {error ? (
+          <p className="form-error" role="alert" data-role="lateral-unread">
+            {t(error.message_key, error.params)}{" "}
+            <button type="button" className="btn-quiet inline-action" onClick={() => void at.reload()}>{t("btn_try_again")}</button>
+          </p>
+        ) : <p className="muted">{t("loading")}</p>}
       </section>
     );
   }
+  const numbers = numbersOf(settings);
+  const lists = settings.lists;
+  const processes = settings.processes;
+  const setNumber = (key: string, v: number | null) => at.set({ [nk(key)]: v } as Partial<Form>);
+  const setList = (key: string, v: string) => at.set((f) => ({ ...f, lists: { ...f.lists, [key]: v } }));
   const st = view.status;
   const removed = settings.removed_admin_ports;
   // The ports as the form has them now, saved or not: the rules of effective_admin_ports (domain/lateral.py).
@@ -321,16 +270,25 @@ export function Lateral() {
   for (const p of ports) if (!classOf.has(portText(p))) classOf.set(portText(p), p.category);
   const defaults = toNumbers(view.defaults);
   const systemAccountsChanged = settings.detectors.exclude_system_accounts !== view.defaults.detectors.exclude_system_accounts;
-  const changed = NUMBERS.filter(({ key }) => (numbers[key] ?? "").trim() === "" || Number(numbers[key]) !== Number(defaults[key]));
-  const refused = NUMBERS.find(({ key }) => error?.field?.split(".").includes(key))?.key;
+  const changed = NUMBERS.filter(({ key }) => numbers[key] !== defaults[key]);
+  const refusedNumber = NUMBERS.find(({ key }) => error?.field?.split(".").includes(key));
+  const refused = refusedNumber?.key;
+  const refusedLabel = refusedNumber ? t(refusedNumber.labelKey) : null;
+  // a port that cannot be added says why, at the box (review C02: nothing happened, and 0 was added)
   const addPort = () => {
-    const port = Number(newPort.port);
-    if (!Number.isInteger(port) || port < 0 || port > 65535) return;
+    const port = parseNumber(newPort.port);
+    const refuse = (why: string) => { setPortError(why); announce(why); focusSoon("input[name=new_port]"); };
+    if (newPort.port.trim() === "") return refuse(t("lateral_port_needed"));
+    if (port === null || !Number.isInteger(port) || port < 1 || port > 65535) return refuse(t("lateral_port_range"));
     const entry: PortEntry = { port, proto: newPort.proto === "" ? null : Number(newPort.proto), category: newPort.category };
-    if (settings.extra_admin_ports.some((p) => samePort(p, entry))) return;
+    if (settings.extra_admin_ports.some((p) => samePort(p, entry))) {
+      return refuse(t("lateral_port_added_before", { port: portText(entry) }));
+    }
     change({ ...settings, extra_admin_ports: [...settings.extra_admin_ports, entry],
              removed_admin_ports: removed.filter((x) => !samePort(x, entry)) });
     setNewPort({ port: "", proto: "6", category: "remote" });
+    setPortError(null);
+    announce(t("lateral_port_added", { port: portText(entry) }));
   };
   return (
     <section className="page stack">
@@ -360,7 +318,7 @@ export function Lateral() {
         ))}
       </div>
 
-      <form ref={formRef} className="card stack" onSubmit={save} data-role="lateral-settings">
+      <form ref={at.ref} className="card stack" onSubmit={save} data-role="lateral-settings">
         <h2>{t("lateral_settings_title")}</h2>
 
         <div className="block">
@@ -429,7 +387,11 @@ export function Lateral() {
         <div className="row">
           <label>
             {t("lateral_port")}
-            <input name="new_port" inputMode="numeric" value={newPort.port} onChange={(e) => setNewPort({ ...newPort, port: e.target.value })} />
+            <input name="new_port" inputMode="numeric" autoComplete="off" value={newPort.port}
+                   aria-invalid={portError ? true : undefined} aria-describedby={portError ? "lateral-port-error" : undefined}
+                   onChange={(e) => { setNewPort({ ...newPort, port: e.target.value }); setPortError(null); }}
+                   onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); addPort(); } }} />
+            {portError && <span className="field-error" id="lateral-port-error" data-role="lateral-port-error">{portError}</span>}
           </label>
           <label>
             {t("lateral_proto")}
@@ -468,21 +430,19 @@ export function Lateral() {
         <p className="hint">{t("lateral_anomaly_hint")}</p>
         <label className="field-short">
           {t("lateral_peer_keys")}
-          <input name="peer_group_keys" value={lists.peer_group_keys ?? ""}
-                 onChange={(e) => { setLists({ ...lists, peer_group_keys: e.target.value }); setSaved(false); }} />
+          <input name="peer_group_keys" value={lists.peer_group_keys ?? ""} onChange={(e) => setList("peer_group_keys", e.target.value)} />
         </label>
         <p className="hint">{t("lateral_directory_hint")}</p>
         <LabelPicker name="directory_servers" choices={view.label_choices} selected={settings.directory_servers}
                      onChange={(next) => change({ ...settings, directory_servers: next })} />
         <label>
           {t("lateral_directory_ips")}
-          <input name="directory_server_ips" value={lists.directory_server_ips ?? ""}
-                 onChange={(e) => { setLists({ ...lists, directory_server_ips: e.target.value }); setSaved(false); }} />
+          <input name="directory_server_ips" value={lists.directory_server_ips ?? ""} onChange={(e) => setList("directory_server_ips", e.target.value)} />
         </label>
         <label className="block">
           {t("lateral_tools")}
-          <textarea name="suspicious_tools" rows={3} value={lists.suspicious_tools ?? ""}
-                    onChange={(e) => { setLists({ ...lists, suspicious_tools: e.target.value }); setSaved(false); }} />
+          <textarea name="suspicious_tools" rows={3} value={lists.suspicious_tools ?? ""} onChange={(e) => setList("suspicious_tools", e.target.value)} />
+          <span className="hint">{t("lateral_programs_split")}</span>
         </label>
         </div>
 
@@ -493,7 +453,8 @@ export function Lateral() {
             <p className="hint">{t("lateral_thresholds_changed", { n: String(changed.length + (systemAccountsChanged ? 1 : 0)) })}</p>
             <ul className="plain-list">
               {changed.map(({ key, labelKey }) => (
-                <li key={key}>{t("lateral_threshold_changed", { name: t(labelKey), value: (numbers[key] ?? "").trim() || "—", standard: defaults[key] ?? "" })}</li>
+                <li key={key}>{t("lateral_threshold_changed", { name: t(labelKey), value: numbers[key] === null || numbers[key] === undefined ? "—" : String(numbers[key]),
+                  standard: String(defaults[key] ?? "") })}</li>
               ))}
               {systemAccountsChanged && <li>{t("lateral_threshold_changed", { name: t("det_exclude_system"),
                 value: t(settings.detectors.exclude_system_accounts ? "lateral_switch_on" : "lateral_switch_off"),
@@ -501,7 +462,7 @@ export function Lateral() {
             </ul>
           </div>
         )}
-        {Number(numbers.observation_days) > st.baseline_required && (
+        {(numbers.observation_days ?? 0) > st.baseline_required && (
           <p className="hint" data-role="observation-capped">{t("lateral_observation_capped", { days: String(st.baseline_required) })}</p>
         )}
         <Disclosure role="thresholds-all" open={Boolean(refused)} summary={t("lateral_thresholds_all", { n: String(NUMBERS.length + 1) })}>
@@ -512,8 +473,8 @@ export function Lateral() {
                 {group.numbers.map(({ key, labelKey }) => (
                   <label key={key}>
                     {t(labelKey)}
-                    <input name={key} inputMode="decimal" value={numbers[key] ?? ""} aria-invalid={refused === key || undefined}
-                           onChange={(e) => { setNumbers({ ...numbers, [key]: e.target.value }); setSaved(false); }} />
+                    <NumberInput name={key} value={numbers[key] ?? null} whole={!FRACTIONS.has(key)} min={0} invalid={refused === key}
+                                 describedBy={refused === key ? "lateral-settings-error" : undefined} onChange={(v) => setNumber(key, v)} />
                   </label>
                 ))}
                 {group.id === "fanout" && (
@@ -536,15 +497,23 @@ export function Lateral() {
             <label key={portText(e)}>
               {portText(e)}
               <input name={`expected_${e.port}_${e.proto ?? "any"}`} value={processes[portText(e)] ?? ""}
-                     onChange={(ev) => { setProcesses({ ...processes, [portText(e)]: ev.target.value }); setSaved(false); }} />
+                     onChange={(ev) => at.set((f) => ({ ...f, processes: { ...f.processes, [portText(e)]: ev.target.value } }))} />
             </label>
           ))}
         </div>
 
-        {error && <div className="form-error" role="alert" data-field={error.field ?? ""}>{t(error.message_key, error.params)}</div>}
-        {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
+        <p className="hint">{t("lateral_programs_split")}</p>
+        {error && <div className="form-error" role="alert" id="lateral-settings-error" data-field={error.field ?? ""}>
+          {refusedLabel ? t("field_error", { field: refusedLabel, text: t(error.message_key, error.params) }) : t(error.message_key, error.params)}</div>}
+        <ConflictNote at={at} labels={{ ...Object.fromEntries(NUMBERS.map(({ key, labelKey }) => [nk(key), t(labelKey)])),
+          lists: t("lateral_anomaly_title"), processes: t("lateral_expected_title"), critical_assets: t("lateral_critical_title"),
+          admin_groups: t("lateral_admin_title"), environment_label_key: t("lateral_env_key"), include_pce_admin_services: t("lateral_include_pce"),
+          extra_admin_ports: t("lateral_ports_title"), removed_admin_ports: t("lateral_ports_title"), detectors: t("det_exclude_system"),
+          directory_servers: t("lateral_directory_hint") } as Partial<Record<keyof Form & string, string>>}
+          value={(key, theirs) => (typeof theirs[key] === "string" || typeof theirs[key] === "number" ? String(theirs[key]) : null)} />
+        {at.saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
         <div className="actions">
-          <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
+          <button type="submit" className="btn-primary" disabled={at.busy} aria-busy={at.busy || undefined}>{t("btn_save")}</button>
         </div>
       </form>
       <KnownMarks />

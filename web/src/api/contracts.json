@@ -13757,6 +13757,14 @@
           },
           "DeliveryView": {
             "properties": {
+              "about": {
+                "enum": [
+                  "alert",
+                  "recovery"
+                ],
+                "title": "About",
+                "type": "string"
+              },
               "attempts": {
                 "title": "Attempts",
                 "type": "integer"
@@ -13798,7 +13806,8 @@
               "status",
               "attempts",
               "last_error",
-              "sent_at"
+              "sent_at",
+              "about"
             ],
             "title": "DeliveryView",
             "type": "object"
@@ -13838,6 +13847,123 @@
               "enforcement_mode"
             ],
             "title": "DeviceFacts",
+            "type": "object"
+          },
+          "KnownState": {
+            "description": "What the marks say about one lateral alert, as they are now.",
+            "properties": {
+              "grouped_then": {
+                "title": "Grouped Then",
+                "type": "boolean"
+              },
+              "marks": {
+                "items": {
+                  "$ref": "#/$defs/KnownView"
+                },
+                "title": "Marks",
+                "type": "array"
+              },
+              "scope_detection": {
+                "title": "Scope Detection",
+                "type": "string"
+              },
+              "scope_subject": {
+                "title": "Scope Subject",
+                "type": "string"
+              }
+            },
+            "required": [
+              "marks",
+              "grouped_then",
+              "scope_detection",
+              "scope_subject"
+            ],
+            "title": "KnownState",
+            "type": "object"
+          },
+          "KnownView": {
+            "properties": {
+              "alert_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Alert Id"
+              },
+              "created_at": {
+                "format": "date-time",
+                "title": "Created At",
+                "type": "string"
+              },
+              "created_by": {
+                "title": "Created By",
+                "type": "string"
+              },
+              "detector": {
+                "title": "Detector",
+                "type": "string"
+              },
+              "detector_name": {
+                "title": "Detector Name",
+                "type": "string"
+              },
+              "fingerprint": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Fingerprint"
+              },
+              "id": {
+                "title": "Id",
+                "type": "integer"
+              },
+              "reason": {
+                "title": "Reason",
+                "type": "string"
+              },
+              "subject_key": {
+                "title": "Subject Key",
+                "type": "string"
+              },
+              "subject_name": {
+                "title": "Subject Name",
+                "type": "string"
+              },
+              "what": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "What"
+              }
+            },
+            "required": [
+              "id",
+              "detector",
+              "subject_key",
+              "fingerprint",
+              "reason",
+              "created_by",
+              "created_at",
+              "detector_name",
+              "subject_name",
+              "what",
+              "alert_id"
+            ],
+            "title": "KnownView",
             "type": "object"
           },
           "NoteView": {
@@ -14169,6 +14295,17 @@
             "title": "Is New",
             "type": "boolean"
           },
+          "known": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KnownState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "last_seen": {
             "format": "date-time",
             "title": "Last Seen",
@@ -14192,6 +14329,10 @@
             "title": "Notes",
             "type": "array"
           },
+          "ongoing": {
+            "title": "Ongoing",
+            "type": "boolean"
+          },
           "pack_key": {
             "anyOf": [
               {
@@ -14210,6 +14351,29 @@
           },
           "quarantine": {
             "$ref": "#/$defs/QuarantineEligibility"
+          },
+          "recovered": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered"
+          },
+          "recovered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered At"
           },
           "rule_id": {
             "title": "Rule Id",
@@ -14269,6 +14433,9 @@
           "late",
           "grouped",
           "withdrawn",
+          "ongoing",
+          "recovered_at",
+          "recovered",
           "deliveries",
           "category",
           "src",
@@ -14522,6 +14689,10 @@
                 "title": "Late",
                 "type": "boolean"
               },
+              "ongoing": {
+                "title": "Ongoing",
+                "type": "boolean"
+              },
               "pack_key": {
                 "anyOf": [
                   {
@@ -14532,6 +14703,29 @@
                   }
                 ],
                 "title": "Pack Key"
+              },
+              "recovered": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Recovered"
+              },
+              "recovered_at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Recovered At"
               },
               "rule_id": {
                 "title": "Rule Id",
@@ -14584,6 +14778,9 @@
               "late",
               "grouped",
               "withdrawn",
+              "ongoing",
+              "recovered_at",
+              "recovered",
               "deliveries",
               "category",
               "src",
@@ -14616,6 +14813,14 @@
           },
           "DeliveryView": {
             "properties": {
+              "about": {
+                "enum": [
+                  "alert",
+                  "recovery"
+                ],
+                "title": "About",
+                "type": "string"
+              },
               "attempts": {
                 "title": "Attempts",
                 "type": "integer"
@@ -14657,7 +14862,8 @@
               "status",
               "attempts",
               "last_error",
-              "sent_at"
+              "sent_at",
+              "about"
             ],
             "title": "DeliveryView",
             "type": "object"
@@ -14779,6 +14985,17 @@
         "$defs": {
           "KnownView": {
             "properties": {
+              "alert_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Alert Id"
+              },
               "created_at": {
                 "format": "date-time",
                 "title": "Created At",
@@ -14790,6 +15007,10 @@
               },
               "detector": {
                 "title": "Detector",
+                "type": "string"
+              },
+              "detector_name": {
+                "title": "Detector Name",
                 "type": "string"
               },
               "fingerprint": {
@@ -14814,6 +15035,21 @@
               "subject_key": {
                 "title": "Subject Key",
                 "type": "string"
+              },
+              "subject_name": {
+                "title": "Subject Name",
+                "type": "string"
+              },
+              "what": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "What"
               }
             },
             "required": [
@@ -14823,7 +15059,11 @@
               "fingerprint",
               "reason",
               "created_by",
-              "created_at"
+              "created_at",
+              "detector_name",
+              "subject_name",
+              "what",
+              "alert_id"
             ],
             "title": "KnownView",
             "type": "object"
@@ -14955,6 +15195,14 @@
           },
           "DeliveryView": {
             "properties": {
+              "about": {
+                "enum": [
+                  "alert",
+                  "recovery"
+                ],
+                "title": "About",
+                "type": "string"
+              },
               "attempts": {
                 "title": "Attempts",
                 "type": "integer"
@@ -14996,7 +15244,8 @@
               "status",
               "attempts",
               "last_error",
-              "sent_at"
+              "sent_at",
+              "about"
             ],
             "title": "DeliveryView",
             "type": "object"
@@ -15036,6 +15285,123 @@
               "enforcement_mode"
             ],
             "title": "DeviceFacts",
+            "type": "object"
+          },
+          "KnownState": {
+            "description": "What the marks say about one lateral alert, as they are now.",
+            "properties": {
+              "grouped_then": {
+                "title": "Grouped Then",
+                "type": "boolean"
+              },
+              "marks": {
+                "items": {
+                  "$ref": "#/$defs/KnownView"
+                },
+                "title": "Marks",
+                "type": "array"
+              },
+              "scope_detection": {
+                "title": "Scope Detection",
+                "type": "string"
+              },
+              "scope_subject": {
+                "title": "Scope Subject",
+                "type": "string"
+              }
+            },
+            "required": [
+              "marks",
+              "grouped_then",
+              "scope_detection",
+              "scope_subject"
+            ],
+            "title": "KnownState",
+            "type": "object"
+          },
+          "KnownView": {
+            "properties": {
+              "alert_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Alert Id"
+              },
+              "created_at": {
+                "format": "date-time",
+                "title": "Created At",
+                "type": "string"
+              },
+              "created_by": {
+                "title": "Created By",
+                "type": "string"
+              },
+              "detector": {
+                "title": "Detector",
+                "type": "string"
+              },
+              "detector_name": {
+                "title": "Detector Name",
+                "type": "string"
+              },
+              "fingerprint": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Fingerprint"
+              },
+              "id": {
+                "title": "Id",
+                "type": "integer"
+              },
+              "reason": {
+                "title": "Reason",
+                "type": "string"
+              },
+              "subject_key": {
+                "title": "Subject Key",
+                "type": "string"
+              },
+              "subject_name": {
+                "title": "Subject Name",
+                "type": "string"
+              },
+              "what": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "What"
+              }
+            },
+            "required": [
+              "id",
+              "detector",
+              "subject_key",
+              "fingerprint",
+              "reason",
+              "created_by",
+              "created_at",
+              "detector_name",
+              "subject_name",
+              "what",
+              "alert_id"
+            ],
+            "title": "KnownView",
             "type": "object"
           },
           "NoteView": {
@@ -15367,6 +15733,17 @@
             "title": "Is New",
             "type": "boolean"
           },
+          "known": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KnownState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "last_seen": {
             "format": "date-time",
             "title": "Last Seen",
@@ -15390,6 +15767,10 @@
             "title": "Notes",
             "type": "array"
           },
+          "ongoing": {
+            "title": "Ongoing",
+            "type": "boolean"
+          },
           "pack_key": {
             "anyOf": [
               {
@@ -15408,6 +15789,29 @@
           },
           "quarantine": {
             "$ref": "#/$defs/QuarantineEligibility"
+          },
+          "recovered": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered"
+          },
+          "recovered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered At"
           },
           "rule_id": {
             "title": "Rule Id",
@@ -15467,6 +15871,9 @@
           "late",
           "grouped",
           "withdrawn",
+          "ongoing",
+          "recovered_at",
+          "recovered",
           "deliveries",
           "category",
           "src",
@@ -17142,6 +17549,10 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
@@ -17150,7 +17561,8 @@
           "sections",
           "created_by",
           "updated_at",
-          "schedules"
+          "schedules",
+          "version"
         ],
         "title": "CustomReport",
         "type": "object"
@@ -17204,6 +17616,10 @@
                 "format": "date-time",
                 "title": "Updated At",
                 "type": "string"
+              },
+              "version": {
+                "title": "Version",
+                "type": "string"
               }
             },
             "required": [
@@ -17212,7 +17628,8 @@
               "sections",
               "created_by",
               "updated_at",
-              "schedules"
+              "schedules",
+              "version"
             ],
             "title": "CustomReport",
             "type": "object"
@@ -17844,8 +18261,18 @@
       "method": "POST",
       "path": "/api/custom-reports/<int:report_id>/sections/<int:index>/remove",
       "request_schema": {
-        "properties": {},
-        "title": "Empty",
+        "properties": {
+          "version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "SectionRemove",
         "type": "object"
       },
       "response_schema": {
@@ -18488,6 +18915,10 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
@@ -18496,7 +18927,8 @@
           "sections",
           "created_by",
           "updated_at",
-          "schedules"
+          "schedules",
+          "version"
         ],
         "title": "CustomReport",
         "type": "object"
@@ -19160,6 +19592,10 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
@@ -19168,7 +19604,8 @@
           "sections",
           "created_by",
           "updated_at",
-          "schedules"
+          "schedules",
+          "version"
         ],
         "title": "CustomReport",
         "type": "object"
@@ -28926,6 +29363,22 @@
             "title": "Acknowledge No Policy",
             "type": "boolean"
           },
+          "expect_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expect Keys"
+          },
           "keys": {
             "items": {
               "type": "string"
@@ -29117,6 +29570,19 @@
               "no_enforcement": {
                 "title": "No Enforcement",
                 "type": "boolean"
+              },
+              "released_at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Released At"
               }
             },
             "required": [
@@ -33429,6 +33895,14 @@
             ],
             "title": "Lookback Days"
           },
+          "missing_files": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Files",
+            "type": "array"
+          },
           "pce_label": {
             "title": "Pce Label",
             "type": "string"
@@ -35907,6 +36381,14 @@
             ],
             "title": "Lookback Days"
           },
+          "missing_files": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Files",
+            "type": "array"
+          },
           "pce_label": {
             "title": "Pce Label",
             "type": "string"
@@ -36115,6 +36597,14 @@
             ],
             "title": "Lookback Days"
           },
+          "missing_files": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Files",
+            "type": "array"
+          },
           "pce_label": {
             "title": "Pce Label",
             "type": "string"
@@ -36313,6 +36803,14 @@
                 ],
                 "title": "Lookback Days"
               },
+              "missing_files": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Missing Files",
+                "type": "array"
+              },
               "pce_label": {
                 "title": "Pce Label",
                 "type": "string"
@@ -36434,6 +36932,35 @@
           "confirm": {
             "title": "Confirm",
             "type": "boolean"
+          },
+          "pce_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pce Url"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Steps"
           }
         },
         "required": [
@@ -36532,6 +37059,11 @@
                   }
                 ],
                 "title": "Pce Report"
+              },
+              "pce_url": {
+                "default": "",
+                "title": "Pce Url",
+                "type": "string"
               },
               "reason_key": {
                 "anyOf": [
@@ -36637,6 +37169,11 @@
               }
             ],
             "title": "Pce Report"
+          },
+          "pce_url": {
+            "default": "",
+            "title": "Pce Url",
+            "type": "string"
           },
           "reason_key": {
             "anyOf": [
@@ -36906,6 +37443,10 @@
                 "title": "Provision",
                 "type": "boolean"
               },
+              "revision": {
+                "title": "Revision",
+                "type": "string"
+              },
               "ruleset_name": {
                 "title": "Ruleset Name",
                 "type": "string"
@@ -36933,7 +37474,8 @@
               "last_run",
               "next_change",
               "preview_key",
-              "preview_params"
+              "preview_params",
+              "revision"
             ],
             "title": "ScheduleView",
             "type": "object"
@@ -37016,11 +37558,16 @@
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "provision": {
+            "title": "Provision",
+            "type": "boolean"
           }
         },
         "required": [
           "outcome",
-          "item"
+          "item",
+          "provision"
         ],
         "title": "CheckResult",
         "type": "object"
@@ -37116,6 +37663,19 @@
           }
         },
         "properties": {
+          "expire_local": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expire Local"
+          },
           "href": {
             "pattern": "^/orgs/\\d+/sec_policy/(active|draft)/rule_sets/\\d+(/(sec_rules|deny_rules)/\\d+)?$",
             "title": "Href",
@@ -37453,6 +38013,10 @@
             "title": "Provision",
             "type": "boolean"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "ruleset_name": {
             "title": "Ruleset Name",
             "type": "string"
@@ -37480,7 +38044,8 @@
           "last_run",
           "next_change",
           "preview_key",
-          "preview_params"
+          "preview_params",
+          "revision"
         ],
         "title": "ScheduleView",
         "type": "object"
@@ -37796,6 +38361,10 @@
                 "title": "Provision",
                 "type": "boolean"
               },
+              "revision": {
+                "title": "Revision",
+                "type": "string"
+              },
               "ruleset_name": {
                 "title": "Ruleset Name",
                 "type": "string"
@@ -37823,9 +38392,74 @@
               "last_run",
               "next_change",
               "preview_key",
-              "preview_params"
+              "preview_params",
+              "revision"
             ],
             "title": "ScheduleView",
+            "type": "object"
+          },
+          "WeekBar": {
+            "description": "A stretch of one display-zone day inside a weekly window: its wall-clock start and end (\"24:00\": to midnight)\nand where it sits across that day, in percent of the day's actual length.",
+            "properties": {
+              "day": {
+                "enum": [
+                  "mon",
+                  "tue",
+                  "wed",
+                  "thu",
+                  "fri",
+                  "sat",
+                  "sun"
+                ],
+                "title": "Day",
+                "type": "string"
+              },
+              "end": {
+                "title": "End",
+                "type": "string"
+              },
+              "left": {
+                "title": "Left",
+                "type": "number"
+              },
+              "start": {
+                "title": "Start",
+                "type": "string"
+              },
+              "width": {
+                "title": "Width",
+                "type": "number"
+              }
+            },
+            "required": [
+              "day",
+              "start",
+              "end",
+              "left",
+              "width"
+            ],
+            "title": "WeekBar",
+            "type": "object"
+          },
+          "WeekRow": {
+            "properties": {
+              "bars": {
+                "items": {
+                  "$ref": "#/$defs/WeekBar"
+                },
+                "title": "Bars",
+                "type": "array"
+              },
+              "schedule_id": {
+                "title": "Schedule Id",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "schedule_id",
+              "bars"
+            ],
+            "title": "WeekRow",
             "type": "object"
           },
           "Weekly": {
@@ -37896,11 +38530,30 @@
           },
           "overview": {
             "$ref": "#/$defs/ScheduleOverview"
+          },
+          "read_at": {
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          },
+          "week": {
+            "items": {
+              "$ref": "#/$defs/WeekRow"
+            },
+            "title": "Week",
+            "type": "array"
+          },
+          "week_zone": {
+            "title": "Week Zone",
+            "type": "string"
           }
         },
         "required": [
           "overview",
-          "items"
+          "items",
+          "week",
+          "week_zone",
+          "read_at"
         ],
         "title": "RuleSchedulesView",
         "type": "object"
@@ -38184,6 +38837,10 @@
             "title": "Provision",
             "type": "boolean"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "ruleset_name": {
             "title": "Ruleset Name",
             "type": "string"
@@ -38211,7 +38868,8 @@
           "last_run",
           "next_change",
           "preview_key",
-          "preview_params"
+          "preview_params",
+          "revision"
         ],
         "title": "ScheduleView",
         "type": "object"
@@ -38495,6 +39153,10 @@
             "title": "Provision",
             "type": "boolean"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "ruleset_name": {
             "title": "Ruleset Name",
             "type": "string"
@@ -38522,7 +39184,8 @@
           "last_run",
           "next_change",
           "preview_key",
-          "preview_params"
+          "preview_params",
+          "revision"
         ],
         "title": "ScheduleView",
         "type": "object"
@@ -38924,6 +39587,19 @@
           }
         },
         "properties": {
+          "expire_local": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expire Local"
+          },
           "plan": {
             "discriminator": {
               "mapping": {
@@ -38945,11 +39621,18 @@
           "provision": {
             "title": "Provision",
             "type": "boolean"
+          },
+          "revision": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Revision",
+            "type": "string"
           }
         },
         "required": [
           "plan",
-          "provision"
+          "provision",
+          "revision"
         ],
         "title": "ScheduleEdit",
         "type": "object"
@@ -39224,6 +39907,10 @@
             "title": "Provision",
             "type": "boolean"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "ruleset_name": {
             "title": "Ruleset Name",
             "type": "string"
@@ -39251,7 +39938,8 @@
           "last_run",
           "next_change",
           "preview_key",
-          "preview_params"
+          "preview_params",
+          "revision"
         ],
         "title": "ScheduleView",
         "type": "object"
@@ -39790,6 +40478,19 @@
             "default": null,
             "title": "Error"
           },
+          "expect_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expect Count"
+          },
           "ids": {
             "anyOf": [
               {
@@ -39869,6 +40570,19 @@
             ],
             "default": null,
             "title": "Error"
+          },
+          "expect_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expect Count"
           },
           "ids": {
             "anyOf": [
@@ -40363,6 +41077,30 @@
             "default": false,
             "title": "Confirm Tls Unverified",
             "type": "boolean"
+          },
+          "confirmed_removed": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Confirmed Removed",
+            "type": "array"
+          },
+          "confirmed_unverified": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confirmed Unverified"
           },
           "revision": {
             "title": "Revision",
@@ -42123,6 +42861,19 @@
             "maxLength": 100,
             "title": "Confirm",
             "type": "string"
+          },
+          "pce_target": {
+            "anyOf": [
+              {
+                "maxLength": 2100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pce Target"
           }
         },
         "required": [
@@ -42457,6 +43208,11 @@
             "title": "Alert Retention Days",
             "type": "integer"
           },
+          "pce_target": {
+            "default": "",
+            "title": "Pce Target",
+            "type": "string"
+          },
           "report_retention_days": {
             "title": "Report Retention Days",
             "type": "integer"
@@ -42483,8 +43239,66 @@
       "method": "POST",
       "path": "/api/system/collection/retention/run",
       "request_schema": {
-        "properties": {},
-        "title": "Empty",
+        "$defs": {
+          "RetentionKept": {
+            "description": "How long the clean-up keeps each, as the page showed it.",
+            "properties": {
+              "alert_days": {
+                "title": "Alert Days",
+                "type": "integer"
+              },
+              "archive_days": {
+                "title": "Archive Days",
+                "type": "integer"
+              },
+              "baseline_days": {
+                "title": "Baseline Days",
+                "type": "integer"
+              },
+              "event_days": {
+                "title": "Event Days",
+                "type": "integer"
+              },
+              "flow_days": {
+                "title": "Flow Days",
+                "type": "integer"
+              },
+              "report_days": {
+                "title": "Report Days",
+                "type": "integer"
+              },
+              "rollup_days": {
+                "title": "Rollup Days",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "flow_days",
+              "event_days",
+              "rollup_days",
+              "baseline_days",
+              "archive_days",
+              "alert_days",
+              "report_days"
+            ],
+            "title": "RetentionKept",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "expect": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RetentionKept"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "RetentionRun",
         "type": "object"
       },
       "response_schema": {
@@ -43087,6 +43901,11 @@
           "alert_retention_days": {
             "title": "Alert Retention Days",
             "type": "integer"
+          },
+          "pce_target": {
+            "default": "",
+            "title": "Pce Target",
+            "type": "string"
           },
           "report_retention_days": {
             "title": "Report Retention Days",
@@ -44146,6 +44965,17 @@
         "$defs": {
           "KnownView": {
             "properties": {
+              "alert_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Alert Id"
+              },
               "created_at": {
                 "format": "date-time",
                 "title": "Created At",
@@ -44157,6 +44987,10 @@
               },
               "detector": {
                 "title": "Detector",
+                "type": "string"
+              },
+              "detector_name": {
+                "title": "Detector Name",
                 "type": "string"
               },
               "fingerprint": {
@@ -44181,6 +45015,21 @@
               "subject_key": {
                 "title": "Subject Key",
                 "type": "string"
+              },
+              "subject_name": {
+                "title": "Subject Name",
+                "type": "string"
+              },
+              "what": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "What"
               }
             },
             "required": [
@@ -44190,7 +45039,11 @@
               "fingerprint",
               "reason",
               "created_by",
-              "created_at"
+              "created_at",
+              "detector_name",
+              "subject_name",
+              "what",
+              "alert_id"
             ],
             "title": "KnownView",
             "type": "object"
@@ -44220,6 +45073,17 @@
         "$defs": {
           "KnownView": {
             "properties": {
+              "alert_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Alert Id"
+              },
               "created_at": {
                 "format": "date-time",
                 "title": "Created At",
@@ -44231,6 +45095,10 @@
               },
               "detector": {
                 "title": "Detector",
+                "type": "string"
+              },
+              "detector_name": {
+                "title": "Detector Name",
                 "type": "string"
               },
               "fingerprint": {
@@ -44255,6 +45123,21 @@
               "subject_key": {
                 "title": "Subject Key",
                 "type": "string"
+              },
+              "subject_name": {
+                "title": "Subject Name",
+                "type": "string"
+              },
+              "what": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "What"
               }
             },
             "required": [
@@ -44264,7 +45147,11 @@
               "fingerprint",
               "reason",
               "created_by",
-              "created_at"
+              "created_at",
+              "detector_name",
+              "subject_name",
+              "what",
+              "alert_id"
             ],
             "title": "KnownView",
             "type": "object"
@@ -46150,6 +47037,19 @@
             "default": null,
             "title": "Data Choice"
           },
+          "data_choice_target": {
+            "anyOf": [
+              {
+                "maxLength": 2100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Data Choice Target"
+          },
           "deployment_type": {
             "$ref": "#/$defs/DeploymentType"
           },
@@ -46826,6 +47726,11 @@
             "title": "Mode",
             "type": "string"
           },
+          "pending_requests": {
+            "default": 0,
+            "title": "Pending Requests",
+            "type": "integer"
+          },
           "restart_required": {
             "title": "Restart Required",
             "type": "boolean"
@@ -46967,6 +47872,11 @@
             "title": "Mode",
             "type": "string"
           },
+          "pending_requests": {
+            "default": 0,
+            "title": "Pending Requests",
+            "type": "integer"
+          },
           "restart_required": {
             "title": "Restart Required",
             "type": "boolean"
@@ -47107,6 +48017,11 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "pending_requests": {
+            "default": 0,
+            "title": "Pending Requests",
+            "type": "integer"
           },
           "restart_required": {
             "title": "Restart Required",
@@ -47323,6 +48238,11 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "pending_requests": {
+            "default": 0,
+            "title": "Pending Requests",
+            "type": "integer"
           },
           "restart_required": {
             "title": "Restart Required",
@@ -51794,6 +52714,61 @@
             "title": "AggRow",
             "type": "object"
           },
+          "Caller": {
+            "description": "Who made the request behind an event, as far as the PCE says. A refused one names nobody (created_by is the\nsystem): the address it came from, and the key or the user name it was tried with, are all there is to find its\nmaker by (.135, 2026-12-25: 432 refused calls a day, and an alert that said only how many).",
+            "properties": {
+              "account": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Account"
+              },
+              "address": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Address"
+              },
+              "api_key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Api Key"
+              },
+              "call": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Call"
+              }
+            },
+            "title": "Caller",
+            "type": "object"
+          },
           "Coverage": {
             "properties": {
               "filled_from_pce": {
@@ -51888,6 +52863,15 @@
           },
           "EventRow": {
             "properties": {
+              "caller": {
+                "$ref": "#/$defs/Caller",
+                "default": {
+                  "account": null,
+                  "address": null,
+                  "api_key": null,
+                  "call": null
+                }
+              },
               "created_by_href": {
                 "anyOf": [
                   {
@@ -52601,6 +53585,14 @@
           }
         },
         "properties": {
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Names",
+            "type": "object"
+          },
           "peer": {
             "anyOf": [
               {

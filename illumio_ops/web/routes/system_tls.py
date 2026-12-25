@@ -39,6 +39,7 @@ class TlsStatus(BaseModel):
     min_version: Literal["TLSv1.2", "TLSv1.3"]
     cert: CertView | None
     restart_required: bool
+    pending_requests: int = 0  # CSRs generated here still waiting for their certificate (each can be imported)
 
 
 class TlsUpdate(BaseModel):
@@ -98,7 +99,7 @@ def _status(ctx: AppContext) -> TlsStatus:
     return TlsStatus(revision=s.revision, enabled=t.enabled, mode=t.mode, cert_file=t.cert_file,
                      key_file=t.key_file, auto_renew=t.auto_renew, auto_renew_days=t.auto_renew_days,
                      validity_days=t.validity_days, key_algorithm=t.key_algorithm, min_version=t.min_version,
-                     cert=cert, restart_required=restart)
+                     cert=cert, restart_required=restart, pending_requests=tls.pending_requests(ctx.paths.tls_dir))
 
 
 def _check_pair(cert_file: str, key_file: str) -> None:
@@ -146,8 +147,8 @@ def make_blueprint(limiter: Limiter) -> Blueprint:
             pem, _key = tls.generate_csr(get_ctx().paths.tls_dir, cn=body.cn.strip(), o=body.o.strip(),
                                          ou=body.ou.strip(), c=body.c.strip(), san_dns=body.san_dns,
                                          san_ip=body.san_ip, key_algorithm=body.key_algorithm)
-        except tls.CertificateError:
-            raise ApiFailure(400, "invalid_input", "err_invalid_input", field="san_ip") from None
+        except tls.CsrFieldError as exc:
+            raise ApiFailure(400, "invalid_input", "err_invalid_input", field=exc.field) from None
         return CsrResult(csr_pem=pem)
 
     @api_route(bp, OP_IMPORT, decorators=[limiter.limit("20 per hour")])

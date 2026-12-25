@@ -37,6 +37,8 @@ class QuarantinePreviewRequest(QuarantineTargets):
 
 class QuarantineApplyRequest(QuarantinePreviewRequest):
     acknowledge_no_policy: bool = False
+    # the hosts the person confirmed would get the label (the preview's usable ones): refused when they are no longer
+    expect_keys: Keys | None = Field(default=None, max_length=quarantine.MAX_BATCH)
 
 
 class QuarantineHistory(BaseModel):
@@ -63,12 +65,15 @@ def _mapped(exc: Exception) -> ApiFailure:
         return ApiFailure(409, "pce_not_configured", "q_err_pce_not_configured")
     if isinstance(exc, quarantine.NoPolicy):
         return ApiFailure(409, "no_policy", "q_err_no_policy")
+    if isinstance(exc, quarantine.TargetsChanged):
+        return ApiFailure(409, "targets_changed", "q_err_targets_changed")
     if isinstance(exc, PCE_FAILURES):
         return pce_failure(exc, "pce_failed", "q_err_pce")
     return ApiFailure(400, "invalid_input", "err_invalid_input", field="keys")  # ValueError: input never echoed
 
 
 HANDLED = (StaleGeneration, BindingMismatch, quarantine.NoWriteKey, PceNotConfigured, quarantine.NoPolicy,
+           quarantine.TargetsChanged,
            *PCE_FAILURES, ValueError)
 
 
@@ -85,7 +90,7 @@ def preview(body: QuarantinePreviewRequest) -> QuarantinePreview:
 def apply(body: QuarantineApplyRequest) -> QuarantineOutcome:
     try:
         return quarantine.apply(get_ctx(), body.keys, body.level, by=str(current_user.get_id()),
-                                acknowledge_no_policy=body.acknowledge_no_policy)
+                                acknowledge_no_policy=body.acknowledge_no_policy, expect=body.expect_keys)
     except HANDLED as exc:
         raise _mapped(exc) from None
 

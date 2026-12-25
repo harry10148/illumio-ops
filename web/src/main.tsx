@@ -18,6 +18,7 @@ import "./pages/system/Channels";
 import "./pages/system/Collection";
 import "./pages/system/Lateral";
 import "./pages/system/Jobs";
+import "./pages/system/Diagnostics";
 import "./pages/system/Logs";
 import "./pages/system/Operations";
 import "./pages/system/Tls";
@@ -31,6 +32,7 @@ import "./pages/siem/Dlq";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "./styles/access.css";
 
 const root = document.getElementById("root");
 if (root) {

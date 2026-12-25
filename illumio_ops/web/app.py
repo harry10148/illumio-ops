@@ -18,7 +18,7 @@ from werkzeug.wrappers import Response as WerkzeugResponse
 
 from illumio_ops.services import operator_log
 from illumio_ops.services.context import AppContext
-from illumio_ops.web import oplog, security, sessions, stepup
+from illumio_ops.web import oplog, security, sessions, stepup, transfer
 from illumio_ops.web.auth import AdminUser, make_auth_blueprint
 from illumio_ops.web.contract import op_id_for_endpoint
 from illumio_ops.web.errors import api_error
@@ -122,6 +122,7 @@ def create_app(ctx: AppContext, *, use_https: bool, static_dir: Path | None = No
 
     # 6. Security headers
     security.install_talisman(app, use_https=use_https)
+    app.after_request(transfer.lighten)
     app.after_request(security.add_static_headers)
 
     # 7. Authentication for /api/*

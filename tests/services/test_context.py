@@ -1,6 +1,10 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
 from illumio_ops.pce.rate_limit import RateLimiter
 from illumio_ops.services.context import AppContext
 from illumio_ops.store.flowdb.db import FlowDb
+from illumio_ops.store.job_health import list_health, record_start
 from tests.web.conftest import make_ctx
 
 
@@ -27,3 +31,24 @@ def test_explicit_context_parts_are_kept(tmp_path):
     limiter = RateLimiter(60)
     ctx = AppContext(paths=base.paths, settings=base.settings, rate_limiter=limiter)
     assert ctx.rate_limiter is limiter
+
+
+def test_the_service_holds_the_application_database_open(tmp_path):
+    """Else the connection each small write closes is the file's last, and SQLite copies the log back and deletes it
+    every time: five disk syncs under the lock instead of two."""
+    ctx = make_ctx(tmp_path)
+    log = Path(f"{ctx.paths.app_db}-wal")
+
+    def write(job: str) -> None:
+        with ctx.db() as conn:
+            record_start(conn, job, datetime.now(UTC))
+
+    write("a")
+    assert not log.exists()
+    ctx.hold_app_db()
+    write("b")
+    assert log.exists()
+    ctx.release_app_db()  # the service ends: nothing is left beside the database
+    assert not log.exists()
+    with ctx.db() as conn:
+        assert {j.job_id for j in list_health(conn)} == {"a", "b"}

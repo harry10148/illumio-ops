@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, matchPath, useLocation } from "react-router-dom";
 
-import { call, setCsrfToken } from "../api/client";
+import { type ApiError, call, setCsrfToken } from "../api/client";
 import type { Me, ShellView as ShellStatus } from "../api/generated";
 import type { Tone } from "../components/ui";
 import { t } from "../i18n";
 import { NAV_GROUPS, allNavItems, navItems, type NavItem } from "./nav";
-import { ShellStatusContext, notifyShellStatus, useShellStatusPoll } from "./status";
+import { shortTime } from "../time";
+import { Announcer } from "./announce";
+import { ShellStatusContext, StatusUnreadContext, notifyShellStatus, useShellStatusPoll } from "./status";
 import { ConfirmPassword } from "./ConfirmPassword";
+import { usePlaceKept } from "./place";
+import { PageError } from "./PageError";
 import { UnsavedBar } from "./UnsavedBar";
 import { confirmLeave, guardLinks, useShownPlace } from "./unsaved";
 
@@ -50,7 +54,9 @@ const COLLECTION_TONES: Record<ShellStatus["collection"], Tone> = {
   ok: "ok", degraded: "high", failing: "crit", not_started: "muted", no_pce: "muted", off: "muted",
 };
 
-function StatusLine({ status }: { status: ShellStatus | null }) {
+function StatusLine({ status, unread }: { status: ShellStatus | null; unread: string | null }) {
+  // What is on the page is then as old as that: a green "collecting" beside a server that is down said all was well.
+  if (unread) return <div className="nav-status" data-role="shell-status"><span data-tone="crit" className="nav-status-collection" role="status">{t("shell_unread", { at: shortTime(unread) })}</span></div>;
   if (!status) return <div className="nav-status muted">…</div>;
   const mode = status.collection_mode === "lightweight" ? `● ${t("mode_basic")}`
     : `◆ ${t(status.collection_mode === "full" ? "mode_name_full" : "mode_name_alert")}`;
@@ -72,12 +78,18 @@ function confirmNavigation(event: React.MouseEvent<HTMLAnchorElement>): void {
   if (!confirmLeave()) event.preventDefault();
 }
 
+/** The listed page a page reached from another belongs to: an alert's is the alerts page. */
+function placeOf(pathname: string): string | undefined {
+  return allNavItems().find((i) => i.under && matchPath(i.path, pathname))?.under;
+}
+
 function Item({ item, status, onPick }: { item: NavItem; status: ShellStatus | null; onPick: (event: React.MouseEvent<HTMLAnchorElement>) => void }) {
   const dimmed = item.needs === "advanced" && status?.mode === "basic";
+  const within = placeOf(useLocation().pathname) === item.path;
   const count = item.badge === "new" ? status?.new_alerts ?? 0 : 0;
   return (
     <NavLink to={item.to ?? item.path} end={item.path === "/"} className="nav-item" onClick={onPick}
-             data-dimmed={dimmed || undefined} data-nav={item.path}>
+             {...(within ? { "aria-current": "page" as const } : {})} data-dimmed={dimmed || undefined} data-nav={item.path}>
       <span>{t(item.labelKey)}{dimmed && <span className="nav-mark" title={t("needs_advanced_title")}> ◆</span>}</span>
       {count > 0 && (
         <span className="nav-badge num" data-role="nav-new" aria-label={t("nav_alerts_new_label", { n: String(count) })}>
@@ -110,6 +122,18 @@ function SessionBanner({ status }: { status: ShellStatus }) {
   );
 }
 
+/** The page was opened before the server was upgraded: it still runs the old version's program, which asks for things
+ * the new server may answer differently. */
+function NewVersion({ status }: { status: ShellStatus }) {
+  if (status.version === __APP_VERSION__) return null;
+  return (
+    <p className="shell-banner banner" data-tone="high" role="status" data-role="new-version">
+      {t("shell_new_version", { version: status.version })}{" "}
+      <button type="button" className="btn-text" onClick={() => { if (confirmLeave()) window.location.reload(); }}>{t("btn_reload_page")}</button>
+    </p>
+  );
+}
+
 /** An address nothing answers to is said: moving to the alerts page without a word read as "this is what you asked for". */
 function NotFound() {
   const { pathname } = useLocation();
@@ -138,16 +162,23 @@ function SystemNav() {
 }
 
 export function Shell({ me, onSignedOut }: Props) {
-  const status = useShellStatusPoll();
+  const [status, unread] = useShellStatusPoll();
   usePageTitle();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [signOutError, setSignOutError] = useState<ApiError | null>(null);
   const location = useLocation();
   useShownPlace(location);
+  usePlaceKept(location);
   const systemFirst = navItems("system")[0]?.path;
   const inSystem = location.pathname.startsWith("/system");
 
   async function signOut() {
-    await call("auth.logout");
+    if (!confirmLeave()) return;
+    const env = await call("auth.logout");
+    if (!env.ok && env.error?.code !== "auth_required") {  // the sign-in page would say it had worked
+      setSignOutError(env.error);
+      return;
+    }
     setCsrfToken(null);
     onSignedOut();
   }
@@ -158,15 +189,17 @@ export function Shell({ me, onSignedOut }: Props) {
   };
   return (
     <ShellStatusContext.Provider value={status}>
+    <StatusUnreadContext.Provider value={unread}>
       <div className="shell">
         <a className="skip-link" href="#main-content">{t("skip_to_main")}</a>
-        <nav className="sidenav" aria-label={t("nav_main")} data-open={menuOpen || undefined}>
+        <nav className="sidenav" aria-label={t("nav_main")} data-open={menuOpen || undefined}
+             onKeyDown={(e) => { if (e.key === "Escape" && menuOpen) { setMenuOpen(false); e.currentTarget.querySelector<HTMLElement>(".nav-toggle")?.focus(); } }}>
           <div className="nav-brand">
             <span className="brand">{t("app_name")}</span>
             <button type="button" className="btn-quiet nav-toggle" aria-expanded={menuOpen}
                     onClick={() => setMenuOpen((o) => !o)}>{t("nav_menu")}</button>
           </div>
-          <StatusLine status={status} />
+          <StatusLine status={status} unread={unread} />
           <div className="nav-items">
             {NAV_GROUPS.map(({ section, titleKey }) => {
               const own = navItems(section);
@@ -189,8 +222,9 @@ export function Shell({ me, onSignedOut }: Props) {
             <div className="nav-spacer" />
             <div className="nav-user">
               <span>{me.username}</span>
-              <button type="button" className="btn-text" onClick={signOut}>{t("user_menu_logout")}</button>
+              <button type="button" className="btn-text" onClick={() => void signOut()}>{t("user_menu_logout")}</button>
             </div>
+            {signOutError && <p className="form-error" role="alert" data-role="sign-out-error">{t("logout_failed")} {t(signOutError.message_key, signOutError.params)}</p>}
             {status && (
               <div className="nav-version num" data-role="product-version">{t("shell_version", { version: status.version })}</div>
             )}
@@ -198,6 +232,7 @@ export function Shell({ me, onSignedOut }: Props) {
         </nav>
         <main className="content" id="main-content" tabIndex={-1} onClickCapture={guardLinks}>
           {status && <SessionBanner status={status} />}
+          {status && <NewVersion status={status} />}
           {me.default_password_in_use && (
             <p className="shell-banner banner" data-tone="high" role="status">
               {t("banner_default_password")} <Link to="/system/security">{t("banner_default_password_link")}</Link>
@@ -209,17 +244,22 @@ export function Shell({ me, onSignedOut }: Props) {
             </p>
           )}
           {inSystem && <SystemNav />}
+          <PageError place={location.pathname}>
           <Routes>
             {allNavItems().map(({ path, component: Page }) => (
               <Route key={path} path={path} element={<Page />} />
             ))}
             {systemFirst && <Route path="/system" element={<Navigate to={systemFirst} replace />} />}
+            <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </PageError>
           <UnsavedBar />
         </main>
         <ConfirmPassword username={me.username} />
+        <Announcer />
       </div>
+    </StatusUnreadContext.Provider>
     </ShellStatusContext.Provider>
   );
 }

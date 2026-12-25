@@ -38,7 +38,7 @@ def test_list_filters_and_pages(client, ctx):
     assert data["total"] == 3 and len(data["items"]) == 3
     first = data["items"][0]
     assert first["rule_name"] == "Disk space low" and first["summary"].startswith("Disk space is low")
-    assert first["deliveries"] == [{"channel": "line", "status": "pending", "attempts": 0, "last_error": None,
+    assert first["deliveries"] == [{"about": "alert", "channel": "line", "status": "pending", "attempts": 0, "last_error": None,
                                     "sent_at": None}]
     high = get(client, "/api/alerts?severity=high&days=7").get_json()["data"]
     assert high["total"] == 2

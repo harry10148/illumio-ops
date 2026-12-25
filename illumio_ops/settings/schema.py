@@ -42,6 +42,7 @@ from illumio_ops.domain.values import (
 )
 
 SCHEMA_VERSION: Literal[20] = 20
+_BETWEEN_ADDRESSES = re.compile(r"[\s,;，；、]+")
 _UTC_OFFSET = re.compile(r"UTC([+-])(\d+)(?::([0-5]\d)|\.(\d+))?")
 
 
@@ -405,6 +406,16 @@ def _require(enabled: bool, fields: dict[str, object]) -> None:
         raise ValueError(f"an enabled channel needs {', '.join(missing)}")
 
 
+def _mail_addresses(v: tuple[str, ...]) -> tuple[str, ...]:
+    """One entry may hold several, separated as people paste them, also by the full-width marks a Chinese keyboard
+    writes: "a@x；b@x" was kept as one address and no alert was delivered (6.30.0). Such an entry is taken apart rather
+    than refused, or the service would not start with the settings that hold it."""
+    out = tuple(a for entry in v for a in _BETWEEN_ADDRESSES.split(entry) if a)
+    if any("@" not in a for a in out):
+        raise ValueError("every recipient must be one email address")
+    return tuple(dict.fromkeys(out))
+
+
 class SmtpChannel(StrictModel):
     enabled: bool
     host: str
@@ -418,10 +429,7 @@ class SmtpChannel(StrictModel):
     @field_validator("recipients")
     @classmethod
     def _addresses(cls, v: tuple[str, ...]) -> tuple[str, ...]:
-        out = tuple(a.strip() for a in v)
-        if any("@" not in a or any(c in a for c in "\r\n,; ") for a in out):
-            raise ValueError("every recipient must be one email address")
-        return out
+        return _mail_addresses(v)
 
     @model_validator(mode="after")
     def _complete(self) -> SmtpChannel:
@@ -523,10 +531,7 @@ class ReportScheduleFields(StrictModel):
     @field_validator("recipients")
     @classmethod
     def _addresses(cls, v: tuple[str, ...]) -> tuple[str, ...]:
-        out = tuple(a.strip() for a in v)
-        if any("@" not in a or any(c in a for c in "\r\n,; ") for a in out):
-            raise ValueError("every recipient must be one email address")
-        return out
+        return _mail_addresses(v)
 
     @model_validator(mode="after")
     def _calendar(self) -> ReportScheduleFields:

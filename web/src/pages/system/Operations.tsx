@@ -1,5 +1,5 @@
 // System › Operator log: who did what to this product, when, from where, how it ended and what changed. Read only.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { type ApiError, call } from "../../api/client";
 import type { OperatorEntry, OperatorLog } from "../../api/generated";
@@ -46,6 +46,14 @@ export function Operations() {
   const [typed, setTyped] = useState(text);
   const [data, setData] = useState<OperatorLog | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [again, setAgain] = useState(0);
+  // Back, Forward or a link changes the text in the address: the box says it too (review A58). The address taking
+  // this box's own search is no reason to overwrite what is typed after it.
+  const searched = useRef<string | null>(null);
+  useEffect(() => {
+    if (searched.current === text) { searched.current = null; return; }
+    setTyped(text);
+  }, [text]);
 
   const update = (changes: Record<string, string | null>) => setParams(() => {
     const next = new URLSearchParams(window.location.search);
@@ -67,7 +75,7 @@ export function Operations() {
       if (env.ok && env.data) { setData(env.data); setError(null); } else setError(env.error);
     });
     return () => { live = false; };
-  }, [days, group, problems, text, page]);
+  }, [days, group, problems, text, page, again]);
 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   return (
@@ -84,12 +92,17 @@ export function Operations() {
           ...Object.entries(GROUP_KEYS).map(([value, key]) => ({ value, label: t(key) }))]} onChange={(v) => update({ group: v })} />
         <label className="check"><input type="checkbox" name="problems" checked={problems}
           onChange={(e) => update({ problems: e.target.checked ? "true" : null })} />{t("ops_problems")}</label>
-        <form className="row" onSubmit={(e) => { e.preventDefault(); update({ text: typed.trim() }); }}>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (typed.trim() !== text) searched.current = typed.trim(); update({ text: typed.trim() }); }}>
           <input name="text" aria-label={t("ops_text")} placeholder={t("ops_text")} value={typed} onChange={(e) => setTyped(e.target.value)} />
           <button type="submit" className="btn-quiet">{t("btn_search")}</button>
         </form>
       </div>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && (
+        <p className="form-error" role="alert" data-role="ops-unread">
+          {t(error.message_key, error.params)}{data && ` ${t("ops_unread_kept")}`}{" "}
+          <button type="button" className="btn-quiet inline-action" onClick={() => setAgain((n) => n + 1)}>{t("btn_try_again")}</button>
+        </p>
+      )}
       {!data && !error && <p className="muted">{t("loading")}</p>}
       {data && <>
         <p className="hint" data-role="ops-total">{t("ops_total", { n: String(data.total) })}</p>

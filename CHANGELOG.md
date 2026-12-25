@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.31.0] - 2026-12-25
+
+What two days in service showed, and what people ran into while operating the pages: a review of every page's code, and
+walks on a phone, with a keyboard and a screen reader, and as a busy administrator who is interrupted and presses twice.
+
+### Added
+
+- Alerts about events say where the change came from: the address and the account or API key, in the message, on the alert's
+  page, on the Investigate page and in the SIEM record (`src`). A destination that has personal data masked does not get it.
+- When a state an alert reported is over (the PCE, a collection, a job, the disk, a SIEM destination, a channel), whoever was
+  told of it is told so once: from when to when, and whether the data of that time is all there. The alert's page says
+  "still going on" until then.
+- System › Diagnostics, and `diagnostics.sh` when the service is down: one ZIP to send to support, without passwords and with
+  host names, addresses, accounts and mail addresses replaced by codes.
+- Opening the TLS port with `http://` leads to the same address with `https://`.
+- Alerts can be filtered by several severities at once, and the filter is in the address.
+
+### Changed
+
+- A PCE that does not answer is one alert. Its collections' failures are said separately only when they go on after it is back.
+- The settings pages keep what is typed while a save is under way, and somebody else's save of something else no longer refuses
+  yours. Only a value both changed is asked about. Saving the channels in one tab used to refuse the SIEM page in another.
+- When the session ends, a page with something unsaved waits behind the sign-in and is still there after it.
+- On a phone: fields do not zoom the page, buttons are as tall as a finger, tables are cards, and an alert opens as a page.
+- Rule schedules are in the display's time zone and say so; one made in another zone keeps it. A time the clocks skip is
+  refused. A schedule somebody else changed since it was opened is not overwritten.
+- Backfill reads the days of the display's time zone, not UTC days.
+- Investigate: choosing another period stops the reading from the PCE for the one before.
+- Opening the console takes 354 KB instead of 1.3 MB, and opening it again 10 KB instead of 573.
+- Alert details, settings and other answers are no longer kept in the browser's cache on disk.
+
+### Fixed
+
+- With a PCE that accepted connections and said nothing, twelve queries kept everybody out of the console for minutes. At
+  most twelve requests wait for the PCE or another system at a time now, and the pages always answer.
+- One client that connected to the port and sent nothing held up everybody's requests for ten seconds.
+- `database is locked` after a restart on a slow disk: a small write takes two disk syncs instead of five, and waits longer.
+- Mail recipients separated by the full-width "；" or "，" were saved as one address, and nothing was delivered.
+- Changing the PCE's organization ID cleared the collected data without asking.
+- An arrow key in the alert rules' table changed the rule's state and saved it.
+- Investigate showed the numbers of one metric under the heading of another while a query ran and after it failed, and
+  went blank when changing from an event list to flows.
+- Emptying the DLQ, removing a section of a custom report, turning on Rule Hit Count and quarantining act on what the
+  confirmation showed, or are refused when that has changed.
+- Pressing twice made two notes, two "known" marks or two report sections. A mark made twice kept notifications off after
+  one was taken back.
+- A second certificate request made the certificate signed for the first one unusable.
+- What could not be read is said, with a way to try again. The pages used to show it as "none", 0 or loading for ever.
+- A page whose program fails says so and leaves the menu usable; it took the whole console down.
+
 ## [6.30.0] - 2026-12-23
 
 What a first-time user, someone on call and a report's reader ran into when they used the product.

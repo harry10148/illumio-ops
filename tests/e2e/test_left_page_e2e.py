@@ -56,7 +56,7 @@ def test_run_now_does_not_take_back_a_user_who_left(context, live_app):
     held = []
     run = lambda url: urlparse(url).path.startswith("/api/report-schedules/") and url.endswith("/run")
     page.route(run, lambda route: held.append(route))
-    row.get_by_role("button", name="Run now").click()
+    row.locator("[data-role=schedule-run]").click()
     _wait_held(page, held)
     page.click(".sidenav .nav-item[data-nav='/fleet']")
     expect(page.locator("[data-role=fleet-find]")).to_be_visible()

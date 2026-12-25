@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from loguru import logger
@@ -27,6 +28,7 @@ from illumio_ops.services.alerts.messages import (
     alert_view,
     console_url,
     display_zone,
+    recovery_of,
     render,
 )
 from illumio_ops.services.context import AppContext
@@ -42,6 +44,14 @@ CHANNEL_STRIKES = 3
 CHANNEL_REST = timedelta(minutes=5)
 
 Item = tuple[int, int, int]  # delivery, alert, attempts so far
+
+
+def _said(delivery: sqlite3.Row, alert: sqlite3.Row) -> AlertView:
+    """What a delivery says: its alert, or that what the alert reported is over."""
+    view = alert_view(alert)
+    if delivery["about"] != "recovery":
+        return view
+    return replace(view, over=recovery_of(alert))
 
 
 class DispatchRun(BaseModel):
@@ -61,6 +71,7 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
         for d in due:
             by_channel[d["channel"]].append((d["id"], d["alert_id"], d["attempts"]))
         rows = {r["id"]: r for r in store.alerts_by_id(conn, sorted({d["alert_id"] for d in due}))}
+        about = {d["id"]: d for d in due}
     out = DispatchRun(sent=0, failed=0, waiting=0)
     lang, link = s.display.language, console_url(s.pce)
     tz, label = display_zone(s.display)
@@ -80,7 +91,7 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
 
         def attempt(some: Sequence[Item], kind: ChannelKind = kind) -> SendResult:
             try:
-                views = [alert_view(rows[a]) for _, a, _ in some]
+                views = [_said(about[i], rows[a]) for i, a, _ in some]
                 return send(kind, s.alerts.channels,
                             render(views, kind, lang=lang, tz=tz, tz_label=label, console_url=link,
                                    gui_base=s.reports.gui_external_url))
@@ -88,7 +99,9 @@ def run_dispatch(ctx: AppContext, *, now: datetime | None = None) -> DispatchRun
                 return SendResult(ok=False, error=scrub(f"{type(exc).__name__}: {exc}", s.alerts.channels)[:300],
                                   refused=True)
 
-        fired = {i: datetime.fromisoformat(rows[a]["fired_at"]) if a in rows else at for i, a, _ in items}
+        # when each became something to say: a recovery is as old as the recovery, however long the trouble was
+        fired = {i: datetime.fromisoformat(rows[a]["recovered_at" if about[i]["about"] == "recovery" else "fired_at"])
+                 if a in rows else at for i, a, _ in items}
         result = attempt(items)
         if result.refused and len(items) > 1 and max(n for _, _, n in items) + 1 >= SPLIT_AFTER:
             sent, failed = _one_by_one(ctx, channel, items, attempt, fired, at, strikes)

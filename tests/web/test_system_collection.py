@@ -247,3 +247,62 @@ def test_clearing_while_a_reader_holds_the_store_says_so(client, ctx, monkeypatc
     reader.close()
     assert r.status_code == 503 and r.get_json()["error"]["code"] == "store_busy"
     assert _events(ctx) == 1
+
+
+# ── what the page showed is what is done (6.31.0 review A07, A09, A47) ─────
+
+def test_clearing_for_the_pce_the_page_showed_and_not_another(client, ctx):
+    login(client)
+    _collected(ctx)
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["pce"].update(url="https://pce.example.com:8443", org_id="1"))
+    shown = client.get("/api/system/collection", environ_overrides=LOCAL).get_json()["data"]["pce_target"]
+    assert shown == "https://pce.example.com:8443#1"
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["pce"].update(url="https://other.example.com:8443"))
+    r = _send(client, "POST", "/api/system/collection/clear", {"confirm": "CLEAR", "pce_target": shown})
+    assert r.status_code == 409 and r.get_json()["error"]["code"] == "pce_switched"
+    assert _events(ctx) == 1
+
+
+def _kept_now(ctx, **kw):
+    s = ctx.settings.current()
+    r = s.collection.retention
+    return {"flow_days": r.flow_days, "event_days": r.event_days, "rollup_days": r.rollup_days,
+            "baseline_days": r.baseline_days, "archive_days": s.collection.archive.retention_days,
+            "alert_days": s.alerts.retention_days, "report_days": s.reports.retention_days} | kw
+
+
+def test_a_clean_up_with_days_not_saved_is_refused(client, ctx, monkeypatch):
+    import illumio_ops.web.routes.system_collection as routes
+    ran = []
+    monkeypatch.setattr(routes, "run_steps", lambda *steps: ran.append(steps))
+    login(client)
+    shown = _kept_now(ctx, flow_days=90)  # typed on the page, not saved
+    r = _send(client, "POST", "/api/system/collection/retention/run", {"expect": shown})
+    assert r.status_code == 409 and r.get_json()["error"]["code"] == "retention_unsaved"
+    r = _send(client, "POST", "/api/system/collection/retention/run", {"expect": _kept_now(ctx)})
+    assert r.status_code == 200 and r.get_json()["data"]["queued"] is True
+
+
+def test_backfill_days_are_the_display_zones(client, ctx, monkeypatch):
+    seen, done = _capture_backfill(monkeypatch)
+    login(client)
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["display"].update(timezone="Asia/Taipei"))
+    from zoneinfo import ZoneInfo
+    day = (datetime.now(ZoneInfo("Asia/Taipei")) - timedelta(days=2)).date()
+    r = _send(client, "POST", "/api/system/collection/backfill", {"start": day.isoformat(), "end": day.isoformat()})
+    assert r.status_code == 200
+    body = r.get_json()["data"]
+    start = datetime.combine(day, datetime.min.time(), tzinfo=ZoneInfo("Asia/Taipei"))
+    assert datetime.fromisoformat(body["start"]) == start
+    assert datetime.fromisoformat(body["end"]) == start + timedelta(days=1)
+    assert done.wait(5) and seen["start"] == start
+
+
+def test_today_in_the_display_zone_is_not_in_the_future(client, ctx, monkeypatch):
+    _capture_backfill(monkeypatch)
+    login(client)
+    ctx.settings.update(ctx.settings.current().revision, lambda d: d["display"].update(timezone="UTC+14:00"))
+    from datetime import timezone
+    today = datetime.now(timezone(timedelta(hours=14))).date().isoformat()
+    r = _send(client, "POST", "/api/system/collection/backfill", {"start": today, "end": today})
+    assert r.status_code == 200, r.get_json()

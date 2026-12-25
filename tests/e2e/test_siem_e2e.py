@@ -87,7 +87,7 @@ def test_dlq_purge_asks_on_the_page_first(context, live_app):
     page.locator("[data-role=dlq-purge]").click()
     expect(page.locator("[data-role=dlq-confirm]")).to_be_visible()
     expect(rows).to_have_count(3)  # nothing removed before confirming
-    page.locator("[data-role=dlq-confirm-yes]").click()
+    page.locator("[data-role=dlq-confirm] [data-role=confirm-yes]").click()
     expect(rows).to_have_count(2)
     expect(page.locator("[data-role=dlq-done]")).to_contain_text("Purged 1.")
 
@@ -162,6 +162,6 @@ def test_a_dlq_line_in_full_by_error_and_purged_by_age(context, live_app):
     page.locator("input[name=dlq_older_days]").fill("30")
     page.locator("[data-role=dlq-purge-older]").click()
     expect(page.locator("[data-role=dlq-confirm]")).to_contain_text("more than 30 days ago")
-    page.locator("[data-role=dlq-confirm-yes]").click()
+    page.locator("[data-role=dlq-confirm] [data-role=confirm-yes]").click()
     expect(rows).to_have_count(2)
     expect(page.locator("[data-role=dlq-done]")).to_contain_text("Purged 1.")

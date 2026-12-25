@@ -110,6 +110,7 @@ def test_serve_starts_https_and_stops_on_sigterm(tmp_path):
         proc.send_signal(signal.SIGTERM)
         _out, err = proc.communicate(timeout=30)
     assert proc.returncode == 0, err[-2000:]
+    assert (tmp_path / "data" / "app.sqlite").exists() and not (tmp_path / "data" / "app.sqlite-wal").exists()
 
 
 def _tree(root: Path) -> list[str]:

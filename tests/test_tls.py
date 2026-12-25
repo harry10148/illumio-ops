@@ -102,13 +102,25 @@ def test_import_signed_cert_ok(tmp_path):
 
 
 def test_import_signed_cert_key_mismatch(tmp_path):
+    tls.generate_csr(tmp_path, cn="one")
+    stranger = tmp_path / "stranger.pem"
+    stranger.write_bytes(ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+    with pytest.raises(tls.CertificateError, match="key"):
+        tls.import_signed_cert(tmp_path, _sign_with_own_ca(stranger))
+    assert not (tmp_path / "ca_signed.pem").exists()
+
+
+def test_a_second_request_leaves_the_first_one_importable(tmp_path):
+    """Review A18: a colleague's second CSR made the certificate signed for the first one unusable."""
     _, first_key = tls.generate_csr(tmp_path, cn="one")
     first_key_copy = tmp_path / "first.pem"
     first_key_copy.write_bytes(first_key.read_bytes())
-    tls.generate_csr(tmp_path, cn="two")  # replaces csr_key.pem
-    with pytest.raises(tls.CertificateError, match="key"):
-        tls.import_signed_cert(tmp_path, _sign_with_own_ca(first_key_copy))
-    assert not (tmp_path / "ca_signed.pem").exists()
+    tls.generate_csr(tmp_path, cn="two")
+    assert tls.pending_requests(tmp_path) == 2
+    info = tls.import_signed_cert(tmp_path, _sign_with_own_ca(first_key_copy, cn="one"))
+    assert info.subject_cn == "one" and (tmp_path / "ca_signed_key.pem").read_bytes() == first_key_copy.read_bytes()
+    assert tls.pending_requests(tmp_path) == 1  # the second still waits for its certificate
 
 
 def test_import_signed_cert_without_csr_key(tmp_path):

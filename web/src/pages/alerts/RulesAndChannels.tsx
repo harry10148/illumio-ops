@@ -7,7 +7,9 @@ import { type ApiError, call } from "../../api/client";
 import type { Candidate, RuleTestResult } from "../../api/generated";
 import { DataTable, PageHead, Panel, TabPanel, Tabs, Tag, shortTime } from "../../components/ui";
 import { t } from "../../i18n";
+import { announce } from "../../shell/announce";
 import { registerNav } from "../../shell/nav";
+import { useLatest } from "../../shell/requests";
 import { confirmLeave } from "../../shell/unsaved";
 import { Channels } from "../system/Channels";
 import { CHANNEL_KEYS, word } from "./common";
@@ -20,6 +22,7 @@ function RuleTest() {
   const [picked, setPicked] = useState("");
   const [result, setResult] = useState<RuleTestResult | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const begin = useLatest();
 
   useEffect(() => {
     void call("alert_rules.test_candidates").then((env) => {
@@ -29,14 +32,18 @@ function RuleTest() {
   }, []);
 
   async function run(value: string) {
+    const latest = begin();  // a record picked after this one: its answer, not this one's, goes under it
     setPicked(value);
     setResult(null);
+    setError(null);
     if (!value) return;
     const [source, id] = value.split(":");
     const env = await call("alert_rules.test", { source: source as "detection" | "event", id: Number(id) });
+    if (!latest()) return;
     if (env.ok && env.data) {
       setResult(env.data);
       setError(null);
+      announce(t("rule_test_done", { n: String(env.data.items.filter((m) => m.would_alert).length), total: String(env.data.items.length) }));
     } else setError(env.error);
   }
 

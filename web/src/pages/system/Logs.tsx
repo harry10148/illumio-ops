@@ -1,46 +1,70 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { type ApiError, call } from "../../api/client";
-import type { LogLines, LogQuery } from "../../api/generated";
+import type { LogLines } from "../../api/generated";
 import { Purpose } from "../../components/ui";
 import { t } from "../../i18n";
 import type { Tone } from "../../components/ui";
 import { formatTimeSeconds } from "../../time";
+import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
+import { useLatest } from "../../shell/requests";
 
 const LIMIT = 200;
 const LEVEL_TONES: Record<string, Tone> = { ERROR: "crit", CRITICAL: "crit", WARNING: "warn" };
 
-export function Logs() {
-  const [level, setLevel] = useState<NonNullable<LogQuery["level"]> | "">("");
-  const [module, setModule] = useState("");
-  const [contains, setContains] = useState("");
-  const [result, setResult] = useState<LogLines | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
+const LEVELS = ["INFO", "WARNING", "ERROR"] as const;
+type Level = (typeof LEVELS)[number];
 
-  const search = useCallback(async () => {
-    const env = await call("system.logs.query", {
-      level: level || null,
-      module: module.trim() || null,
-      contains: contains.trim() || null,
-      limit: LIMIT,
-    });
-    if (env.ok && env.data) {
-      setResult(env.data);
-      setError(null);
-    } else setError(env.error);
-  }, [level, module, contains]);
+export function Logs() {
+  // what is searched is in the address (review C17): Back, a reload or a link shows the same lines
+  const [params, setParams] = useSearchParamsHere();
+  const asked: { level: Level | ""; module: string; contains: string } = {
+    level: (LEVELS as readonly string[]).includes(params.get("level") ?? "") ? (params.get("level") as Level) : "",
+    module: params.get("module") ?? "",
+    contains: params.get("contains") ?? "",
+  };
+  const [level, setLevel] = useState<Level | "">(asked.level);
+  const [module, setModule] = useState(asked.module);
+  const [contains, setContains] = useState(asked.contains);
+  const [result, setResult] = useState<LogLines | null>(null);
+  const [resultFor, setResultFor] = useState<string | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [again, setAgain] = useState(0);
+  const latest = useLatest();
+  const key = JSON.stringify(asked);
+
+  // the boxes say what the address asks
+  // (not when the address takes this form's own search: what is typed after it stays)
+  const searched = useRef<string | null>(null);
+  useEffect(() => {
+    if (searched.current === key) { searched.current = null; return; }
+    setLevel(asked.level); setModule(asked.module); setContains(asked.contains);
+  }, [key]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    void search();
-    // first load only; later searches are explicit
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const mine = latest();  // an earlier search answering last is not shown (review A57)
+    const q = JSON.parse(key) as typeof asked;
+    void call("system.logs.query", { level: q.level || null, module: q.module || null, contains: q.contains || null, limit: LIMIT })
+      .then((env) => {
+        if (!mine()) return;
+        if (env.ok && env.data) { setResult(env.data); setResultFor(key); setError(null); }
+        else { setResult(null); setResultFor(null); setError(env.error); }  // the lines before are not these conditions' lines
+      });
+  }, [key, again, latest]);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    void search();
+    const next = { level, module: module.trim(), contains: contains.trim() };
+    if (JSON.stringify(next) === key) { setAgain((n) => n + 1); return; }  // the same search again: read again
+    searched.current = JSON.stringify(next);
+    setParams(() => {
+      const p = new URLSearchParams(window.location.search);
+      for (const [k, v] of Object.entries(next)) { if (v) p.set(k, v); else p.delete(k); }
+      return p;
+    });
   }
+  const shown = resultFor === key ? result : null;
 
   return (
     <section className="page stack">
@@ -48,7 +72,7 @@ export function Logs() {
       <form className="card form-grid" onSubmit={submit}>
         <label>
           {t("logs_level")}
-          <select name="level" value={level} onChange={(e) => setLevel(e.target.value as typeof level)}>
+          <select name="level" value={level} onChange={(e) => setLevel(e.target.value as Level | "")}>
             <option value="">{t("logs_level_any")}</option>
             <option value="INFO">INFO</option>
             <option value="WARNING">WARNING</option>
@@ -67,12 +91,18 @@ export function Logs() {
           <button type="submit" className="btn-primary">{t("btn_search")}</button>
         </div>
       </form>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
-      {result && result.lines.length === 0 && <p className="muted">{t("logs_empty")}</p>}
-      {result && result.lines.length > 0 && (
+      {error && (
+        <p className="form-error" role="alert" data-role="logs-unread">
+          {t(error.message_key, error.params)}{" "}
+          <button type="button" className="btn-quiet inline-action" onClick={() => setAgain((n) => n + 1)}>{t("btn_try_again")}</button>
+        </p>
+      )}
+      {!shown && !error && <p className="muted">{t("loading")}</p>}
+      {shown && shown.lines.length === 0 && <p className="muted">{t("logs_empty")}</p>}
+      {shown && shown.lines.length > 0 && (
         <div className="card table-wrap">
-          {result.truncated && <p className="hint">{t("logs_truncated", { n: String(LIMIT) })}</p>}
-          <table className="table" data-role="log-lines">
+          {shown.truncated && <p className="hint">{t("logs_truncated", { n: String(LIMIT) })}</p>}
+          <table className="table" data-role="log-lines" data-narrow="cards">
             <thead>
               <tr>
                 <th>{t("logs_col_time")}</th>
@@ -82,12 +112,12 @@ export function Logs() {
               </tr>
             </thead>
             <tbody>
-              {result.lines.map((line, i) => (
+              {shown.lines.map((line, i) => (
                 <tr key={`${line.ts}-${i}`}>
-                  <td className="nowrap">{formatTimeSeconds(line.ts)}</td>
-                  <td><span className="badge" data-tone={LEVEL_TONES[line.level] ?? "neutral"}>{line.level}</span></td>
-                  <td>{line.module}</td>
-                  <td className="log-message">{line.message}</td>
+                  <td className="nowrap" data-label={t("logs_col_time")}>{formatTimeSeconds(line.ts)}</td>
+                  <td data-label={t("logs_col_level")}><span className="badge" data-tone={LEVEL_TONES[line.level] ?? "neutral"}>{line.level}</span></td>
+                  <td data-label={t("logs_col_module")}>{line.module}</td>
+                  <td className="log-message" data-label={t("logs_col_message")}>{line.message}</td>
                 </tr>
               ))}
             </tbody>

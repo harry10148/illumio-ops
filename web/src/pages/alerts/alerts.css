@@ -1,0 +1,8 @@
+/* The alerts and alert rules pages (6.31.0): only what their own controls need. */
+.num-box input { width: 7em; }
+/* Seen only while it has the focus: a keyboard's way past the long event list, the page drawn as before. */
+.rule-skip { position: absolute; left: -10000px; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; }
+.rule-skip:focus { position: static; width: auto; height: auto; overflow: visible; display: inline-block;
+  margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); background: var(--surface-0);
+  color: var(--accent-text); border: 1px solid var(--line-control); border-radius: var(--radius-m); }
+.alerts-new-banner { display: flex; gap: var(--space-4); align-items: center; flex-wrap: wrap; }

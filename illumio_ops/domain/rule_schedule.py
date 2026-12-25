@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from itertools import pairwise
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -133,22 +134,70 @@ def _transitions(start: datetime, end: datetime, tz: tzinfo) -> list[datetime]:
     return out
 
 
-def next_change(plan: Plan, now: datetime) -> datetime | None:
-    """The next moment the target's desired state actually changes (a window starts or ends, an expiry falls due) —
-    taken from the instants where desired() flips, so a clock jump moves it as it moves the window."""
-    if isinstance(plan, Expiry):
-        return plan.expire_at if plan.expire_at > now else None
+def _flips(plan: Weekly, lo: datetime, hi: datetime) -> list[datetime]:
+    """The instants in (lo, hi] where the window opens or closes, in order: each start and end on every day the range
+    touches in the schedule's zone, and each clock jump there (a skipped start opens the window at the jump)."""
     tz = zone(plan.timezone)
-    first = now.astimezone(tz).date() - timedelta(days=1)
-    horizon = now + timedelta(days=NEXT_DAYS + 1)
-    candidates = set(_transitions(now, horizon, tz))
-    for i in range(NEXT_DAYS + 2):
+    first = lo.astimezone(tz).date() - timedelta(days=1)
+    last = hi.astimezone(tz).date() + timedelta(days=1)
+    candidates = set(_transitions(lo, hi, tz))
+    for i in range((last - first).days + 1):
         d = first + timedelta(days=i)
         for hhmm in (plan.start, plan.end):
             candidates.update(_walls(d, hhmm, tz))
     step = timedelta(seconds=1)
-    flips = sorted(c for c in candidates if now < c <= horizon and desired(plan, c) != desired(plan, c - step))
+    return sorted(c for c in candidates if lo < c <= hi and in_window(plan, c) != in_window(plan, c - step))
+
+
+def next_change(plan: Plan, now: datetime) -> datetime | None:
+    """The next moment the target's desired state actually changes (a window starts or ends, an expiry falls due) —
+    taken from the instants where the window flips, so a clock jump moves it as it moves the window."""
+    if isinstance(plan, Expiry):
+        return plan.expire_at if plan.expire_at > now else None
+    flips = _flips(plan, now, now + timedelta(days=NEXT_DAYS + 1))
     return flips[0] if flips else None
+
+
+class WeekBar(BaseModel):
+    """A stretch of one display-zone day inside a weekly window: its wall-clock start and end ("24:00": to midnight)
+    and where it sits across that day, in percent of the day's actual length."""
+    day: Weekday
+    start: str
+    end: str
+    left: float
+    width: float
+
+
+def week_bars(plan: Weekly, display: tzinfo, now: datetime) -> list[WeekBar]:
+    """The window as it falls this week (Monday to Sunday in the display zone): taken from the same instants the
+    engine switches at, so a schedule in another zone, or a clock change in either, is drawn where it happens."""
+    local = now.astimezone(display)
+    monday = local.date() - timedelta(days=local.weekday())
+    bounds = [datetime.combine(monday + timedelta(days=i), time(0), tzinfo=display).astimezone(UTC) for i in range(8)]
+    points = sorted({*bounds, *_flips(plan, bounds[0], bounds[7])})
+    out: list[WeekBar] = []
+    for a, b in pairwise(points):
+        if not in_window(plan, a):
+            continue
+        i = max(j for j in range(7) if bounds[j] <= a)
+        span = (bounds[i + 1] - bounds[i]).total_seconds()
+        out.append(WeekBar(day=WEEKDAYS[i], start=f"{a.astimezone(display):%H:%M}",
+                           end="24:00" if b == bounds[i + 1] else f"{b.astimezone(display):%H:%M}",
+                           left=round((a - bounds[i]).total_seconds() / span * 100, 3),
+                           width=round((b - a).total_seconds() / span * 100, 3)))
+    return out
+
+
+def local_instant(local: str, tz_name: str) -> datetime | None:
+    """The instant a wall-clock time typed as YYYY-MM-DDTHH:MM is in a zone; None when the zone skips that time (its
+    clocks go forward over it). A time the zone has twice is the first of the two, as the page reads it."""
+    try:
+        naive = datetime.strptime(local[:16], "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return None
+    tz = zone(tz_name)
+    at = naive.replace(tzinfo=tz, fold=0).astimezone(UTC)
+    return at if at.astimezone(tz).replace(tzinfo=None) == naive else None
 
 
 def _days_text(days: tuple[Weekday, ...]) -> list[Weekday]:

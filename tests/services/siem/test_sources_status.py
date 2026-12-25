@@ -429,3 +429,44 @@ def test_records_waiting_for_the_next_run_are_not_called_sent_up_to_the_latest(c
     run(ctx, FakeTransport())
     [src] = siem_status(ctx).destinations[0].sources
     assert (src.state, src.pending) == ("ok", 0)
+
+
+def _refused_calls_alert(conn, callers, more=0):
+    from illumio_ops.store import alerts as alert_store
+    from tests.store.test_alert_store import trig
+    t = trig()
+    t = replace(t, message_key="alert_event_count", facts={"matches": 5, "threshold": 5, "window_minutes": 10},
+                params={"event_types": ["request.authentication_failed"], "hosts": [], "callers": callers, "callers_more": more})
+    return alert_store.insert_alert(conn, pce_url="https://pce.test:8443", org_id="1", rule_name="r", pack_key=None, trigger=t,
+                                    at=NOW, channels=["line"], hold=None)
+
+
+def test_an_alert_about_refused_requests_carries_their_source(ctx):
+    who = {"address": "203.0.113.7", "count": 5, "accounts": ["root@example.com"], "api_keys": ["1ce1"], "calls": ["GET /events"]}
+    configure(ctx, destination(sources=["findings"]))
+    run(ctx, FakeTransport())
+    with ctx.db() as conn:
+        _refused_calls_alert(conn, [who])
+        _refused_calls_alert(conn, [who, {**who, "address": "192.0.2.1"}], more=3)
+    t = FakeTransport()
+    run(ctx, t)
+    one, several = (json.loads(x) for x in t.lines)
+    assert one["src_ip"] == "203.0.113.7" and one["facts"]["callers"][0]["api_keys"] == ["1ce1"]
+    assert "src_ip" not in several and several["facts"]["source_ips"] == ["203.0.113.7", "192.0.2.1"]
+    assert several["facts"]["source_count"] == 5
+
+
+def test_a_destination_that_masks_people_gets_neither_the_address_nor_the_name(ctx):
+    who = {"address": "203.0.113.7", "count": 5, "accounts": ["root", "a"], "api_keys": ["1ce1"], "calls": []}
+    configure(ctx, destination(sources=["findings"], mask_pii=True))
+    run(ctx, FakeTransport())
+    with ctx.db() as conn:
+        _refused_calls_alert(conn, [who])
+        _refused_calls_alert(conn, [who, {**who, "address": "192.0.2.1"}])
+    t = FakeTransport()
+    run(ctx, t)
+    assert len(t.lines) == 2
+    for line in t.lines:
+        assert "203.0.113.7" not in line and "192.0.2.1" not in line and "root" not in line
+        # and a name typed as "a" takes nothing else out of the sentence
+        assert "request.authentication_failed" in json.loads(line)["summary"] and "[REDACTED]" not in line

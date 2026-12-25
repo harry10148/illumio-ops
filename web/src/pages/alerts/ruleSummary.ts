@@ -50,6 +50,10 @@ export function side(name: string, f: EndpointFilter | null | undefined, choices
   for (const ip of f.ips ?? []) out.push(`${name} ${ip}`);
   for (const href of f.hrefs ?? []) out.push(`${name} ${href}`);
   if (f.public) out.push(`${name} ${t("rsum_public")}`);
+  // with both kinds, the end must match one of them, or both (domain/filter.py): two rules otherwise read the same
+  const labels = Boolean(f.labels?.length || f.label_groups?.length);
+  const hosts = Boolean(f.ips?.length || f.hrefs?.length || f.ip_lists?.length || f.public);
+  if (labels && hosts) out.push(`${name} ${t(f.match === "all" ? "rsum_match_all" : "rsum_match_any")}`);
   return out;
 }
 
@@ -66,6 +70,12 @@ export function included(c: FlowCondition, choices?: ConditionChoices): string[]
     [c.service_process, "rsum_service_process"], [c.service_user, "rsum_service_user"], [c.text, "rsum_text"],
   ];
   for (const [v, key] of named) if (v) out.push(`${t(key)} ${v}`);
+  // the exact lists match too: a rule held by them alone is not "any connection"
+  const lists: [string[] | null | undefined, string][] = [
+    [c.initiator_processes, "rsum_initiator_process"], [c.initiator_users, "rsum_initiator_user"],
+    [c.service_processes, "rsum_service_process"], [c.service_users, "rsum_service_user"],
+  ];
+  for (const [v, key] of lists) if (v?.length) out.push(`${t(key)} ${v.join(t("rsum_or"))}`);
   return out;
 }
 

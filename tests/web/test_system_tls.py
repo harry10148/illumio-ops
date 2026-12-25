@@ -51,10 +51,11 @@ def test_import_mismatched_cert_is_refused_and_settings_unchanged(client, ctx):
     login(client)
     post(client, "/api/system/tls/csr", {"cn": "a", "o": "", "ou": "", "c": "", "san_dns": [], "san_ip": [],
                                          "key_algorithm": "rsa-2048"})
-    other = ctx.paths.tls_dir / "other.pem"
-    other.write_bytes((ctx.paths.tls_dir / tls.CSR_KEY).read_bytes())
-    post(client, "/api/system/tls/csr", {"cn": "b", "o": "", "ou": "", "c": "", "san_dns": [], "san_ip": [],
-                                         "key_algorithm": "rsa-2048"})
+    other = ctx.paths.tls_dir / "other.pem"  # a key no request of this product made
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    other.write_bytes(ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
     r = post(client, "/api/system/tls/import", {"cert_pem": _sign_with_own_ca(other)})
     assert r.status_code == 400 and r.get_json()["error"]["code"] == "certificate_rejected"
     assert ctx.settings.current().web.tls.mode == "self_signed"
@@ -93,3 +94,14 @@ def test_a_new_csr_does_not_replace_the_key_in_use(client, ctx):
     t = ctx.settings.current().web.tls
     post(client, "/api/system/tls/csr", body | {"cn": "renewal.example.com"})  # e.g. preparing a renewal
     ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(t.cert_file, t.key_file)  # still a pair
+
+
+def test_a_request_field_a_certificate_cannot_hold_is_refused_at_that_field(client, ctx):
+    """A name with a full-width comma in it, or a one-letter country, was a 500 with nothing said."""
+    login(client)
+    base = {"cn": "ops.example.com", "o": "", "ou": "", "c": "", "san_dns": [], "san_ip": [], "key_algorithm": "rsa-2048"}
+    for change, field in (({"san_dns": ["ops.example.com，ops2.example.com"]}, "san_dns"), ({"c": "T"}, "c"),
+                          ({"san_ip": ["10.0.0.300"]}, "san_ip")):
+        r = post(client, "/api/system/tls/csr", {**base, **change})
+        assert r.status_code == 400 and r.get_json()["error"]["field"] == field, change
+    assert not (ctx.paths.tls_dir / tls.CSR_PENDING_DIR).exists() or not list((ctx.paths.tls_dir / tls.CSR_PENDING_DIR).iterdir())

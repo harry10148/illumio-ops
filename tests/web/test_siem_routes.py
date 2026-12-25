@@ -134,7 +134,7 @@ def test_turning_certificate_verification_off_needs_a_confirmation(client, ctx):
     assert r.status_code == 409
     err = r.get_json()["error"]
     assert err["code"] == "tls_unverified" and err["field"] == "siem.destinations.0.verify_tls"
-    assert err["params"] == {"names": "splunk"}
+    assert err["params"] == {"names": "splunk", "ids": DEST}
     assert ctx.settings.current().siem.destinations[0].verify_tls is True
     r = client.open("/api/siem/settings", method="PUT",
                     json={"revision": view(client)["revision"], "siem": s, "confirm_tls_unverified": True},
@@ -274,3 +274,57 @@ def test_a_check_over_several_fields_names_what_is_missing(client):
     r = post(client, "/api/siem/test", {"destination": dest(hec_token="")})
     e = r.get_json()["error"]
     assert (r.status_code, e["field"], e["params"]) == (400, "destination", {"missing": "hec_token"})
+
+
+# ── what was confirmed is what is done (6.31.0 review A05, A20, A21) ─────────
+
+def test_purge_all_for_a_count_that_no_longer_matches_does_nothing(client, ctx):
+    """The confirmation said 1 (the filter then); the filter was cleared before the answer: 2 match now."""
+    login(client)
+    configured(client)
+    _fill(ctx, [("refused: 400", 0, "a"), ("format: x", 0, "b")])
+    r = post(client, "/api/siem/dlq/purge", {"destination_id": DEST, "error": None, "expect_count": 1})
+    err = r.get_json()["error"]
+    assert r.status_code == 409 and err["code"] == "dlq_changed" and err["params"] == {"seen": "1", "now": "2"}
+    r = post(client, "/api/siem/dlq/resend", {"destination_id": DEST, "expect_count": 1})
+    assert r.status_code == 409
+    with ctx.db() as conn:
+        assert store.dlq_count(conn, DEST) == 2
+    r = post(client, "/api/siem/dlq/purge", {"destination_id": DEST, "error": "refused", "expect_count": 1})
+    assert r.status_code == 200 and r.get_json()["data"]["deleted"] == 1
+
+
+def _unverified_save(client, siem, **extra):
+    return client.open("/api/siem/settings", method="PUT",
+                       json={"revision": view(client)["revision"], "siem": siem} | extra,
+                       environ_overrides=LOCAL, headers={"X-CSRFToken": csrf(client)})
+
+
+def test_save_anyway_approves_only_the_destinations_warned_about(client, ctx):
+    login(client)
+    s = view(client)["siem"]
+    a, b = dest(id="a" * 32, name="A", verify_tls=False), dest(id="b" * 32, name="B", verify_tls=True)
+    s.update(enabled=True, destinations=[a, b])
+    r = _unverified_save(client, s)
+    assert r.status_code == 409 and r.get_json()["error"]["params"]["ids"] == "a" * 32
+    b["verify_tls"] = False  # turned off after the warning about A
+    r = _unverified_save(client, s, confirmed_unverified=["a" * 32])
+    err = r.get_json()["error"]
+    assert r.status_code == 409 and err["params"]["names"] == "A, B"
+    assert ctx.settings.current().siem.destinations == ()
+    r = _unverified_save(client, s, confirmed_unverified=["a" * 32, "b" * 32])
+    assert r.status_code == 200
+
+
+def test_removing_a_destination_with_dlq_lines_says_how_many_first(client, ctx):
+    login(client)
+    configured(client)
+    _fill(ctx, [("e", 0, "a"), ("e", 0, "b")])
+    s = view(client)["siem"]
+    s["destinations"] = []
+    r = put(client, s)
+    err = r.get_json()["error"]
+    assert r.status_code == 409 and err["code"] == "dlq_left" and err["params"] == {"names": "splunk (2)", "ids": DEST}
+    assert len(ctx.settings.current().siem.destinations) == 1
+    r = _unverified_save(client, s, confirmed_removed=[DEST])
+    assert r.status_code == 200 and ctx.settings.current().siem.destinations == ()

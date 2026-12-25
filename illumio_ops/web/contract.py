@@ -3,6 +3,7 @@ bound to a route with api_route, and exported to the frontend as JSON Schema."""
 from __future__ import annotations
 
 import functools
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, TypeVar
@@ -89,6 +90,20 @@ def pce_failure(exc: BaseException, code: str, message_key: str) -> ApiFailure:
 REGISTRY: dict[str, Operation] = {}
 _ENDPOINT_TO_OP: dict[str, str] = {}
 
+# Operations that wait for something outside this machine: the PCE, a mail server, a SIEM. Each holds a worker for as
+# long as that takes, so only so many run at once, and the rest of the console always finds one (server.WORKERS). A PCE
+# that took connections and said nothing held all ten workers: nobody could open a page for twelve minutes.
+WAITS = frozenset({
+    "alerts.explain", "fleet.rate_apply", "fleet.rate_check", "hosts.ransomware_allows", "lateral.compute",
+    "lateral.simulate", "quarantine.apply", "quarantine.preview", "quarantine.remove", "rhc.enable", "rhc.status",
+    "rule_schedules.check", "rule_schedules.create", "rule_schedules.delete", "rule_schedules.pause",
+    "rule_schedules.resume", "rule_schedules.rulesets", "rule_schedules.targets", "rule_schedules.update",
+    "siem.destination.test", "system.channels.test", "system.channels.test_all", "system.pce.probe",
+    "system.pce.update", "workbench.dimension", "workbench.predicted", "workbench.run",
+})
+WAITING_AT_ONCE = 12
+_waiting = threading.BoundedSemaphore(WAITING_AT_ONCE)
+
 
 def operation(op_id: str, method: Method, path: str, request_model: type[BaseModel] | None,
               response_model: type[BaseModel], *, registry: dict[str, Operation] = REGISTRY) -> Operation:
@@ -151,6 +166,9 @@ def api_route(bp: Blueprint, op: Operation, *,
                 except ValidationError as exc:  # never echo input: bodies carry secrets
                     key, params = reason(exc.errors(include_input=False)) or ("err_invalid_input", {})
                     return api_error(400, "invalid_input", key, params=params, field=_field(exc))
+            waits = op.op_id in WAITS
+            if waits and not _waiting.acquire(blocking=False):
+                return api_error(503, "busy", "err_waiting_full", params={"n": str(WAITING_AT_ONCE)})
             try:
                 result = handler(*args, **path_params)
             except Exception as exc:
@@ -158,6 +176,9 @@ def api_route(bp: Blueprint, op: Operation, *,
                 if mapped is None:
                     raise  # the app-level handler logs it and answers 500 without detail
                 return mapped
+            finally:
+                if waits:
+                    _waiting.release()
             data = op.response.model_validate(result).model_dump(mode="json")
             return jsonify(Envelope[Any](ok=True, data=data).model_dump(mode="json")), 200
 

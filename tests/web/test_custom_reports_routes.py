@@ -19,7 +19,8 @@ def test_save_list_rename_remove_delete(client):
     rid = r.get_json()["data"]["id"]
     post(client, "/api/custom-reports/sections", {"report_id": rid, "title": "Who 2", "request": _req()})
     assert post(client, f"/api/custom-reports/{rid}/rename", {"name": "DB2"}).get_json()["data"]["name"] == "DB2"
-    r = post(client, f"/api/custom-reports/{rid}/sections/0/remove", {})
+    version = client.get("/api/custom-reports", environ_overrides=LOCAL).get_json()["data"]["reports"][0]["version"]
+    r = post(client, f"/api/custom-reports/{rid}/sections/0/remove", {"version": version})
     assert [s["title"] for s in r.get_json()["data"]["sections"]] == ["Who 2"]
     reports = client.get("/api/custom-reports", environ_overrides=LOCAL).get_json()["data"]["reports"]
     assert [x["name"] for x in reports] == ["DB2"]
@@ -59,3 +60,24 @@ def test_section_reopened_as_a_workbench_request(client):
     assert span == timedelta(days=1) and datetime.fromisoformat(got["end"]) > datetime.now(UTC) - timedelta(minutes=5)
     assert client.get(f"/api/custom-reports/{rid}/sections/5/request", environ_overrides=LOCAL).status_code == 404
     assert client.get(f"/api/custom-reports/{rid + 9}/sections/0/request", environ_overrides=LOCAL).status_code == 404
+
+
+def test_section_acted_on_only_as_shown(client):
+    """A second Remove sent for the same view, or a reopen of a report changed since, is refused and said (A03, A04);
+    the same section saved twice is refused (A35)."""
+    login(client)
+    rid = post(client, "/api/custom-reports/sections", {"name": "R", "title": "A", "request": _req()}).get_json()["data"]["id"]
+    for title in ("B", "C"):
+        post(client, "/api/custom-reports/sections", {"report_id": rid, "title": title, "request": _req()})
+    again = post(client, "/api/custom-reports/sections", {"report_id": rid, "title": "C", "request": _req()})
+    assert again.status_code == 409 and again.get_json()["error"]["message_key"] == "cust_err_duplicate"
+    version = client.get("/api/custom-reports", environ_overrides=LOCAL).get_json()["data"]["reports"][0]["version"]
+    assert post(client, f"/api/custom-reports/{rid}/sections/0/remove", {"version": version}).status_code == 200
+    r = post(client, f"/api/custom-reports/{rid}/sections/0/remove", {"version": version})
+    assert r.status_code == 409 and r.get_json()["error"]["message_key"] == "cust_err_changed"
+    assert r.get_json()["error"]["params"]["name"] == "R"
+    assert post(client, f"/api/custom-reports/{rid}/sections/0/remove", {}).status_code == 400  # no version: refused
+    r = client.get(f"/api/custom-reports/{rid}/sections/0/request?version={version}", environ_overrides=LOCAL)
+    assert r.status_code == 409
+    titles = [s["title"] for s in client.get("/api/custom-reports", environ_overrides=LOCAL).get_json()["data"]["reports"][0]["sections"]]
+    assert titles == ["B", "C"]

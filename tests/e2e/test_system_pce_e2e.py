@@ -71,11 +71,13 @@ def test_two_tabs_second_save_sees_conflict(context, live_app, fake_pce):
 
     _fill_connection(second, "https://other.example.com:8443")
     second.click("button[type=submit]")
-    alert = second.locator("[role=alert]")
-    alert.wait_for()
-    assert "Someone else saved these settings first" in alert.inner_text()
+    # both changed the address: asked about, with theirs shown (savedForm), nothing typed lost before
+    conflict = second.locator("[data-role=conflict]")
+    conflict.wait_for()
+    assert fake_pce.url in conflict.inner_text()
     assert live_app.ctx.settings.current().pce.url == fake_pce.url
-    second.click("text=Reload")
+    expect(second.locator("input[name=url]")).to_have_value("https://other.example.com:8443")
+    second.click("[data-role=conflict-theirs]")
     expect(second.locator("input[name=url]")).to_have_value(fake_pce.url)
 
 

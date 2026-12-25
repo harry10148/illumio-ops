@@ -77,6 +77,22 @@ def test_annotations_scoped_to_current_pce(tmp_path):
     assert list_annotations(ctx) == []
 
 
+def test_the_same_cause_noted_twice_is_one(tmp_path):
+    """Pressed twice, it was two, and removing one left the tampering explained by the other."""
+    ctx = _ctx(tmp_path)
+    first = add_annotation(ctx, host_href=HOST, pattern=None, process="nft", reason="NetBird", by="a")
+    assert add_annotation(ctx, host_href=HOST, pattern=None, process="nft", reason="NetBird client", by="b") == first
+    assert [a.reason for a in list_annotations(ctx)] == ["NetBird client"]
+    other = add_annotation(ctx, host_href=HOST, pattern=None, process=None, reason="NetBird", by="a")
+    assert other != first
+    with ctx.db() as conn:  # as stored before 6.31.0
+        conn.execute("INSERT INTO tamper_annotations (pce_url, org_id, host_href, pattern, process, reason, created_at, created_by) "
+                     "SELECT pce_url, org_id, host_href, pattern, process, reason, created_at, created_by FROM tamper_annotations "
+                     "WHERE id = ?", (first,))
+    remove_annotation(ctx, first)
+    assert [a.id for a in list_annotations(ctx)] == [other]
+
+
 def test_summary_written_by_hourly_step(tmp_path):
     assert [name for name, _ in HOURLY_STEPS][:3] == ["exposure", "ransomware", "tamper"]
     ctx = _ctx(tmp_path)

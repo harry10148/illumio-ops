@@ -131,3 +131,17 @@ def test_candidates_recent_first(ctx):
     assert [x.source for x in c.items] == ["detection", "event"] or [x.source for x in c.items] == ["event",
                                                                                                     "detection"]
     assert all(x.title and "{" not in x.title for x in c.items)
+
+
+def test_titles_name_the_host_not_its_href(ctx):
+    """The rule test's menu showed /orgs/1/workloads/… (slip walk 19, 2026-12-25): a host is said by its name."""
+    from illumio_ops.store.flowdb import workloads
+    with ctx.flows().connect() as conn:
+        workloads.replace_inventory(conn, [workloads.WorkloadRow(
+            href=WEB, hostname="web-01", name=None, managed=1, enforcement_mode="selective", visibility_level=None,
+            os_id=None, ven_version=None, ven_href=None, label_set=None, online=1, risk_exposure=None,
+            risk_percent=None, risk_updated_at=None, fetched_at="x")])
+        conn.commit()
+    titles = [x.title for x in rule_test.candidates(ctx).items if x.source == "detection"]
+    assert titles and all("/orgs/" not in t for t in titles) and any("web-01" in t for t in titles)
+    assert "/orgs/" not in rule_test.run(ctx, "detection", _detection_id(ctx), now=NOW).title

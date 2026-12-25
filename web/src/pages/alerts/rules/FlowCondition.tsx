@@ -1,3 +1,5 @@
+import { useRef } from "react";
+
 import type { ConditionChoices, FlowCondition as FlowConditionValue } from "../../../api/generated";
 import { ConditionEditor } from "../../../components/ConditionEditor";
 import { t } from "../../../i18n";
@@ -52,11 +54,17 @@ export function FlowCondition({ condition, choices, onChange, onInvalid, forceMo
   forceExclusionsOpen?: boolean;
 }) {
   const raw = rawValues(condition);
+  // two editors, one for each part: one with nothing wrong must not clear what the other found
+  const wrong = useRef<{ common: string | null; rest: string | null }>({ common: null, rest: null });
+  const report = (part: "common" | "rest") => (field: string | null) => {
+    wrong.current[part] = field;
+    onInvalid(wrong.current.common ?? wrong.current.rest);
+  };
   return <div className="stack" data-role="flow-condition">
-    <ConditionEditor section="common" value={condition} choices={choices} onChange={onChange} onInvalid={onInvalid} full />
+    <ConditionEditor section="common" value={condition} choices={choices} onChange={onChange} onInvalid={report("common")} full />
     <details data-role="flow-more" open={moreValues(condition) || forceMoreOpen}>
       <summary>{t("gui_reports_filter_more")}</summary>
-      <ConditionEditor section="rest" value={condition} choices={choices} onChange={onChange} onInvalid={onInvalid} full
+      <ConditionEditor section="rest" value={condition} choices={choices} onChange={onChange} onInvalid={report("rest")} full
         forceAdvancedOpen={forceAdvancedOpen} forceExclusionsOpen={forceExclusionsOpen} />
       {Object.keys(raw).length > 0 && <div className="stack" data-role="flow-raw-values">
         <span>{t("rule_flow_raw_values")}</span>

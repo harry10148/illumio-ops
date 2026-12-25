@@ -119,8 +119,9 @@ def test_changed_rule_is_not_overwritten_and_reload_is_offered(context, live_app
     page.on("request", lambda request: updates.append(request) if request.method == "PUT" and request.url.endswith(f"/api/alert-rules/{rid}") else None)
     with page.expect_response(lambda response: response.request.method == "GET" and response.url.endswith("/api/alert-rules")):
         form.locator("button[type=submit]").click()
-    expect(form.locator("[data-role=rule-form-error]")).to_contain_text("This rule changed while you were editing")
-    expect(form.get_by_role("button", name="Reload")).to_be_visible()
+    expect(form.locator("[data-role=rule-form-error]")).to_contain_text("Someone else changed this rule while you were editing")
+    expect(form.locator("[data-role=conflict-theirs]")).to_have_text("They changed: Cooldown")  # 6.31.0: what, not only that
+    expect(form.get_by_role("button", name="Use their version")).to_be_visible()
     assert updates == []
     assert next(item for item in ctx.settings.current().alerts.rules if item.id == rid).cooldown_minutes == 999
 
@@ -149,8 +150,9 @@ def test_rule_can_be_deleted_from_the_form(context, live_app):
     page.goto(f"{live_app.url}/alert-rules?rule={rid}")
     form = page.locator("[data-role=rule-form]")
     form.get_by_role("button", name="Delete rule").click()
-    expect(form.locator("[data-role=delete-confirm]")).to_be_visible()
-    form.locator("[data-role=delete-confirm]").click()
+    confirm = form.locator("[data-role=delete-confirm-row]")
+    expect(confirm).to_contain_text("Delete the rule")  # 6.31.0: by its name
+    confirm.locator("[data-role=confirm-yes]").click()
     expect(page.locator(f"tr[data-rule-id='{rid}']")).to_have_count(0)
     assert all(item.id != rid for item in live_app.ctx.settings.current().alerts.rules)
 

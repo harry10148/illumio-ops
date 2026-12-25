@@ -8,6 +8,8 @@ import type {
 } from "../../api/generated";
 import { InlineDialog, type Tone } from "../../components/ui";
 import { t } from "../../i18n";
+import { announce } from "../../shell/announce";
+import { useAct } from "../../shell/requests";
 import { word } from "../alerts/common";
 import { Pulled } from "../workbench/Workbench";
 
@@ -86,7 +88,7 @@ export function QuarantineDialog({ hosts, onClose, onDone }: {
   const [prev, setPrev] = useState<QuarantinePreview | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [ack, setAck] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, act] = useAct();
   const [outcome, setOutcome] = useState<QuarantineOutcome | null>(null);
   const keys = hosts.map((h) => h.key);
   const body = JSON.stringify(keys);
@@ -105,18 +107,22 @@ export function QuarantineDialog({ hosts, onClose, onDone }: {
     return () => { live = false; };
   }, [body, level]);
 
-  async function apply() {
-    setBusy(true);
+  // What was confirmed is what is sent: the level and the hosts the preview found usable. The server checks the hosts
+  // against the inventory again and refuses when they are no longer those.
+  const apply = () => act(async () => {
+    if (!prev) return;
     setError(null);
-    const env = await call("quarantine.apply", { keys: nonEmpty(keys), level, acknowledge_no_policy: ack });
-    setBusy(false);
+    const confirmed = prev.targets.filter((x) => x.ok).map((x) => x.key);
+    const env = await call("quarantine.apply", { keys: nonEmpty(keys), level, acknowledge_no_policy: ack,
+      expect_keys: confirmed });
     if (env.ok && env.data) {
       setOutcome(env.data);
+      announce(outcomeWords(env.data));
       onDone?.(env.data);
     } else {
       setError(env.error);
     }
-  }
+  });
 
   const policy = prev?.check.levels[level];
   const usable = prev?.targets.filter((x) => x.ok) ?? [];
@@ -129,7 +135,7 @@ export function QuarantineDialog({ hosts, onClose, onDone }: {
       {prev && !prev.check.write_key && <p className="notice" data-role="q-no-write-key">{t("q_no_write_key")}</p>}
       <label>
         {t("q_level")}
-        <select name="level" value={level} disabled={!!outcome} onChange={(e) => setLevel(e.target.value)}>
+        <select name="level" value={level} disabled={!!outcome || busy} onChange={(e) => setLevel(e.target.value)}>
           {LEVELS.map((lv) => (
             <option key={lv} value={lv}>
               {t(LEVEL_KEYS[lv] ?? lv)}{prev ? `（${word(STATE_KEYS, prev.check.levels[lv]?.state ?? "none")}）` : ""}
@@ -192,9 +198,19 @@ export function QuarantineDialog({ hosts, onClose, onDone }: {
   );
 }
 
+/** The outcome in one sentence, said to a screen reader when it lands. */
+export function outcomeWords(o: QuarantineOutcome): string {
+  const n = (s: string) => String(o.results.filter((r) => r.status === s).length);
+  return t(o.action === "apply" ? "q_done_apply" : "q_done_remove", {
+    level: o.level ? t(LEVEL_KEYS[o.level] ?? o.level) : "", ok: n("ok"),
+    failed: String(o.results.filter((r) => r.status === "failed" || r.status === "unknown").length),
+    skipped: String(o.results.filter((r) => r.status === "skipped" || r.status === "not_quarantined").length) });
+}
+
 export function Outcome({ outcome }: { outcome: QuarantineOutcome }) {
   return (
     <div className="stack" data-role="q-outcome">
+      <p data-role="q-outcome-summary">{outcomeWords(outcome)}</p>
       {outcome.label_created && <p className="hint">{t("q_label_created")}</p>}
       {outcome.label_error && <p className="notice">{t("q_label_error", { error: outcome.label_error })}</p>}
       <div className="table-wrap">

@@ -92,3 +92,17 @@ def test_the_hosts_in_quarantine_now_with_who_put_them_there(client, ctx):
         conn.commit()
     again = {i["key"]: i for i in client.get("/api/quarantine/current", environ_overrides=LOCAL).get_json()["data"]["items"]}
     assert (again[w + "a"]["applied_at"], again[w + "a"]["applied_by"]) == (None, None)
+
+
+def test_the_confirmed_hosts_are_handed_on_and_a_change_refused(client, monkeypatch):
+    """6.31.0 review A42: what the person confirmed is what is written; other hosts are refused as a conflict."""
+    seen = {}
+
+    def spy(*a, **kw):
+        seen.update(kw)
+        raise quarantine.TargetsChanged
+    monkeypatch.setattr(quarantine, "apply", spy)
+    login(client)
+    r = post(client, "/api/quarantine/apply", {"keys": [WL, "/orgs/1/workloads/w2"], "level": "Severe", "expect_keys": [WL]})
+    assert r.status_code == 409 and r.get_json()["error"]["code"] == "targets_changed"
+    assert seen["expect"] == [WL]

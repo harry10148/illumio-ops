@@ -70,7 +70,9 @@ def test_a_gap_in_the_collection_is_said_once_on_the_host_page(live_app, fake_pc
     for hours in ("168", "24"):
         page.select_option("select[name=period]", hours)
         page.wait_for_load_state("networkidle")
-        expect(page.locator("[data-section=src_host]").first.locator("tbody tr, .muted").first).to_be_visible()
+        # what the period before had to say goes while this one is read, and comes with its answer
+        expect(page.locator("[data-role=caveat]").first).to_be_visible()
+        page.wait_for_timeout(300)
         again = [s.strip() for s in page.locator("[data-role=caveat]").all_inner_texts()]
         assert again and len(again) == len(set(again)), (hours, again)
     ctx.close()

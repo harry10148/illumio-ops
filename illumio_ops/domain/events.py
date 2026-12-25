@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import re
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from ipaddress import IPv6Address, ip_address
 from typing import Any
 
 from illumio_ops.domain.flows import FlowShapeError, parse_time
@@ -72,6 +75,79 @@ def normalize_event(raw: Mapping[str, Any]) -> EventRecord:
         tamper_classification=_classification(raw) if event_type == "agent.tampering" else None,
         raw_json=json.dumps(raw, separators=(",", ":"), ensure_ascii=False),
     )
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who made the request behind an event, as far as the PCE says. A refused one names nobody (created_by is the
+    system): the address it came from, and the key or the user name it was tried with, are all there is to find its
+    maker by (.135, 2026-12-25: 432 refused calls a day, and an alert that said only how many)."""
+    address: str | None = None
+    account: str | None = None  # the user name a sign-in that failed was tried with, as it was typed
+    api_key: str | None = None  # the key's id, never its secret
+    call: str | None = None     # "GET /workloads"
+
+
+_ORG_PATH = re.compile(r"^/api/v\d+(?:/orgs/\d+)?(?=/|$)")
+_TYPED_CHARS = 80
+
+
+def _typed(value: object) -> str | None:
+    """A value whoever made the request may have chosen, as one short line of printable text."""
+    if not isinstance(value, str):
+        return None
+    text = "".join(c for c in " ".join(value.split()) if c.isprintable())
+    return (text if len(text) <= _TYPED_CHARS else f"{text[:_TYPED_CHARS - 1]}…") or None
+
+
+def event_caller(raw: Mapping[str, Any]) -> Caller:
+    """The PCE keeps these under action, action.info or notifications[].info, by the kind of event (lab and NFR,
+    2026-12-25)."""
+    def part(node: Any, key: str) -> Mapping[str, Any]:
+        found = node.get(key) if isinstance(node, Mapping) else None
+        return found if isinstance(found, Mapping) else {}
+
+    action, notes = part(raw, "action"), raw.get("notifications")
+    infos = [part(n, "info") for n in notes] if isinstance(notes, list) else []
+    places = (action, part(action, "info"), *infos)
+
+    def first(key: str) -> str | None:
+        return next((v for p in places if (v := _typed(p.get(key)))), None)
+
+    def address() -> str | None:
+        """An address, whatever else the PCE may write in its place ("FILTERED" for its own). Without an IPv6 zone
+        ("fe80::1%eth0"): what follows the % can be any text."""
+        for p in places:
+            try:
+                found = ip_address(str(p.get("src_ip")))
+            except ValueError:
+                continue
+            return str(IPv6Address(int(found)) if found.version == 6 else found)
+        return None
+
+    endpoint = first("api_endpoint")
+    call = " ".join(x for x in (first("api_method"), _ORG_PATH.sub("", endpoint) or "/") if x) if endpoint else None
+    account = next((u for i in infos if (u := _typed(part(i, "associated_user").get("supplied_username")))), None)
+    return Caller(address=address(), account=account, api_key=first("api_key_id"), call=call)
+
+
+CALLERS_SHOWN = 3  # addresses an alert names, and accounts, keys and calls of each
+
+
+def callers_of(callers: Iterable[Caller]) -> tuple[list[dict[str, Any]], int]:
+    """An alert's requests by the address they came from, the busiest first; and how many more addresses there were."""
+    by: dict[str, list[Caller]] = {}
+    for c in callers:
+        if c.address:
+            by.setdefault(c.address, []).append(c)
+
+    def most(values: Iterable[str | None]) -> list[str]:
+        return [v for v, _ in Counter(v for v in values if v).most_common(CALLERS_SHOWN)]
+
+    ranked = sorted(by.items(), key=lambda x: (-len(x[1]), x[0]))
+    return [{"address": address, "count": len(own), "accounts": most(c.account for c in own),
+             "api_keys": most(c.api_key for c in own), "calls": most(c.call for c in own)}
+            for address, own in ranked[:CALLERS_SHOWN]], max(0, len(ranked) - CALLERS_SHOWN)
 
 
 HostRef = tuple[str | None, str | None, str | None]  # (VEN href, workload href, hostname) of one host

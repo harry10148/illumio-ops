@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import "../alerts.css";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 
 import { type ApiError, call } from "../../../api/client";
@@ -7,11 +8,16 @@ import { NO_CHOICES } from "../../../components/ConditionEditor";
 import { formatTime } from "../../../components/ProbeResults";
 import { Disclosure, Tag } from "../../../components/ui";
 import { t, useLang } from "../../../i18n";
+import { announce } from "../../../shell/announce";
 import { registerNav } from "../../../shell/nav";
 import { SEVERITY_KEYS, STATUS_KEYS, word } from "../common";
 import { conditionText, differsFromPack, order, stateOf, tableOf, thresholdText, withState, type State, type Table } from "./model";
 import { scenariosOf } from "../scenarios";
 import { RuleForm } from "./RuleForm";
+import { choiceKeys } from "./keys";
+import { packChange } from "./diff";
+import { Confirm } from "../../../components/Confirm";
+import { useAct } from "../../../shell/requests";
 
 type PackMode = "append_missing" | "replace";
 type Row = RuleListItem & { rendered: string };
@@ -77,9 +83,17 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [failedId, setFailedId] = useState<string | null>(null);
-  // the state just picked shows at once; a save that fails puts the stored one back
-  const [pending, setPending] = useState<{ id: string; state: State } | null>(null);
+  // the state just picked shows at once; a save that fails puts the stored one back. Picks of other rules made while
+  // one saves wait their turn: each is sent with the revision the one before it left.
+  const [pending, setPendingState] = useState<Record<string, State>>({});
+  const pendingRef = useRef<Record<string, State>>({});
+  const setPending = (next: Record<string, State>) => { pendingRef.current = next; setPendingState(next); };
+  const viewRef = useRef<RulesView | null>(null);
+  viewRef.current = view;
+  const queue = useRef<Promise<void>>(Promise.resolve());
   const savedTimer = useRef<number | undefined>(undefined);
+  // a rule created from the new-rule form with more typed since: the same form goes on, as that rule's
+  const adopted = useRef<Record<string, string>>({});
 
   useEffect(() => {
     void Promise.all([call("alert_rules.list"), call("alert_rules.pack_rules"), call("alert_rules.condition_choices")])
@@ -94,24 +108,49 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
   }, []);
   useEffect(() => () => window.clearTimeout(savedTimer.current), []);
 
-  async function saveState(item: RuleListItem, state: State) {
-    if (!view || savingId) return;
-    setSavingId(item.rule.id);
-    setPending({ id: item.rule.id, state });
-    setSavedId(null);
-    setFailedId(null);
-    const rule = withState(item.rule, state);
-    const env = await call("alert_rules.update", { revision: view.revision, rule }, { rule_id: item.rule.id });
-    setSavingId(null);
-    setPending(null);
-    if (env.ok && env.data) {
-      setView(env.data);
-      setError(null);
-      setSavedId(item.rule.id);
-      window.clearTimeout(savedTimer.current);
-      savedTimer.current = window.setTimeout(() => setSavedId(null), 1500);
-    }
-    else { setError(env.error); setFailedId(item.rule.id); setView({ ...view }); }
+  function saveState(item: RuleListItem, state: State) {
+    if (!viewRef.current) return;
+    const id = item.rule.id;
+    setPending({ ...pendingRef.current, [id]: state });
+    queue.current = queue.current.then(async () => {
+      const current = viewRef.current;
+      const wanted = pendingRef.current[id];
+      if (!current || wanted === undefined) return;
+      const rule = current.items.find((entry) => entry.rule.id === id)?.rule ?? item.rule;
+      const name = current.items.find((entry) => entry.rule.id === id)?.display_name ?? item.display_name;
+      const done = () => { const { [id]: _, ...rest } = pendingRef.current; setPending(rest); };
+      if (stateOf(rule) === wanted) { done(); return; }
+      setSavingId(id);
+      setSavedId(null);
+      setFailedId(null);
+      let env = await call("alert_rules.update", { revision: current.revision, rule: withState(rule, wanted) }, { rule_id: id });
+      if (!env.ok && env.error?.code === "stale_revision") {
+        // The settings file has one revision: any page's save since this list was read refuses this one. The state picked
+        // goes on the rule as it is now, with whatever else was changed in it.
+        const latest = await call("alert_rules.list");
+        const now = latest.data?.items.find((entry) => entry.rule.id === id)?.rule;
+        if (latest.ok && latest.data && now) {
+          viewRef.current = latest.data;
+          setView(latest.data);
+          env = await call("alert_rules.update", { revision: latest.data.revision, rule: withState(now, wanted) }, { rule_id: id });
+        }
+      }
+      setSavingId(null);
+      if (pendingRef.current[id] === wanted) done();
+      if (env.ok && env.data) {
+        viewRef.current = env.data;
+        setView(env.data);
+        setError(null);
+        setSavedId(id);
+        announce(t("rules_state_saved", { name, state: stateLabel(wanted) }));
+        window.clearTimeout(savedTimer.current);
+        savedTimer.current = window.setTimeout(() => setSavedId(null), 1500);
+      } else {
+        setError(env.error);
+        setFailedId(id);
+        announce(t("rules_state_failed", { name }));
+      }
+    });
   }
 
   async function reset(id: string) {
@@ -119,18 +158,43 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
     setResetting(null);
     if (env.ok && env.data) { setView(env.data); setError(null); } else setError(env.error);
   }
-  async function evaluateNow() {
+  const [evaluating, act] = useAct();  // pressed twice: one run asked for
+  const [packing, actPack] = useAct();
+  const [packDone, setPackDone] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<string | null>(null);
+  const evaluateNow = () => act(async () => {
     const env = await call("alert_rules.evaluate_now");
     if (env.ok && env.data) { setEvaluated(env.data); setError(null); }
     else { setEvaluated(null); setError(env.error); }
-  }
-  async function applyPack(mode: PackMode) {
+  });
+  // what putting the pack back would undo: the pack rules changed here, each with how
+  const packChanges = useMemo(() => (view?.items ?? []).flatMap((item) => {
+    const change = item.rule.pack_key ? packChange(item.rule, pack) : null;
+    return change ? [{ name: item.display_name, change }] : [];
+  }), [view, pack]);
+  const applyPack = (mode: PackMode) => actPack(async () => {
     if (!view) return;
+    const restoring = mode === "replace" ? packChanges.length : 0;
     const env = await call("alert_rules.pack", { revision: view.revision, mode });
+    if (!env.ok && env.error?.code === "stale_revision") {
+      // what was confirmed may not be what it would undo now: the list is read again, and asked about again
+      const latest = await call("alert_rules.list");
+      if (latest.ok && latest.data) {
+        setView(latest.data);
+        setError({ code: "stale_revision", message_key: "rules_pack_changed", params: {}, field: null });
+        return;
+      }
+    }
     setConfirm(null);
-    if (env.ok && env.data) { setView(env.data); setError(null); }
+    if (env.ok && env.data) {
+      setView(env.data);
+      setError(null);
+      const said = t("rules_pack_done", { restored: String(restoring), added: String(view.pack_missing) });
+      setPackDone(said);
+      announce(said);
+    }
     else setError(env.error);
-  }
+  });
 
   const rows = useMemo(() => pageRows(view?.items ?? [], choices, pack, query.trim()), [view, choices, pack, query]);
   const counts = useMemo(() => {
@@ -143,7 +207,6 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
       special: all.filter((i) => tableOf(i.rule) === "special").length, ...byState, recent };
   }, [view]);
   const asked = view?.items.find((item) => item.rule.id === formId)?.rule;
-  const gone = Boolean(view && formId && formId !== "new" && !asked);
   // a detection or system rule has its own form: this one would show it as a traffic rule, without what it goes by
   if (asked && tableOf(asked) === "special") return <Navigate to={`/alerts/rules/${asked.id}`} replace />;
 
@@ -156,19 +219,19 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
         </div>
         <div className="rules-head-actions">
           <label className="rules-search"><span className="sr-only">{t("rules_search_label")}</span>
-            <input type="search" value={query} placeholder={t("rules_search_placeholder")} onChange={(e) => setQuery(e.target.value)} />
+            <input type="search" name="rules_search" value={query} placeholder={t("rules_search_placeholder")} onChange={(e) => setQuery(e.target.value)} />
           </label>
-          <Link className={formId ? "btn-quiet" : "btn-primary"} to="/alert-rules?rule=new">{t("rules_new")}</Link>
+          <Link className={formId ? "btn-quiet" : "btn-primary"} to="/alert-rules?rule=new" data-role="rules-new">{t("rules_new")}</Link>
         </div>
       </div>
-      {gone && <p className="notice" data-role="rule-gone">{t("rules_gone")}</p>}
-      {formId && !gone && <RuleForm key={formId} id={formId} view={view} pack={pack} onView={setView}
-        onCreated={() => setQuery("")}
+      {formId && <RuleForm key={adopted.current[formId] ?? formId} id={formId} view={view} pack={pack} onView={setView}
+        onCreated={(created) => { setQuery(""); setDeleted(null); if (created) adopted.current[created] = formId; }}
+        onDeleted={(name) => setDeleted(name)}
         stateSaving={savingId === formId}
-        sharedState={pending?.id === formId ? pending.state : undefined}
+        sharedState={pending[formId]}
         onStateChange={(id, state) => {
           const item = view?.items.find((entry) => entry.rule.id === id);
-          if (item) void saveState(item, state);
+          if (item) saveState(item, state);
         }} />}
       {view && <div className="rules-summary" data-role="rules-summary">
         <span>{t("rules_count_event", { n: String(counts.event) })}</span>
@@ -181,24 +244,32 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
       </div>}
       <div className="row rules-actions" data-role="evaluate">
         <button type="button" className="btn-quiet" data-role="evaluate-now" title={t("rules_evaluate_hint")}
-                disabled={!view} onClick={() => void evaluateNow()}>{t("rules_evaluate_now")}</button>
+                disabled={!view || evaluating} aria-busy={evaluating || undefined} onClick={() => void evaluateNow()}>{t("rules_evaluate_now")}</button>
         {view && <Disclosure role="pack" summary={t("rules_pack_title")} open={view.pack_missing > 0 || confirm !== null}>
           <p className="hint">{t("rules_pack_hint")}</p>
           {view.pack_missing > 0 && <p className="notice">{t("rules_pack_missing", { n: String(view.pack_missing) })}</p>}
-          {confirm ? <div className="row">
-            <span>{t(confirm === "replace" ? "rules_pack_replace_confirm" : "rules_pack_append_confirm")}</span>
-            <button type="button" className="btn-quiet" onClick={() => void applyPack(confirm)}>{t(confirm === "replace" ? "rules_pack_replace" : "rules_pack_append")}</button>
-            <button type="button" className="btn-quiet" onClick={() => setConfirm(null)}>{t("btn_cancel")}</button>
+          {confirm ? <div className="stack" data-role="pack-confirm">
+            {confirm === "replace" && (packChanges.length > 0
+              ? <><p>{t("rules_pack_replace_lists", { n: String(packChanges.length) })}</p>
+                <ul data-role="pack-changes">{packChanges.map((c) => <li key={c.name}>{t("rules_pack_change_item", { name: c.name, change: c.change })}</li>)}</ul></>
+              : <p>{t("rules_pack_replace_none")}</p>)}
+            <Confirm text={confirm === "replace" ? t("rules_pack_replace_confirm_n", { n: String(packChanges.length), added: String(view.pack_missing) })
+                             : t("rules_pack_append_confirm_n", { n: String(view.pack_missing) })}
+                     action={t(confirm === "replace" ? "rules_pack_replace" : "rules_pack_append")} busy={packing}
+                     onConfirm={() => void applyPack(confirm)} onCancel={() => setConfirm(null)} />
           </div> : <div className="row">
-            <button type="button" className="btn-quiet" onClick={() => setConfirm("append_missing")}>{t("rules_pack_append")}</button>
-            <button type="button" className="btn-quiet" onClick={() => setConfirm("replace")}>{t("rules_pack_replace")}</button>
+            <button type="button" className="btn-quiet" onClick={() => { setPackDone(null); setConfirm("append_missing"); }}>{t("rules_pack_append")}</button>
+            <button type="button" className="btn-quiet" onClick={() => { setPackDone(null); setConfirm("replace"); }}>{t("rules_pack_replace")}</button>
           </div>}
+          {packDone && <p className="form-ok" data-role="pack-done">{packDone}</p>}
         </Disclosure>}
       </div>
       {evaluated && <p className="notice" role="status" data-role="evaluate-requested">
         {t("rules_evaluate_requested", { time: formatTime(evaluated.requested_at, lang) })}
       </p>}
       {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {deleted && !formId && <p className="form-ok" data-role="rule-deleted">{t("rule_deleted_named", { name: deleted })}</p>}
+      {!view && !error && <p className="muted" data-role="rules-loading">{t("loading")}</p>}
       {view && TABLES.map(({ id }) => {
         return <section key={id} className="rules-block" data-role={`rules-${id}`}>
           <header className="rules-block-head"><div><h2>{tableLabel(id)} <span className="rules-block-count">{rows[id].length}</span></h2><p>{tableHint(id)}</p></div>
@@ -214,14 +285,14 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
               <tbody>
                 {rows[id].map((item) => {
                   const rule = item.rule;
-                  const state = pending?.id === rule.id ? pending.state : stateOf(rule);
+                  const state = pending[rule.id] ?? stateOf(rule);
                   const condition = conditionText(rule, choices);
                   const heldCount = (item.summary?.suppressed_cooldown ?? 0) + (item.summary?.suppressed_throttle ?? 0);
                   const note = item.summary?.last_status && item.summary.last_status !== "ok" ? word(STATUS_KEYS, item.summary.last_status) : "";
                   const scenarios = rule.type === "lateral" ? scenariosOf("detector").filter((s) => rule.detectors.some((detector) => detector === s.id))
                     : rule.type === "system" ? scenariosOf("system").filter((s) => s.id === rule.check) : [];
                   const specialOpen = id === "special" && Boolean(item.held || note);
-                  const stateResult = savingId === rule.id ? "saving" : savedId === rule.id ? "saved" : failedId === rule.id ? "failed" : undefined;
+                  const stateResult = savingId === rule.id || pending[rule.id] ? "saving" : savedId === rule.id ? "saved" : failedId === rule.id ? "failed" : undefined;
                   return <tr key={rule.id} data-rule-id={rule.id} data-rule-type={rule.type}>
                     <td className="rules-name-cell"><div className="rules-name"><span>{item.display_name}</span>
                       {rule.pack_key && <Tag tone="accum">{t("rules_builtin_tag")}</Tag>}
@@ -254,14 +325,17 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
                     <td data-role="rule-threshold">{threshold(item)}</td>
                     <td>{ruleSeverity(item)}</td>
                     <td><div className="rules-state" role="radiogroup" aria-label={t("rules_state_label", { name: item.display_name })}
-                              data-role="rule-state" data-state={stateResult} aria-busy={savingId === rule.id || undefined}>
+                              data-role="rule-state" data-state={stateResult} aria-busy={stateResult === "saving" || undefined}>
+                      {/* not disabled while it saves: that would take the focus away from the one just chosen */}
                       {STATES.map(({ value }) => <label key={value}>
-                        <input type="radio" name={`rule_state_${rule.id}`} value={value} checked={state === value} disabled={savingId === rule.id}
-                               onChange={() => void saveState(item, value)} />
+                        <input type="radio" name={`rule_state_${rule.id}`} value={value} checked={state === value}
+                               onKeyDown={(e) => choiceKeys(e, () => { if (state !== value) saveState(item, value); })}
+                               onChange={() => saveState(item, value)} />
                         <span>{stateLabel(value)}</span>
                       </label>)}
                     </div></td>
-                    <td className="rules-edit-cell"><Link to={id === "special" ? `/alerts/rules/${rule.id}` : `/alert-rules?rule=${rule.id}`}>{t("rules_edit")}</Link></td>
+                    <td className="rules-edit-cell"><Link to={id === "special" ? `/alerts/rules/${rule.id}` : `/alert-rules?rule=${rule.id}`}
+                      aria-label={t("rules_edit_named", { name: item.display_name })}>{t("rules_edit")}</Link></td>
                   </tr>;
                 })}
                 {rows[id].length === 0 && <tr><td colSpan={6} className="rules-empty">{t("rules_no_match")}</td></tr>}

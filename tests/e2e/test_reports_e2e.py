@@ -78,7 +78,7 @@ def test_report_delete_sends_the_timestamp_captured_before_confirmation(context,
     row.locator("button.btn-danger").click()
     with page.expect_request(lambda request: request.method == "DELETE"
                              and request.url.startswith(f"{live_app.url}/api/reports/{rid}?")) as deleting:
-        row.locator("[data-role=report-delete-confirm]").click()
+        row.locator("[data-role=report-delete-confirm] [data-role=confirm-yes]").click()
     assert parse_qs(urlparse(deleting.value.url).query)["created_at"] == [initial]
 
 
@@ -135,7 +135,7 @@ def test_schedule_create_and_run_now(context, live_app):
     row = page.locator("[data-role=schedule-list] tbody tr").first
     expect(row).to_contain_text("Daily lateral")
     expect(row).to_contain_text("Every day at 08:00")
-    row.get_by_role("button", name="Run now").click()
+    row.locator("[data-role=schedule-run]").click()
     page.wait_for_url("**/reports?id=*")
     marked = page.locator("[data-highlight=true]")
     expect(marked).to_contain_text("Daily lateral")
@@ -156,7 +156,7 @@ def test_editing_a_schedule_cannot_switch_the_editor_target(context, live_app):
         expect(page.locator(f"[data-role=schedule-list] tr:has-text('{name}')")).to_be_visible()
     row_a = page.locator("[data-role=schedule-list] tr:has-text('Schedule A')")
     row_b = page.locator("[data-role=schedule-list] tr:has-text('Schedule B')")
-    row_b.get_by_role("button", name="Delete").click()  # a pending confirmation...
+    row_b.locator("[data-role=schedule-delete]").click()  # a pending confirmation...
     expect(row_b.locator("[data-role=schedule-delete-confirm]")).to_be_visible()
     row_a.get_by_role("button", name="Edit").click()  # ...is dropped when the editor opens
     expect(page.locator("[data-role=schedule-delete-confirm]")).to_have_count(0)
@@ -181,7 +181,7 @@ def test_report_single_delete_requires_confirmation(context, live_app):
     row.get_by_role("button", name="Delete").click()
     expect(row.locator("[data-role=report-delete-confirm]")).to_be_visible()
     assert requests == []
-    row.locator("[data-role=report-delete-confirm]").click()
+    row.locator("[data-role=report-delete-confirm] [data-role=confirm-yes]").click()
     expect(page.locator(f"[data-report-id='{ids[0]}']")).to_have_count(0)
     assert len(requests) == 1
     assert "created_at=" in requests[0].url
@@ -232,10 +232,10 @@ def test_schedule_single_delete_requires_confirmation(context, live_app):
     row = page.locator("[data-role=schedule-list] tr:has-text('Delete check')")
     requests = []
     page.on("request", lambda request: requests.append(request) if request.method == "DELETE" else None)
-    row.get_by_role("button", name="Delete").click()
+    row.locator("[data-role=schedule-delete]").click()
     expect(row.locator("[data-role=schedule-delete-confirm]")).to_be_visible()
     assert requests == []
-    row.locator("[data-role=schedule-delete-confirm]").click()
+    row.locator("[data-role=schedule-delete-confirm] [data-role=confirm-yes]").click()
     expect(row).to_have_count(0)
     assert len(requests) == 1
 
@@ -477,7 +477,7 @@ def test_the_settings_have_their_own_tab(context, live_app):
     expect(page.locator("[data-role=report-settings]")).to_have_count(1)
     expect(page.locator("[data-role=report-retention]")).to_contain_text("kept for 90 days at most")
     page.click("[data-tab=schedules]")
-    expect(page.locator("[data-role=report-settings]")).to_have_count(0)
+    expect(page.locator("[data-role=report-settings]")).to_be_hidden()  # kept drawn: nothing typed there is lost
 
 
 def test_reports_no_overflow_760(narrow_context, live_app):
@@ -555,7 +555,7 @@ def test_bulk_delete_from_the_list(context, live_app):
     for rid in ids[:2]:
         page.locator(f"input[name=pick-{rid}]").check()
     page.locator("[data-role=bulk-delete]").click()
-    page.locator("[data-role=bulk-delete-confirm]").click()
+    page.locator("[data-role=bulk-delete-confirm] [data-role=confirm-yes]").click()
     expect(page.locator("[data-role=bulk-outcome]")).to_contain_text("Deleted 2")
     expect(page.locator("[data-role=report-list] tbody tr")).to_have_count(1)
     expect(page.locator(f"[data-report-id='{ids[2]}']")).to_have_count(1)
@@ -674,7 +674,7 @@ def test_a_monthly_schedule_can_cover_the_previous_whole_month(context, live_app
     expect(row).to_contain_text("The previous whole month")
     (saved,) = live_app.ctx.settings.current().reports.schedules
     assert (saved.period, saved.frequency) == ("previous_month", "monthly")
-    row.get_by_role("button", name="Run now").click()
+    row.locator("[data-role=schedule-run]").click()
     page.wait_for_url("**/reports?id=*")
     with live_app.ctx.db() as conn:
         made = store.list_reports(conn, limit=1, offset=0)[0][0]

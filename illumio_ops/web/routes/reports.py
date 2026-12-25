@@ -4,12 +4,15 @@ login check is done here)."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from html import escape
+from typing import Any
 
 from flask import Blueprint, Response, request, send_from_directory
 from flask_login import current_user
 from pydantic import BaseModel, Field, ValidationError
-from werkzeug.exceptions import NotFound
 
+from illumio_ops.i18n import translate
+from illumio_ops.services.mail_tokens import TOKENS
 from illumio_ops.services.reports import retention, views
 from illumio_ops.services.reports.generate import REFUSAL_FIELDS, reach, refusal
 from illumio_ops.services.reports.registry import ReportParams
@@ -125,11 +128,38 @@ def _report_file(report_id: int, name: str, *, inline: bool) -> Response | tuple
         return api_error(423, "password_change_required", "err_password_change_required")
     path = views.report_file(ctx, report_id, name)
     if path is None or (inline and path.suffix.lower() != ".html"):
-        raise NotFound()
+        return _not_found(ctx, report_id)
     resp = send_from_directory(path.parent, path.name, as_attachment=not inline, max_age=0,
                                mimetype="text/html" if inline else None)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
+
+
+# The page said when a report's file is not there: styled within itself (the console's own styles are not loaded on
+# these routes), in the display language, with the way back to the list.
+FILE_PAGE_CSP: dict[str, str | list[str]] = {
+    "default-src": "'none'", "style-src": "'unsafe-inline'", "base-uri": "'none'", "form-action": "'none'",
+    "frame-ancestors": "'none'"}
+_PAGE = ("<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">"
+         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title><style>"
+         "body{{font-family:system-ui,-apple-system,'Segoe UI','Noto Sans TC',sans-serif;background:{ground};color:{text};"
+         "margin:0;padding:48px 20px}}main{{max-width:560px;margin:0 auto;background:{card};border:1px solid {line};"
+         "border-radius:8px;padding:28px}}h1{{font-size:20px;margin:0 0 12px}}p{{line-height:1.6;margin:0 0 16px}}"
+         "a{{display:inline-block;background:{accent};color:{on_accent};text-decoration:none;padding:10px 16px;border-radius:6px}}"
+         "</style></head><body><main><h1>{title}</h1><p>{body}</p><a href=\"/reports?tab=produced&amp;id={rid}\">{back}</a>"
+         "</main></body></html>")
+
+
+def _not_found(ctx: Any, report_id: int) -> tuple[Response, int]:
+    """Still a 404; the file's name from the address is not repeated on the page."""
+    lang = ctx.settings.current().display.language
+    page = _PAGE.format(lang="zh-Hant" if lang.value == "zh_TW" else "en",
+                        title=escape(translate(lang, "rpt_file_missing_title")),
+                        body=escape(translate(lang, "rpt_file_missing_body")),
+                        back=escape(translate(lang, "rpt_file_missing_back")), rid=report_id, ground=TOKENS["surface-2"],
+                        text=TOKENS["text-1"], card=TOKENS["surface-1"], line=TOKENS["line"], accent=TOKENS["accent-fg"],
+                        on_accent=TOKENS["accent-on"])
+    return Response(page, mimetype="text/html"), 404
 
 
 @bp.get("/reports/files/<int:report_id>/<name>")
@@ -145,3 +175,4 @@ def open_inline(report_id: int, name: str) -> Response | tuple[Response, int]:
 
 # flask-talisman reads a view's own options from this attribute (what its @talisman(...) decorator sets).
 open_inline.talisman_view_options = {"content_security_policy": INLINE_REPORT_CSP}  # type: ignore[attr-defined]
+download.talisman_view_options = {"content_security_policy": FILE_PAGE_CSP}  # type: ignore[attr-defined]

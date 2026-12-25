@@ -31,6 +31,7 @@ def test_login_ok_returns_csrf_and_flag(client):
 def test_auth_me_returns_normalized_display_zone_for_each_setting_form(client, ctx, monkeypatch):
     from illumio_ops.web import auth
 
+    monkeypatch.delenv("TZ", raising=False)  # else it is the zone asked for
     monkeypatch.setattr(auth.os, "readlink", lambda path: "/usr/share/zoneinfo/Asia/Taipei")
     login(client)
     expected = {"local": "Asia/Taipei", "UTC": "UTC", "UTC+8": "+08:00", "UTC+05:30": "+05:30",

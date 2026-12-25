@@ -2,6 +2,8 @@
 disk space — the state P1 and P2 already keep, never re-derived here."""
 from __future__ import annotations
 
+import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from illumio_ops.domain.alerting import (
@@ -17,7 +19,7 @@ from illumio_ops.domain.alerting import (
 from illumio_ops.domain.values import ReportStatus
 from illumio_ops.services import pce_health
 from illumio_ops.services.alerts.channels import enabled_channels
-from illumio_ops.services.collect.status import collection_status
+from illumio_ops.services.collect.status import collection_status, merged_gaps
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.siem.status import siem_status
 from illumio_ops.store import alerts as alert_store
@@ -30,10 +32,49 @@ PROBE_FRESH = timedelta(minutes=15)
 _GIB = 1024 ** 3
 # A SIEM failure older than this is not going on: a source with nothing left to send does not try.
 SIEM_TRYING = timedelta(minutes=30)
+# A window a collection failed on is read again by the next one that goes well, and by a backfill's next try: it is data
+# lost only when it is still missing this long after, with the collection past it.
+FILL_TIME = timedelta(hours=1)
 
 
-def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[SystemFacts, int]:
-    """(the facts, the newest gap id seen)."""
+@dataclass(frozen=True)
+class GapMark:
+    """How far the gaps have been looked at: the newest one seen, and those before it that may still be filled. Kept as
+    the system checks' watermark, "12" or "12|9,11"."""
+    newest: int
+    waiting: tuple[int, ...] = ()
+
+    def text(self) -> str:
+        return f"{self.newest}|{','.join(map(str, self.waiting))}" if self.waiting else str(self.newest)
+
+    @classmethod
+    def read(cls, text: str) -> GapMark:
+        newest, _, rest = text.partition("|")
+        return cls(int(newest), tuple(int(x) for x in rest.split(",") if x))
+
+
+def _lost(conn: sqlite3.Connection, mark: GapMark, now: datetime) -> tuple[list[ingest_state.Gap], GapMark]:
+    """The gaps that turned out to be data lost since the mark, and the mark after them."""
+    states = ingest_state.all_states(conn)
+    lost, waiting = [], {}  # of the windows of a failing collection each holds the one before it: the last is enough
+    newest = mark.newest
+    for g in ingest_state.gaps_after(conn, mark.newest, mark.waiting):
+        newest = max(newest, g.id)
+        if g.kind != "failed":
+            lost.append(g)
+        elif g.resolved_at is None:
+            state = states.get(g.source)
+            past = state is not None and state.watermark is not None and state.watermark >= g.window_end
+            if past and now - g.recorded_at >= FILL_TIME:
+                lost.append(g)
+            else:
+                waiting[(g.source, g.window_start)] = g.id
+    return lost, GapMark(newest, tuple(sorted(waiting.values())))
+
+
+def system_facts(ctx: AppContext, *, gaps: GapMark, now: datetime,
+                 pce_told: bool = False) -> tuple[SystemFacts, GapMark]:
+    """(the facts, how far the gaps have now been looked at)."""
     status = collection_status(ctx, now=now)
     probe = None
     found = pce_health.latest(ctx)
@@ -42,10 +83,11 @@ def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[
         why = failed[-1] if failed else None  # the first failing probe ends the run: it is the last one
         probe = ProbeFact(found[0], tuple(r.name.value for r in failed), consecutive=pce_health.failing_streak(ctx),
                           category=why.category if why else "", detail_key=why.detail_key if why else "",
-                          http_status=why.status if why else None, notes=why.notes if why else ())
+                          http_status=why.status if why else None, notes=why.notes if why else (),
+                          since=pce_health.same_since(ctx))
     with ctx.flows().connect() as conn:
-        gaps = ingest_state.gaps_after(conn, since_gap_id)
-        newest = max([since_gap_id, *(g.id for g in gaps)])
+        lost, looked_at = _lost(conn, gaps, now)
+        missing = ingest_state.open_gaps(conn)  # a read cut at the PCE's limit leaves as much out as one that failed
     with ctx.db() as conn:
         jobs = list_health(conn)
         states = alert_store.channel_state(conn)
@@ -55,14 +97,15 @@ def system_facts(ctx: AppContext, *, since_gap_id: int, now: datetime) -> tuple[
         probe=probe,
         sources=tuple(SourceFact(s.source, s.consecutive_failures, s.last_error, s.last_ok_at)
                       for s in status.sources if s.collected),
-        new_gaps=tuple(GapFact(g.id, g.source, g.kind, g.window_start, g.window_end) for g in gaps),
+        new_gaps=tuple(GapFact(0, g.source, g.kind, g.window_start, g.window_end) for g in merged_gaps(lost)),
         jobs=tuple(JobFact(j.job_id, j.consecutive_failures, j.last_error, _running(j, now)) for j in jobs),
         disk_free_bytes=status.disk_free_bytes, disk_warn_bytes=warn, siem=_siem_facts(ctx, now),
         channels=tuple(ChannelFact(c, st["consecutive_failures"], st["last_error"],
                                    datetime.fromisoformat(st["last_ok_at"]) if st["last_ok_at"] else None)
                        for c in on if (st := states.get(c)) is not None and st["consecutive_failures"]),
-        certificates=ctx.certificates,
-    ), newest
+        certificates=ctx.certificates, channels_on=tuple(on), pce_told=pce_told,
+        missing=tuple(GapFact(g.id, g.source, g.kind, g.window_start, g.window_end) for g in missing),
+    ), looked_at
 
 
 def _running(j: JobHealth, now: datetime) -> int:

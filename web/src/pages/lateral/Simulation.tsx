@@ -1,11 +1,13 @@
 // Deny rule simulation (spec §6.5.1 防堵, P6c): what a suggested deny rule would block in the observed traffic and
 // how it changes who can reach each critical asset. Read-only: nothing is written to the PCE.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { type ApiError, call } from "../../api/client";
 import type { AggRow, DenyProposal, DenySimulationView, FlowRow } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { t, useLang } from "../../i18n";
+import { announce } from "../../shell/announce";
+import { focusSoon } from "../../shell/focus";
 import { protocolWord } from "../../terms";
 import { Pulled } from "../workbench/Workbench";
 
@@ -69,6 +71,10 @@ export function Simulation({ suggestion, criticalSet, onClose }: {
   const [res, setRes] = useState<DenySimulationView | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const body = JSON.stringify(suggestion.proposal);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  // drawn above the button that asked for it, often out of sight: the focus is brought to it
+  useEffect(() => { focusSoon(() => heading.current); }, [body]);
 
   useEffect(() => {
     let live = true;  // a slower answer for the suggestion left behind must not replace this one
@@ -76,8 +82,10 @@ export function Simulation({ suggestion, criticalSet, onClose }: {
     setError(null);
     void call("lateral.simulate", { proposal: JSON.parse(body) as DenyProposal }).then((env) => {
       if (!live) return;
-      if (env.ok && env.data) setRes(env.data);
-      else setError(env.error);
+      if (env.ok && env.data) {
+        setRes(env.data);
+        announce(t("lat_sim_done", { connections: env.data.simulation.blocked_connections.toLocaleString() }));
+      } else setError(env.error);
     });
     return () => { live = false; };
   }, [body]);
@@ -87,7 +95,7 @@ export function Simulation({ suggestion, criticalSet, onClose }: {
   return (
     <div className="card stack" data-role="simulation">
       <div className="row">
-        <h2>{t("lat_sim_title")}</h2>
+        <h2 ref={heading} tabIndex={-1}>{t("lat_sim_title")}</h2>
         <button type="button" className="btn-quiet" onClick={onClose}>{t("lat_sim_close")}</button>
       </div>
       <p data-role="sim-rule"><strong>{suggestion.words}</strong></p>

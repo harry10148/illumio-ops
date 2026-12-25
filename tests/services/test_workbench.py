@@ -131,7 +131,7 @@ def test_lightweight_reuses_pull(tmp_path, monkeypatch):
     c = configured_ctx(tmp_path, mode="lightweight")
     opened = []
 
-    def fake_open(ctx, *, start, end, spec=None, now=None):
+    def fake_open(ctx, *, start, end, spec=None, now=None, wanted=None):
         opened.append((start, end))
         return OnDemandResult(ctx=ctx, rows=7, windows=1, truncated=[], earliest=start, capped_total=False,
                               unread_from=None), lambda: None

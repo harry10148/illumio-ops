@@ -8,6 +8,7 @@ only once the target is disabled and provisioned (5.x review BUG-1); the fixed-E
 written when a schedule is made and removed when it ends. The PCE's refusals are recorded as it gave them."""
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -19,12 +20,15 @@ from pydantic import BaseModel, Field, TypeAdapter
 from illumio_ops.domain.rule_schedule import (
     Expiry,
     Plan,
+    WeekBar,
     Weekly,
     desired,
     next_change,
     preview,
     strip_notes,
+    week_bars,
     with_note,
+    zone,
 )
 from illumio_ops.pce import policy_write as pw
 from illumio_ops.pce.client import (
@@ -70,6 +74,11 @@ class ModeMixed(Exception):
         self.name = name
 
 
+class Changed(Exception):
+    """The schedule is no longer what the page showed when the change was asked for (somebody saved or switched its
+    mode since): nothing was written."""
+
+
 class PceRefused(Exception):
     def __init__(self, status: int | None, detail: str) -> None:
         super().__init__(f"HTTP {status}")
@@ -106,6 +115,13 @@ class ScheduleView(BaseModel):
     next_change: datetime | None
     preview_key: str
     preview_params: dict[str, str]
+    # what an edit or a delete was asked about: its plan and mode as the page showed them (pausing does not change it)
+    revision: str
+
+
+class WeekRow(BaseModel):
+    schedule_id: int
+    bars: list[WeekBar]
 
 
 class ScheduleOverview(BaseModel):
@@ -133,6 +149,24 @@ class DeleteResult(BaseModel):
 
 def plan_of(raw: str) -> Plan:
     return _PLAN.validate_json(raw)
+
+
+def revision_of(row: sqlite3.Row) -> str:
+    return hashlib.sha256(f"{row['plan_json']}|{int(bool(row['provision']))}".encode()).hexdigest()[:16]
+
+
+def _same_revision(row: sqlite3.Row, revision: str | None) -> None:
+    """None: no version was given (the engine, a test); else it must be the one stored."""
+    if revision is not None and revision_of(row) != revision:
+        raise Changed
+
+
+def week(items: list[ScheduleView], display_zone: str, *, now: datetime | None = None) -> list[WeekRow]:
+    """This week's windows of the weekly schedules not paused, in the display zone (named as the page names it)."""
+    at = (now or datetime.now(UTC)).astimezone(UTC)
+    tz = zone(display_zone)
+    return [WeekRow(schedule_id=v.id, bars=week_bars(v.plan, tz, at)) for v in items
+            if isinstance(v.plan, Weekly) and not v.paused]
 
 
 def _detail(r: PceResponse) -> str:
@@ -368,16 +402,22 @@ def _check_fresh(ctx: AppContext, client: PceClient, schedule_id: int, at: datet
                  updated_at: str | None = None) -> Outcome | None:
     """One schedule, read again first: None when it is gone or paused, or (updated_at given) changed since it was
     listed — never checked with an old row. The PCE's failures are recorded as the run's."""
+    return _check_fresh_row(ctx, client, schedule_id, at, updated_at=updated_at)[0]
+
+
+def _check_fresh_row(ctx: AppContext, client: PceClient, schedule_id: int, at: datetime, *,
+                     updated_at: str | None = None) -> tuple[Outcome | None, sqlite3.Row | None]:
+    """_check_fresh, with the row it was checked by (None when it was not checked)."""
     with ctx.db() as conn:
         row = store.get(conn, schedule_id)
     if row is None or row["paused"] or (updated_at is not None and row["updated_at"] != updated_at):
-        return None
+        return None, None
     try:
-        return _check_one(ctx, client, row, at)
+        return _check_one(ctx, client, row, at), row
     except PCE_ERRORS as exc:
         _run(ctx, row, href=row["href"], name=row["name"], at=at, action="error", result="failed",
              status=getattr(exc, "status", None), detail=f"{type(exc).__name__}: {exc}")
-        return "failed"
+        return "failed", row
 
 
 def tick(ctx: AppContext, *, now: datetime | None = None) -> TickResult:
@@ -428,7 +468,7 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row, at: datetime) -> ScheduleV
         pce_status=row["pce_status"], live=row["live"],
         last_checked_at=datetime.fromisoformat(row["last_checked_at"]) if row["last_checked_at"] else None,
         last_run=None if last is None else _run_view(last), next_change=None if row["paused"] else next_change(plan, at),
-        preview_key=key, preview_params=params)
+        preview_key=key, preview_params=params, revision=revision_of(row))
 
 
 def _run_view(r: sqlite3.Row) -> RunView:
@@ -562,18 +602,20 @@ def _create(ctx: AppContext, *, href: str, plan: Plan, name: str, ruleset_name: 
         return _view(conn, row, at)
 
 
-def update(ctx: AppContext, schedule_id: int, plan: Plan, *, provision: bool = False,
+def update(ctx: AppContext, schedule_id: int, plan: Plan, *, provision: bool = False, revision: str | None = None,
            now: datetime | None = None) -> ScheduleView:
-    """Edit a schedule under the same per-process mode lock used when claiming a new schedule."""
+    """Edit a schedule under the same per-process mode lock used when claiming a new schedule. revision: the version
+    the edit was made on; Changed (nothing written) when somebody saved another since."""
     with _CREATE:
-        return _update(ctx, schedule_id, plan, provision=provision, now=now)
+        return _update(ctx, schedule_id, plan, provision=provision, revision=revision, now=now)
 
 
-def _update(ctx: AppContext, schedule_id: int, plan: Plan, *, provision: bool = False,
+def _update(ctx: AppContext, schedule_id: int, plan: Plan, *, provision: bool = False, revision: str | None = None,
             now: datetime | None = None) -> ScheduleView:
     at = (now or datetime.now(UTC)).astimezone(UTC)
     cfg = ctx.settings.current().pce
     row = _own(ctx, schedule_id, cfg)
+    _same_revision(row, revision)
     if bool(row["provision"]) != provision:
         with ctx.db() as conn:
             for other in store.list_for(conn, pce_url=cfg.url, org_id=cfg.org_id):
@@ -606,6 +648,7 @@ class SchedulePaused(Exception):
 class CheckResult(BaseModel):
     outcome: Outcome
     item: ScheduleView | None  # None: the check ended the schedule (an expiry carried out)
+    provision: bool  # the mode the check ran in, as stored then (another person may have switched it)
 
 
 def check_now(ctx: AppContext, schedule_id: int, *, now: datetime | None = None) -> CheckResult:
@@ -619,15 +662,15 @@ def check_now(ctx: AppContext, schedule_id: int, *, now: datetime | None = None)
     if row["paused"]:
         raise SchedulePaused
     with ctx.pce_write_client(cfg) as client:
-        outcome = _check_fresh(ctx, client, schedule_id, at)
+        outcome, used = _check_fresh_row(ctx, client, schedule_id, at)
     with ctx.db() as conn:
         fresh = store.get(conn, schedule_id)
         item = None if fresh is None else _view(conn, fresh, at)
-    if outcome is None:  # paused or deleted between the two reads
+    if outcome is None or used is None:  # paused or deleted between the two reads
         if fresh is None:
             raise LookupError(schedule_id)
         raise SchedulePaused
-    return CheckResult(outcome=outcome, item=item)
+    return CheckResult(outcome=outcome, item=item, provision=bool(used["provision"]))
 
 
 def set_paused(ctx: AppContext, schedule_id: int, paused: bool, *, now: datetime | None = None) -> ScheduleView:
@@ -642,12 +685,22 @@ def set_paused(ctx: AppContext, schedule_id: int, paused: bool, *, now: datetime
         return _view(conn, row, at)
 
 
-def delete(ctx: AppContext, schedule_id: int, *, by: str, now: datetime | None = None) -> DeleteResult:
+def delete(ctx: AppContext, schedule_id: int, *, by: str, revision: str | None = None,
+           now: datetime | None = None) -> DeleteResult:
+    """revision: the version the deletion was confirmed on (its mode says whether the cleared note is provisioned);
+    Changed, nothing touched, when it is no longer the stored one. Under the edit lock, so no save slips between."""
+    with _CREATE:
+        return _delete(ctx, schedule_id, by=by, revision=revision, now=now)
+
+
+def _delete(ctx: AppContext, schedule_id: int, *, by: str, revision: str | None = None,
+            now: datetime | None = None) -> DeleteResult:
     """The note is cleared from the description (and provisioned unless another change is pending there); the
     schedule goes either way, and the result says what the PCE did."""
     at = (now or datetime.now(UTC)).astimezone(UTC)
     cfg = ctx.settings.current().pce
     row = _own(ctx, schedule_id, cfg)
+    _same_revision(row, revision)
     out = DeleteResult(note_cleared=False, provisioned=False, status=None, detail="no_write_key")
     if not _same(ctx, cfg):  # the schedule is the checked PCE's; another PCE's object is never touched
         out = DeleteResult(note_cleared=False, provisioned=False, status=None, detail="pce_switched")

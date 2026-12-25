@@ -23,6 +23,7 @@ from illumio_ops.services.alerts.evaluate import detection_fact, event_fact, inv
 from illumio_ops.services.collect.guard import require_same_pce
 from illumio_ops.services.context import AppContext
 from illumio_ops.services.eventsource import events_after, max_event_id
+from illumio_ops.services.hosts import display_names
 from illumio_ops.services.reports.common import DETECTOR_NAME_KEYS
 from illumio_ops.store import alerts as store
 from illumio_ops.store.flowdb import analysis, ip_lists, policy_objects
@@ -65,10 +66,19 @@ def _name(rule: LateralRule | EventRule, lang: Language) -> str:
     return rule.name or translate(lang, rule.pack_key or "")
 
 
-def _detection_title(row: object, lang: Language) -> str:
+def _detection_title(row: object, lang: Language, names: dict[str, str]) -> str:
     kind = DetectorKind(row["detector"])  # type: ignore[index]
     key = DETECTOR_NAME_KEYS.get(kind)
-    return f"{translate(lang, key) if key else kind.value} · {row['subject_key']}"  # type: ignore[index]
+    subject = str(row["subject_key"])  # type: ignore[index]
+    return f"{translate(lang, key) if key else kind.value} · {names.get(subject, subject.removeprefix('ip:'))}"
+
+
+def _event_host(ctx: AppContext, event: object) -> str:
+    hostname = getattr(event, "hostname", None)
+    key = getattr(event, "host_key", None)
+    if hostname or not key:
+        return str(hostname or "—")
+    return display_names(ctx, [key]).get(key, "—")
 
 
 def _result(ctx: AppContext, rule: LateralRule | EventRule, subject: str, miss: str | None, *, now: datetime,
@@ -112,7 +122,8 @@ def _detection(ctx: AppContext, record_id: int, now: datetime) -> RuleTestResult
         why = lateral_rule_reason(rule, fact, ip_lists=nets, label_groups=groups)
         items.append(_result(ctx, rule, fact.fingerprint, MISS_KEYS[why] if why else None, now=now,
                              severity=rule.severity or fact.severity))
-    return RuleTestResult(source="detection", record_id=record_id, title=_detection_title(row, s.display.language),
+    return RuleTestResult(source="detection", record_id=record_id, title=_detection_title(row, s.display.language,
+                                                display_names(ctx, [str(row["subject_key"])])),
                           items=items)
 
 
@@ -132,7 +143,8 @@ def _event(ctx: AppContext, record_id: int, now: datetime) -> RuleTestResult:
                                  params={"count": str(rule.threshold_count), "minutes": str(rule.window_minutes)}))
         else:
             items.append(_result(ctx, rule, subject, None, now=now))
-    return RuleTestResult(source="event", record_id=record_id, title=f"{fact.event_type} · {fact.host_key or '—'}",
+    return RuleTestResult(source="event", record_id=record_id,
+                          title=f"{fact.event_type} · {_event_host(ctx, found[0])}",
                           items=items)
 
 
@@ -151,10 +163,12 @@ def candidates(ctx: AppContext) -> Candidates:
         dets = analysis.detections_since(conn, datetime.min.replace(tzinfo=UTC), limit=CANDIDATES)
     newest = max_event_id(ctx)
     evs, _ = events_after(ctx, max(newest - CANDIDATES, 0), limit=CANDIDATES)
+    # a host by its name, never its href (the menu showed /orgs/1/workloads/…, 2026-12-25)
+    names = display_names(ctx, [str(r["subject_key"]) for r in dets] + [e.host_key for e in evs if e.host_key])
     items = [Candidate(source="detection", record_id=int(r["id"]), at=datetime.fromisoformat(r["last_seen"]),
-                       title=_detection_title(r, lang)) for r in dets]
+                       title=_detection_title(r, lang, names)) for r in dets]
     items += [Candidate(source="event", record_id=e.id, at=e.timestamp,
-                        title=f"{e.event_type} · {e.hostname or e.host_key or '—'}") for e in evs]
+                        title=f"{e.event_type} · {e.hostname or names.get(e.host_key or '') or '—'}") for e in evs]
     return Candidates(items=sorted(items, key=lambda c: c.at, reverse=True))
 
 

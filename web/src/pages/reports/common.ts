@@ -1,7 +1,11 @@
 // Words for the report value domains, shared by the report pages.
+import { useCallback, useEffect, useRef } from "react";
+
 import { t } from "../../i18n";
+import { focusSoon } from "../../shell/focus";
 import type { Tone } from "../../components/ui";
 import { formatDate } from "../../time";
+import { splitList } from "../../typed";
 
 export const TYPE_KEYS: Record<string, string> = {
   lateral_posture: "rpt_title_lateral_posture",
@@ -63,6 +67,13 @@ export function lookbackChoices(max: number | null | undefined): string[] {
   return kept.includes(String(max)) ? kept : [...kept, String(max)];
 }
 
+/** As lookbackChoices, with a schedule's own lookback too when it is none of them (two days): never replaced unseen. */
+export function lookbackOptions(max: number | null | undefined, current: number): string[] {
+  const choices = lookbackChoices(max);
+  const mine = String(current);
+  return choices.includes(mine) || current < 1 ? choices : [...choices, mine].sort((a, b) => Number(a) - Number(b));
+}
+
 export function word(keys: Record<string, string>, value: string): string {
   const key = keys[value];
   return key ? t(key) : value;
@@ -75,4 +86,23 @@ export function periodText(start: string, end: string, lang: string): string {
   // (domain/report.py period_text); the end is exclusive, so the last day is the one just before it.
   const last = new Date(new Date(end).getTime() - 1).toISOString();
   return `${formatDate(start)} – ${formatDate(last)}`;
+}
+
+/** What was typed as recipients that is no mail address ("a@x.com；b@y.com" is two, split as typed): said at the box. */
+export function notAddresses(text: string): string[] {
+  return splitList(text).filter((r) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r));
+}
+
+type Find = () => HTMLElement | null | undefined;
+
+/** Where the focus goes once an action is through: its buttons are disabled while it runs, and a disabled one takes
+ * none. Called during the action; done when `busy` is false again. */
+export function useFocusWhenDone(busy: boolean): (find: Find) => void {
+  const next = useRef<Find | null>(null);
+  useEffect(() => {
+    if (busy || !next.current) return;
+    focusSoon(next.current);
+    next.current = null;
+  }, [busy]);
+  return useCallback((find: Find) => { next.current = find; }, []);
 }

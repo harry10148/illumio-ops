@@ -34,22 +34,31 @@ export function RhcSection() {
 
   const check = useCallback(async () => {
     setBusy(true);
+    setResult(null);  // an enable's outcome is not the answer to this check
     const env = await call("rhc.status");
     setBusy(false);
     if (env.ok && env.data) {
       setStatus(env.data);
       setError(null);
-    } else setError(env.error);
+    } else { setStatus(null); setError(env.error); }
   }, []);
 
   useEffect(() => {
     void check();
   }, [check]);
 
+  /** The steps the confirmation lists, as the server names them: sent with it, so that nothing else is done. */
+  const planned = (s: RhcStatus | null) => [
+    ...(s?.pce_report !== true ? ["pce_report_template"] : []),
+    ...(s?.ven_scopes !== true ? ["ven_firewall_settings_draft", "provisioned"] : []),
+  ];
+
   async function enable() {
+    if (busy) return;
     setConfirming(false);
     setBusy(true);
-    const env = await call("rhc.enable", { confirm: true });
+    setResult(null);
+    const env = await call("rhc.enable", { confirm: true, steps: planned(status) as [string, string, string], pce_url: status?.pce_url ?? null });
     setBusy(false);
     if (env.ok && env.data) {
       setResult(env.data.result);
@@ -101,9 +110,7 @@ export function RhcSection() {
         <div className="stack" data-role="rhc-confirm">
           <p>{t("rhc_confirm_intro")}</p>
           <ol>
-            {status?.pce_report !== true && <li>{t("rhc_step_pce_report_template")}</li>}
-            {status?.ven_scopes !== true && <li>{t("rhc_step_ven_firewall_settings_draft")}</li>}
-            {status?.ven_scopes !== true && <li>{t("rhc_step_provisioned")}</li>}
+            {planned(status).map((step) => <li key={step}>{t(STEP_LABEL[step] ?? step)}</li>)}
           </ol>
           {status?.ven_scopes !== true && <p className="notice">{t("rhc_confirm_provision")}</p>}
           <div className="row">

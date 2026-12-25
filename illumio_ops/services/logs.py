@@ -24,10 +24,10 @@ class LogEntry:
     message: str
 
 
-def _files(logs_dir: Path) -> list[Path]:
+def log_files(logs_dir: Path, *, rotations: int | None = None) -> list[Path]:
     current = logs_dir / "illumio-ops.log"
     rotated = sorted(logs_dir.glob("illumio-ops.*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
-    return ([current] if current.exists() else []) + rotated[: MAX_FILES - 1]
+    return ([current] if current.exists() else []) + rotated[:rotations]
 
 
 def _entries(path: Path) -> list[LogEntry]:
@@ -54,7 +54,7 @@ def tail(logs_dir: Path, *, level: str | None, module: str | None, contains: str
     floor = LEVELS.get(level or "", 0)
     needle = contains.lower() if contains else None
     matched: list[LogEntry] = []
-    for path in _files(logs_dir):
+    for path in log_files(logs_dir, rotations=MAX_FILES - 1):
         for e in reversed(_entries(path)):
             if LEVELS.get(e.level, 0) < floor:
                 continue

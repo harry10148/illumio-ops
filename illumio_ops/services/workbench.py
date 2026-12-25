@@ -28,7 +28,7 @@ from illumio_ops.services.context import AppContext
 from illumio_ops.services.coverage import Coverage
 from illumio_ops.services.eventsource import aggregate_events
 from illumio_ops.services.flowsource import AggRow, aggregate_flows
-from illumio_ops.services.hosts import display_names
+from illumio_ops.services.hosts import HOST_HREF, display_names
 from illumio_ops.services.ondemand import INTERACTIVE_PULL
 from illumio_ops.services.workbench_store import PullInfo
 from illumio_ops.store.flowdb import labels
@@ -116,6 +116,9 @@ class WorkbenchResult(BaseModel):
     result: SegmentResult
     pulled: PullInfo | None  # read from the PCE for this period (lightweight mode, or older than the kept traffic)
     peer: PeerPrecedent | None = None  # a flow ranking's peer-precedent column
+    # the hosts the conditions name, by how the pages show them: a chip reloaded from the address reads as a name,
+    # not as the href the address keeps (6.31.0)
+    names: dict[str, str] = {}
 
 
 class WorkbenchMeta(BaseModel):
@@ -127,14 +130,14 @@ class WorkbenchMeta(BaseModel):
 
 
 @contextmanager
-def _read_ctx(ctx: AppContext, req: FlowRequest | EventRequest,
-              now: datetime | None) -> Iterator[tuple[AppContext, PullInfo | None, Callable[[], None]]]:
+def _read_ctx(ctx: AppContext, req: FlowRequest | EventRequest, now: datetime | None,
+              wanted: Callable[[], bool] | None = None) -> Iterator[tuple[AppContext, PullInfo | None, Callable[[], None]]]:
     """Traffic the install does not keep is read from the PCE once and held for the request (workbench_store);
     events are always collected."""
     if isinstance(req, EventRequest):
         yield ctx, None, lambda: None
         return
-    with workbench_store.lease(ctx, req.start, req.end, now=now) as got:
+    with workbench_store.lease(ctx, req.start, req.end, now=now, wanted=wanted) as got:
         yield got
 
 
@@ -159,9 +162,29 @@ def _named(ctx: AppContext, rows: list[AggRow], group_by: tuple[GroupBy, ...]) -
     return out
 
 
-def run(ctx: AppContext, req: FlowRequest | EventRequest, *, now: datetime | None = None) -> WorkbenchResult:
+def _condition_names(ctx: AppContext, req: FlowRequest | EventRequest) -> dict[str, str]:
+    found: set[str] = set()
+
+    def walk(v: object) -> None:
+        if isinstance(v, str):
+            if HOST_HREF.match(v):
+                found.add(v)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list | tuple):
+            for x in v:
+                walk(x)
+    walk(req.model_dump(mode="json"))
+    return display_names(ctx, found) if found else {}
+
+
+def run(ctx: AppContext, req: FlowRequest | EventRequest, *, now: datetime | None = None,
+        wanted: Callable[[], bool] | None = None) -> WorkbenchResult:
+    """wanted: whether the page still asks for the request's period (workbench_store.asked); a pull it no longer
+    wants stops with ondemand.Superseded."""
     seg = req.segment()  # its own checks first: an invalid request never reads the PCE (final review #7)
-    with _read_ctx(ctx, req, now) as (read, pulled, check):
+    with _read_ctx(ctx, req, now, wanted) as (read, pulled, check):
         result = run_segment(read, seg, now=now)
         if result.ranking:
             result = result.model_copy(update={"ranking": _named(read, result.ranking, req.group_by)})
@@ -172,7 +195,7 @@ def run(ctx: AppContext, req: FlowRequest | EventRequest, *, now: datetime | Non
             )
             peer = peer_precedent(ctx, req, result.ranking, now=now)
         check()  # after the peer column too: both answers belong to the PCE this request started with
-        return WorkbenchResult(result=result, pulled=pulled, peer=peer)
+        return WorkbenchResult(result=result, pulled=pulled, peer=peer, names=_condition_names(read, req))
 
 
 class PredictedView(BaseModel):
@@ -196,7 +219,8 @@ def predicted(ctx: AppContext, req: FlowRequest | EventRequest) -> PredictedView
 
 
 def dimension(ctx: AppContext, req: FlowRequest | EventRequest, dim: SegmentDimension, *,
-              label_key: str | None = None, now: datetime | None = None) -> DimensionTop:
+              label_key: str | None = None, now: datetime | None = None,
+              wanted: Callable[[], bool] | None = None) -> DimensionTop:
     """One dimension's top values under the request's conditions: a one-level ranking (the same definition a
     report's ranking uses). A dimension of the other data source is refused by the segment's own check."""
     seg = req.segment(view=SegmentView.RANKING, group_by=(GroupBy(dimension=dim, label_key=label_key),),
@@ -204,7 +228,7 @@ def dimension(ctx: AppContext, req: FlowRequest | EventRequest, dim: SegmentDime
     if isinstance(seg, EventSegment):
         e = aggregate_events(ctx, seg, now=now)
         return DimensionTop(rows=_named(ctx, e.rows, seg.group_by), limit_hit=e.limit_hit, coverage=e.coverage)
-    with _read_ctx(ctx, req, now) as (read, pulled, check):
+    with _read_ctx(ctx, req, now, wanted) as (read, pulled, check):
         f = aggregate_flows(read, seg, now=now, with_field_coverage=False)
         check()
         return DimensionTop(rows=_named(read, f.rows, seg.group_by), limit_hit=f.limit_hit, coverage=f.coverage,

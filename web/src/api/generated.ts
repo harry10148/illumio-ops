@@ -795,6 +795,7 @@ summary: string
  * via the `definition` "DeliveryView".
  */
 export interface DeliveryView {
+about: ("alert" | "recovery")
 attempts: number
 channel: string
 last_error: (string | null)
@@ -809,6 +810,35 @@ export interface DeviceFacts {
 enforcement_mode: (string | null)
 environment: (string | null)
 in_inventory: boolean
+}
+/**
+ * What the marks say about one lateral alert, as they are now.
+ *
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "KnownState".
+ */
+export interface KnownState {
+grouped_then: boolean
+marks: KnownView[]
+scope_detection: string
+scope_subject: string
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "KnownView".
+ */
+export interface KnownView {
+alert_id: (number | null)
+created_at: string
+created_by: string
+detector: string
+detector_name: string
+fingerprint: (string | null)
+id: number
+reason: string
+subject_key: string
+subject_name: string
+what: (string | null)
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -881,15 +911,19 @@ grouped: boolean
 host_section: (("status" | "tamper" | "connections") | null)
 id: number
 is_new: boolean
+known?: (KnownState | null)
 last_seen: string
 late: boolean
 next_steps: string[]
 notes: NoteView[]
+ongoing: boolean
 pack_key: (string | null)
 params: {
 [k: string]: unknown
 }
 quarantine: QuarantineEligibility
+recovered: (string | null)
+recovered_at: (string | null)
 rule_id: string
 rule_name: string
 rule_type: AlertRuleType
@@ -922,7 +956,10 @@ host_section: (("status" | "tamper" | "connections") | null)
 id: number
 is_new: boolean
 late: boolean
+ongoing: boolean
 pack_key: (string | null)
+recovered: (string | null)
+recovered_at: (string | null)
 rule_id: string
 rule_name: string
 rule_type: AlertRuleType
@@ -955,19 +992,6 @@ total: number
 export interface KnownMark {
 reason: string
 scope: ("detection" | "subject")
-}
-/**
- * This interface was referenced by `ContractRoot`'s JSON-Schema
- * via the `definition` "KnownView".
- */
-export interface KnownView {
-created_at: string
-created_by: string
-detector: string
-fingerprint: (string | null)
-id: number
-reason: string
-subject_key: string
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -1188,6 +1212,7 @@ name: string
 schedules: string[]
 sections: CustomSection[]
 updated_at: string
+version: string
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -1195,6 +1220,13 @@ updated_at: string
  */
 export interface CustomReportList {
 reports: CustomReport[]
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "SectionRemove".
+ */
+export interface SectionRemove {
+version: string
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2037,6 +2069,7 @@ simulation: DenySimulation
  */
 export interface QuarantineApplyRequest {
 acknowledge_no_policy?: boolean
+expect_keys?: (string[] | null)
 /**
  * @minItems 1
  * @maxItems 50
@@ -2078,6 +2111,7 @@ key: string
 level: string
 name: string
 no_enforcement: boolean
+released_at?: (string | null)
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2325,6 +2359,7 @@ finished_at: (string | null)
 id: number
 lang: (Language | null)
 lookback_days: (number | null)
+missing_files?: string[]
 pce_label: string
 period_end: string
 period_start: string
@@ -2434,6 +2469,8 @@ total: number
  */
 export interface RhcEnable {
 confirm: boolean
+pce_url?: (string | null)
+steps?: ([]|[string]|[string, string]|[string, string, string] | null)
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2453,6 +2490,7 @@ steps_done: string[]
 export interface RhcStatus {
 detail: (string | null)
 pce_report: (boolean | null)
+pce_url?: string
 reason_key: (string | null)
 saas: boolean
 state: RhcState
@@ -2512,6 +2550,7 @@ preview_params: {
 [k: string]: string
 }
 provision: boolean
+revision: string
 ruleset_name: string
 summary: string
 }
@@ -2537,12 +2576,14 @@ timezone: string
 export interface CheckResult {
 item: (ScheduleView | null)
 outcome: ("switched" | "failed" | "skipped" | "none")
+provision: boolean
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "ScheduleCreate".
  */
 export interface ScheduleCreate {
+expire_local?: (string | null)
 href: string
 name: string
 org_id: string
@@ -2575,12 +2616,37 @@ switched_24h: number
 write_key: boolean
 }
 /**
+ * A stretch of one display-zone day inside a weekly window: its wall-clock start and end ("24:00": to midnight)
+ * and where it sits across that day, in percent of the day's actual length.
+ *
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "WeekBar".
+ */
+export interface WeekBar {
+day: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")
+end: string
+left: number
+start: string
+width: number
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "WeekRow".
+ */
+export interface WeekRow {
+bars: WeekBar[]
+schedule_id: number
+}
+/**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "RuleSchedulesView".
  */
 export interface RuleSchedulesView {
 items: ScheduleView[]
 overview: ScheduleOverview
+read_at: string
+week: WeekRow[]
+week_zone: string
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2654,8 +2720,10 @@ pce_url?: string
  * via the `definition` "ScheduleEdit".
  */
 export interface ScheduleEdit {
+expire_local?: (string | null)
 plan: (Weekly | Expiry)
 provision: boolean
+revision: string
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -2773,6 +2841,7 @@ total: number
 export interface DlqAction {
 destination_id?: (string | null)
 error?: (string | null)
+expect_count?: (number | null)
 ids?: (number[] | null)
 older_than_days?: (number | null)
 }
@@ -2821,6 +2890,11 @@ siem: SiemSettingsInput
  */
 export interface SiemSettingsUpdate {
 confirm_tls_unverified?: boolean
+/**
+ * @maxItems 50
+ */
+confirmed_removed?: string[]
+confirmed_unverified?: (string[] | null)
 revision: number
 siem: SiemSettingsInput
 }
@@ -3031,6 +3105,7 @@ start: string
  */
 export interface ClearRequest {
 confirm: string
+pce_target?: (string | null)
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -3112,9 +3187,32 @@ rollup_days: number
  */
 export interface CollectionView {
 alert_retention_days: number
+pce_target?: string
 report_retention_days: number
 revision: number
 settings: CollectionSettings
+}
+/**
+ * How long the clean-up keeps each, as the page showed it.
+ *
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "RetentionKept".
+ */
+export interface RetentionKept {
+alert_days: number
+archive_days: number
+baseline_days: number
+event_days: number
+flow_days: number
+report_days: number
+rollup_days: number
+}
+/**
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "RetentionRun".
+ */
+export interface RetentionRun {
+expect?: (RetentionKept | null)
 }
 /**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
@@ -3524,6 +3622,7 @@ api_secret: string
 clear_write_key?: boolean
 console_url: (string | null)
 data_choice?: (("keep" | "clear") | null)
+data_choice_target?: (string | null)
 deployment_type: DeploymentType
 events_timeout_seconds?: (number | null)
 org_id: string
@@ -3671,6 +3770,7 @@ key_algorithm: ("ecdsa-p256" | "rsa-2048")
 key_file: string
 min_version: ("TLSv1.2" | "TLSv1.3")
 mode: ("self_signed" | "provided")
+pending_requests?: number
 restart_required: boolean
 revision: number
 validity_days: number
@@ -3771,10 +3871,25 @@ predicted: PredictedBlock
 request: FlowRequest
 }
 /**
+ * Who made the request behind an event, as far as the PCE says. A refused one names nobody (created_by is the
+ * system): the address it came from, and the key or the user name it was tried with, are all there is to find its
+ * maker by (.135, 2026-12-25: 432 refused calls a day, and an alert that said only how many).
+ *
+ * This interface was referenced by `ContractRoot`'s JSON-Schema
+ * via the `definition` "Caller".
+ */
+export interface Caller {
+account?: (string | null)
+address?: (string | null)
+api_key?: (string | null)
+call?: (string | null)
+}
+/**
  * This interface was referenced by `ContractRoot`'s JSON-Schema
  * via the `definition` "EventRow".
  */
 export interface EventRow {
+caller?: Caller1
 created_by_href: (string | null)
 created_by_kind: (string | null)
 created_by_name: (string | null)
@@ -3788,6 +3903,17 @@ severity: (string | null)
 status: (string | null)
 tamper_classification: (string | null)
 timestamp: string
+}
+/**
+ * Who made the request behind an event, as far as the PCE says. A refused one names nobody (created_by is the
+ * system): the address it came from, and the key or the user name it was tried with, are all there is to find its
+ * maker by (.135, 2026-12-25: 432 refused calls a day, and an alert that said only how many).
+ */
+export interface Caller1 {
+account?: (string | null)
+address?: (string | null)
+api_key?: (string | null)
+call?: (string | null)
 }
 /**
  * The ranking's peer-precedent column (services/workbench_peer.py).
@@ -3824,6 +3950,9 @@ view: SegmentView
  * via the `definition` "WorkbenchResult".
  */
 export interface WorkbenchResult {
+names?: {
+[k: string]: string
+}
 peer?: (PeerPrecedent | null)
 pulled: (PullInfo | null)
 result: SegmentResult
@@ -3863,7 +3992,7 @@ export interface Requests {
   "custom_reports.add_section": CustomSectionAdd;
   "custom_reports.delete": undefined;
   "custom_reports.list": undefined;
-  "custom_reports.remove_section": Empty;
+  "custom_reports.remove_section": SectionRemove;
   "custom_reports.rename": CustomRename;
   "custom_reports.section_request": undefined;
   "fleet.history": undefined;
@@ -3928,7 +4057,7 @@ export interface Requests {
   "system.collection.clear": ClearRequest;
   "system.collection.data": undefined;
   "system.collection.get": undefined;
-  "system.collection.retention_run": Empty;
+  "system.collection.retention_run": RetentionRun;
   "system.collection.status": undefined;
   "system.collection.update": CollectionUpdate;
   "system.display.get": undefined;

@@ -1,0 +1,11 @@
+/* The investigation page: what its own look needs beyond base.css. */
+
+/* an answer to conditions changed since, still shown while the new one comes: marked as such */
+[data-role=wb-result][data-stale] > :not([data-role=wb-stale]) { opacity: 0.55; }
+
+/* a finger: the host page and quarantine buttons of a row are always there, each a finger wide, with room between them —
+   side by side at 28 px with no gap, one was pressed for the other */
+@media (pointer: coarse) {
+  .wb-dim-item { grid-template-columns: minmax(0, 1fr) var(--ctl-h) var(--ctl-h); column-gap: var(--space-4); }
+  .wb-dim-item > .wb-dim-host { opacity: 1; min-height: var(--ctl-h); display: inline-flex; align-items: center; justify-content: center; }
+}

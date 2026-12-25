@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from illumio_ops.domain.alert_devices import Device
 from illumio_ops.domain.alerting import (
+    ChannelFact,
     DetectionFact,
     EndFact,
     EventFact,
@@ -13,6 +14,7 @@ from illumio_ops.domain.alerting import (
     JobFact,
     ProbeFact,
     RuleState,
+    SiemFact,
     SourceFact,
     SystemFacts,
     evaluate_bandwidth_rule,
@@ -426,3 +428,65 @@ def test_an_event_about_several_hosts_names_them_all():
     e = replace(ev(1, host=None, event_type="system_task.agent_offline_check"), hosts=(w + "ftp", w + "game"))
     [t] = evaluate_event_rule(event_rule(event_types=("system_task.agent_offline_check",)), [e], 0, now=NOW)
     assert t.devices == (Device(w + "ftp", "subject"), Device(w + "game", "subject"))
+
+
+# ── how a reported state stands now ──
+
+def _pce(failing=0, since=NOW):
+    return ProbeFact(NOW, ("noop",) if failing else (), consecutive=failing, since=since)
+
+
+def test_how_each_state_stands():
+    from illumio_ops.domain.alerting import system_state
+    late = NOW + timedelta(minutes=16)
+
+    def stands(subject, now=NOW, **kw):
+        return system_state(subject, facts(**kw), now=now)
+    assert stands("pce_health") == "unknown"                                   # no fresh check
+    assert stands("pce_health", probe=_pce(3)) == "on"
+    hourly = {"probe": _pce(), "sources": (SourceFact("inventory", 1, "x", None),)}  # not waited for
+    assert stands("pce_health", **hourly) == "unknown"                         # one good check is not the end of it
+    assert stands("pce_health", now=NOW + timedelta(minutes=5), **hourly) == "over"
+    behind = {"probe": _pce(), "sources": (SourceFact("events", 2, "x", None),)}
+    assert stands("pce_health", now=NOW + timedelta(minutes=5), **behind) == "unknown"
+    assert stands("pce_health", now=late, **behind) == "over"
+    assert stands("collection_failing:events", sources=(SourceFact("events", 1, "x", None),)) == "on"
+    assert stands("collection_failing:events", sources=(SourceFact("events", 0, None, None),)) == "over"
+    assert stands("collection_failing:traffic", sources=()) == "gone"          # the mode does not collect it any more
+    assert stands("job_failing:a", jobs=(JobFact("a", 1, "x"),)) == "on" and stands("job_failing:a", jobs=(JobFact("a", 0, None),)) == "over"
+    assert stands("job_failing:a:stuck", jobs=(JobFact("a", 0, None, 200),)) == "on"
+    assert stands("job_failing:a:stuck", jobs=(JobFact("a", 1, "x", 0),)) == "over"
+    assert [stands("disk_low", disk_free_bytes=n, disk_warn_bytes=100) for n in (99, 105, 111)] == ["on", "on", "over"]
+    siem = SiemFact("d1", "soc", pending=5, warn=10, dlq_full=False, failing=False, error=None)
+    assert stands("siem_backlog:d1", siem=(siem,)) == "over" and stands("siem_backlog:d2", siem=(siem,)) == "gone"
+    assert stands("siem_backlog:d1", siem=(replace(siem, failing=True),)) == "on"
+    line = (ChannelFact("line", 3, "x", None),)
+    assert stands("channel_failing:line", channels=line, channels_on=("line",)) == "on"
+    assert stands("channel_failing:line", channels_on=("line",)) == "over" and stands("channel_failing:line") == "gone"
+
+
+def test_a_pce_that_does_not_answer_is_said_once_not_for_each_collection():
+    failing = (SourceFact("traffic", 5, "refused", NOW),)
+    rule = system_rule(SystemCheck.COLLECTION_FAILING)
+    down = facts(probe=_pce(5), sources=failing, pce_told=True)
+    assert not evaluate_system(rule, down, now=NOW)
+    # no rule reports the PCE, or it only records, or its alert has not come yet: somebody has to be told
+    assert evaluate_system(rule, replace(down, pce_told=False), now=NOW)
+
+
+def test_what_is_missing_after_an_outage():
+    from illumio_ops.domain.alerting import recovery
+    hour = timedelta(hours=1)
+
+    def whole(subject="pce_health", sources=("events", "traffic"), read=NOW + hour, **gap):
+        g = {"id": 1, "source": "traffic", "kind": "failed", "start": NOW - hour, "end": NOW} | gap
+        f = facts(probe=_pce(), sources=tuple(SourceFact(s, 0, None, read) for s in sources), missing=(GapFact(**g),))
+        return recovery(subject, f, began=NOW - hour, now=NOW + hour).whole
+    assert whole() is False and whole(kind="truncated") is False  # a read cut at the PCE's limit is not all of it either
+    assert whole(start=NOW - 9 * hour, end=NOW - 5 * hour) is True  # another time's
+    # no gap on record, but not read since the PCE was back (or never): not known, and nothing is claimed
+    assert whole(start=NOW - 9 * hour, end=NOW - 5 * hour, read=NOW - 2 * hour) is None
+    assert whole(start=NOW - 9 * hour, end=NOW - 5 * hour, read=None) is None and whole(read=None) is False
+    assert whole(source="events", subject="collection_failing:traffic") is True
+    assert whole(sources=("events",)) is True                      # this mode does not collect traffic
+    assert whole(subject="disk_low") is None and whole(subject="collection_failing:inventory") is None

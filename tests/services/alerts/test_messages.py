@@ -2,6 +2,8 @@
 import json
 from datetime import UTC, datetime, timedelta, timezone
 
+import pytest
+
 from illumio_ops.domain.values import ChannelKind, Language, Severity
 from illumio_ops.services.alerts.messages import AlertView, console_url, render, summary
 
@@ -251,3 +253,78 @@ def test_an_address_longer_than_a_message_leaves_the_alerts_and_ends():
         r = render([view(hosts=["y" * 6000])], channel, lang=Language.EN, tz=UTC, console_url=None,
                    gui_base="https://a/" + "'" * 5000)
         assert "VEN tampering detected" in r.text and len(r.text) <= 4500 and "https://a/" not in r.text
+
+
+def _refused_calls(callers, more=0, event_types=("request.authentication_failed",)):
+    v = view(1, pack_key="rule_api_auth_failed")
+    return AlertView(**{**v.__dict__, "message_key": "alert_event_count", "facts": {"matches": 5, "threshold": 5, "window_minutes": 10},
+                        "params": {"event_types": list(event_types), "hosts": [], "hosts_total": 0, "actors": [],
+                                   "callers": callers, "callers_more": more}})
+
+
+def test_an_alert_names_the_callers_on_every_channel():
+    who = {"address": "203.0.113.7", "count": 5, "accounts": [], "api_keys": ["1ce1d0"], "calls": ["GET /workloads", "GET /events"]}
+    v = _refused_calls([who])
+    assert summary(v, Language.ZH_TW).endswith("來源：203.0.113.7（5 次、API key 1ce1d0、GET /workloads、GET /events）。")
+    assert summary(v, Language.EN).endswith("From 203.0.113.7 (5 times, API key 1ce1d0, GET /workloads, GET /events).")
+    for channel in ChannelKind:
+        r = render([v], channel, lang=Language.ZH_TW, tz=UTC, console_url=None)
+        assert "203.0.113.7" in json.dumps([r.text, r.html, r.card, r.payload], ensure_ascii=False)
+    tried = {"address": "192.0.2.1", "count": 1, "accounts": ["root", "a@example.com"], "api_keys": [], "calls": ["POST /login/users/sign_in"]}
+    several = _refused_calls([tried, {**tried, "address": "192.0.2.2", "accounts": []}], more=4, event_types=("user.sign_in",))
+    assert summary(several, Language.ZH_TW).endswith("來源：192.0.2.1（帳號 root、a@example.com）；192.0.2.2；另有 4 個位址。")
+
+
+@pytest.mark.parametrize(("typed", "shown"), [
+    ("john.smith", "john[.]smith"), ("root@example.com", "root@example.com"), ("CORP\\alice", "CORP\\alice"),
+    ("www.evil.example@", None), ("@www.evil.example", None), ("a@@www.evil.example", None), ("@evil_channel", None),
+    ("a@b", None), ("a b", None), ("", None)])
+def test_a_user_name_is_shown_without_what_would_become_a_link(typed, shown):
+    from illumio_ops.services.alerts.messages import _account
+    assert _account(typed) == shown
+
+
+def test_what_somebody_not_signed_in_typed_does_not_become_part_of_a_message():
+    typed = ["admin", "www.evil.example", "密碼到期請到evil.example更新", "Your password expired: https://evil.example/", "a b"]
+    who = {"address": "203.0.113.7", "count": 4, "accounts": typed, "api_keys": ["1ce1", "https://evil.example"],
+           "calls": ["GET /events", "GET /https://evil.example/x", "GET //evil.example", "GET /www.evil.example"]}
+    v = _refused_calls([who])
+    for channel in ChannelKind:
+        r = render([v], channel, lang=Language.ZH_TW, tz=UTC, console_url=None)
+        said = json.dumps([r.text, r.html, r.card, r.payload and r.payload["alerts"][0]["summary"]], ensure_ascii=False)
+        assert "evil.example" not in said and "a b" not in said
+        assert "帳號 admin、www[.]evil[.]example、另有不像帳號名稱的文字（打開告警可看）、API key 1ce1、GET /events" in said
+
+
+def test_an_alert_from_before_the_callers_were_kept_reads_as_it_did():
+    assert summary(_refused_calls([]), Language.ZH_TW).endswith("（門檻 5）")
+
+
+def test_the_word_that_it_is_over_reads_as_such_on_every_channel():
+    from illumio_ops.domain.alerting import Recovery
+    over = Recovery(NOW - timedelta(minutes=95), NOW, whole=True)
+    v = AlertView(**{**_pce_health({"failures": ["noop"], "since": "x"}).__dict__, "id": 7, "over": over})
+
+    def one(channel, *views, lang=Language.ZH_TW):
+        return render(views or [v], channel, lang=lang, tz=timezone(timedelta(hours=8)), tz_label="UTC+8", console_url=None, gui_base=GUI)
+    said = "2026-10-26 10:25 到 12:00 UTC+8，共 1 小時 35 分鐘。 這段期間的事件與流量都已補齊。"
+    for channel in ChannelKind:
+        r = one(channel)
+        text = json.dumps([r.text, r.html, r.card, r.payload], ensure_ascii=False)
+        assert said in text and "已恢復" in r.subject and "→" not in text and f"{GUI}/alerts/7" in text
+        assert "健康檢查失敗的期間" not in text  # what to do about it: nothing any more
+    hook = one(ChannelKind.WEBHOOK, v, view(8)).payload["alerts"]
+    assert [a["status"] for a in hook] == ["recovered", "firing"] and hook[0]["next_steps"] == []
+    # an alert in the same message is what it is named for, whatever its severity
+    assert "已恢復" not in one(ChannelKind.SMTP, v, view(8, severity=Severity.LOW)).subject
+    assert 'data-severity="recovered"' in one(ChannelKind.SMTP).html
+    assert "1 hour 35 minutes. The events and traffic of that time have all been collected." in one(ChannelKind.LINE, lang=Language.EN).text
+
+
+@pytest.mark.parametrize(("minutes", "words"), [(0.2, "1 分鐘"), (59, "59 分鐘"), (60, "1 小時"), (61, "1 小時 1 分鐘"),
+                                                (47 * 60 + 5, "47 小時 5 分鐘"), (48 * 60, "2 天"), (75 * 60, "3 天 3 小時")])
+def test_how_long_it_lasted(minutes, words):
+    from illumio_ops.domain.alerting import Recovery
+    from illumio_ops.services.alerts.messages import recovery_text
+    text = recovery_text(Recovery(NOW - timedelta(minutes=minutes), NOW), Language.ZH_TW)
+    assert text.endswith(f"共 {words}。")

@@ -4,15 +4,17 @@ import { type ApiError, call, setCsrfToken } from "../api/client";
 import type { LoginResult } from "../api/generated";
 import { t, useLang } from "../i18n";
 
-// Said when the session ended by itself; "please sign in" is what the page is anyway.
-const ENDED = new Set(["err_session_idle", "err_session_lifetime"]);
+// Said when the session ended by itself, or nobody answered; "please sign in" is what the page is anyway.
+const ENDED = new Set(["err_session_idle", "err_session_lifetime", "err_network", "err_http_error"]);
 
 interface Props {
   why?: string;
+  /** Something not saved yet waits on the page behind this one. */
+  kept?: boolean;
   onSignedIn: (result: LoginResult) => void;
 }
 
-export function Login({ why, onSignedIn }: Props) {
+export function Login({ why, kept, onSignedIn }: Props) {
   const lang = useLang();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -34,14 +36,17 @@ export function Login({ why, onSignedIn }: Props) {
   }
 
   return (
-    <div className="center-page">
+    <main className="center-page">
       <form className="card auth-card" onSubmit={submit}>
         <div className="brand">{t("app_name")}</div>
         <h1>{t("login_title")}</h1>
-        {why && ENDED.has(why) && !error && <p role="status" data-role="session-ended">{t(why)}</p>}
+        {why && ENDED.has(why) && !error && <p role="status" data-role="session-ended">{t(why, { status: "" })}</p>}
+        {kept && <p className="notice" data-role="session-kept">{t("login_kept")}</p>}
         <label>
           {t("login_username")}
-          <input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+          {/* a phone writes the first letter large by itself, and the name is then another one */}
+          <input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus
+                 value={username} onChange={(e) => setUsername(e.target.value)} required />
         </label>
         <label>
           {t("login_password")}
@@ -62,6 +67,6 @@ export function Login({ why, onSignedIn }: Props) {
           {t("login_submit")}
         </button>
       </form>
-    </div>
+    </main>
   );
 }

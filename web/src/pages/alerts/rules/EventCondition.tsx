@@ -1,8 +1,9 @@
-import { type ReactElement, useEffect, useMemo, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useState } from "react";
 
 import { call } from "../../../api/client";
 import type { CatalogEventView, EventCatalog, EventRule, RuleListItem } from "../../../api/generated";
 import { t } from "../../../i18n";
+import { focusSoon } from "../../../shell/focus";
 import { isPattern, owners, readSeverity, readStatus, resourceOf, showSeverity, showStatus, splitTypes,
   verbOf, writeSeverity, writeStatus, type Picks, type SeverityPick, type StatusPick } from "./model";
 
@@ -56,7 +57,23 @@ function valueSummary(picks: Picks<SeverityPick> | Picks<StatusPick>, labels: Re
   return picks.values.map((value) => labels[value]).join(t("rule_condition_separator"));
 }
 
-export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, items, onOpenOwner, onInvalid }: {
+/** The match lines as the rule takes them, and the lines it could not: one without "=" or a name, or a second for a
+ * name already given (the rule holds one pattern per field). */
+export function parseMatchFields(text: string): { fields: Record<string, string>; bad: string[] } {
+  const fields: Record<string, string> = {};
+  const bad: string[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const at = line.indexOf("=");
+    const path = at > 0 ? line.slice(0, at).trim() : "";
+    if (!path || path in fields) { bad.push(line); continue; }
+    fields[path] = line.slice(at + 1).trim();
+  }
+  return { fields, bad };
+}
+
+export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, items, onOpenOwner, onProblem }: {
   rule: EventRule;
   set: (patch: Partial<EventRule>) => void;
   fieldError: (name: string) => ReactElement | null;
@@ -64,9 +81,17 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   forceOpen?: boolean;
   items: RuleListItem[];
   onOpenOwner: (id: string) => void;
-  onInvalid: (error: string | null) => void;
+  /** what is wrong with what is typed here (source: which part), null when it is right again */
+  onProblem: (source: string, problem: string | null) => void;
 }) {
   const [catalog, setCatalog] = useState<EventCatalog>(emptyCatalog);
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [badMatch, setBadMatch] = useState<string[]>([]);
+  useEffect(() => { setBadMatch([]); }, [fieldsSeq]);
+  useEffect(() => {
+    onProblem("match_fields", badMatch.length ? "match_fields" : null);
+    return () => onProblem("match_fields", null);
+  }, [badMatch, onProblem]);
   const [category, setCategory] = useState("*");
   const [query, setQuery] = useState("");
   const [verb, setVerb] = useState("all");
@@ -74,9 +99,17 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   const [mobile, setMobile] = useState(false);
   const [emptySeverity, setEmptySeverity] = useState(false);
   useEffect(() => { setEmptySeverity(false); }, [fieldsSeq]);  // a template or a reload filled the form anew
+  const loadCatalog = useCallback((live: () => boolean) => {
+    setCatalogFailed(false);
+    void call("alert_rules.event_catalog").then((env) => {
+      if (!live()) return;
+      if (env.ok && env.data) setCatalog(env.data);
+      else setCatalogFailed(true);  // not "no event matches": the list was not read
+    });
+  }, []);
   useEffect(() => {
     let active = true;
-    void call("alert_rules.event_catalog").then((env) => { if (active && env.ok && env.data) setCatalog(env.data); });
+    loadCatalog(() => active);
     const media = window.matchMedia("(max-width: 720px)");
     const update = () => setMobile(media.matches);
     update();
@@ -94,8 +127,8 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   const q = query.trim().toLocaleLowerCase();
   const visible = events.filter((event) => {
     const textMatches = !q || `${event.event_type} ${t(event.description_key)} ${t(event.category.label_key)}`.toLocaleLowerCase().includes(q);
-    const categoryMatches = q !== "" || category === "*" || category === "@selected"
-      ? true : event.category.id === category;
+    // a search looks in the category picked, as the rail still shows it picked
+    const categoryMatches = category === "*" || category === "@selected" ? true : event.category.id === category;
     const selectedMatches = category !== "@selected" || rule.event_types.includes(event.event_type);
     const verbMatches = verb === "all" || verbOf(event.event_type) === verb;
     const hasOwner = Boolean(ownerMap.get(event.event_type)?.length);
@@ -139,9 +172,9 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
   // The form holds the save back: the rule itself still has the last severity that was ticked, and was saved with it.
   const refused = emptySeverity && severityVisible;
   useEffect(() => {
-    onInvalid(refused ? "event_severity_empty" : null);
-    return () => onInvalid(null);
-  }, [refused, onInvalid]);
+    onProblem("event_severity", refused ? "event_severity_empty" : null);
+    return () => onProblem("event_severity", null);
+  }, [refused, onProblem]);
   const statusVisible = showStatus(scopeAll, picked, rule.status);
   const matchFieldsText = Object.entries(rule.match_fields ?? {}).map(([path, pattern]) => `${path}=${pattern}`).join("\n");
   const hasMore = split.other.some((entry) => entry.trim() !== "") || Object.keys(rule.match_fields ?? {}).length > 0 || Boolean(forceOpen);
@@ -194,6 +227,9 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
           </fieldset>
           <label className="check"><input type="checkbox" name="hide_owned" checked={hideOwned} onChange={(event) => setHideOwned(event.target.checked)} />{t("rule_event_hide_owned")}</label>
         </div>
+        {/* some 300 boxes stand between here and the rest of the form: a keyboard's way past them */}
+        <button type="button" className="rule-skip" data-role="skip-events"
+                onClick={() => focusSoon("[data-role=event-after]")}>{t("rule_event_skip_list")}</button>
         <div className="event-picker-list">
           {[...groups].map(([resource, group]) => <div className="event-picker-group" key={resource}>
             {group.length >= 2 && <div className="event-picker-group-head"><strong><code>{resource}</code> · {t("rule_event_group_count", { n: String(group.length) })}</strong>
@@ -215,12 +251,16 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
               </div>;
             })}
           </div>)}
-          {visible.length === 0 && <p className="event-picker-empty">{t("rule_event_no_matches")}</p>}
+          {catalogFailed ? <p className="notice" data-role="event-catalog-failed">{t("rule_event_catalog_unread")}{" "}
+            <button type="button" className="btn-text" onClick={() => loadCatalog(() => true)}>{t("btn_try_again")}</button></p>
+            : visible.length === 0 && <p className="event-picker-empty">{t("rule_event_no_matches")}
+              {q && category !== "*" && <> <button type="button" className="btn-text" data-role="event-search-all"
+                onClick={() => setCategory("*")}>{t("rule_event_search_all")}</button></>}</p>}
         </div>
       </div>
     </div>}
 
-    <div className="event-filter-row">
+    <div className="event-filter-row" data-role="event-after" tabIndex={-1}>
       {severityVisible ? <fieldset><legend>{t("rule_event_severity")}</legend>{severity.kind === "raw"
         ? <input name="event_severity" aria-label={t("rule_event_severity")} value={rule.event_severity} onChange={(event) => set({ event_severity: event.target.value })} />
         : SEVERITIES.map((value) => <label className="check" key={value}><input type="checkbox" name={`event_severity_${value}`}
@@ -248,13 +288,16 @@ export function EventCondition({ rule, set, fieldError, fieldsSeq, forceOpen, it
           <span className="hint">{t("rule_event_types_hint")}</span>{fieldError("event_types")}</label>}
         <label>{t("rule_match_fields_label")}
           <textarea key={fieldsSeq} name="match_fields" rows={3} defaultValue={matchFieldsText}
-            placeholder={t("rule_event_match_fields_placeholder")}
+            placeholder={t("rule_event_match_fields_placeholder")} aria-invalid={badMatch.length > 0 || undefined}
+            aria-describedby={badMatch.length ? "match-fields-bad" : undefined}
             onBlur={(event) => {
-              const parsed: Record<string, string> = {};
-              for (const line of event.target.value.split("\n")) { const at = line.indexOf("="); if (at > 0) parsed[line.slice(0, at).trim()] = line.slice(at + 1).trim(); }
-              set({ match_fields: parsed });
+              const { fields, bad } = parseMatchFields(event.target.value);
+              setBadMatch(bad);
+              if (!bad.length) set({ match_fields: fields });
             }} />
-          <span className="hint">{t("rule_match_fields_hint")}</span>{fieldError("match_fields")}</label>
+          <span className="hint">{t("rule_match_fields_hint")}</span>{fieldError("match_fields")}
+          {badMatch.length > 0 && <span className="field-error" id="match-fields-bad" role="alert" data-role="match-fields-bad">
+            {t("rule_match_fields_bad", { lines: badMatch.join(t("list_separator")) })}</span>}</label>
       </div>
     </details>
   </div>;

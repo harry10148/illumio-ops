@@ -15,8 +15,10 @@ from pydantic import BaseModel, ConfigDict
 from illumio_ops.domain.detectors import Precursor
 from illumio_ops.domain.events import (
     PRECURSOR_EVENT_TYPES,
+    Caller,
     EventHosts,
     EventShapeError,
+    event_caller,
     event_hosts,
     normalize_event,
     precursor_of,
@@ -55,6 +57,7 @@ class EventRow(BaseModel):
     tamper_classification: str | None
     raw: dict[str, Any]
     origin: str  # ingest | backfill | pce
+    caller: Caller = Caller()  # who made the request behind it, as far as the PCE says
 
 
 class EventQuery(BaseModel):
@@ -95,11 +98,7 @@ def query_events(ctx: AppContext, *, start: datetime, end: datetime, event_types
             "SELECT href, event_type, severity, status, timestamp, created_by_kind, created_by_name, created_by_href, "
             f"tamper_classification, raw_json, origin FROM events e WHERE {' AND '.join(clauses)} "
             "ORDER BY e.timestamp DESC, e.id DESC LIMIT ?", [*params, limit + 1]).fetchall()
-        rows = [EventRow(href=r["href"], event_type=r["event_type"], severity=r["severity"], status=r["status"],
-                         timestamp=datetime.fromisoformat(r["timestamp"]), created_by_kind=r["created_by_kind"],
-                         created_by_name=r["created_by_name"], created_by_href=r["created_by_href"],
-                         tamper_classification=r["tamper_classification"], raw=json.loads(r["raw_json"]),
-                         origin=r["origin"]) for r in db_rows]
+        rows = [_event_row(r) for r in db_rows]
         from_store = bool(rows)
         known = {r.href for r in rows}
         filled: list[tuple[datetime, datetime]] = []
@@ -130,7 +129,8 @@ def query_events(ctx: AppContext, *, start: datetime, end: datetime, event_types
                     row = EventRow(href=rec.href, event_type=rec.event_type, severity=rec.severity,
                                    status=rec.status, timestamp=rec.timestamp, created_by_kind=rec.created_by_kind,
                                    created_by_name=rec.created_by_name, created_by_href=rec.created_by_href,
-                                   tamper_classification=rec.tamper_classification, raw=dict(raw), origin="pce")
+                                   tamper_classification=rec.tamper_classification, raw=dict(raw), origin="pce",
+                                   caller=event_caller(raw))
                     if row.href not in known and _matches(row, event_types, ven_hrefs):
                         known.add(row.href)
                         rows.append(row)
@@ -151,11 +151,12 @@ class EventAggregate(BaseModel):
 
 
 def _event_row(r: Any) -> EventRow:
+    raw = json.loads(r["raw_json"])
     return EventRow(href=r["href"], event_type=r["event_type"], severity=r["severity"], status=r["status"],
                     timestamp=datetime.fromisoformat(r["timestamp"]), created_by_kind=r["created_by_kind"],
                     created_by_name=r["created_by_name"], created_by_href=r["created_by_href"],
-                    tamper_classification=r["tamper_classification"], raw=json.loads(r["raw_json"]),
-                    origin=r["origin"])
+                    tamper_classification=r["tamper_classification"], raw=raw,
+                    origin=r["origin"], caller=event_caller(raw))
 
 
 def _segment_read(ctx: AppContext, seg: EventSegment, at: datetime,

@@ -105,7 +105,7 @@ def _rate(w: SiemSends) -> float | None:
     return round(w.sent * 100 / tried, 1) if tried else None
 
 
-def siem_status(ctx: AppContext, *, now: datetime | None = None) -> SiemStatusView:
+def siem_status(ctx: AppContext, *, now: datetime | None = None, count_pending: bool = True) -> SiemStatusView:
     s = ctx.settings.current()
     light = s.collection.mode is CollectionMode.LIGHTWEIGHT
     full = not light and baseline_full(ctx)
@@ -125,7 +125,7 @@ def siem_status(ctx: AppContext, *, now: datetime | None = None) -> SiemStatusVi
             cur = cursors.get((d.id, source))
             if cur is not None and sources.SOURCES[source].pce_bound and (cur.pce_url, cur.org_id) != (pce.url, pce.org_id):
                 cur = None  # another PCE's: starts over on the next tick
-            pending = sources.pending(ctx, source, cur.last_id, d) if cur is not None and on else None
+            pending = sources.pending(ctx, source, cur.last_id, d) if count_pending and cur is not None and on else None
             rows.append(SiemSourceStatus(
                 source=source,  # type: ignore[arg-type]  # one of SourceName by sources.CURSOR_SOURCES
                 state=_state(source, cur, pending, on=on, light=light, full=full,

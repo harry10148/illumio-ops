@@ -103,3 +103,51 @@ def test_the_missed_heartbeats_check_names_its_ven_under_notifications():
     raw["notifications"].append({"info": {"ven": {"href": "/orgs/1/vens/9a", "hostname": "d-api"}}})
     raw["notifications"].append({"info": {"src_ip": "10.0.0.1"}})
     assert event_hosts(raw).hostnames == {"d-web2", "d-api"} and len(event_hosts(raw).entities) == 2
+
+
+def _refused(address="203.0.113.7", key="1ce1d0c07585ed8c", path="/api/v2/orgs/1/workloads", method="GET"):
+    """A refused API call as the PCE sends it (NFR, 2026-12-18): created_by the system, no action."""
+    info = {"api_endpoint": path, "api_method": method, "src_ip": address}
+    return {"event_type": "request.authentication_failed", "status": "failure", "created_by": {"system": {}}, "action": None,
+            "notifications": [{"notification_type": "request.authentication_failed",
+                               "info": info | ({"api_key_id": key} if key else {})}], "resource_changes": []}
+
+
+def test_who_made_the_request_behind_an_event():
+    from illumio_ops.domain.events import Caller, event_caller
+    assert event_caller(_refused()) == Caller("203.0.113.7", None, "1ce1d0c07585ed8c", "GET /workloads")
+    assert event_caller(_refused(key=None, path="/api/v2/users/login")).call == "GET /users/login"
+    # a sign-in that failed: the name as it was typed (lab, 2026-12)
+    sign_in = {"created_by": {"system": {}}, "action": {"api_endpoint": "/login/users/sign_in", "api_method": "POST", "src_ip": "192.0.2.9"},
+               "notifications": [{"notification_type": "user.login_failed",
+                                  "info": {"associated_user": {"supplied_username": "root@example.com"}}}]}
+    assert event_caller(sign_in) == Caller("192.0.2.9", "root@example.com", None, "POST /login/users/sign_in")
+    # a change through the API: the key is under action.info
+    change = {"action": {"info": {"api_key_id": "15ef"}, "api_endpoint": "/api/v2/orgs/1/labels", "api_method": "POST", "src_ip": "192.0.2.3"}}
+    assert event_caller(change) == Caller("192.0.2.3", None, "15ef", "POST /labels")
+    # the PCE's own work has no address of its own to give, and the notification may have the caller's
+    own = {"action": {"src_ip": "FILTERED"}, "notifications": [{"info": {"src_ip": "192.0.2.4"}}]}
+    assert event_caller(own).address == "192.0.2.4" and event_caller({"action": {"src_ip": "FILTERED"}}) == Caller()
+    zoned = {"action": {"src_ip": "fe80::1%call this\nnumber"}}
+    assert event_caller(zoned).address == "fe80::1"
+    for odd in ({}, {"action": "x", "notifications": "y"}, {"notifications": [None, {"info": 3}, {"info": {"src_ip": "evil.example"}}]}):
+        assert event_caller(odd) == Caller()
+
+
+def test_what_a_caller_typed_is_one_short_line_of_text():
+    from illumio_ops.domain.events import event_caller
+    typed = "a\nCall +886 now\u202e\x07 " + "x" * 200
+    raw = {"notifications": [{"info": {"associated_user": {"supplied_username": typed}}}]}
+    said = event_caller(raw).account
+    assert said.startswith("a Call +886 now xxx") and said.isprintable() and len(said) == 80 and said.endswith("…")
+
+
+def test_callers_are_named_by_address_the_busiest_first():
+    from illumio_ops.domain.events import callers_of, event_caller
+    calls = [_refused("203.0.113.7", path=f"/api/v2/orgs/1/{p}") for p in ("events", "workloads", "workloads")]
+    calls += [_refused(f"192.0.2.{i}", key=None) for i in range(1, 5)]
+    named, more = callers_of(event_caller(c) for c in calls)
+    assert [c["address"] for c in named] == ["203.0.113.7", "192.0.2.1", "192.0.2.2"] and more == 2
+    assert named[0] == {"address": "203.0.113.7", "count": 3, "accounts": [], "api_keys": ["1ce1d0c07585ed8c"],
+                        "calls": ["GET /workloads", "GET /events"]}
+    assert callers_of([event_caller({})]) == ([], 0)

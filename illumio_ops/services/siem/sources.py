@@ -8,7 +8,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -205,11 +205,23 @@ def _alerts(ctx: AppContext, s: Settings, after: int, limit: int, dest: SiemDest
     fqdn = _pce_fqdn(s)
     out = []
     for r, v in zip(rows, views, strict=True):
-        text = " ".join([summary(v, lang, display_zone(s.display)), *caveats(v, lang)])
         p = v.params
+        if dest.mask_pii and p.get("callers"):
+            # An administrator's address is taken out of the events too (siem.mask). Left out before the sentence is
+            # written, not looked for in it: a name somebody typed as "a" would blank every a of it.
+            p = {k: x for k, x in p.items() if k not in ("callers", "callers_more")}
+            v = replace(v, params=p)
+        text = " ".join([summary(v, lang, display_zone(s.display)), *caveats(v, lang)])
         subject = str(p.get("account") or v.subject_key)
         user = _one(p.get("user") or p.get("actors")) or (subject if p.get("detector") and is_person(subject) else None)
         hosts = _ends(ends[v.id], names, subject=subject, target=_one(p.get("target")))
+        callers = [c for c in p.get("callers") or [] if c.get("address")]
+        if callers and hosts.src is None:  # an event alert about no host: where its requests came from
+            if len(callers) == 1 and not p.get("callers_more"):
+                hosts = replace(hosts, src=Endpoint(ip=str(callers[0]["address"])))
+            else:
+                hosts = replace(hosts, facts={"source_ips": [c["address"] for c in callers],
+                                              "source_count": len(callers) + int(p.get("callers_more") or 0)})
         facts: dict[str, Any] = {"rule_id": r["rule_id"], "rule_key": r["pack_key"], "subject": v.subject_key,
                                  "late": v.late, **dict(v.facts), **_said(p), **hosts.facts}
         if dest.mask_pii:

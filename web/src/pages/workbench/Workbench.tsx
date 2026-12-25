@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
@@ -6,11 +6,16 @@ import type {
   AggRow, DimensionTop, EventRow, FlowRow, PeerPrecedent, PullInfo, SegmentDimension, SegmentMetric, SegmentResult, WorkbenchMeta,
 } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
+import { EventCaller } from "../../components/EventCaller";
 import { HostLink } from "../../components/HostLink";
 import { Disclosure, Purpose, Reason, TabPanel, Tabs } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { decisionWord, portWord, serviceWord } from "../../terms";
+import { announce } from "../../shell/announce";
 import { useSearchParamsHere } from "../../shell/here";
+import { useLatest } from "../../shell/requests";
+import { zoneName } from "../../time";
+import "./workbench.css";
 import { registerNav } from "../../shell/nav";
 import { QuarantineDialog, type QuarantineHost } from "../quarantine/QuarantineDialog";
 import { Predicted } from "./Predicted";
@@ -126,6 +131,7 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine, m
 }) {
   const [top, setTop] = useState<DimensionTop | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [tries, setTries] = useState(0);
   const body = useMemo(() => JSON.stringify(req), [req]);
 
   useEffect(() => {
@@ -141,7 +147,7 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine, m
       else setError(env.error);
     });
     return () => { live = false; left.abort(); };
-  }, [open, body, dim.dimension, dim.labelKey]);
+  }, [open, body, dim.dimension, dim.labelKey, tries]);
 
   const name = t(DIM_KEYS[dim.dimension] ?? dim.dimension);
   const title = dim.labelKey ? `${name}：${dim.labelKey}` : name;
@@ -151,7 +157,8 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine, m
       {open && (
         <div className="wb-dim-body">
           {error && (mainError && t(mainError.message_key, mainError.params) === t(error.message_key, error.params) ? <p className="muted" data-role="wb-dim-unread">{t("wb_dim_unread")}</p>
-            : <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>)}
+            : <p className="form-error" role="alert">{t(error.message_key, error.params)}{" "}
+                <button type="button" className="btn-quiet" data-role="wb-dim-retry" onClick={() => setTries((n) => n + 1)}>{t("btn_try_again")}</button></p>)}
           {!top && !error && <p className="muted">{t("loading")}</p>}
           {top && top.rows.length === 0 && <p className="muted">{t("wb_dim_none")}</p>}
           {top && top.rows.map((row) => {
@@ -169,11 +176,12 @@ function DimensionBox({ req, dim, open, onToggle, onPick, names, onQuarantine, m
                 </button>
                 {HOST_DIMS.has(dim.dimension) && HOST_KEY.test(key) && (
                   <Link className="wb-dim-host" to={`/hosts?${new URLSearchParams({ key }).toString()}`}
-                    aria-label={t("hosts_title")} title={t("hosts_title")}>↗</Link>
+                    aria-label={t("inv_named", { action: t("hosts_title"), name: label })} title={t("inv_named", { action: t("hosts_title"), name: label })}>↗</Link>
                 )}
                 {HOST_DIMS.has(dim.dimension) && WORKLOAD.test(key) && row.managed[0] === true && (
                   <button type="button" className="wb-dim-host btn-quiet" data-role="wb-quarantine"
-                    aria-label={t("q_title")} title={t("q_title")} onClick={() => onQuarantine({ key, name: label })}>⊘</button>
+                    aria-label={t("inv_named", { action: t("q_title"), name: label })} title={t("inv_named", { action: t("q_title"), name: label })}
+                    onClick={() => onQuarantine({ key, name: label })}>⊘</button>
                 )}
               </div>
             );
@@ -201,11 +209,12 @@ function Detail({ result, mode }: { result: SegmentResult; mode: Req["mode"] }) 
       <div className="table-wrap">
         <table className="table" data-role="wb-detail">
           <thead><tr><th>{t("evidence_col_time")}</th><th>{t("evidence_col_event_type")}</th><th>{t("evidence_col_status")}</th>
-            <th>{t("evidence_col_severity")}</th><th>{t("evidence_col_actor")}</th></tr></thead>
+            <th>{t("evidence_col_severity")}</th><th>{t("evidence_col_actor")}</th><th>{t("evidence_col_caller")}</th></tr></thead>
           <tbody>
             {(rows as EventRow[]).map((r) => (
               <tr key={r.href}><td className="nowrap">{formatTime(r.timestamp, lang)}</td><td>{r.event_type}</td>
-                <td>{r.status ?? "—"}</td><td>{r.severity ?? "—"}</td><td>{r.created_by_name ?? r.created_by_kind ?? "—"}</td></tr>
+                <td>{r.status ?? "—"}</td><td>{r.severity ?? "—"}</td><td>{r.created_by_name ?? r.created_by_kind ?? "—"}</td>
+                <td><EventCaller caller={r.caller} /></td></tr>
             ))}
           </tbody>
         </table>
@@ -298,7 +307,8 @@ function Ranking({ result, heads, peer, dims, metric }: {
         <tbody>
           {rows.map((r, i) => {
             const prev = rows[i - 1];
-            const first = levels === 1 || !prev || shownKey(prev, 0) !== shownKey(r, 0);
+            // the same host is told by its key: two hosts of one name are two groups
+            const first = levels === 1 || !prev || String(prev.keys[0] ?? "") !== String(r.keys[0] ?? "");
             return (
               <tr key={i}>
                 <td className={first ? "" : "muted"}>{first ? cell(r, 0) : ""}</td>
@@ -335,6 +345,15 @@ function Ranking({ result, heads, peer, dims, metric }: {
   );
 }
 
+/** What the page shows is the answer to the request that asked for it: the headings, the mode and the metric are that
+ * request's, never the conditions changed since (a list of events drawn as flows broke the page). */
+interface Shown { req: Req; result: SegmentResult; peer: PeerPrecedent | null; pulled: PullInfo | null }
+
+/** Where the page started from, when that could not be read: said, never replaced by another query. */
+interface StartFailure { error: ApiError | null; from: "alert" | "section"; id: string }
+
+const PERIOD_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+
 export function Workbench() {
   const [params, setParams] = useSearchParamsHere();
   // react-router hands out a new setSearchParams whenever the address changes: kept in a ref so writing the
@@ -344,18 +363,23 @@ export function Workbench() {
   const [meta, setMeta] = useState<WorkbenchMeta | null>(null);
   const [req, setReq] = useState<Req | null>(null);
   const [alertId, setAlertId] = useState<string | null>(null);
-  const [result, setResult] = useState<SegmentResult | null>(null);
-  const [peer, setPeer] = useState<PeerPrecedent | null>(null);
-  const [pulled, setPulled] = useState<PullInfo | null>(null);
+  // the conditions the alert's evidence brought: taking the alert away takes them away too
+  const alertBase = useRef<Req | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [startFailure, setStartFailure] = useState<StartFailure | null>(null);
   const [busy, setBusy] = useState(false);
   const [quarantine, setQuarantine] = useState<QuarantineHost | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set(OPEN_BY_DEFAULT));
   const [names, setNames] = useState<Record<string, string>>({});
   const [text, setText] = useState("");
+  // the period named in the list ("" while the request's own start and end are not one of the list's), and the one a
+  // keyboard has moved to but not yet chosen: an arrow key moves, Enter or leaving the list chooses
+  const [period, setPeriod] = useState("");
+  const [periodPick, setPeriodPick] = useState("");
+  const periodByKey = useRef(false);
   const lang = useLang();
 
-  // start: the URL's request, else an alert's evidence, else a saved section, else the last day
   useEffect(() => {
     void call("workbench.meta").then((env) => { if (env.ok && env.data) setMeta(env.data); });
     // the PCE objects a condition names (an alert's evidence can carry them) are shown by name
@@ -364,35 +388,64 @@ export function Workbench() {
       const objects = [...env.data.ip_lists, ...env.data.label_groups, ...env.data.services];
       setNames((prev) => ({ ...Object.fromEntries(objects.map((o) => [o.href, o.name])), ...prev }));
     });
-    const fromUrl = decode(params.get("q"));
-    const alert = params.get("alert");
+  }, []);
+
+  // start: the URL's request, else an alert's evidence, else a saved section, else the last day. Again whenever the
+  // address changes to one this page did not write (the menu's link, the browser's back and forward).
+  const written = useRef<string | null>(null);
+  const startLatest = useLatest();
+  const begin = useCallback((p: URLSearchParams) => {
+    const latest = startLatest();
+    const fromUrl = decode(p.get("q"));
+    const alert = p.get("alert");
     // a section saved in a custom report, reopened (5.x saved queries): its conditions on the default period
-    const custom = params.get("custom");
-    const section = params.get("section");
+    const custom = p.get("custom");
+    const section = p.get("section");
+    setStartFailure(null);
+    setError(null);
     if (fromUrl) {
+      alertBase.current = null;
+      setPeriod("");
+      setPeriodPick("");
       setReq(fromUrl);
       setAlertId(alert);
     } else if (alert) {
+      setReq(null);
       void call("workbench.from_alert", undefined, { alert_id: alert }).then((env) => {
+        if (!latest()) return;
         if (env.ok && env.data) {
+          alertBase.current = env.data.request;
+          setPeriod("");
+          setPeriodPick("");
           setReq({ ...env.data.request, view: "detail" });
           setAlertId(alert);
-        } else {
-          setError(env.error);
-          setReq(emptyFlows(24));
-        }
+        } else setStartFailure({ error: env.error, from: "alert", id: alert });
       });
     } else if (custom !== null && section !== null) {
+      setReq(null);
       void call("custom_reports.section_request", undefined, { report_id: custom, index: section }).then((env) => {
-        if (env.ok && env.data) setReq(env.data.request);
-        else {
-          setError(env.error);
-          setReq(emptyFlows(24));
-        }
+        if (!latest()) return;
+        if (env.ok && env.data) {
+          alertBase.current = null;
+          setPeriod("");
+          setPeriodPick("");
+          setAlertId(null);
+          setReq(env.data.request);
+        } else setStartFailure({ error: env.error, from: "section", id: custom });
       });
-    } else setReq(emptyFlows(24));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    } else {
+      alertBase.current = null;
+      setPeriod("24");
+      setPeriodPick("24");
+      setAlertId(null);
+      setReq(emptyFlows(24));
+    }
+  }, [startLatest]);
+  const asked = params.toString();
+  useEffect(() => {
+    if (asked === written.current) return;
+    begin(new URLSearchParams(asked));
+  }, [asked, begin]);
 
   // only the latest query's answer is shown: a slower earlier one arriving last must not replace it
   const runSeq = useRef(0);
@@ -407,11 +460,17 @@ export function Workbench() {
     if (seq !== runSeq.current) return;
     setBusy(false);
     if (env.ok && env.data) {
-      setResult(env.data.result);
-      setPeer(env.data.peer ?? null);
-      setPulled(env.data.pulled);
+      setShown({ req: r, result: env.data.result, peer: env.data.peer ?? null, pulled: env.data.pulled });
+      // a host the address names by href (a reload, a shared link) is shown by name; a name picked here stays
+      const named = env.data.names ?? {};
+      if (Object.keys(named).length) setNames((prev) => ({ ...named, ...prev }));
       setError(null);
-    } else setError(env.error);
+      announce(t("wb_done", { n: String((env.data.result.view === "ranking" ? env.data.result.ranking : env.data.result.detail)?.length ?? 0) }));
+    } else {
+      // an earlier answer kept under a failed one would read as this query's
+      setShown(null);
+      setError(env.error);
+    }
   }, []);
 
   useEffect(() => {
@@ -419,11 +478,35 @@ export function Workbench() {
     const next = new URLSearchParams();
     next.set("q", JSON.stringify(req));
     if (alertId) next.set("alert", alertId);
+    written.current = next.toString();
     setParamsRef.current(next, { replace: true });
     void run(req);
   }, [req, alertId, run]);
 
-  if (!req) return <section className="page"><p className="muted">{t("loading")}</p></section>;
+  if (!req) {
+    return (
+      <section className="page wb" data-role="workbench">
+        <div className="page-head">
+          <div className="page-title"><h1>{t("nav_workbench")}</h1><Purpose>{t("purpose_investigate")}</Purpose></div>
+        </div>
+        {startFailure ? (
+          <div className="card stack" data-role="wb-start-failed">
+            <p className="form-error" role="alert">
+              {t(startFailure.from === "alert" ? "wb_start_alert_failed" : "wb_start_section_failed", { id: startFailure.id })}{" "}
+              {startFailure.error && t(startFailure.error.message_key, startFailure.error.params)}
+            </p>
+            <div className="row">
+              <button type="button" className="btn-quiet" data-role="wb-start-retry" onClick={() => begin(new URLSearchParams(asked))}>
+                {t("btn_try_again")}
+              </button>
+              {startFailure.from === "alert" && <Link to={`/alerts/${startFailure.id}`}>{t("wb_back_to_alert", { id: startFailure.id })}</Link>}
+              <Link to="/investigate" data-role="wb-start-fresh">{t("wb_start_fresh")}</Link>
+            </div>
+          </div>
+        ) : <p className="muted">{t("loading")}</p>}
+      </section>
+    );
+  }
 
   const update = (patch: Partial<Req>) => setReq({ ...req, ...patch } as Req);
   const pick = (d: Dim, row: AggRow) => {
@@ -447,11 +530,39 @@ export function Workbench() {
     update({ group_by: (g.length ? g : [{ dimension: groupDims[0] }]) as Req["group_by"] });
   };
   const switchMode = (mode: Req["mode"]) => {
+    if (mode === req.mode) return;  // the mode already shown: the conditions built in it stay
     const { start, end } = req;
+    alertBase.current = null;
     setAlertId(null);
     setReq(mode === "events"
       ? { mode: "events", view: "detail", start, end, limit: 200 }
       : { ...emptyFlows(24), start, end });
+  };
+  const choosePeriod = (value: string) => {
+    setPeriodPick(value);
+    if (value === "" || value === period) return;
+    setPeriod(value);
+    update(lastHours(Number(value)));
+  };
+  const periodKey = (e: KeyboardEvent<HTMLSelectElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      choosePeriod(periodPick);
+    } else if (!e.altKey && PERIOD_KEYS.has(e.key)) periodByKey.current = true;
+  };
+  const removeAlert = async () => {
+    const id = alertId;
+    let base = alertBase.current;
+    if (!base && id) {
+      const env = await call("workbench.from_alert", undefined, { alert_id: id });
+      base = env.ok && env.data ? env.data.request : null;
+    }
+    alertBase.current = null;
+    setAlertId(null);
+    // what the alert put in, taken out; what was added here since stays
+    const theirs = new Set(base ? chips(base, {}).map((c) => c.id) : []);
+    setReq((now) => (now ? chips(now, {}).filter((c) => theirs.has(c.id)).reduce((r, c) => c.remove(r), now) : now));
+    announce(t(base ? "wb_alert_removed" : "wb_alert_unlinked"));
   };
   const search = (e: FormEvent) => {
     e.preventDefault();
@@ -459,6 +570,8 @@ export function Workbench() {
     else update({ condition: { ...(req.condition ?? {}), text: text.trim() || null } });
     setText("");
   };
+  const stale = shown !== null && shown.req !== req;
+  const asks = shown?.req;
 
   return (
     <section className="page wb" data-role="workbench">
@@ -479,11 +592,19 @@ export function Workbench() {
         <div className="row">
           <label>
             {t("wb_period")}
-            <select name="period" value="" onChange={(e) => update(lastHours(Number(e.target.value)))}>
-              <option value="">{`${formatTime(req.start, lang)} – ${formatTime(req.end, lang)}`}</option>
-              {PERIODS.map(([k, h]) => <option key={k} value={h}>{t(k)}</option>)}
+            <select name="period" value={periodPick} onKeyDown={periodKey}
+                    onBlur={() => choosePeriod(periodPick)}
+                    onChange={(e) => {
+                      const byKey = periodByKey.current;
+                      periodByKey.current = false;
+                      if (byKey) setPeriodPick(e.target.value);
+                      else choosePeriod(e.target.value);
+                    }}>
+              {period === "" && <option value="">{t("wb_period_asked")}</option>}
+              {PERIODS.map(([k, h]) => <option key={k} value={String(h)}>{t(k)}</option>)}
             </select>
           </label>
+          <span className="hint num" data-role="wb-range">{`${formatTime(req.start, lang)} – ${formatTime(req.end, lang)}`} {zoneName()}</span>
           <form className="row" onSubmit={search}>
             <input name="search" aria-label={t(req.mode === "events" ? "wb_search_actor" : "wb_search")} value={text} onChange={(e) => setText(e.target.value)}
               placeholder={t(req.mode === "events" ? "wb_search_actor" : "wb_search")} />
@@ -494,18 +615,20 @@ export function Workbench() {
           {alertId && (
             <li className="chip" data-chip="alert">
               <Link to={`/alerts/${alertId}`}>{t("wb_from_alert", { id: alertId })}</Link>
-              <button type="button" className="btn-quiet" aria-label={t("wb_remove")} onClick={() => setAlertId(null)}>✕</button>
+              <button type="button" className="btn-quiet" aria-label={t("wb_remove_alert", { id: alertId })}
+                      title={t("wb_remove_alert", { id: alertId })} onClick={() => void removeAlert()}>✕</button>
             </li>
           )}
           {chips(req, names).map((c) => (
             <li key={c.id} className="chip" data-chip={c.id}>
               <span>{t(c.labelKey)}{c.value && <> = {c.value}</>}</span>
-              <button type="button" className="btn-quiet" aria-label={t("wb_remove")} onClick={() => setReq(c.remove(req))}>✕</button>
+              <button type="button" className="btn-quiet" aria-label={t("inv_named", { action: t("wb_remove"), name: c.value ? `${t(c.labelKey)} = ${c.value}` : t(c.labelKey) })}
+                      onClick={() => setReq(c.remove(req))}>✕</button>
             </li>
           ))}
         </ul>
         {busy && meta?.mode === "lightweight" && <p className="hint" data-role="pulling">{t("wb_pulling")}</p>}
-        {pulled && <Pulled info={pulled} />}
+        {shown?.pulled && !stale && <Pulled info={shown.pulled} />}
       </div>
       <div className="wb-body">
         <aside className="wb-dims card" data-role="dimensions">
@@ -551,16 +674,22 @@ export function Workbench() {
             )}
             {busy && <span className="muted">{t("loading")}</span>}
           </div>
-          {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+          {error && (
+            <p className="form-error" role="alert">
+              {t(error.message_key, error.params)}{" "}
+              <button type="button" className="btn-quiet" data-role="wb-retry" onClick={() => void run(req)}>{t("btn_try_again")}</button>
+            </p>
+          )}
           <TabPanel id="wb-view" value={req.view ?? "detail"} className="stack">
-            {result && (
-              <>
-                <Coverage result={result} bytes={req.mode === "flows" && req.metric === "bytes"} />
-                {result.view === "ranking"
-                  ? <Ranking result={result} peer={peer} metric={req.mode === "events" ? "events" : (req.metric ?? "flows")} dims={(req.group_by ?? []).map((g) => g.dimension)} heads={[...(req.group_by ?? []).map((g) => t(DIM_KEYS[g.dimension] ?? g.dimension)),
-                      t(METRIC_KEYS[req.mode === "events" ? "events" : (req.metric ?? "flows")] ?? "")]} />
-                  : <Detail result={result} mode={req.mode} />}
-              </>
+            {shown && asks && (
+              <div className="stack" data-role="wb-result" data-stale={stale || undefined} aria-busy={stale || undefined}>
+                {stale && <p className="notice" data-role="wb-stale">{t("wb_stale")}</p>}
+                <Coverage result={shown.result} bytes={asks.mode === "flows" && asks.metric === "bytes"} />
+                {shown.result.view === "ranking"
+                  ? <Ranking result={shown.result} peer={shown.peer} metric={asks.mode === "events" ? "events" : (asks.metric ?? "flows")} dims={(asks.group_by ?? []).map((g) => g.dimension)} heads={[...(asks.group_by ?? []).map((g) => t(DIM_KEYS[g.dimension] ?? g.dimension)),
+                      t(METRIC_KEYS[asks.mode === "events" ? "events" : (asks.metric ?? "flows")] ?? "")]} />
+                  : <Detail result={shown.result} mode={asks.mode} />}
+              </div>
             )}
           </TabPanel>
           <SaveSection req={req} />
@@ -570,5 +699,6 @@ export function Workbench() {
     </section>
   );
 }
+
 
 registerNav({ section: "analyse", path: "/investigate", labelKey: "nav_workbench", order: 20, component: Workbench });

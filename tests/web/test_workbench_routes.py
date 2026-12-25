@@ -114,3 +114,39 @@ def test_predicted_events_refused_and_pce_failure_said(client, monkeypatch):
     monkeypatch.setattr(wb, "predict_blocks", boom)
     r = post(client, "/api/workbench/predicted", {"request": {"mode": "flows", "view": "detail", **window}})
     assert r.status_code == 502 and r.get_json()["error"]["code"] == "predicted_failed"
+
+
+
+def test_a_tab_s_newer_query_stops_its_older_pull_and_is_said_superseded(client, ctx, monkeypatch):
+    """6.31.0: once the tab named by X-Illumio-Ops-Tab asks for another period, its earlier query is no longer
+    wanted; another tab's query of the same period still is. A query no longer wanted answers 409 superseded."""
+    from illumio_ops.services import workbench as wb
+    from illumio_ops.services.ondemand import Superseded
+
+    from .conftest import csrf
+    login(client)
+    _seed(ctx)
+    token = csrf(client)
+    asked = []
+    real = wb.run
+
+    def spy(ctx, req, *, now=None, wanted=None):
+        asked.append(wanted)
+        return real(ctx, req, now=now)
+    monkeypatch.setattr(wb, "run", spy)
+
+    def ask(body, tab):
+        return client.post("/api/workbench/run", json={"request": body}, environ_overrides=LOCAL,
+                           headers={"X-CSRFToken": token, "X-Illumio-Ops-Tab": tab})
+    first = ask(REQ, "tab-one")
+    assert first.status_code == 200, first.get_json()
+    assert ask(REQ, "tab-two").status_code == 200
+    assert ask({**REQ, "start": "2026-10-20T00:00:00Z"}, "tab-one").status_code == 200
+    one_old, two, one_new = asked
+    assert not one_old() and two() and one_new()
+
+    def gone(ctx, req, *, now=None, wanted=None):
+        raise Superseded
+    monkeypatch.setattr(wb, "run", gone)
+    r = ask(REQ, "tab-one")
+    assert r.status_code == 409 and r.get_json()["error"]["code"] == "superseded"

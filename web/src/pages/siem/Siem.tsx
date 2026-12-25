@@ -1,18 +1,24 @@
 // SIEM forwarding (spec §6.5 SIEM 轉送, P7): where each destination stands, then the destinations themselves. Three
 // sources — PCE audit events, this product's detections and alerts, and (optional) new connections; never traffic
 // records. In lightweight mode the traffic-made sources say they need alert mode instead of showing 0.
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type {
   SiemDestinationInput, SiemSettingsInput, SiemSettingsView, SiemSourceStatus, SiemStatusView, SiemTestView,
 } from "../../api/generated";
+import { Confirm } from "../../components/Confirm";
+import { NumberInput } from "../../components/NumberInput";
 import { formatTime } from "../../components/ProbeResults";
 import { Disclosure, Purpose, type Tone } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+import { announce } from "../../shell/announce";
+import { focusSoon } from "../../shell/focus";
 import { registerNav } from "../../shell/nav";
-import { useUnsavedChanges } from "../../shell/unsaved";
+import { useAct, useLatest } from "../../shell/requests";
+import { ConflictNote, useSavedForm } from "../../shell/savedForm";
+import { afterSave } from "../system/afterSave";
 import { decisionWord } from "../../terms";
 
 type Source = SiemDestinationInput["sources"][number];
@@ -149,33 +155,50 @@ function StatusTable({ status }: { status: SiemStatusView }) {
   );
 }
 
-function DestinationCard({ d, lightweight, onChange, onRemove }: {
-  d: SiemDestinationInput; lightweight: boolean; onChange: (d: SiemDestinationInput) => void; onRemove: () => void;
+function DestinationCard({ d, lightweight, held, saving, onChange, onRemove, onTest }: {
+  d: SiemDestinationInput; lightweight: boolean; /** its DLQ lines, as the status read them; null: not read */ held: number | null;
+  /** counts the saves begun: a save's outcome replaces a test's (slip 19) */ saving: number;
+  onChange: (d: SiemDestinationInput) => void; onRemove: () => void; onTest: () => void;
 }) {
-  const [result, setResult] = useState<SiemTestView | ApiError | null>(null);
-  const [busy, setBusy] = useState(false);
+  // a test's answer, and the values it was for: shown only while the destination still has them (review C14)
+  const [tested, setTested] = useState<{ result: SiemTestView | ApiError; values: string } | null>(null);
+  const [busy, act] = useAct();
+  const [removing, setRemoving] = useState(false);
   const set = <K extends keyof SiemDestinationInput>(k: K, v: SiemDestinationInput[K]) => onChange({ ...d, [k]: v });
   const toggle = <T,>(list: T[], v: T, on: boolean): T[] => (on ? [...list.filter((x) => x !== v), v] : list.filter((x) => x !== v));
   const stream = d.transport === "tcp" || d.transport === "tls";
   const tls = d.transport === "tls" || d.transport === "hec";
   const caPath = typeof d.verify_tls === "string" ? d.verify_tls : "";
+  const name = d.name || t("siem_unnamed");
+  const result = tested && tested.values === JSON.stringify(d) ? tested.result : null;
+  useEffect(() => { setTested(null); }, [saving]);
 
-  async function test() {
-    setBusy(true);
-    setResult(null);
-    const env = await call("siem.destination.test", { destination: trimmed(d) });
-    setBusy(false);
-    setResult(env.ok && env.data ? env.data : (env.error as ApiError));
-  }
+  const test = () => act(async () => {
+    const sent = d;
+    setTested(null);
+    onTest();
+    const env = await call("siem.destination.test", { destination: trimmed(sent) });
+    const got = env.ok && env.data ? env.data : (env.error as ApiError);
+    setTested({ result: got, values: JSON.stringify(sent) });
+    announce(`${name}: ${"message_key" in got ? errorText(got) : got.ok ? t("siem_test_ok") : t("siem_test_failed", { error: got.error ?? "" })}`);
+  });
 
   return (
     <div className="card stack" data-role="siem-destination" data-name={d.name}>
       <div className="row card-head">
         <label className="check">
-          <input type="checkbox" name="siem_dest_enabled" checked={d.enabled} onChange={(e) => set("enabled", e.target.checked)} />
+          <input type="checkbox" name="siem_dest_enabled" checked={d.enabled} onChange={(e) => set("enabled", e.target.checked)}
+                 aria-label={t("named_action", { action: t("siem_dest_enabled"), name })} />
           {t("siem_dest_enabled")}
         </label>
-        <button type="button" className="btn-danger" onClick={onRemove} data-role="siem-remove">{t("siem_remove")}</button>
+        {removing ? (
+          <Confirm role="siem-remove-confirm" action={t("siem_remove")} onCancel={() => setRemoving(false)} onConfirm={() => { setRemoving(false); onRemove(); }}
+                   text={held === null ? t("siem_remove_confirm_unread", { name }) : held > 0 ? t("siem_remove_confirm_held", { name, n: String(held) })
+                     : t("siem_remove_confirm", { name })} />
+        ) : (
+          <button type="button" className="btn-danger" onClick={() => setRemoving(true)} data-role="siem-remove"
+                  aria-label={t("named_action", { action: t("siem_remove"), name })}>{t("siem_remove")}</button>
+        )}
       </div>
       <div className="form-grid">
         <label>{t("siem_name")}
@@ -192,7 +215,7 @@ function DestinationCard({ d, lightweight, onChange, onRemove }: {
           <input name="siem_host" value={d.host} onChange={(e) => set("host", e.target.value)} />
         </label>
         <label>{t("siem_port")}
-          <input name="siem_port" type="number" min={1} max={65535} value={d.port} onChange={(e) => set("port", Number(e.target.value))} />
+          <NumberInput name="siem_port" min={1} max={65535} value={Number.isFinite(d.port) ? d.port : null} onChange={(v) => set("port", v ?? NaN)} />
         </label>
         <label>{t("siem_format")}
           <select name="siem_format" value={d.format} onChange={(e) => set("format", e.target.value as SiemDestinationInput["format"])}>
@@ -232,11 +255,11 @@ function DestinationCard({ d, lightweight, onChange, onRemove }: {
       </div>
       <fieldset className="stack">
         <legend>{t("siem_sources")}</legend>
-        {SOURCES.map((s) => (
-          <label key={s} className="check">
-            <input type="checkbox" name={`siem_source_${s}`} checked={d.sources.includes(s)}
-                   onChange={(e) => set("sources", toggle(d.sources, s, e.target.checked))} />
-            <span>{t(SOURCE_KEYS[s])} <span className="hint">{t(SOURCE_HINT_KEYS[s])}</span></span>
+        {SOURCES.map((x) => (
+          <label key={x} className="check">
+            <input type="checkbox" name={`siem_source_${x}`} checked={d.sources.includes(x)}
+                   onChange={(e) => set("sources", toggle(d.sources, x, e.target.checked))} />
+            <span>{t(SOURCE_KEYS[x])} <span className="hint">{t(SOURCE_HINT_KEYS[x])}</span></span>
           </label>
         ))}
         {lightweight && (d.sources.includes("findings") || d.sources.includes("new_connections")) && (
@@ -269,7 +292,8 @@ function DestinationCard({ d, lightweight, onChange, onRemove }: {
         <span>{t("siem_mask_pii")} <span className="hint">{t("siem_mask_pii_hint")}</span></span>
       </label>
       <div className="row">
-        <button type="button" className="btn-quiet" disabled={busy} aria-busy={busy || undefined} onClick={() => void test()} data-role="siem-test">{t("siem_test")}</button>
+        <button type="button" className="btn-quiet" disabled={busy} aria-busy={busy || undefined} onClick={() => void test()} data-role="siem-test"
+                aria-label={t("named_action", { action: t("siem_test"), name })}>{t("siem_test")}</button>
         {result && ("message_key" in result
           ? <span className="form-error" data-role="siem-test-result" role="status">{errorText(result)}</span>
           : <span className={result.ok ? "form-ok" : "form-error"} data-role="siem-test-result" role="status">
@@ -280,53 +304,101 @@ function DestinationCard({ d, lightweight, onChange, onRemove }: {
   );
 }
 
+/** The page's copy: every destination its own part (`dest:<id>`), so that two people editing two destinations do not
+ * conflict; their order apart. The numbers as typed (none while a box is empty). */
+type DestKey = `dest:${string}`;
+type Form = {
+  enabled: boolean; order: string[]; tick_seconds: number | null; dlq_max_per_dest: number | null;
+  dlq_retention_days: number | null; backlog_warn_rows: number | null;
+} & { [k: DestKey]: SiemDestinationInput };
+const dk = (id: string): DestKey => `dest:${id}`;
+
+function toForm(v: SiemSettingsView): Form {
+  const f = { enabled: v.siem.enabled, order: v.siem.destinations.map((d) => d.id), tick_seconds: v.siem.tick_seconds,
+    dlq_max_per_dest: v.siem.dlq_max_per_dest, dlq_retention_days: v.siem.dlq_retention_days, backlog_warn_rows: v.siem.backlog_warn_rows } as Form;
+  for (const d of v.siem.destinations) f[dk(d.id)] = d;
+  return f;
+}
+
+/** In their order, and after them one that is in no order: removed by somebody else and kept here, or the reverse. */
+function destinations(f: Form): SiemDestinationInput[] {
+  const others = Object.keys(f).filter((k): k is DestKey => k.startsWith("dest:")).map((k) => k.slice("dest:".length)).filter((id) => !f.order.includes(id));
+  return [...f.order, ...others].map((id) => f[dk(id)]).filter((d): d is SiemDestinationInput => Boolean(d));
+}
+
+function toInput(f: Form): SiemSettingsInput {
+  return { enabled: f.enabled, destinations: destinations(f).map(trimmed), tick_seconds: f.tick_seconds ?? NaN,
+    dlq_max_per_dest: f.dlq_max_per_dest ?? NaN, dlq_retention_days: f.dlq_retention_days ?? NaN, backlog_warn_rows: f.backlog_warn_rows ?? NaN };
+}
+
+/** Answers to the server's questions: which unverified destinations "save anyway" was for, which removals were. */
+interface Answers { unverified?: string[]; removed?: string[] }
+
 export function Siem() {
-  const [view, setView] = useState<SiemSettingsView | null>(null);
-  const [siem, setSiem] = useState<SiemSettingsInput | null>(null);
-  const [status, setStatus] = useState<SiemStatusView | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const saveInFlight = useRef(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  useUnsavedChanges(Boolean(view && siem && JSON.stringify(siem) !== JSON.stringify(view.siem)), formRef);
-
-  const loadStatus = () => void call("siem.status").then((env) => {
-    if (env.ok && env.data) setStatus(env.data);
-    else setError(env.error);
+  const at = useSavedForm<SiemSettingsView, Form>({
+    read: () => call("siem.settings.get"),
+    write: (revision, f, extra) => {
+      const a = (extra ?? {}) as Answers;
+      return call("siem.settings.update", { revision, siem: toInput(f), confirm_tls_unverified: false,
+        confirmed_unverified: a.unverified ?? null, confirmed_removed: a.removed ?? [] });
+    },
+    toForm,
+    lists: ["order"],
   });
-  useEffect(() => {
-    void call("siem.settings.get").then((env) => {
-      if (env.ok && env.data) { setView(env.data); setSiem(env.data.siem); }
-      else setError(env.error);
-    });
-    loadStatus();
-  }, []);
+  const { view, form, error } = at;
+  const [status, setStatus] = useState<SiemStatusView | null>(null);
+  const [statusError, setStatusError] = useState<ApiError | null>(null);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [saving, setSaving] = useState(0);
+  const [tested, setTestedHere] = useState(false);  // a test came after the last save: its "Saved." is not the latest
+  const latestStatus = useLatest();
 
-  if (!view || !siem) {
+  const loadStatus = useCallback(() => {
+    const mine = latestStatus();
+    void call("siem.status").then((env) => {
+      if (!mine()) return;
+      if (env.ok && env.data) { setStatus(env.data); setStatusError(null); }
+      else setStatusError(env.error);
+    });
+  }, [latestStatus]);
+  useEffect(() => { loadStatus(); }, [loadStatus]);
+
+  if (!view || !form) {
     return (
       <section className="page">
         <div className="page-title"><h1>{t("nav_siem")}</h1><Purpose>{t("purpose_siem")}</Purpose></div>
-        {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+        {error ? (
+          <p className="form-error" role="alert">
+            {t(error.message_key, error.params)}{" "}
+            <button type="button" className="btn-quiet inline-action" onClick={() => void at.reload()}>{t("btn_try_again")}</button>
+          </p>
+        ) : <p className="muted">{t("loading")}</p>}
       </section>
     );
   }
-  const change = (next: SiemSettingsInput) => { setSiem(next); setSaved(false); };
-  const setDest = (i: number, d: SiemDestinationInput) => change({ ...siem, destinations: siem.destinations.map((x, j) => (j === i ? d : x)) });
+  const asked = error?.code === "tls_unverified" || error?.code === "dlq_left" ? error : null;
+  // a question answered for what the page held then is not an answer for what was changed since (review A20)
+  const change = (c: Partial<Form> | ((f: Form) => Form)) => {
+    at.set(c);
+    if (asked) at.setError(null);
+    setAnswers({});
+  };
+  const list = destinations(form);
+  const held = (id: string) => (status ? status.destinations.find((d) => d.id === id)?.dlq ?? 0 : null);
 
-  async function save(e: FormEvent | null, confirmUnverified = false) {
-    e?.preventDefault();
-    if (!view || !siem) return;
-    if (saveInFlight.current) return;
-    saveInFlight.current = true;
-    setBusy(true);
-    const normalized = { ...siem, destinations: siem.destinations.map(trimmed) };
-    const env = await call("siem.settings.update", { revision: view.revision, siem: normalized, confirm_tls_unverified: confirmUnverified });
-    saveInFlight.current = false;
-    setBusy(false);
-    if (env.ok && env.data) { setView(env.data); setSiem(env.data.siem); setError(null); setSaved(true); loadStatus(); }
-    else { setError(env.error); setSaved(false); }
+  async function save(next: Answers) {
+    setAnswers(next);
+    setSaving((n) => n + 1);
+    setTestedHere(false);
+    const kept = await at.submit(next);
+    afterSave(at.ref.current, kept !== null);
+    if (kept) { setAnswers({}); loadStatus(); }
   }
+
+  const answer = (more: Answers) => {
+    const ids = (asked?.params.ids ?? "").split(",").filter(Boolean);
+    void save({ ...answers, ...(asked?.code === "tls_unverified" ? { unverified: ids } : { removed: ids }), ...more });
+  };
 
   return (
     <section className="page stack">
@@ -340,56 +412,76 @@ export function Siem() {
             <button type="button" className="btn-quiet" onClick={loadStatus}>{t("siem_refresh")}</button>
           </span>
         </div>
+        {statusError && (
+          <p className="form-error" role="alert" data-role="siem-status-unread">
+            {t("siem_status_unread", { why: t(statusError.message_key, statusError.params) })}{" "}
+            <button type="button" className="btn-quiet inline-action" onClick={loadStatus}>{t("btn_try_again")}</button>
+          </p>
+        )}
         {status && !status.enabled && <p className="notice" data-role="siem-off">{t("siem_off")}</p>}
         {status && <StatusTable status={status} />}
       </div>
-      <form ref={formRef} className="stack" onSubmit={save} data-role="siem-settings">
+      <form ref={at.ref} className="stack" onSubmit={(e) => { e.preventDefault(); void save({}); }} data-role="siem-settings">
         <label className="check">
-          <input type="checkbox" name="siem_enabled" checked={siem.enabled} onChange={(e) => change({ ...siem, enabled: e.target.checked })} />
+          <input type="checkbox" name="siem_enabled" checked={form.enabled} onChange={(e) => change({ enabled: e.target.checked })} />
           {t("siem_enabled")}
         </label>
-        {siem.destinations.map((d, i) => (
-          <DestinationCard key={d.id} d={d} lightweight={status?.lightweight ?? false} onChange={(x) => setDest(i, x)}
-                           onRemove={() => change({ ...siem, destinations: siem.destinations.filter((_, j) => j !== i) })} />
+        {list.map((d) => (
+          <DestinationCard key={d.id} d={d} lightweight={status?.lightweight ?? false} held={held(d.id)} saving={saving}
+                           onTest={() => setTestedHere(true)}
+                           onChange={(x) => change({ [dk(d.id)]: x } as Partial<Form>)}
+                           onRemove={() => {
+                             change((f) => {
+                               const next: Form = { ...f, order: f.order.filter((id) => id !== d.id) };
+                               delete next[dk(d.id)];
+                               return next;
+                             });
+                             announce(t("siem_removed_said", { name: d.name || t("siem_unnamed") }));
+                             focusSoon("[data-role=siem-add]");
+                           }} />
         ))}
         <div className="row">
-          <button type="button" className="btn-quiet" disabled={siem.destinations.length >= 20} data-role="siem-add"
-                  onClick={() => change({ ...siem, destinations: [...siem.destinations, blank()] })}>{t("siem_add")}</button>
+          <button type="button" className="btn-quiet" disabled={list.length >= 20} data-role="siem-add"
+                  onClick={() => { const b = blank(); change((f) => ({ ...f, order: [...f.order, b.id], [dk(b.id)]: b })); }}>{t("siem_add")}</button>
         </div>
         <details className="card">
           <summary>{t("siem_advanced")}</summary>
           <div className="form-grid">
             <label>{t("siem_tick_seconds")}
-              <input name="siem_tick_seconds" type="number" min={10} max={600} value={siem.tick_seconds}
-                     onChange={(e) => change({ ...siem, tick_seconds: Number(e.target.value) })} />
+              <NumberInput name="siem_tick_seconds" min={10} max={600} value={form.tick_seconds} onChange={(v) => change({ tick_seconds: v })} />
             </label>
             <label>{t("siem_dlq_max")}
-              <input name="siem_dlq_max" type="number" min={100} max={1000000} value={siem.dlq_max_per_dest}
-                     onChange={(e) => change({ ...siem, dlq_max_per_dest: Number(e.target.value) })} />
+              <NumberInput name="siem_dlq_max" min={100} max={1000000} value={form.dlq_max_per_dest} onChange={(v) => change({ dlq_max_per_dest: v })} />
             </label>
             <label>{t("siem_dlq_retention_days")}
-              <input name="siem_dlq_retention_days" type="number" min={0} max={3650} value={siem.dlq_retention_days}
-                     onChange={(e) => change({ ...siem, dlq_retention_days: Number(e.target.value) })} />
+              <NumberInput name="siem_dlq_retention_days" min={0} max={3650} value={form.dlq_retention_days} onChange={(v) => change({ dlq_retention_days: v })} />
               <span className="hint">{t("siem_dlq_retention_hint")}</span>
             </label>
             <label>{t("siem_backlog_warn")}
-              <input name="siem_backlog_warn" type="number" min={1000} max={10000000} value={siem.backlog_warn_rows}
-                     onChange={(e) => change({ ...siem, backlog_warn_rows: Number(e.target.value) })} />
+              <NumberInput name="siem_backlog_warn" min={1000} max={10000000} value={form.backlog_warn_rows} onChange={(v) => change({ backlog_warn_rows: v })} />
             </label>
           </div>
         </details>
         {error && (
           <p className="form-error" data-field={error.field ?? ""} role="alert">
-            {errorText(error, siem.destinations)}
-            {error.code === "tls_unverified" && (
-              <button type="button" className="btn-quiet inline-action" disabled={busy} aria-busy={busy || undefined} data-role="siem-save-anyway"
-                      onClick={() => void save(null, true)}>{t("siem_save_anyway")}</button>
+            {errorText(error, list)}
+            {asked && (
+              <button type="button" className="btn-quiet inline-action" disabled={at.busy} aria-busy={at.busy || undefined}
+                      data-role={asked.code === "tls_unverified" ? "siem-save-anyway" : "siem-remove-anyway"}
+                      onClick={() => answer({})}>{t(asked.code === "tls_unverified" ? "siem_save_anyway" : "siem_remove_anyway")}</button>
             )}
           </p>
         )}
-        {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
+        <ConflictNote at={at} labels={Object.fromEntries([
+          ["enabled", t("siem_enabled")], ["tick_seconds", t("siem_tick_seconds")],
+          ["dlq_max_per_dest", t("siem_dlq_max")], ["dlq_retention_days", t("siem_dlq_retention_days")], ["backlog_warn_rows", t("siem_backlog_warn")],
+          // named as they are here, or as somebody else has them (one removed here and changed there)
+          ...[...Object.entries(at.conflict?.theirs ?? {}), ...Object.entries(form)].filter(([k]) => k.startsWith("dest:"))
+            .map(([k, d]) => [k, (d as SiemDestinationInput).name || t("siem_unnamed")]),
+        ])} />
+        {at.saved && !tested && <p className="form-ok" role="status">{t("saved_ok")}</p>}
         <div className="actions">
-          <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
+          <button type="submit" className="btn-primary" disabled={at.busy} aria-busy={at.busy || undefined}>{t("btn_save")}</button>
         </div>
       </form>
     </section>

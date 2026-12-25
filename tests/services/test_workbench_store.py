@@ -25,7 +25,7 @@ def ctx(tmp_path):
 def pulls(monkeypatch):
     log = {"opened": [], "closed": 0, "fail": None}
 
-    def fake_open(ctx, *, start, end, spec=None, now=None):
+    def fake_open(ctx, *, start, end, spec=None, now=None, wanted=None):
         if log["fail"]:
             raise log["fail"]
         log["opened"].append((start, end))

@@ -1,0 +1,65 @@
+/* A phone, a finger, a high-contrast theme: what the console's own look leaves out for them. */
+
+/* ── a finger ── a control is as tall as one (44px), and a box somebody types into has 16px letters: under that an iPhone
+   zooms the page in when the box is tapped, and does not zoom out again. An alert's message opens on a phone. */
+@media (pointer: coarse) {
+  :root { --ctl-h: 44px; --ctl-h-sm: 44px; }
+  input:not([type=checkbox], [type=radio]), select, textarea { font-size: 16px; }
+  .nav-item, .nav-user .btn-text, summary { min-height: var(--ctl-h); }
+  .nav-user { align-items: center; }
+  .disclosure > summary { display: flow-root list-item; line-height: var(--ctl-h); }
+  .btn-text { min-width: var(--ctl-h); }
+  .table td a { display: inline-block; padding-block: var(--space-2); }
+  .rules-state span { display: grid; align-content: center; min-height: var(--ctl-h); padding: 0 var(--space-5); }
+  /* a word in a line of text keeps the line's height */
+  p .btn-text, .hint .btn-text { min-width: 0; }
+}
+
+/* ── a phone ── a table whose cells name their column (td[data-label]) is a card per row there: read downwards, with
+   nothing out of sight to its right */
+@media (max-width: 560px) {
+  /* the alert lists have a layout of their own there (base.css) */
+  .table[data-narrow="cards"]:not([data-role="alert-list"] *, [data-role="alert-host-list"] *) {
+    &, > tbody { display: block; }
+    > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+    > tbody > tr { display: grid; gap: var(--space-1); padding: var(--space-4) 0; border-bottom: 1px solid var(--line); }
+    > tbody > tr > td { display: block; padding: 0 var(--space-5); border: 0; min-width: 0; text-align: left; white-space: normal; }
+    > tbody > tr > td[data-label] { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--space-4); }
+    > tbody > tr > td[data-label] > :is(.tag, .badge) { justify-self: start; }
+    > tbody > tr > td[data-label]::before { content: attr(data-label); color: var(--text-3); font-size: var(--fs-mini); }
+  }
+}
+/* with a mouse too, what is pressed is 24px from its neighbour */
+.table td input[type=checkbox], .hit-target > input[type=checkbox] { margin: 4px; }
+.table td summary { padding-block: 3px; }
+.table td div:has(details) ~ div > a, .table td details ~ :is(a, div) { display: inline-block; padding-block: var(--space-1); min-height: 24px; }
+/* a cell that stands beside several rows holds the most text of the table: not squeezed to a word a line */
+@media (max-width: 560px) { .table td[rowspan] { min-width: 11rem; } }
+/* a table that is still wider than its place says so at its edge, and only while there is more that way */
+.table-wrap { background:
+  linear-gradient(to right, var(--surface-1) 40%, transparent) left / 32px 100% no-repeat local,
+  linear-gradient(to left, var(--surface-1) 40%, transparent) right / 32px 100% no-repeat local,
+  linear-gradient(to right, var(--line-strong), transparent) left / 10px 100% no-repeat scroll,
+  linear-gradient(to left, var(--line-strong), transparent) right / 10px 100% no-repeat scroll; }
+/* an answer that spans a row of such a table is read from where the reader is, not from its far left edge */
+.table-wrap td[colspan] > .stay { position: sticky; left: var(--space-5); width: fit-content; max-width: min(48rem, calc(100vw - 4 * var(--space-7))); }
+
+/* a heading takes the focus so that a screen reader goes on from there; a ring around it reads as something wrong */
+:is(h1, h2, h3)[tabindex="-1"]:focus-visible { outline: none; }
+
+/* a question in the place of the button that asked it */
+.confirm-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); }
+
+/* ── a high-contrast theme ── it draws no backgrounds and no shadows, which is all that marked these */
+@media (forced-colors: active) {
+  .btn-primary { border: 1px solid ButtonText; }
+  .seg > button[aria-pressed="true"], .chip-btn[aria-pressed="true"], .chip-btn[aria-selected="true"], .kpi-button[aria-pressed="true"],
+  .nav-item[aria-current="page"], .subnav-item[aria-current="page"], .rules-state [aria-checked="true"], .rules-state label:has(:checked) {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .switch::after { background: ButtonText; }
+  .switch[aria-checked="true"] { forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+  .switch[aria-checked="true"]::after { background: HighlightText; }
+  .data-table tr[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  input[type=checkbox]:checked { forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+  .tag, .badge { border: 1px solid; }
+}

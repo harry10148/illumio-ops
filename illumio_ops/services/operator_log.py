@@ -67,11 +67,11 @@ SHELL_ACTIONS = ("rescue.reset_password", "rescue.clear_allowed_ips", "rescue.re
 SERVICE_ACTIONS = ("service.start", "auth.flood", "auth.timeout")
 # Files taken out of the product, by the endpoint that hands them over.
 DOWNLOADS: Mapping[str, str] = {"reports.download": "reports.download", "reports.open_inline": "reports.view",
-                                "siem.export": "siem.dlq.export"}
+                                "siem.export": "siem.dlq.export", "system_jobs.export_diagnostics": "diagnostics.export"}
 # The groups the page filters by, each by the first part of its actions' names.
 GROUPS: Mapping[str, tuple[str, ...]] = {
     "sign_in": ("auth",), "alerts": ("alerts", "alert_rules", "hosts"), "pce_writes": ("quarantine", "fleet", "rule_schedules", "rhc"),
-    "reports": ("reports", "report_schedules", "custom_reports"), "siem": ("siem",), "system": ("system", "rescue", "service", "backup")}
+    "reports": ("reports", "report_schedules", "custom_reports"), "siem": ("siem",), "system": ("system", "rescue", "service", "backup", "diagnostics")}
 
 
 class Change(BaseModel):
@@ -165,6 +165,7 @@ ACTION_KEYS: Mapping[str, str] = {
     "service.start": "op_service_start",
     "siem.destination.test": "op_siem_destination_test",
     "siem.dlq.export": "op_siem_dlq_export",
+    "diagnostics.export": "op_diagnostics_export",
     "siem.dlq.purge": "op_siem_dlq_purge",
     "siem.dlq.resend": "op_siem_dlq_resend",
     "siem.settings.update": "op_siem_settings_update",

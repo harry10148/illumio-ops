@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any, Literal
 
 from flask import Blueprint
@@ -13,7 +13,7 @@ from illumio_ops.jobs.scheduler import apply_schedule, instrument, run_steps
 from illumio_ops.services import data_status, logs
 from illumio_ops.services.alerts.retention import run_alert_retention
 from illumio_ops.services.collect import backfill
-from illumio_ops.services.collect.guard import BindingMismatch
+from illumio_ops.services.collect.guard import BindingMismatch, normalize_target
 from illumio_ops.services.collect.mode import backfill_sources, in_mode
 from illumio_ops.services.collect.reset import clear_collected
 from illumio_ops.services.collect.retention import run_retention
@@ -23,7 +23,7 @@ from illumio_ops.services.reports.retention import run_report_retention
 from illumio_ops.settings.schema import CollectionSettings, Settings
 from illumio_ops.store.flowdb.db import FlowDbBusy
 from illumio_ops.web.auth import get_ctx
-from illumio_ops.web.contract import ApiFailure, Empty, api_route, operation
+from illumio_ops.web.contract import ApiFailure, api_route, operation
 
 
 class CollectionView(BaseModel):
@@ -32,6 +32,8 @@ class CollectionView(BaseModel):
     # How long everything is kept is set on one page (2026-12-23: it was on three).
     alert_retention_days: int
     report_retention_days: int
+    # The PCE whose data the page's clearing and clean-up are about (url#org, "" when none is set): sent back with them.
+    pce_target: str = ""
 
 
 class CollectionUpdate(BaseModel):
@@ -57,6 +59,22 @@ class BackfillAccepted(BaseModel):
     end: datetime
 
 
+class RetentionKept(BaseModel):
+    """How long the clean-up keeps each, as the page showed it."""
+    flow_days: int
+    event_days: int
+    rollup_days: int
+    baseline_days: int
+    archive_days: int
+    alert_days: int
+    report_days: int
+
+
+class RetentionRun(BaseModel):
+    # Given: the clean-up runs only with these saved (an edit on the page not yet saved would delete by the old ones).
+    expect: RetentionKept | None = None
+
+
 class RetentionQueued(BaseModel):
     queued: bool
 
@@ -66,6 +84,8 @@ CLEAR_WORD = "CLEAR"  # typed to confirm (5.x `cache flush --confirm`); the same
 
 class ClearRequest(BaseModel):
     confirm: str = Field(max_length=100)
+    # The PCE the page showed (CollectionView.pce_target): another one set since is not cleared.
+    pce_target: str | None = Field(default=None, max_length=2100)
 
 
 class CollectedCleared(BaseModel):
@@ -98,18 +118,32 @@ OP_DATA = operation("system.collection.data", "GET", "/api/system/collection/dat
 OP_STATUS = operation("system.collection.status", "GET", "/api/system/collection/status", None, CollectionStatus)
 OP_BACKFILL = operation("system.collection.backfill", "POST", "/api/system/collection/backfill", BackfillRequest,
                         BackfillAccepted)
-OP_RETENTION = operation("system.collection.retention_run", "POST", "/api/system/collection/retention/run", Empty,
-                         RetentionQueued)
+OP_RETENTION = operation("system.collection.retention_run", "POST", "/api/system/collection/retention/run",
+                         RetentionRun, RetentionQueued)
 OP_CLEAR = operation("system.collection.clear", "POST", "/api/system/collection/clear", ClearRequest, CollectedCleared)
 OP_LOGS = operation("system.logs.query", "POST", "/api/system/logs/query", LogQuery, LogLines)
 
 bp = Blueprint("system_collection", __name__)
 
 
+def _target(s: Settings) -> str:
+    if not s.pce.url:
+        return ""
+    url, org = normalize_target(s.pce.url, s.pce.org_id)
+    return f"{url}#{org}"
+
+
 def _view() -> CollectionView:
     s = get_ctx().settings.current()
     return CollectionView(revision=s.revision, settings=s.collection, alert_retention_days=s.alerts.retention_days,
-                          report_retention_days=s.reports.retention_days)
+                          report_retention_days=s.reports.retention_days, pce_target=_target(s))
+
+
+def _kept(s: Settings) -> RetentionKept:
+    r = s.collection.retention
+    return RetentionKept(flow_days=r.flow_days, event_days=r.event_days, rollup_days=r.rollup_days,
+                         baseline_days=r.baseline_days, archive_days=s.collection.archive.retention_days,
+                         alert_days=s.alerts.retention_days, report_days=s.reports.retention_days)
 
 
 @api_route(bp, OP_GET)
@@ -150,11 +184,19 @@ def _backfill_reads(settings: Settings, wanted: BackfillSources) -> tuple[Ingest
     return (IngestSource.EVENTS,)
 
 
+def _midnight(day: date, zone: tzinfo) -> datetime:
+    """The start of a day in a zone, as UTC."""
+    return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
+
+
 @api_route(bp, OP_BACKFILL)
 def start_backfill(body: BackfillRequest) -> BackfillAccepted:
     ctx = get_ctx()
     now = datetime.now(UTC).replace(microsecond=0)
-    today = now.date()
+    # The days are the display zone's, as the page shows and defaults them (review A47: they were UTC days, so today's
+    # date at 01:00 Taipei was "in the future" and a past day read 08:00 to 08:00).
+    zone = ctx.settings.current().display.zone() or datetime.now().astimezone().tzinfo or UTC
+    today = now.astimezone(zone).date()
     if body.start > body.end or body.end > today:
         raise ApiFailure(400, "backfill_range_invalid", "err_backfill_range_invalid", field="start")
     settings = ctx.settings.current()
@@ -169,8 +211,8 @@ def start_backfill(body: BackfillRequest) -> BackfillAccepted:
                          params={"days": str(days), "earliest": earliest.isoformat()})
     if backfill.BACKFILL_LOCK.locked():
         raise ApiFailure(409, "backfill_running", "err_backfill_running")
-    start = datetime.combine(body.start, time.min, tzinfo=UTC)
-    end = min(datetime.combine(body.end + timedelta(days=1), time.min, tzinfo=UTC), now)
+    start = _midnight(body.start, zone)
+    end = min(_midnight(body.end + timedelta(days=1), zone), now)
 
     def job() -> None:
         backfill.run_backfill(ctx, start=start, end=end, sources=reads)
@@ -188,10 +230,12 @@ RETENTION_JOBS = ("collect_retention", "alerts_retention", "reports_retention")
 
 
 @api_route(bp, OP_RETENTION)
-def run_retention_now(body: Empty) -> RetentionQueued:
+def run_retention_now(body: RetentionRun) -> RetentionQueued:
     """5.x POST /retention/run: the daily retention jobs run now (job health records them like any run); the collected
     data's waits for a running backfill, as it always does."""
     ctx = get_ctx()
+    if body.expect is not None and body.expect != _kept(ctx.settings.current()):
+        raise ApiFailure(409, "retention_unsaved", "err_retention_unsaved")
     if ctx.scheduler is not None:
         for job in RETENTION_JOBS:
             if ctx.scheduler.get_job(job) is not None:
@@ -208,6 +252,8 @@ def clear_collected_data(body: ClearRequest) -> CollectedCleared:
     if body.confirm.strip() != CLEAR_WORD:
         raise ApiFailure(400, "confirm_mismatch", "err_clear_confirm_mismatch", field="confirm",
                          params={"word": CLEAR_WORD})
+    if body.pce_target is not None and body.pce_target != _target(get_ctx().settings.current()):
+        raise ApiFailure(409, "pce_switched", "err_clear_pce_switched")
     try:
         report = clear_collected(get_ctx())
     except FlowDbBusy:

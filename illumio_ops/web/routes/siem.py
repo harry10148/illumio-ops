@@ -74,6 +74,12 @@ class SiemSettingsUpdate(BaseModel):
     # Turning certificate verification off for a TLS or HEC destination is refused until the page has shown which
     # destinations and the person chose "save anyway" (5.x refused it outright under its production profile).
     confirm_tls_unverified: bool = False
+    # Which destinations "save anyway" was pressed for (the warning's params.ids). Given, only those are taken: one
+    # turned unverified after the warning is warned about again.
+    confirmed_unverified: list[str] | None = Field(default=None, max_length=50)
+    # Removing a destination whose DLQ still holds lines: those lines can be purged but never resent. Asked once with
+    # the number (dlq_left), then saved with the ids confirmed here.
+    confirmed_removed: list[str] = Field(default_factory=list, max_length=50)
 
 
 class SiemTestRequest(BaseModel):
@@ -138,6 +144,8 @@ class DlqAction(BaseModel):
     older_than_days: int | None = Field(default=None, ge=1, le=3650)
     # Without ids: only lines whose error contains this text (the list's filter: what is shown is what is acted on).
     error: str | None = Field(default=None, max_length=200)
+    # Without ids: how many lines the confirmation named. Another number now is refused (dlq_changed), nothing done.
+    expect_count: int | None = Field(default=None, ge=0)
 
 
 class DlqResendView(BaseModel):
@@ -201,9 +209,20 @@ def update_settings(body: SiemSettingsUpdate) -> SiemSettingsView:
     # Only a destination newly unverified asks: one saved that way was confirmed then (or carried over from 5.x).
     already = {d.id for d in ctx.settings.current().siem.destinations if tls_unverified(d)}
     newly = [(i, d) for i, d in enumerate(new.destinations) if tls_unverified(d) and d.id not in already]
-    if newly and not body.confirm_tls_unverified:
+    confirmed = (set(body.confirmed_unverified) if body.confirmed_unverified is not None
+                 else {d.id for _, d in newly} if body.confirm_tls_unverified else set())
+    if any(d.id not in confirmed for _, d in newly):
         raise ApiFailure(409, "tls_unverified", "err_siem_tls_unverified", field=f"siem.destinations.{newly[0][0]}.verify_tls",
-                         params={"names": ", ".join(d.name for _, d in newly)})
+                         params={"names": ", ".join(d.name for _, d in newly), "ids": ",".join(d.id for _, d in newly)})
+    kept_ids = {d.id for d in new.destinations}
+    with ctx.db() as conn:
+        held = store.dlq_counts(conn)
+    left = [d for d in ctx.settings.current().siem.destinations
+            if d.id not in kept_ids and held.get(d.id) and d.id not in body.confirmed_removed]
+    if left:
+        raise ApiFailure(409, "dlq_left", "err_siem_dlq_left",
+                         params={"names": ", ".join(f"{d.name} ({held[d.id]})" for d in left),
+                                 "ids": ",".join(d.id for d in left)})
     ctx.settings.update(body.revision, lambda d: d.__setitem__("siem", merged))
     place_new_cursors(ctx)  # a new destination or source starts now, not at the next run
     return _view()
@@ -258,16 +277,28 @@ def get_dlq(dead_id: int) -> DlqDetail:
 
 @api_route(bp, OP_RESEND)
 def resend(body: DlqAction) -> DlqResendView:
-    r = dlq.resend(get_ctx(), ids=body.ids, destination_id=body.destination_id, error=body.error or None)
+    try:
+        r = dlq.resend(get_ctx(), ids=body.ids, destination_id=body.destination_id, error=body.error or None,
+                       expect=body.expect_count)
+    except dlq.DlqChanged as exc:
+        raise _changed(exc) from None
     return DlqResendView(**r.model_dump())
+
+
+def _changed(exc: dlq.DlqChanged) -> ApiFailure:
+    return ApiFailure(409, "dlq_changed", "err_dlq_changed", params={"seen": str(exc.seen), "now": str(exc.now)})
 
 
 @api_route(bp, OP_PURGE)
 def purge(body: DlqAction) -> DlqPurgeView:
     if body.ids is not None and body.older_than_days is not None:
         raise ApiFailure(400, "invalid_input", "err_invalid_input", field="older_than_days")
-    return DlqPurgeView(deleted=dlq.purge(get_ctx(), ids=body.ids, destination_id=body.destination_id,
-                                          older_than_days=body.older_than_days, error=body.error or None))
+    try:
+        return DlqPurgeView(deleted=dlq.purge(get_ctx(), ids=body.ids, destination_id=body.destination_id,
+                                              older_than_days=body.older_than_days, error=body.error or None,
+                                              expect=body.expect_count))
+    except dlq.DlqChanged as exc:
+        raise _changed(exc) from None
 
 
 @bp.get("/siem/dlq/export")

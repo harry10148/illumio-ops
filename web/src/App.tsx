@@ -2,16 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter } from "react-router-dom";
 
 import { AUTH_REQUIRED_EVENT, call } from "./api/client";
-import type { Me } from "./api/generated";
+import type { LoginResult, Me } from "./api/generated";
 import { LangContext, type Lang, fetchDictionary, initialLang, rememberLang, t, applyDictionary } from "./i18n";
 import { Login } from "./pages/Login";
 import { PasswordChange } from "./pages/PasswordChange";
 import { ME_CHANGED_EVENT, Shell } from "./shell/Shell";
+import { hasUnsavedChanges } from "./shell/unsaved";
 import { setDisplayZone } from "./time";
 
 const DICTIONARY_TRIES = 4;
 
-type Auth = { state: "checking" } | { state: "signed-out"; why?: string } | { state: "signed-in"; me: Me };
+// ended: the session is over, and the page stays behind the sign-in because something on it is not saved yet
+type Auth = { state: "checking" } | { state: "signed-out"; why?: string } | { state: "signed-in"; me: Me; ended?: { why?: string } };
 
 export function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
@@ -26,9 +28,10 @@ export function App() {
       setAuth({ state: "signed-in", me: env.data });
       setLang(env.data.language); // the server-side display setting wins once signed in
     } else {
-      setDisplayZone(null);
-      const why = env.error?.message_key;
-      setAuth((was) => was.state === "signed-out" ? was : { state: "signed-out", why });
+      const { code, message_key: why } = env.error ?? {};
+      // Not an answer about the session (the network, a server restarting): a page that is open stays as it is.
+      setAuth((was) => was.state === "signed-out" || (was.state === "signed-in" && code !== "auth_required") ? was
+        : { state: "signed-out", why });
     }
   }, []);
 
@@ -55,8 +58,12 @@ export function App() {
   useEffect(() => {
     void refreshMe();
     // the first answer says why the session is gone; requests that were on the way with it do not take it back
-    const onAuthRequired = (e: Event) => setAuth((was) => was.state === "signed-out" ? was
-      : { state: "signed-out", why: was.state === "signed-in" ? (e as CustomEvent<string | undefined>).detail : undefined });
+    const onAuthRequired = (e: Event) => setAuth((was) => {
+      if (was.state === "signed-out" || (was.state === "signed-in" && was.ended)) return was;
+      if (was.state === "checking") return { state: "signed-out" };
+      const why = (e as CustomEvent<string | undefined>).detail;
+      return hasUnsavedChanges() ? { ...was, ended: { why } } : { state: "signed-out", why };
+    });
     const onMeChanged = () => void refreshMe();
     window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
     window.addEventListener(ME_CHANGED_EVENT, onMeChanged);
@@ -73,9 +80,10 @@ export function App() {
     return <div className="center-page muted">{dictVersion ? t("loading") : "…"}</div>;
   }
 
+  const signedIn = (result: LoginResult) => { setDisplayZone(result.display_zone); void refreshMe(); };
   let body;
   if (auth.state === "signed-out") {
-    body = <Login why={auth.why} onSignedIn={(result) => { setDisplayZone(result.display_zone); void refreshMe(); }} />;
+    body = <Login why={auth.why} onSignedIn={signedIn} />;
   } else if (auth.me.must_change_password) {
     body = (
       <div className="center-page">
@@ -84,10 +92,15 @@ export function App() {
     );
   } else {
     body = (
-      <BrowserRouter>
-        {/* re-mounted on a language change so every label re-renders */}
-        <Shell key={dictVersion} me={auth.me} onSignedOut={() => setAuth({ state: "signed-out" })} />
-      </BrowserRouter>
+      <>
+        <div className="app-page" hidden={auth.ended !== undefined}>
+          <BrowserRouter>
+            {/* re-mounted on a language change so every label re-renders */}
+            <Shell key={dictVersion} me={auth.me} onSignedOut={() => setAuth({ state: "signed-out" })} />
+          </BrowserRouter>
+        </div>
+        {auth.ended && <Login why={auth.ended.why} kept onSignedIn={signedIn} />}
+      </>
     );
   }
   return <LangContext.Provider value={lang}>{body}</LangContext.Provider>;

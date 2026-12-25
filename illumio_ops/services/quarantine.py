@@ -52,6 +52,11 @@ class NoWriteKey(Exception):
     """The write key is not set: nothing can be written."""
 
 
+class TargetsChanged(Exception):
+    """The hosts that would get the label are no longer the ones the person confirmed (the inventory changed between
+    the preview and the write): nothing is written."""
+
+
 class NoPolicy(Exception):
     """No enabled rule in the active policy refers to the level, and the person did not acknowledge it."""
 
@@ -352,16 +357,19 @@ def _change(ctx: AppContext, cfg: PceSettings, ident: Ident, targets: Sequence[Q
 
 
 def apply(ctx: AppContext, keys: Sequence[str], level: str, *, by: str, acknowledge_no_policy: bool,
-          now: datetime | None = None) -> QuarantineOutcome:
+          expect: Sequence[str] | None = None, now: datetime | None = None) -> QuarantineOutcome:
     """Put `level` on each workload (replacing another level). Raises NoWriteKey, NoPolicy (no enabled rule in the
-    active policy refers to the level and the person did not acknowledge it), ValueError. One PCE throughout: the
-    one configured when it starts."""
+    active policy refers to the level and the person did not acknowledge it), TargetsChanged (`expect`, the hosts the
+    person confirmed, are not the ones the label would go on now), ValueError. One PCE throughout: the one configured
+    when it starts."""
     if level not in LEVELS:
         raise ValueError("unknown quarantine level")
     at = (now or datetime.now(UTC)).astimezone(UTC)
     cfg = ctx.settings.current().pce
     ident = _ident(ctx, cfg)
     targets = _targets(ctx, keys, cfg)
+    if expect is not None and {t.key for t in targets if t.ok} != set(expect):
+        raise TargetsChanged
     if not (cfg.write_api_key and cfg.write_api_secret):
         _refused(ctx, cfg, targets, action="apply", level=level, by=by, at=at, why="no_write_key")
         raise NoWriteKey
@@ -395,6 +403,9 @@ class QuarantinedHost(BaseModel):
     no_enforcement: bool          # Idle or Visibility Only: the label isolates nothing
     applied_at: datetime | None   # when this tool put the label on; None: it was not this tool
     applied_by: str | None
+    # when this tool took the label off after the inventory was last read: the label shown is the inventory's, older
+    # than that. None once the inventory was read again (a label then is on it again) or when nothing was released.
+    released_at: datetime | None = None
 
 
 class QuarantineCurrent(BaseModel):
@@ -413,6 +424,9 @@ def current(ctx: AppContext) -> QuarantineCurrent:
     held = [(w, level) for w in inventory if (level := sets.get(w.label_set, {}).get(KEY))]  # type: ignore[arg-type]
     with ctx.db() as conn:
         applied = actions.last_applied(conn, pce_url=cfg.url, org_id=cfg.org_id)
+        accepted = {r["workload_href"]: r for r in conn.execute(
+            "SELECT workload_href, action, at FROM quarantine_actions WHERE pce_url = ? AND org_id = ? "
+            "AND result IN ('ok', 'not_quarantined') ORDER BY id", (cfg.url, cfg.org_id))}
     names = display_names(ctx, [w.href for w, _ in held])
     items = []
     for w, level in sorted(held, key=lambda pair: names.get(pair[0].href, pair[0].href).lower()):
@@ -421,8 +435,23 @@ def current(ctx: AppContext) -> QuarantineCurrent:
             key=w.href, name=names.get(w.href, w.href), level=level, enforcement_mode=w.enforcement_mode,
             no_enforcement=w.enforcement_mode in NO_ENFORCEMENT,
             applied_at=datetime.fromisoformat(row["at"]) if row is not None else None,
-            applied_by=row["by_user"] if row is not None else None))
+            applied_by=row["by_user"] if row is not None else None,
+            released_at=_released_since(accepted.get(w.href), w.fetched_at)))
     return QuarantineCurrent(items=items, write_key=bool(cfg.write_api_key and cfg.write_api_secret))
+
+
+def _released_since(last: Any, fetched_at: str) -> datetime | None:
+    """When this tool's latest accepted action on the host took the label off after the inventory row was read."""
+    if last is None or last["action"] != "remove":
+        return None
+    at = datetime.fromisoformat(last["at"])
+    try:
+        read = datetime.fromisoformat(fetched_at)
+    except ValueError:
+        return at  # an unreadable read time is no proof the label is on again
+    if read.tzinfo is None:
+        read = read.replace(tzinfo=UTC)
+    return at if at > read else None
 
 
 def history(ctx: AppContext, key: str | None = None, *, limit: int = 50) -> list[QuarantineAction]:

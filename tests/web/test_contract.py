@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -9,9 +10,11 @@ from pydantic import BaseModel
 
 from illumio_ops.pce.client import PceNotConfigured, PceTransportError
 from illumio_ops.settings.store import SettingsConflict, SettingsInvalid
+from illumio_ops.web import contract, server
 from illumio_ops.web.app import create_app
 from illumio_ops.web.contract import (
     REGISTRY,
+    WAITS,
     ApiFailure,
     Operation,
     api_route,
@@ -82,6 +85,36 @@ def test_unhandled_exception_hides_message(tmp_path, static_dir, ctx):
     r = post(_app_with(tmp_path, static_dir, ctx, boom), "/api/t/op", {"name": "x", "count": 1})
     assert r.status_code == 500 and r.get_json()["error"]["code"] == "internal_error"
     assert b"SECRET" not in r.data
+
+
+def test_the_pages_that_wait_for_nothing_always_find_a_worker(tmp_path, static_dir, ctx, monkeypatch):
+    """A PCE that takes connections and says nothing: the requests that ask it are refused beyond a number that leaves
+    workers for the rest (seen: twelve queries, and no page opened for more than five minutes)."""
+    assert contract.WAITING_AT_ONCE + 8 <= server.WORKERS
+    seen = []
+
+    def nested(body):
+        if body.count:
+            seen.append(post(c, "/api/t/op", {"name": body.name, "count": body.count - 1}).status_code)
+        if body.name == "fails":
+            raise ApiFailure(502, "x", "err_custom")
+        return _Res(echo="done")
+
+    c = _app_with(tmp_path, static_dir, ctx, nested)
+    monkeypatch.setattr(contract, "_waiting", threading.BoundedSemaphore(2))
+    assert post(c, "/api/t/op", {"name": "a", "count": 4}).status_code == 200 and set(seen) == {200}  # waits for nothing
+    monkeypatch.setattr(contract, "WAITS", frozenset({"t.op"}))
+    seen.clear()
+    assert post(c, "/api/t/op", {"name": "a", "count": 4}).status_code == 200
+    assert seen == [503, 200]  # the third at once is refused, and nothing beyond it is asked
+    r = post(c, "/api/t/op", {"name": "x"})
+    assert r.status_code == 400
+    for _ in range(3):  # a place is given back also after a failure
+        assert post(c, "/api/t/op", {"name": "fails", "count": 0}).status_code == 502
+
+
+def test_every_operation_that_waits_exists(app):
+    assert set(REGISTRY) >= WAITS
 
 
 def test_get_operation_without_body(tmp_path, static_dir, ctx):

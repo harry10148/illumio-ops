@@ -48,6 +48,7 @@ def cmd_serve(root: Path | None) -> int:
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
+    rt.ctx.hold_app_db()
     operator_log.record(rt.ctx, "service.start", actor="illumio-ops", channel="service",
                         changes=[operator_log.Change(field="version", after=__version__)])
     app = create_app(rt.ctx, use_https=rt.ssl_ctx is not None)
@@ -63,6 +64,7 @@ def cmd_serve(root: Path | None) -> int:
         return EXIT_UNAVAILABLE
     finally:
         scheduler.shutdown(wait=False)
+        rt.ctx.release_app_db()
         rt.release()
     return 0
 

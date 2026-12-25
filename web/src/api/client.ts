@@ -24,6 +24,10 @@ export interface Envelope<T> {
   meta: Meta;
 }
 
+/** This tab's own name, new each time the page loads: the server stops reading a period from the PCE for a tab that
+ * has asked for another since (services/workbench_store.asked). Not a secret and not stored. */
+const TAB = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 /** Fired when the server says the session is gone, with the i18n key of why; the app returns to sign-in. */
 export const AUTH_REQUIRED_EVENT = "illumio-ops:auth-required";
 
@@ -106,7 +110,7 @@ export async function call<Op extends OpId>(
   const url = buildPath(path, params) + (search ? `?${search}` : "");
 
   const send = async (): Promise<Response> => {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { Accept: "application/json", "X-Illumio-Ops-Tab": TAB };
     if (!recentlyUsed()) headers["X-Illumio-Ops-Background"] = "1";
     if (method !== "GET") {
       headers["Content-Type"] = "application/json";

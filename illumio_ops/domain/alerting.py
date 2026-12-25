@@ -40,6 +40,7 @@ from illumio_ops.domain.values import (
     SEVERITY_ORDER,
     AlertRuleType,
     DetectorKind,
+    IngestSource,
     SegmentView,
     Severity,
     SystemCheck,
@@ -61,6 +62,12 @@ PROBE_FAILURES_TO_REPORT = 2
 STUCK_MINUTES, LONG_STUCK_MINUTES = 120, 24 * 60
 LONG_JOBS = frozenset({"collect_backfill", "collect_backfill_manual", "collect_archive", "collect_retention", "collect_traffic", "reports_run",
                        "reports_run_pce"})
+# Once the PCE passes its checks again, its alert waits for a second good one, as it waited for a second bad one, and up
+# to CATCH_UP for the collections: it then also says whether the data of that time is whole.
+PASSING_AGAIN = timedelta(minutes=5)
+CATCH_UP = timedelta(minutes=15)
+# Short of room until this much more than the warning level is free: not over, short and over again by turns.
+DISK_ROOM = 1.1
 # A SIEM destination that has taken nothing for this long is reported, however little waits for it: on .106 the backlog
 # warning (50,000 records) is two months of its events.
 SIEM_DOWN_MINUTES = 30
@@ -87,6 +94,14 @@ SYSTEM_MESSAGE_KEYS: Mapping[SystemCheck, str] = {
     SystemCheck.CHANNEL_FAILING: "alert_system_channel_failing",
     SystemCheck.CERTIFICATE_EXPIRING: "alert_system_certificate_expiring",
 }
+
+
+# The checks that report a state, which ends: their alerts say so when it does. The others report something that
+# happened (a gap that stays, a report not made) or that comes nearer (a certificate's end).
+STATE_CHECKS = frozenset({SystemCheck.PCE_HEALTH, SystemCheck.COLLECTION_FAILING, SystemCheck.JOB_FAILING,
+                          SystemCheck.DISK_LOW, SystemCheck.SIEM_BACKLOG, SystemCheck.CHANNEL_FAILING})
+# The collections whose failures a PCE that does not answer explains, and whose data its alert speaks of when it is over.
+PCE_SOURCES = (IngestSource.EVENTS.value, IngestSource.TRAFFIC.value)
 
 
 @dataclass(frozen=True)
@@ -119,6 +134,7 @@ class Trigger:
     devices: tuple[Device, ...] = ()  # the hosts the alert is about (domain/alert_devices), at most MAX_DEVICES
     devices_more: int = 0             # how many more there were
     cooldown_key: str | None = None   # what the cooldown and throttle count by, when finer than the subject
+    ongoing: bool = False             # it reports a state that will end (STATE_CHECKS)
 
     @property
     def gate_key(self) -> str:
@@ -234,6 +250,7 @@ class ProbeFact:
     detail_key: str = ""
     http_status: int | None = None
     notes: tuple[str, ...] = ()
+    since: datetime | None = None  # the first check that went as this one did, failing or passing
 
 
 @dataclass(frozen=True)
@@ -323,6 +340,9 @@ class SystemFacts:
     reports: tuple[ReportFact, ...] = ()  # the schedules' reports not looked at yet that went wrong
     channels: tuple[ChannelFact, ...] = ()
     certificates: tuple[CertificateFact, ...] = ()
+    channels_on: tuple[str, ...] = ()        # the enabled ones, failing or not
+    missing: tuple[GapFact, ...] = ()        # the data that is not here now, for whatever reason
+    pce_told: bool = False                   # an alert that the PCE fails its health checks went out and still stands
 
 
 # ── events ───────────────────────────────────────────────────────────────────
@@ -556,7 +576,7 @@ def _system(rule: SystemRule, subject: str, now: datetime, params: Mapping[str, 
                    first_seen=window[0] if window else now, last_seen=window[1] if window else now, late=False,
                    message_key=SYSTEM_MESSAGE_KEYS[rule.check], params=params,
                    facts=dict(params if facts is None else facts), evidence=None,
-                   confidence=Confidence(window=window))
+                   confidence=Confidence(window=window), ongoing=rule.check in STATE_CHECKS)
 
 
 def _gb(n: int) -> str:
@@ -572,8 +592,14 @@ def evaluate_system(rule: SystemRule, facts: SystemFacts, *, now: datetime) -> l
         return [_system(rule, check.value, now, {"failures": list(p.failures), "checked_at": p.checked_at.isoformat(),
                                                  "consecutive": p.consecutive, "category": p.category,
                                                  "detail_key": p.detail_key, "http_status": p.http_status,
-                                                 "notes": list(p.notes)})]
+                                                 "notes": list(p.notes),
+                                                 **({"since": p.since.isoformat()} if p.since else {})})]
     if check is SystemCheck.COLLECTION_FAILING:
+        if facts.pce_told:
+            # The PCE does not answer and whoever is to know was told: that nothing can be collected from it is the same
+            # news (.106, 2026-12-25: a quarter of an hour's outage was five alerts in four messages). That alert stands
+            # until the collections have had their next turn, or CATCH_UP; what still fails then is said here.
+            return []
         return [_system(rule, f"{check.value}:{s.source}", now,
                         {"source": s.source, "failures": s.consecutive_failures, "error": s.last_error,
                          "since": s.since.isoformat() if s.since else None})
@@ -597,7 +623,7 @@ def evaluate_system(rule: SystemRule, facts: SystemFacts, *, now: datetime) -> l
         return [_system(rule, f"{check.value}:{f.destination_id}", now,
                         {"destination": f.destination, "pending": f.pending, "warn": f.warn,
                          "dlq_full": f.dlq_full, "error": f.error or "", "down_minutes": f.down_minutes})
-                for f in facts.siem if f.dlq_full or f.pending > f.warn or f.down_minutes >= SIEM_DOWN_MINUTES]
+                for f in facts.siem if _siem_behind(f)]
     if check is SystemCheck.CHANNEL_FAILING:
         return [_system(rule, f"{check.value}:{c.channel}", now,
                         {"channel": c.channel, "failures": c.consecutive_failures, "error": c.error or "",
@@ -620,3 +646,77 @@ def evaluate_system(rule: SystemRule, facts: SystemFacts, *, now: datetime) -> l
                          "detail": r.detail})
                 for r in facts.reports]
     return []
+
+
+# ── how a state a system alert reported stands now ───────────────────────────
+
+SystemState = Literal["on", "over", "gone", "unknown"]  # gone: nothing is there any more to be on or over
+
+
+def system_state(subject_key: str, facts: SystemFacts, *, now: datetime) -> SystemState:
+    """What became of what a system alert reported; subject_key: as evaluate_system writes it."""
+    name, _, about = subject_key.partition(":")
+    check = SystemCheck(name)
+
+    def stands(on: bool) -> SystemState:
+        return "on" if on else "over"
+
+    if check is SystemCheck.PCE_HEALTH:
+        p = facts.probe
+        if p is None:
+            return "unknown"
+        if p.failures:
+            return "on"
+        behind = any(s.consecutive_failures or not _read_since(s, p.since) for s in facts.sources if s.source in PCE_SOURCES)
+        return "unknown" if p.since is not None and now - p.since < (CATCH_UP if behind else PASSING_AGAIN) else "over"
+    if check is SystemCheck.COLLECTION_FAILING:
+        source = next((s for s in facts.sources if s.source == about), None)
+        return "gone" if source is None else stands(source.consecutive_failures > 0)
+    if check is SystemCheck.JOB_FAILING:
+        job_id, _, stuck = about.partition(":")
+        job = next((j for j in facts.jobs if j.job_id == job_id), None)
+        return "gone" if job is None else stands(job.running_minutes > 0 if stuck else job.consecutive_failures > 0)
+    if check is SystemCheck.DISK_LOW:
+        if facts.disk_free_bytes is None or facts.disk_warn_bytes is None:
+            return "unknown"
+        return stands(facts.disk_free_bytes < facts.disk_warn_bytes * DISK_ROOM)
+    if check is SystemCheck.SIEM_BACKLOG:
+        dest = next((f for f in facts.siem if f.destination_id == about), None)
+        return "gone" if dest is None else stands(_siem_behind(dest) or dest.failing)
+    if check is SystemCheck.CHANNEL_FAILING:
+        return "gone" if about not in facts.channels_on else stands(any(c.channel == about for c in facts.channels))
+    return "gone"
+
+
+def _siem_behind(f: SiemFact) -> bool:
+    return f.dlq_full or f.pending > f.warn or f.down_minutes >= SIEM_DOWN_MINUTES
+
+
+@dataclass(frozen=True)
+class Recovery:
+    """What a system alert reported is over."""
+    began: datetime
+    ended: datetime
+    whole: bool | None = None  # whether the data of that time is all here; None: not known, or not about collecting
+
+
+def _read_since(source: SourceFact, at: datetime | None) -> bool:
+    """Whether the source has been read from the PCE since then."""
+    return at is None or (source.since is not None and source.since >= at)
+
+
+def recovery(subject_key: str, facts: SystemFacts, *, began: datetime, now: datetime) -> Recovery:
+    name, _, about = subject_key.partition(":")
+    sources = {SystemCheck.PCE_HEALTH.value: PCE_SOURCES, SystemCheck.COLLECTION_FAILING.value: (about,)}.get(name, ())
+    collected = {s.source for s in facts.sources} & set(sources) & set(PCE_SOURCES)
+    ended = now
+    read_from = began
+    if name == SystemCheck.PCE_HEALTH.value and facts.probe is not None and facts.probe.since is not None:
+        ended = read_from = facts.probe.since  # when it passed again, not when its data had been fetched
+    if any(g.source in collected and g.end > began and g.start < now for g in facts.missing):
+        return Recovery(began, ended, whole=False)
+    # Without a gap on record the data is all here only once it was read again: a collection that has not had its turn
+    # since recorded none either.
+    if not collected or not all(_read_since(s, read_from) for s in facts.sources if s.source in collected):
+        return Recovery(began, ended)
+    return Recovery(began, ended, whole=True)

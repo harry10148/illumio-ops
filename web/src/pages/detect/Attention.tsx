@@ -46,14 +46,15 @@ function FocusItem({ item }: { item: FocusEntry }) {
           : t("home_focus_weeks", { n: String(item.weeks_persisting) })}</span>
         <strong>{t(item.title_key, p)}</strong>
       </div>
-      <p className="hint">{t(item.why_key, p)} {href && <Link to={href} data-role="focus-link">{t("home_focus_open")}</Link>}</p>
+      <p className="hint">{t(item.why_key, p)} {href && <Link to={href} data-role="focus-link"
+        aria-label={t("inv_named", { action: t("home_focus_open"), name: t(item.title_key, p) })}>{t("home_focus_open")}</Link>}</p>
     </li>
   );
 }
 
 /** The ranked focus list without detections (those are listed in the detection page's own section). The page reads it
  * with its own data: this card is near the top, and filling it later would push away the section just jumped to. */
-export function Attention({ view, error }: { view: FocusView | null; error: ApiError | null }) {
+export function Attention({ view, error, onRetry }: { view: FocusView | null; error: ApiError | null; onRetry?: () => void }) {
   const lang = useLang();
   const [all, setAll] = useState(false);
 
@@ -62,7 +63,12 @@ export function Attention({ view, error }: { view: FocusView | null; error: ApiE
   return (
     <div className="card stack" data-role="focus" id="attention">
       <h2>{t("detect_attention_title")}</h2>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && (
+        <p className="form-error" role="alert">
+          {t(error.message_key, error.params)}{" "}
+          {onRetry && <button type="button" className="btn-quiet" data-role="focus-retry" onClick={onRetry}>{t("btn_try_again")}</button>}
+        </p>
+      )}
       {view && view.computed_at === null && <p className="notice" data-role="focus-not-computed">{t("home_focus_not_computed")}</p>}
       {view?.computed_at && (
         <p className={view.stale ? "notice" : "hint"}>

@@ -183,6 +183,41 @@ def test_count_rule_window(ctx, pce):
     assert a["pack_key"] == "rule_login_failed" and json.loads(a["facts_json"])["matches"] == 5
 
 
+def _refused(address, key="1ce1"):
+    return {"status": "failure", "created_by": {"system": {}}, "notifications": [{"info": {
+        "api_endpoint": "/api/v2/orgs/1/events", "api_method": "GET", "src_ip": address, "api_key_id": key}}]}
+
+
+def test_an_alert_about_no_host_says_where_its_requests_came_from(ctx, pce):
+    """.135, 2026-12-23: "5 request.authentication_failed events in 10 minutes", and nowhere whose."""
+    _collect_and_evaluate(ctx, pce, NOW)
+    for i, address in enumerate(["203.0.113.7", "203.0.113.7", "192.0.2.1"]):
+        pce.event(10 + i, "request.authentication_failed", NOW + minutes(1 + i), **_refused(address))
+    _collect_and_evaluate(ctx, pce, NOW + minutes(5))
+    assert _alerts(ctx) == []
+    for i in range(2):
+        pce.event(20 + i, "request.authentication_failed", NOW + minutes(6 + i), **_refused("203.0.113.7"))
+    pce.event(30, "request.authentication_failed", NOW - minutes(8), **_refused("198.51.100.1"))  # before the period
+    _collect_and_evaluate(ctx, pce, NOW + minutes(8))
+    [a] = _alerts(ctx)
+    p = json.loads(a["params_json"])
+    # all five of the period, the three collected earlier with the two that fired it
+    assert [(c["address"], c["count"]) for c in p["callers"]] == [("203.0.113.7", 4), ("192.0.2.1", 1)]
+    assert p["callers"][0]["api_keys"] == ["1ce1"] and p["callers_more"] == 0
+
+
+def test_a_change_says_where_it_was_made_from_and_a_hosts_event_names_the_host(ctx, pce):
+    _collect_and_evaluate(ctx, pce, NOW)
+    pce.event(2, "rule_set.create", NOW + minutes(1), action={"src_ip": "192.0.2.5", "info": {"api_key_id": "77"}})
+    pce.event(3, "agent.suspend", NOW + minutes(1), action={"src_ip": "10.0.0.9"},
+              created_by={"ven": {"href": "/orgs/1/vens/v", "hostname": "web-01"}})
+    _with_host(ctx, "/orgs/1/vens/v")
+    _collect_and_evaluate(ctx, pce, NOW + minutes(5))
+    said = {a["pack_key"]: json.loads(a["params_json"]) for a in _alerts(ctx)}
+    assert said["rule_ruleset_change"]["callers"][0]["address"] == "192.0.2.5"
+    assert "callers" not in said["rule_agent_suspend"] and said["rule_agent_suspend"]["hosts"]
+
+
 def _fail_once(monkeypatch, nth):
     """Make the nth alert write of the run fail once, as a full disk or a locked database would."""
     real, calls = store.insert_alert, []
@@ -573,7 +608,7 @@ def test_probe_only_run_does_not_skip_gaps(ctx):
     from illumio_ops.domain.values import SystemCheck
     evaluate_system(ctx, now=NOW)
     with ctx.flows().connect() as conn:
-        ingest_state.record_gap(conn, IngestSource.EVENTS, NOW - minutes(30), NOW, "failed", "x", NOW)
+        ingest_state.record_gap(conn, IngestSource.EVENTS, NOW - minutes(30), NOW, "truncated", "x", NOW)
     evaluate_system(ctx, now=NOW + minutes(1), checks={SystemCheck.PCE_HEALTH})
     assert evaluate_system(ctx, now=NOW + minutes(2)).fired == 1
 
@@ -799,4 +834,4 @@ def test_a_job_that_does_not_end_is_reported(ctx):
     assert evaluate_system(ctx, now=NOW + minutes(121)).fired == 1  # a backfill may take a day
     [a] = _alerts(ctx)
     assert a["subject_key"] == "job_failing:alerts_dispatch:stuck"
-    assert summary(alert_view(a), Language.EN).startswith("Background job alerts_dispatch has been running for 121 minutes")
+    assert summary(alert_view(a), Language.EN).startswith("Background job Alert notifications has been running for 121 minutes")

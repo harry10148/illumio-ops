@@ -30,12 +30,25 @@ SELF_SIGNED_KEY = "self_signed_key.pem"
 # The key of a request waiting for the CA, kept apart from the key in use: preparing a
 # renewal must not break the running certificate (5.x overwrote it in place).
 CSR_KEY = "csr_pending_key.pem"
+# Each request's key, by request: a second request (a colleague's, or a retry) does not make the certificate the CA
+# signs for the first one unusable (review A18). The newest PENDING_KEEP are kept; CSR_KEY is the newest's too, as
+# it always was.
+CSR_PENDING_DIR = "csr_pending"
+PENDING_KEEP = 5
 CA_SIGNED_CERT = "ca_signed.pem"
 CA_SIGNED_KEY = "ca_signed_key.pem"
 
 
 class CertificateError(ValueError):
     """A certificate or key could not be used (message is safe to show)."""
+
+
+class CsrFieldError(CertificateError):
+    """A certificate request field that cannot go into one, by the request's field name."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
 
 
 @dataclass(frozen=True)
@@ -198,44 +211,72 @@ def generate_csr(tls_dir: Path, *, cn: str, o: str = "", ou: str = "", c: str = 
     tls_dir.mkdir(parents=True, exist_ok=True)
     key_path = tls_dir / CSR_KEY
     key = _new_key(key_algorithm)
-    attrs = [x509.NameAttribute(NameOID.COMMON_NAME, cn or "localhost")]
-    for oid, value in ((NameOID.ORGANIZATION_NAME, o), (NameOID.ORGANIZATIONAL_UNIT_NAME, ou),
-                       (NameOID.COUNTRY_NAME, c)):
+    attrs = []
+    for field, oid, value in (("cn", NameOID.COMMON_NAME, cn or "localhost"), ("o", NameOID.ORGANIZATION_NAME, o),
+                              ("ou", NameOID.ORGANIZATIONAL_UNIT_NAME, ou), ("c", NameOID.COUNTRY_NAME, c)):
         if value:
-            attrs.append(x509.NameAttribute(oid, value))
-    san: list[x509.GeneralName] = [x509.DNSName(d.strip()) for d in (san_dns or []) if d.strip()]
+            try:  # a country is two letters
+                attrs.append(x509.NameAttribute(oid, value))
+            except ValueError:
+                raise CsrFieldError(field, f"not usable in a certificate request: {value}") from None
+    san: list[x509.GeneralName] = []
+    for d in san_dns or []:
+        if d.strip():
+            try:  # an internationalised name goes as its xn-- form
+                san.append(x509.DNSName(d.strip()))
+            except ValueError:
+                raise CsrFieldError("san_dns", f"not a DNS name: {d.strip()}") from None
     for ip in san_ip or []:
         try:
             san.append(x509.IPAddress(ipaddress.ip_address(ip.strip())))
         except ValueError:
-            raise CertificateError(f"not an IP address: {ip.strip()}") from None
+            raise CsrFieldError("san_ip", f"not an IP address: {ip.strip()}") from None
     builder = x509.CertificateSigningRequestBuilder().subject_name(x509.Name(attrs))
     if san:
         builder = builder.add_extension(x509.SubjectAlternativeName(san), critical=False)
     csr = builder.sign(key, hashes.SHA256())
     _write_private(key_path, key)
+    pending = tls_dir / CSR_PENDING_DIR
+    pending.mkdir(mode=0o700, exist_ok=True)
+    _write_private(pending / f"{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%S%f')}.pem", key)
+    for old in sorted(pending.glob("*.pem"))[:-PENDING_KEEP]:
+        old.unlink()
     return csr.public_bytes(serialization.Encoding.PEM).decode(), key_path
+
+
+def pending_requests(tls_dir: Path) -> int:
+    """How many requests are waiting for their certificate (each can still be imported)."""
+    pending = tls_dir / CSR_PENDING_DIR
+    return len(list(pending.glob("*.pem"))) if pending.is_dir() else int((tls_dir / CSR_KEY).is_file())
 
 
 def import_signed_cert(tls_dir: Path, cert_pem: str) -> CertInfo:
     """Store a CA-signed certificate after checking it matches the stored CSR key."""
-    key_path = tls_dir / CSR_KEY
-    if not key_path.is_file():
+    pending = tls_dir / CSR_PENDING_DIR
+    keys = [*(sorted(pending.glob("*.pem"), reverse=True) if pending.is_dir() else []), tls_dir / CSR_KEY]
+    keys = [k for k in keys if k.is_file()]
+    if not keys:
         raise CertificateError("no certificate request key found; generate a CSR first")
     try:
         cert = x509.load_pem_x509_certificate(cert_pem.encode())
     except ValueError:
         raise CertificateError("not a PEM certificate") from None
-    key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
     spki = serialization.PublicFormat.SubjectPublicKeyInfo
-    if (cert.public_key().public_bytes(serialization.Encoding.PEM, spki)
-            != key.public_key().public_bytes(serialization.Encoding.PEM, spki)):
+    wanted = cert.public_key().public_bytes(serialization.Encoding.PEM, spki)
+    key_path = next((k for k in keys if serialization.load_pem_private_key(k.read_bytes(), password=None)
+                     .public_key().public_bytes(serialization.Encoding.PEM, spki) == wanted), None)
+    if key_path is None:
         raise CertificateError("the certificate does not match the stored request key")
     path = tls_dir / CA_SIGNED_CERT
     tmp = tls_dir / f".{CA_SIGNED_CERT}.tmp"
     _write_public(tmp, cert.public_bytes(serialization.Encoding.PEM))
-    os.replace(key_path, tls_dir / CA_SIGNED_KEY)  # the pending key becomes the key in use
+    key_tmp = tls_dir / f".{CA_SIGNED_KEY}.tmp"
+    _write_public(key_tmp, key_path.read_bytes())
+    os.replace(key_tmp, tls_dir / CA_SIGNED_KEY)  # the request's key becomes the key in use
     os.replace(tmp, path)
+    for k in keys:  # its request is answered: the copies of that key go (other requests stay importable)
+        if k.read_bytes() == (tls_dir / CA_SIGNED_KEY).read_bytes():
+            k.unlink()
     info = cert_info(path)
     assert info is not None
     return info

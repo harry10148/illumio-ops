@@ -43,16 +43,20 @@ function ModeCard({ mode, current }: { mode: "basic" | "advanced"; current: bool
 }
 
 /** How far collection has read and what it takes on disk; read again when `stamp` changes (what the collection did). */
-export function useDataStatus(stamp: string): { data: DataStatus | null; error: ApiError | null } {
+export function useDataStatus(stamp: string): { data: DataStatus | null; error: ApiError | null; reload: () => void } {
   const [data, setData] = useState<DataStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [again, setAgain] = useState(0);
   useEffect(() => {
+    let live = true;  // an answer to an earlier stamp that comes back last is not shown over the newer one
     void call("system.collection.data").then((env) => {
+      if (!live) return;
       if (env.ok && env.data) { setData(env.data); setError(null); }
       else { setData(null); setError(env.error); }  // what was read before may be another PCE's: not shown as now
     });
-  }, [stamp]);
-  return { data, error };
+    return () => { live = false; };
+  }, [stamp, again]);
+  return { data, error, reload: () => setAgain((n) => n + 1) };
 }
 
 export function ModeCards({ data }: { data: DataStatus }) {

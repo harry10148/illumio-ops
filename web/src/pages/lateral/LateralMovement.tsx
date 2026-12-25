@@ -1,6 +1,6 @@
 // Lateral movement (spec §6.5.1, P6c): what could happen (exposure: reach now and once enforced, paths into critical
 // assets and where to cut them), what is happening (detections), and what a suggested deny rule would block.
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
@@ -9,6 +9,8 @@ import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
 import { Disclosure, KpiStrip, NeedsAdvanced, PageHead, type Tone } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+import { focusSoon } from "../../shell/focus";
+import { useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { decisionWord, portWord } from "../../terms";
 import { DETECTOR_KEYS, SEVERITY_KEYS, SEVERITY_TONES, word } from "../alerts/common";
@@ -28,6 +30,21 @@ const NAME_MAX = 22;  // a name longer than this is cut with "…" in the path d
 const DAY_KEYS: Record<number, string> = { 1: "lat_days_1", 7: "lat_days_7", 30: "lat_days_30" };
 const LIMIT_KEYS: Record<string, string> = { assets: "lat_limit_assets", cross_env: "lat_limit_cross_env" };
 const GROUP_KEYS = ["app", "env"] as const;
+const QUARANTINE_MAX = 50;  // what the server takes at once (services/quarantine.py MAX_BATCH)
+/** A matrix cell's state in words: its colour is not read out, and not seen by everybody. */
+/** A read that failed, said with a way to ask again. */
+function Unread({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+  return (
+    <p className="form-error" role="alert">
+      {t(error.message_key, error.params)}{" "}
+      <button type="button" className="btn-quiet" data-role="lat-retry" onClick={onRetry}>{t("btn_try_again")}</button>
+    </p>
+  );
+}
+
+function cellState(st: string | undefined): string {
+  return !st ? "" : st === "unknown" ? t("lat_state_unknown") : decisionWord(st);
+}
 
 function endpoint(key: string): EndpointFilter {
   return key.startsWith("ip:") ? { ips: [key.slice(3)] } : { hrefs: [key] };
@@ -43,9 +60,18 @@ export default function LateralMovement() {
   const [busy, setBusy] = useState(false);
   const [days, setDays] = useState(7);
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
+  // the button a simulation was asked from: the focus goes back there when it is closed
+  const opener = useRef<HTMLElement | null>(null);
+  const suggest = (s: Suggestion) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSuggestion(s);
+  };
 
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
+    setError(null);
+    setFocusError(null);
     void Promise.all([call("lateral.view"), call("home.focus")]).then(([env, listed]) => {
       if (!live) return;
       if (listed.ok && listed.data) setFocus(listed.data);
@@ -54,7 +80,8 @@ export default function LateralMovement() {
       else setError(env.error);
     });
     return () => { live = false; };
-  }, []);
+  }, [tries]);
+  const again = () => setTries((n) => n + 1);
 
   const section = params.get("section");
   useEffect(() => {
@@ -74,7 +101,7 @@ export default function LateralMovement() {
 
   if (!page) {
     return <section className="page"><PageHead title={t("nav_detect")} purpose={t("purpose_detect")} />
-      {error ? <p className="form-error" role="alert">{t(error.message_key, error.params)}</p> : <p className="muted">{t("loading")}</p>}
+      {error ? <Unread error={error} onRetry={again} /> : <p className="muted">{t("loading")}</p>}
     </section>;
   }
 
@@ -88,16 +115,16 @@ export default function LateralMovement() {
     if (cut.kind === "edge" && cut.dst) {
       const proposal: DenyProposal = { src: endpoint(cut.src), dst: endpoint(cut.dst),
         ports: ports.map(([port, proto]) => ({ port, proto })) };
-      setSuggestion({ proposal, node: false, words: t("lat_rule_edge", { src: name(cut.src), dst: name(cut.dst),
+      suggest({ proposal, node: false, words: t("lat_rule_edge", { src: name(cut.src), dst: name(cut.dst),
         ports: ports.map(serviceWord).join("、") }) });
     } else {
-      setSuggestion({ proposal: { src: {}, dst: endpoint(cut.src) }, node: true,
+      suggest({ proposal: { src: {}, dst: endpoint(cut.src) }, node: true,
         words: t("lat_rule_node", { host: name(cut.src), asset: name(asset) }) });
     }
   }
 
   function suggestEdge(src: string, dst: string, ports: Port[]) {
-    setSuggestion({ proposal: { src: endpoint(src), dst: endpoint(dst), ports: ports.map(([port, proto]) => ({ port, proto })) },
+    suggest({ proposal: { src: endpoint(src), dst: endpoint(dst), ports: ports.map(([port, proto]) => ({ port, proto })) },
       node: false, words: t("lat_rule_edge", { src: name(src), dst: name(dst), ports: ports.map(serviceWord).join("、") }) });
   }
 
@@ -107,7 +134,7 @@ export default function LateralMovement() {
       <Toc stamp={page.computed_at ?? ""} />
       <Surface page={page} />
       {/* what was just detected comes before the surface it moves on; with no detection here, the surface is the page */}
-      {page.detections_available && <><Happening page={page} /><Attention view={focus} error={focusError} /></>}
+      {page.detections_available && <><Happening page={page} /><Attention view={focus} error={focusError} onRetry={again} /></>}
       <div className="card stack" data-section="status">
         {page.state === "not_computed" && (
           <p className="notice">{t("lat_not_computed")} <Link to="/system/jobs">{t("lat_open_jobs")}</Link></p>
@@ -153,11 +180,15 @@ export default function LateralMovement() {
           </p>
         ))}
       </div>
-      {!page.detections_available && <Attention view={focus} error={focusError} />}
-      {suggestion && <Simulation suggestion={suggestion} criticalSet={page.critical_set} onClose={() => setSuggestion(null)} />}
+      {!page.detections_available && <Attention view={focus} error={focusError} onRetry={again} />}
+      {suggestion && <Simulation suggestion={suggestion} criticalSet={page.critical_set} onClose={() => {
+        setSuggestion(null);
+        const back = opener.current;
+        if (back?.isConnected) focusSoon(() => back);
+      }} />}
       {ex && <Compare ex={ex} critical={page.critical_set} />}
       {ex && (
-        <Assets ex={ex} critical={page.critical_set} preselect={params.get("asset")} name={name} onCut={suggestCut} />
+        <Assets ex={ex} critical={page.critical_set} name={name} onCut={suggestCut} />
       )}
       {ex && <Reach ex={ex} name={name} focus={params.get("host")} />}
       {ex && <Groups ex={ex} />}
@@ -166,15 +197,18 @@ export default function LateralMovement() {
           <h2>{t("lat_cross_env")}</h2>
           {ex.cross_env.length === 0 ? <p className="muted">{t("lat_cross_env_none")}</p> : (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table" data-narrow="cards" data-role="cross-env">
                 <thead><tr><th>{t("lat_col_src")}</th><th>{t("lat_col_dst")}</th><th>{t("lat_col_envs")}</th>
-                  <th>{t("lat_col_ports")}</th><th>{t("lat_col_state")}</th><th /></tr></thead>
+                  <th>{t("lat_col_ports")}</th><th>{t("lat_col_state")}</th><th><span className="sr-only">{t("table_actions")}</span></th></tr></thead>
                 <tbody>
                   {ex.cross_env.map((x) => (
                     <tr key={`${x.src}>${x.dst}`}>
-                      <td>{name(x.src)}</td><td>{name(x.dst)}</td><td className="nowrap">{x.src_env} → {x.dst_env}</td>
-                      <td>{(x.ports as Port[]).map(serviceWord).join("、")}</td><td>{x.state === "unknown" ? t("lat_state_unknown") : decisionWord(x.state)}</td>
+                      <td data-label={t("lat_col_src")}>{name(x.src)}</td><td data-label={t("lat_col_dst")}>{name(x.dst)}</td>
+                      <td className="nowrap" data-label={t("lat_col_envs")}>{x.src_env} → {x.dst_env}</td>
+                      <td data-label={t("lat_col_ports")}>{(x.ports as Port[]).map(serviceWord).join("、")}</td>
+                      <td data-label={t("lat_col_state")}>{cellState(x.state)}</td>
                       <td><button type="button" className="btn-quiet" data-role="sim-cross"
+                        aria-label={t("inv_named", { action: t("lat_simulate"), name: `${name(x.src)} → ${name(x.dst)}` })}
                         onClick={() => suggestEdge(x.src, x.dst, x.ports as Port[])}>{t("lat_simulate")}</button></td>
                     </tr>
                   ))}
@@ -290,13 +324,21 @@ function PathDiagram({ asset, name, cuts }: { asset: AssetExposure; name: (k: st
   );
 }
 
-function Assets({ ex, critical, preselect, name, onCut }: {
-  ex: ExposureResult; critical: boolean; preselect: string | null; name: (k: string) => string;
+function Assets({ ex, critical, name, onCut }: {
+  ex: ExposureResult; critical: boolean; name: (k: string) => string;
   onCut: (c: Cut, asset: string) => void;
 }) {
-  const [chosen, setChosen] = useState<string | null>(null);
-  const key = chosen ?? (preselect && ex.assets.some((a) => a.key === preselect) ? preselect : ex.assets[0]?.key ?? null);
+  // the asset shown is the one the address names: a link to one no longer computed says so, never shows another
+  const [params, setParams] = useSearchParamsHere();
+  const asked = params.get("asset");
+  const missing = asked !== null && !ex.assets.some((a) => a.key === asked);
+  const key = missing ? null : asked ?? ex.assets[0]?.key ?? null;
   const asset = ex.assets.find((a) => a.key === key) ?? null;
+  const choose = (k: string) => {
+    const next = new URLSearchParams(params);
+    next.set("asset", k);
+    setParams(next, { replace: true });
+  };
   return (
     <div className="card stack" id="lat-assets" data-section="assets">
       <h2>{t("lat_assets")}</h2>
@@ -304,9 +346,11 @@ function Assets({ ex, critical, preselect, name, onCut }: {
         <p className="notice" data-role="critical-not-set">{t("lat_critical_not_set")} <Link to="/system/lateral">{t("lat_open_settings")}</Link></p>
       ) : ex.assets.length === 0 ? <p className="muted">{t("lat_assets_none")}</p> : (
         <>
+          {missing && <p className="notice" data-role="asset-missing">{t("lat_asset_missing", { asset: name(asked ?? "") })}</p>}
           <label>
             {t("lat_asset")}
-            <select name="asset" value={key ?? ""} onChange={(e) => setChosen(e.target.value)}>
+            <select name="asset" value={key ?? ""} onChange={(e) => choose(e.target.value)}>
+              {key === null && <option value="" disabled>{t("lat_asset_pick")}</option>}
               {ex.assets.map((a) => <option key={a.key} value={a.key}>{name(a.key)}（{a.sources_now}）</option>)}
             </select>
           </label>
@@ -334,7 +378,8 @@ function Assets({ ex, critical, preselect, name, onCut }: {
                               : t("lat_cut_node", { host: name(c.src), asset: name(asset.key), before: String(c.before),
                                 after: String(c.after) })}
                             {" "}
-                            <button type="button" className="btn-quiet" data-role="sim-cut" onClick={() => onCut(c, asset.key)}>
+                            <button type="button" className="btn-quiet" data-role="sim-cut" onClick={() => onCut(c, asset.key)}
+                              aria-label={t("inv_named", { action: t("lat_simulate"), name: c.kind === "edge" && c.dst ? `${name(c.src)} → ${name(c.dst)}` : name(c.src) })}>
                               {t("lat_simulate")}
                             </button>
                           </li>
@@ -361,9 +406,17 @@ function Reach({ ex, name, focus }: { ex: ExposureResult; name: (k: string) => s
   const pivots = ex.hosts.filter((h) => h.pivot_now);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [isolating, setIsolating] = useState(false);
+  // what can be picked is what is listed now: a host that is no pivot after computing again leaves the selection
+  const pickable = useMemo(() => new Set(ex.hosts.filter((h) => h.pivot_now && WORKLOAD.test(h.key)).map((h) => h.key)), [ex.hosts]);
+  const chosen = [...picked].filter((k) => pickable.has(k));
+  useEffect(() => {
+    setPicked((cur) => ([...cur].every((k) => pickable.has(k)) ? cur : new Set([...cur].filter((k) => pickable.has(k)))));
+  }, [pickable]);
+  const full = chosen.length >= QUARANTINE_MAX;
   const toggle = (k: string) => setPicked((cur) => {
     const next = new Set(cur);
-    if (next.has(k)) next.delete(k); else next.add(k);
+    if (next.has(k)) next.delete(k);
+    else if ([...next].filter((x) => pickable.has(x)).length < QUARANTINE_MAX) next.add(k);
     return next;
   });
   return (
@@ -372,14 +425,14 @@ function Reach({ ex, name, focus }: { ex: ExposureResult; name: (k: string) => s
         <p className="hint">{t("lat_reach_hint", { hops: String(ex.hops) })}</p>
         {focus && focusAt < 0 && <p className="hint">{t("lat_host_not_in_graph", { host: name(focus) })}</p>}
         <div className="table-wrap">
-          <table className="table" data-role="reach">
+          <table className="table" data-role="reach" data-narrow="cards">
             <thead><tr><th>{t("lat_col_host")}</th><th>{t("lat_now")}</th><th>{t("lat_enforced")}</th><th>{t("lat_pivot")}</th></tr></thead>
             <tbody>
               {shown.map((h) => (
                 <tr key={h.key} data-host={h.key} className={h.key === focus ? "lat-focus" : undefined}>
                   <td><HostLink hostKey={h.key} name={name(h.key)} section="connections" /></td>
-                  <td className="wb-num">{h.reach_now}</td><td className="wb-num">{h.reach_enforced}</td>
-                  <td>{h.pivot_now ? t("lat_pivot_yes") : ""}</td>
+                  <td className="wb-num" data-label={t("lat_now")}>{h.reach_now}</td><td className="wb-num" data-label={t("lat_enforced")}>{h.reach_enforced}</td>
+                  <td data-label={t("lat_pivot")}>{h.pivot_now ? t("lat_pivot_yes") : ""}</td>
                 </tr>
               ))}
             </tbody>
@@ -399,17 +452,19 @@ function Reach({ ex, name, focus }: { ex: ExposureResult; name: (k: string) => s
             <ul className="plain-list" data-role="pivots">
               {pivots.map((h) => (
                 <li key={h.key}>
-                  <label className="hit-target"><input type="checkbox" checked={picked.has(h.key)} disabled={!WORKLOAD.test(h.key)}
+                  <label className="hit-target"><input type="checkbox" checked={picked.has(h.key)}
+                    disabled={!WORKLOAD.test(h.key) || (full && !picked.has(h.key))}
                     onChange={() => toggle(h.key)} aria-label={name(h.key)} /></label>{" "}
                   <HostLink hostKey={h.key} name={name(h.key)} section="connections" />{" "}
                   <span className="hint">{h.pivot_enforced ? t("lat_pivot_still") : t("lat_pivot_gone")}</span>
                 </li>
               ))}
             </ul>
-            <button type="button" className="btn-quiet" data-role="pivots-quarantine" disabled={picked.size === 0}
-              onClick={() => setIsolating(true)}>{t("lat_quarantine_picked", { n: String(picked.size) })}</button>
-            {isolating && (
-              <QuarantineDialog hosts={[...picked].map((k) => ({ key: k, name: name(k) }))} onClose={() => setIsolating(false)} />
+            <p className="hint" data-role="pivots-max">{t(full ? "lat_quarantine_full" : "lat_quarantine_max", { max: String(QUARANTINE_MAX) })}</p>
+            <button type="button" className="btn-quiet" data-role="pivots-quarantine" disabled={chosen.length === 0}
+              onClick={() => setIsolating(true)}>{t("lat_quarantine_picked", { n: String(chosen.length) })}</button>
+            {isolating && chosen.length > 0 && (
+              <QuarantineDialog hosts={chosen.map((k) => ({ key: k, name: name(k) }))} onClose={() => setIsolating(false)} />
             )}
           </>
         )}
@@ -461,7 +516,9 @@ function Groups({ ex }: { ex: ExposureResult }) {
                     <th>{groupName(r)}</th>
                     {view.shown.map((c) => {
                       const x = view.cell.get(`${r}>${c}`);
-                      return <td key={c} className="wb-num" data-state={x?.st}>{x ? x.n : ""}</td>;
+                      const said = cellState(x?.st);
+                      return <td key={c} className="wb-num" data-state={x?.st} title={said || undefined}>
+                        {x ? x.n : ""}{said && <span className="sr-only">（{said}）</span>}</td>;
                     })}
                   </tr>
                 ))}
@@ -483,15 +540,17 @@ function Groups({ ex }: { ex: ExposureResult }) {
 function Initiators() {
   const [view, setView] = useState<LateralInitiators | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
+    setError(null);
     void call("lateral.initiators").then((env) => {
       if (!live) return;
       if (env.ok && env.data) setView(env.data);
       else setError(env.error);
     });
     return () => { live = false; };
-  }, []);
+  }, [tries]);
   const r = view?.result;
   const share = (n: number, d: number): string => (d ? `${(100 * n / d).toFixed(1)}%` : "0.0%");
   // A read that stopped at its limit: more rows exist, uncounted; for the system accounts the accounts past it were
@@ -512,7 +571,7 @@ function Initiators() {
   );
   return (
     <FoldCard id="lat-initiators" section="initiators" title={t("lat_init_title")}>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && <Unread error={error} onRetry={() => setTries((n) => n + 1)} />}
       {!view && !error && <p className="muted">{t("loading")}</p>}
       {view && view.state === "lightweight" && <div data-role="initiators-need-mode"><NeedsAdvanced what={t("lat_init_need_mode")} /></div>}
       {view && view.state === "collection_off" && <p className="notice" data-role="initiators-off">{t("lat_init_collection_off")}</p>}
@@ -546,17 +605,22 @@ function grouped(all: Detection[]): Detection[][] {
   return [...groups.values()];
 }
 
-function DetectionLine({ d }: { d: Detection }) {
+function detectionText(d: Detection): string {
   const p = Object.fromEntries(Object.entries(d.params).filter(([, v]) => v !== null && typeof v !== "object")
     .map(([k, v]) => [k, String(v).startsWith("ip:") ? String(v).slice(3) : String(v)]));
-  return <>{t(d.title_key, p)}</>;
+  return t(d.title_key, p);
+}
+
+function DetectionLine({ d }: { d: Detection }) {
+  return <>{detectionText(d)}</>;
 }
 
 function DetectionGroup({ group }: { group: Detection[] }) {
   const lang = useLang();
   const first = group[0]!;
   const seen = (d: Detection) => t("lat_seen", { first: formatTime(d.first_seen, lang), last: formatTime(d.last_seen, lang) });
-  const open = (d: Detection) => d.link_q && <Link to={`/investigate?${new URLSearchParams({ q: d.link_q }).toString()}`}>{t("lat_open_workbench")}</Link>;
+  const open = (d: Detection) => d.link_q && <Link to={`/investigate?${new URLSearchParams({ q: d.link_q }).toString()}`}
+    aria-label={t("inv_named", { action: t("lat_open_workbench"), name: detectionText(d) })}>{t("lat_open_workbench")}</Link>;
   return (
     <li className="focus-item" data-count={group.length}>
       <div className="row">

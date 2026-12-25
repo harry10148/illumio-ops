@@ -27,6 +27,8 @@ def _action() -> str | None:
 
 
 def _target() -> str | None:
+    if g.get("op_action") == "diagnostics.export":
+        return "keep_names=" + ("true" if request.args.get("keep_names") == "1" else "false")
     return ", ".join(f"{k}={v}" for k, v in (request.view_args or {}).items()) or None
 
 

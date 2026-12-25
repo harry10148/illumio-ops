@@ -343,15 +343,16 @@ def test_lateral_alert_marked_known_then_removed(context, live_app):
     form.locator("input[name=known_reason]").fill("Nightly backup host")
     form.get_by_label("Every detection of this kind about this host (or account)").check()
     form.get_by_role("button", name="Stop notifying about this kind").click()
-    expect(form.locator(".form-ok")).to_have_text("Marked known; this alert now counts as handled.")
+    expect(form.locator(".form-ok")).to_contain_text("Set not to notify: Every")  # 6.31.0: says what it covers
     page.click(".sidenav .nav-item[data-nav='/system']")
     page.click(".subnav >> a[href=\"/system/lateral\"]")
     known = page.locator("[data-role=known-detections]")
     expect(known).to_contain_text("Nightly backup host")
-    expect(known).to_contain_text("every detection of this kind about /orgs/1/workloads/w1")
+    expect(known).to_contain_text("every detection of this kind about")
+    expect(known).not_to_contain_text("/orgs/")  # 6.31.0: a host by its name, never its href
     known.locator("[data-role=known-delete]").click()
     expect(known).to_contain_text("Nightly backup host")  # 6.16.2: a removal asks first
-    known.locator("[data-role=known-delete-confirm]").click()
+    known.locator("[data-role=known-delete-confirm] [data-role=confirm-yes]").click()
     expect(known).to_contain_text("No detection is marked known.")
 
 

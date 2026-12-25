@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 
-from illumio_ops.domain.alerting import REPORT_PROBLEM_KEYS
+from illumio_ops.domain.alerting import REPORT_PROBLEM_KEYS, Recovery
 from illumio_ops.domain.guidance import guide_keys
 from illumio_ops.domain.tamper import TAMPER_ACTION_KEYS, TAMPER_PATTERN_KEYS
 from illumio_ops.domain.values import (
@@ -64,6 +65,15 @@ class AlertView:
     params: Mapping[str, Any]
     facts: Mapping[str, Any]
     confidence: Mapping[str, Any]
+    over: Recovery | None = None  # this is not the alert but the word that what it reported is over
+
+
+def recovery_of(row: sqlite3.Row) -> Recovery | None:
+    """How what a system alert reported ended; None while it goes on, and for the other alerts."""
+    if not row["recovery_json"]:
+        return None
+    r = json.loads(row["recovery_json"])
+    return Recovery(datetime.fromisoformat(r["began"]), datetime.fromisoformat(r["ended"]), r["whole"])
 
 
 def alert_view(row: sqlite3.Row) -> AlertView:
@@ -161,6 +171,48 @@ def report_reading(v: AlertView, lang: Language) -> str | None:
     return translate(lang, key, {"reason": " ".join(x for x in (reason, detail) if x) or "?"})
 
 
+# What a caller chose goes into a message only when it looks like what it should be: whoever tries to sign in could
+# otherwise write into it ("your password has expired, go to ..."). The alert's page shows it as it was typed.
+_EMAIL_NAME = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+", re.ASCII)
+_ACCOUNT = re.compile(r"[\w.+\\-]{1,64}", re.ASCII)
+_API_KEY = re.compile(r"\w{1,64}", re.ASCII)
+_CALL = re.compile(r"[A-Z]{3,7} (?:/[\w-]+)*/?", re.ASCII)
+
+
+def _account(name: str) -> str | None:
+    """The user name without what a chat program would make a link of ("www.evil.example" is one as good as
+    "john.smith", "@somebody" a mention); None for what is no user name."""
+    if _EMAIL_NAME.fullmatch(name):
+        return name
+    return name.replace(".", "[.]") if _ACCOUNT.fullmatch(name) else None
+
+
+def caller_reading(v: AlertView, lang: Language) -> str | None:
+    """Where the requests behind an event alert about no host came from, and what they were made with."""
+    callers = v.params.get("callers")
+    if not isinstance(callers, list) or not callers:
+        return None
+    between = translate(lang, "list_separator")
+    said = []
+    for c in callers:
+        about = [translate(lang, "alert_caller_count", {"n": str(c["count"])})] if c.get("count", 0) > 1 else []
+        accounts = [name for a in c.get("accounts") or [] if (name := _account(a))]
+        if accounts:
+            about.append(translate(lang, "alert_caller_accounts", {"names": between.join(accounts)}))
+        if len(accounts) < len(c.get("accounts") or []):
+            about.append(translate(lang, "alert_caller_odd_account"))
+        if keys := [k for k in c.get("api_keys") or [] if _API_KEY.fullmatch(k)]:
+            about.append(translate(lang, "alert_caller_keys", {"names": between.join(keys)}))
+        # what was asked for matters when it was refused; a change's address in the API says less than its event type
+        if "request." in str(v.params.get("event_types")):
+            about += [x for x in c.get("calls") or [] if _CALL.fullmatch(x)]
+        said.append(translate(lang, "alert_caller", {"address": str(c["address"]), "about": between.join(about)})
+                    if about else str(c["address"]))
+    if v.params.get("callers_more"):
+        said.append(translate(lang, "alert_callers_more", {"n": str(v.params["callers_more"])}))
+    return translate(lang, "alert_callers", {"callers": translate(lang, "alert_callers_between").join(said)})
+
+
 CERTIFICATE_KEYS: Mapping[str, str] = {"web": "alert_certificate_web", "pce": "alert_certificate_pce",
                                        "siem": "alert_certificate_siem", "smtp": "alert_certificate_smtp"}
 
@@ -206,6 +258,9 @@ def _system_words(v: AlertView, lang: Language, zone: Zone) -> dict[str, str]:
         out["channel"] = translate(lang, CHANNEL_NAME_KEYS[p["channel"]])
     if p.get("source") in SOURCE_KEYS:
         out["source"] = translate(lang, SOURCE_KEYS[p["source"]])
+    if p.get("job"):
+        name = translate(lang, key := f"job_name_{p['job']}")
+        out["job"] = str(p["job"]) if name == key else name
     if v.message_key == "alert_system_certificate_expiring":
         out["certificate"] = translate(lang, CERTIFICATE_KEYS.get(str(p.get("place")), "alert_certificate_web"),
                                        {"name": str(p.get("name") or "")})
@@ -225,6 +280,37 @@ def _system_words(v: AlertView, lang: Language, zone: Zone) -> dict[str, str]:
     return {**out, "start": f"{start:%Y-%m-%d %H:%M{offset}}", "end": f"{end:%Y-%m-%d %H:%M{offset}} {label}".rstrip()}
 
 
+def _lasted(over: Recovery, lang: Language) -> str:
+    minutes = max(1, round((over.ended - over.began).total_seconds() / 60))
+    if minutes < 60:
+        return translate(lang, "lasted_minutes", {"n": str(minutes)})
+    hours, rest = divmod(minutes, 60)
+    if hours < 48:
+        return translate(lang, "lasted_hours_minutes" if rest else "lasted_hours", {"h": str(hours), "n": str(rest)})
+    return translate(lang, "lasted_days_hours" if hours % 24 else "lasted_days", {"d": str(hours // 24), "h": str(hours % 24)})
+
+
+def recovery_text(over: Recovery, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
+    """From when to when, how long, and for a PCE or a collection whether the data of that time is all there."""
+    began, ended = over.began.astimezone(zone[0]), over.ended.astimezone(zone[0])
+    label = zone[1] or f"{ended:%Z}"
+    end = f"{ended:%H:%M}" if began.date() == ended.date() else f"{ended:%Y-%m-%d %H:%M}"
+    text = translate(lang, "alert_recovered", {"start": f"{began:%Y-%m-%d %H:%M}", "end": f"{end} {label}".rstrip(),
+                                               "lasted": _lasted(over, lang)})
+    if over.whole is None:
+        return text
+    return f"{text} {translate(lang, 'alert_recovered_whole' if over.whole else 'alert_recovered_missing')}"
+
+
+def _what_recovered(v: AlertView, over: Recovery, lang: Language, zone: Zone) -> str:
+    """The recovery, after the one of several that it is about: the SIEM destination, the collection, the job or the
+    channel (two destinations failing and one back again read the same without it)."""
+    said = recovery_text(over, lang, zone)
+    words = {k: _text_value(x) for k, x in v.params.items()} | _system_words(v, lang, zone)
+    what = next((words[k] for k in ("destination", "source", "job", "channel") if words.get(k)), None)
+    return translate(lang, "alert_recovered_of", {"what": what, "text": said}) if what else said
+
+
 def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
     """The alert's one sentence: its message with the facts and parameters filled in (and a tampering alert's
     reading after it). zone: display_zone, for the times in it."""
@@ -238,7 +324,8 @@ def summary(v: AlertView, lang: Language, zone: Zone = (UTC, "UTC")) -> str:
                                        for f in v.params["failures"])
     values |= _system_words(v, lang, zone)
     reading = tamper_reading(v, lang) or pce_health_reading(v, lang) or report_reading(v, lang) \
-        or siem_reading(v, lang) or (translate(lang, "alert_certificate_renewed") if v.params.get("renewed") else None)
+        or siem_reading(v, lang) or (translate(lang, "alert_certificate_renewed") if v.params.get("renewed") else None) \
+        or caller_reading(v, lang)
     text = translate(lang, message_key(v), values)
     return f"{text} {reading}" if reading else text
 
@@ -283,6 +370,9 @@ class _Parts:
 
 
 def _parts(v: AlertView, lang: Language, tz: tzinfo | None, label: str | None) -> _Parts:
+    if v.over is not None:
+        return _Parts(severity=translate(lang, "alert_recovered_label"), title=rule_title(v, lang),
+                      summary=_what_recovered(v, v.over, lang, (tz, label)), when="", caveats=[], steps=[])
     return _Parts(severity=translate(lang, SEVERITY_KEYS[v.severity]), title=rule_title(v, lang),
                   summary=summary(v, lang, (tz, label)), when=_when(v.fired_at, tz, label), caveats=caveats(v, lang),
                   steps=next_steps(v, lang))
@@ -290,7 +380,7 @@ def _parts(v: AlertView, lang: Language, tz: tzinfo | None, label: str | None) -
 
 def _line(v: AlertView, lang: Language, tz: tzinfo | None, label: str | None) -> str:
     p = _parts(v, lang, tz, label)
-    return " · ".join([f"[{p.severity}] {p.title} — {p.summary}", p.when, *p.caveats])
+    return " · ".join(x for x in (f"[{p.severity}] {p.title} — {p.summary}", p.when, *p.caveats) if x)
 
 
 def _mail_html(subj: str, alerts: Sequence[AlertView], lang: Language, tz: tzinfo | None, label: str | None,
@@ -302,18 +392,19 @@ def _mail_html(subj: str, alerts: Sequence[AlertView], lang: Language, tz: tzinf
     cards = []
     for v in alerts:
         p = _parts(v, lang, tz, label)
-        border = t[SEVERITY_BORDER.get(v.severity, "tone-neutral-border")]
-        meta = " · ".join([p.when, *p.caveats])
+        border = t["tone-ok-border" if v.over is not None else SEVERITY_BORDER.get(v.severity, "tone-neutral-border")]
+        meta = " · ".join(x for x in (p.when, *p.caveats) if x)
         steps = "".join(f'<div style="color:{t["text-2"]};margin-top:4px">→ {e(s)}</div>' for s in p.steps)
         if url := alert_url(gui_base, v.id):
             steps += (f'<div style="margin-top:6px"><a style="color:{t["accent-fg"]}" href="{e(url)}">'
                       f'{e(translate(lang, "alert_msg_open"))}</a></div>')
         cards.append(
-            f'<div data-severity="{e(v.severity.value)}" style="border-left:4px solid {border};'
+            f'<div data-severity="{e("recovered" if v.over is not None else v.severity.value)}" style="border-left:4px solid {border};'
             f'background:{t["surface-2"]};padding:8px 12px;margin:8px 0">'
             f'<div style="color:{t["text-1"]};font-weight:600">[{e(p.severity)}] {e(p.title)}</div>'
             f'<div style="color:{t["text-1"]};margin-top:2px">{e(p.summary)}</div>'
-            f'<div style="color:{t["text-3"]};font-size:12px;margin-top:2px">{e(meta)}</div>{steps}</div>')
+            + (f'<div style="color:{t["text-3"]};font-size:12px;margin-top:2px">{e(meta)}</div>' if meta else "")
+            + f'{steps}</div>')
     foot = f'<p style="color:{t["text-2"]}">{e(more)}</p>' if more else ""
     link = (f'<p><a style="color:{t["accent-fg"]}" href="{e(console_url)}">'
             f'{e(translate(lang, "alert_msg_console_link"))}</a></p>' if console_url else "")
@@ -324,8 +415,9 @@ def _mail_html(subj: str, alerts: Sequence[AlertView], lang: Language, tz: tzinf
 
 
 def subject(alerts: Sequence[AlertView], lang: Language) -> str:
-    top = max(alerts, key=lambda a: list(SEVERITY_KEYS).index(a.severity))
-    sev = translate(lang, SEVERITY_KEYS[top.severity]).upper()
+    # what is over names the message only when there is nothing else in it
+    top = max(alerts, key=lambda a: (a.over is None, list(SEVERITY_KEYS).index(a.severity)))
+    sev = translate(lang, SEVERITY_KEYS[top.severity] if top.over is None else "alert_recovered_label").upper()
     more = f" (+{len(alerts) - 1})" if len(alerts) > 1 else ""
     return f"[illumio-ops] {sev} {rule_title(top, lang)}{more}"
 
@@ -360,7 +452,7 @@ def _fit(lines: list[str], limit: int, lang: Language, *, escape: bool) -> str:
 
 
 def _with_steps(line: str, v: AlertView, lang: Language, url: str | None = None) -> str:
-    steps = next_steps(v, lang)
+    steps = [] if v.over is not None else next_steps(v, lang)
     return "\n".join([line, *(f"→ {s}" for s in steps),
                       *([translate(lang, "alert_msg_open_url", {"url": url})] if url else [])])
 
@@ -399,7 +491,7 @@ def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language,
         for a in shown:
             items.append({"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": _line(a, lang, tz, tz_label)}]})
             items += [{"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": f"→ {step}", "isSubtle": True}]}
-                      for step in next_steps(a, lang)]
+                      for step in ([] if a.over is not None else next_steps(a, lang))]
         if more:
             items.append({"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": more, "isSubtle": True}]})
         actions = {"actions": [{"type": "Action.OpenUrl", "url": link, "title": translate(
@@ -418,7 +510,9 @@ def render(alerts: Sequence[AlertView], channel: ChannelKind, *, lang: Language,
         return Rendered(subject=subj, text=plain, html=page, card=None, payload=None)
     payload = {"subject": subj, "truncated": rest, "alerts": [
         {"id": a.id, "rule": rule_title(a, lang), "severity": a.severity.value, "subject": a.subject_key,
-         "fired_at": a.fired_at.isoformat(), "late": a.late, "summary": summary(a, lang, (tz, tz_label)),
-         "facts": dict(a.facts), "caveats": caveats(a, lang), "next_steps": next_steps(a, lang),
+         "status": "firing" if a.over is None else "recovered",
+         "fired_at": a.fired_at.isoformat(), "late": a.late,
+         "summary": summary(a, lang, (tz, tz_label)) if a.over is None else _what_recovered(a, a.over, lang, (tz, tz_label)),
+         "facts": dict(a.facts), "caveats": caveats(a, lang), "next_steps": [] if a.over is not None else next_steps(a, lang),
          "url": alert_url(gui_base, a.id)} for a in shown]}
     return Rendered(subject=subj, text="\n".join(lines[:cap]), html=None, card=None, payload=payload)

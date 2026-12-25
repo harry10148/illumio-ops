@@ -29,6 +29,8 @@ export interface NavItem {
   badge?: "new";
   /** Where the item leads when it is not the page's own path (a section whose first page is elsewhere). */
   to?: string;
+  /** For a hidden page: the path of the listed one it belongs to, marked as the current place while it is open. */
+  under?: string;
 }
 
 const items: NavItem[] = [];

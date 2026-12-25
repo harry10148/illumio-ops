@@ -21,14 +21,14 @@ def test_status(client, monkeypatch):
 def test_enable_requires_confirmation(client, monkeypatch):
     login(client)
     called = []
-    monkeypatch.setattr(rhc_routes, "enable_rhc", lambda ctx: called.append(1))
+    monkeypatch.setattr(rhc_routes, "enable_rhc", lambda ctx, **_: called.append(1))
     r = post(client, "/api/rhc/enable", {"confirm": False})
     assert r.status_code == 400 and r.get_json()["error"]["code"] == "confirm_required" and called == []
 
 
 def test_enable_rechecks_status(client, monkeypatch):
     login(client)
-    monkeypatch.setattr(rhc_routes, "enable_rhc", lambda ctx: EnableResult(
+    monkeypatch.setattr(rhc_routes, "enable_rhc", lambda ctx, **_: EnableResult(
         ok=True, steps_done=["pce_report_template"], skipped=[], error_key=None, detail=None))
     monkeypatch.setattr(rhc_routes, "rhc_status", lambda ctx: _status(RhcState.ENABLED))
     data = post(client, "/api/rhc/enable", {"confirm": True}).get_json()["data"]
@@ -38,7 +38,7 @@ def test_enable_rechecks_status(client, monkeypatch):
 def test_enable_failure_is_not_success(client, monkeypatch):
     """A refusal comes back as the result (with its reason), not as a 2xx that reads as done."""
     login(client)
-    monkeypatch.setattr(rhc_routes, "enable_rhc", lambda ctx: EnableResult(
+    monkeypatch.setattr(rhc_routes, "enable_rhc", lambda ctx, **_: EnableResult(
         ok=False, steps_done=[], skipped=[], error_key="rhc_err_refused_saas", detail="HTTP 403"))
     monkeypatch.setattr(rhc_routes, "rhc_status", lambda ctx: _status())
     data = post(client, "/api/rhc/enable", {"confirm": True}).get_json()["data"]

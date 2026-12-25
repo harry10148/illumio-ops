@@ -10,7 +10,9 @@ def test_connect_creates_parent_and_sets_pragmas(tmp_path):
     conn = connect(tmp_path / "sub" / "app.sqlite")
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    # .106 and .135, 2026-12-25: a stalled disk held a commit up for over five seconds, and at five every other job
+    # that wrote in the same second gave up
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30_000
     assert conn.row_factory is sqlite3.Row
 
 
@@ -31,7 +33,7 @@ def test_migrate_is_idempotent(tmp_path):
 def test_rule_schedule_mode_migration_keeps_existing_schedules_in_provision_mode(tmp_path, monkeypatch):
     conn = connect(tmp_path / "legacy.sqlite")
     migrations = db._migrations()
-    assert migrations[-1][0] == 27
+    assert migrations[-1][0] == 28
     monkeypatch.setattr(db, "_migrations", lambda package=None: migrations[:20])  # up to the one before it
     assert migrate(conn) == 20
     conn.execute(
@@ -41,7 +43,7 @@ def test_rule_schedule_mode_migration_keeps_existing_schedules_in_provision_mode
          "active", "admin", "2026-11-01T00:00:00+00:00", "2026-11-01T00:00:00+00:00"))
     conn.commit()
     monkeypatch.undo()
-    assert migrate(conn) == 27
+    assert migrate(conn) == 28
     row = conn.execute("SELECT provision, last_want, draft_live FROM rule_schedules").fetchone()
     assert tuple(row) == (1, None, "unknown")
 
@@ -132,3 +134,4 @@ def test_switching_a_new_database_to_wal_waits_for_a_writer(tmp_path):
     threading.Timer(0.3, lambda: holder.execute("COMMIT")).start()
     conn = connect(path)
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+

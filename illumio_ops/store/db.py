@@ -12,7 +12,10 @@ from typing import Literal, Self
 _MIGRATION_NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 
-BUSY_TIMEOUT_SECONDS = 5.0
+# How long a statement waits for another connection's write. Every write is short; what holds one up is the disk under
+# it (.106 and .135, 2026-12-25: a stall of over five seconds, and with the five seconds this was, every job started in
+# the same second said "database is locked").
+BUSY_TIMEOUT_SECONDS = 30.0
 
 
 class ClosingConnection(sqlite3.Connection):

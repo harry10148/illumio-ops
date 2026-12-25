@@ -173,7 +173,7 @@ def test_edit_prefills_the_plan_and_check_now_says_what_happened(context, live_a
         return rs.schedules(ctx)[1][0]
     monkeypatch.setattr("illumio_ops.web.routes.rule_schedules.rs.update", update)
     monkeypatch.setattr("illumio_ops.web.routes.rule_schedules.rs.check_now",
-                        lambda ctx, sid, **kw: rs.CheckResult(outcome="none", item=rs.schedules(ctx)[1][0]))
+                        lambda ctx, sid, **kw: rs.CheckResult(outcome="none", item=rs.schedules(ctx)[1][0], provision=True))
     page = _open(context, live_app)
     page.locator("[data-role=rs-edit-open]").click()
     edit = page.locator("[data-role=rs-edit]")

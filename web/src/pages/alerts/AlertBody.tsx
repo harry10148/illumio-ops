@@ -2,13 +2,14 @@
 // this same body — what happened, what to do, the hosts it is about, how it came about, and at the foot what can be
 // done. The full page adds the evidence, the notifications and the notes under it.
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import type { AlertDetail, AlertDevice } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink, type HostSection } from "../../components/HostLink";
 import { ActionNote, Disclosure, HostName, SeverityTag, Tag, shortTime } from "../../components/ui";
 import { t, useLang } from "../../i18n";
+import { focusSoon } from "../../shell/focus";
 import { modeWord } from "../../terms";
 import { QuarantineDialog } from "../quarantine/QuarantineDialog";
 
@@ -83,8 +84,26 @@ function Devices({ d, section }: { d: AlertDetail; section: HostSection | null }
   );
 }
 
+/** What covers this alert's kind now: a lateral alert's mark may have been taken back since, and a tampering alert's
+ * known cause is another thing. What this alert itself was sent is the deliveries' to say: the alert a mark is set
+ * from is grouped under it after it went out. */
+function knownText(d: AlertDetail): string | null {
+  const known = d.known;
+  if (d.rule_type === "lateral" && known) {
+    const [mark] = known.marks;
+    if (known.grouped_then) return mark ? t("alert_known_reason", { reason: mark.reason }) : t("alert_known_restored");
+    return mark ? t("alert_known_covers_now", { reason: mark.reason }) : null;
+  }
+  if (!d.grouped) return null;
+  return typeof d.params.known_reason === "string" ? t("alert_known_reason", { reason: d.params.known_reason })
+    : t("alert_grouped_known_cause");
+}
+
 export function AlertBody({ d, full }: { d: AlertDetail; full: boolean }) {
   const lang = useLang();
+  const location = useLocation();
+  const from = { from: location.pathname + location.search };  // the full page's "back" returns to this list
+  const known = knownText(d);
   const [isolating, setIsolating] = useState(false);
   const q = d.quarantine;
   const section = d.host_section;
@@ -98,18 +117,15 @@ export function AlertBody({ d, full }: { d: AlertDetail; full: boolean }) {
         {d.grouped && <Tag tone="muted">{t("alerts_grouped_tag")}</Tag>}
         {d.withdrawn && <Tag tone="muted">{t("alerts_withdrawn_tag")}</Tag>}
       </div>
-      <h2 className="side-title" data-role="alert-summary">{d.summary}</h2>
+      <h2 className="side-title" data-role="alert-summary" tabIndex={-1}>{d.summary}</h2>
       <p className="hint"><Link to={d.rule_type === "lateral" || d.rule_type === "system" ? `/alerts/rules/${d.rule_id}` : `/alert-rules?rule=${d.rule_id}`} data-role="open-rule">{t("alert_open_rule", { rule: d.rule_name })}</Link> · <span className="num">{formatTime(d.fired_at, lang)}</span></p>
       {d.deliveries.some((x) => x.status === "not_notified") && <p className="hint" data-role="recorded-only">{t("alert_recorded_only")}</p>}
+      {d.recovered && <p className="form-ok" data-role="recovered">{t("alert_recovered_on_page", { text: d.recovered })}</p>}
+      {d.ongoing && <p className="notice" data-role="ongoing">{t("alert_ongoing")}</p>}
       {d.caveats.map((c) => <p key={c} className="notice">{c}</p>)}
       {d.withdrawn && <p className="notice" data-role="withdrawn">{t("alert_withdrawn_reply")}</p>}
-      {d.grouped && (
-        <p className="hint" data-role="known-reason">
-          {typeof d.params.known_reason === "string" ? t("alert_known_reason", { reason: d.params.known_reason })
-            : t("alert_grouped_known_cause")}
-        </p>
-      )}
-      {firstStep && !d.withdrawn && (
+      {known && <p className="hint" data-role="known-reason">{known}</p>}
+      {firstStep && !d.withdrawn && !d.recovered && (
         <div data-role="next-steps">
           <h3 className="side-h">{t("guide_title")}</h3>
           <p>{firstStep}</p>
@@ -153,13 +169,14 @@ export function AlertBody({ d, full }: { d: AlertDetail; full: boolean }) {
             : q.reason === "not_in_inventory" ? "alert_q_not_in_inventory" : "alert_q_no_subject")}</span>
         )}
         {d.rule_type === "lateral" && !d.grouped && !d.withdrawn && (
-          full ? <a className="btn-text" href="#mark-known">{t("alert_known_mark")}</a>
-            : <Link className="btn-text" to={`/alerts/${d.id}#mark-known`}>{t("alert_known_mark")}</Link>
+          full ? <button type="button" className="btn-text" data-role="to-mark-known"
+                           onClick={() => focusSoon("#mark-known input[name=known_reason]")}>{t("alert_known_mark")}</button>
+            : <Link className="btn-text" to={`/alerts/${d.id}#mark-known`} state={from}>{t("alert_known_mark")}</Link>
         )}
         {d.console_link && (
           <a className="btn-text" href={d.console_link} target="_blank" rel="noopener noreferrer">{t("alert_open_console")}</a>
         )}
-        {!full && <Link className="btn-text" to={`/alerts/${d.id}`} data-role="open-detail">{t("alert_full_detail")}</Link>}
+        {!full && <Link className="btn-text" to={`/alerts/${d.id}`} state={from} data-role="open-detail">{t("alert_full_detail")}</Link>}
         {q.eligible && q.key && q.no_enforcement && <ActionNote>{t("alert_quarantine_no_effect")}</ActionNote>}
       </div>
       {isolating && q.key && (

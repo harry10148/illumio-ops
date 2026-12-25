@@ -1,0 +1,4 @@
+/* The host page: what its own look needs beyond base.css. */
+
+/* the host's name right above the section a link landed on (the page's head is far above it) */
+.host-arrived { scroll-margin-top: var(--space-6); margin: 0; font-weight: var(--fw-strong); }

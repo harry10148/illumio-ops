@@ -27,6 +27,27 @@ const HINT_KEYS: Record<string, string> = {
   src: "cond_side_hint", dst: "cond_side_hint", exclude: "rule_exclude_hint", either: "cond_either_hint",
 };
 
+/** What is wrong with one address or network as written, in words (null: it is one). A range is not taken here:
+ * the PCE matches an address or a network, and an IP List holds ranges. */
+export function addressProblem(token: string): string | null {
+  if (/^[^/]+-[^/]+$/.test(token)) return t("cond_ip_range", { value: token });
+  const [address = "", prefix, ...more] = token.split("/");
+  if (more.length) return t("cond_ip_bad", { value: token });
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
+  let max: number;
+  if (v4) {
+    if (v4.slice(1).some((octet) => Number(octet) > 255)) return t("cond_ip_bad", { value: token });
+    max = 32;
+  } else if (address.includes(":")) {
+    try { new URL(`http://[${address}]/`); } catch { return t("cond_ip_bad", { value: token }); }
+    max = 128;
+  } else return t("cond_ip_bad", { value: token });
+  if (prefix !== undefined && !(/^\d{1,3}$/.test(prefix) && Number(prefix) <= max)) {
+    return t("cond_ip_prefix", { value: token, max: String(max) });
+  }
+  return null;
+}
+
 const list = (text: string) => text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
 const names = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -144,13 +165,19 @@ function HrefPicker({ name, kind, title, hint, picked, options, gone, addKey, on
 }
 
 // One endpoint condition; the lateral alert rule's exclusion uses it alone (name "exclude").
-export function Side({ name, value, choices, onChange }: {
+export function Side({ name, value, choices, onChange, onInvalid }: {
   name: string; value: EndpointFilter | null | undefined; choices: ConditionChoices;
   onChange: (next: EndpointFilter | null) => void;
+  /** what is wrong with the addresses typed (null: nothing) */
+  onInvalid?: (problem: string | null) => void;
 }) {
   const v = value ?? {};
+  const [ipProblem, setIpProblem] = useState<string | null>(null);
+  const ipError = `cond-ips-error-${name}`;
   const labelChoices = choices.labels;
-  const [key, setKey] = useState(labelChoices[0]?.key ?? "");
+  // the choices may come after the editor is drawn: a key picked before them (none) is their first
+  const [picked, setKey] = useState(labelChoices[0]?.key ?? "");
+  const key = labelChoices.some((c) => c.key === picked) ? picked : labelChoices[0]?.key ?? "";
   const choice = labelChoices.find((c) => c.key === key);
   const [val, setVal] = useState("");
   const labels = v.labels ?? [];
@@ -198,7 +225,17 @@ export function Side({ name, value, choices, onChange }: {
       <label>
         {t("cond_ips")}
         <input name={`${name}_ips`} defaultValue={(v.ips ?? []).join(", ")} placeholder="10.0.0.5, 10.1.0.0/16"
-               onBlur={(e) => set({ ...v, ips: list(e.target.value) })} />
+               aria-invalid={ipProblem ? true : undefined} aria-describedby={ipProblem ? ipError : undefined}
+               onBlur={(e) => {
+                 const ips = list(e.target.value);
+                 const wrong = ips.map(addressProblem).filter(Boolean);
+                 // said at the box, with what is wrong; the rule keeps the last addresses that were right
+                 const problem = wrong.length ? `${t(SIDE_KEYS[name] ?? name)} ${t("cond_ips")}：${wrong.join(" ")}` : null;
+                 setIpProblem(problem);
+                 onInvalid?.(problem);
+                 if (!problem) set({ ...v, ips });
+               }} />
+        {ipProblem && <span className="field-error" id={ipError} role="alert" data-role="ips-error">{ipProblem}</span>}
       </label>
       <HrefPicker name={`${name}_ip_list`} kind="ip-list" title={t("cond_ip_lists")} picked={v.ip_lists ?? []} options={choices.ip_lists}
                   gone={t("cond_ip_list_gone")} addKey="cond_add_ip_list" onChange={(ip_lists) => set({ ...v, ip_lists })} />
@@ -245,27 +282,43 @@ export function ConditionEditor({ value, choices, onChange, onInvalid, full = fa
   const advancedFields = Boolean(value.service_process || value.service_user || value.text || value.initiator_processes?.length
     || value.initiator_users?.length || value.service_processes?.length || value.service_users?.length
     || advancedSides.some((side) => endpointHasAdvanced(value[side])));
+  // each port box is right or wrong on its own: putting one right does not take back what is said about the other
+  const [bad, setBad] = useState<Record<string, boolean>>({});
+  const mark = (field: string, wrong: boolean) => {
+    const next = { ...bad, [field]: wrong };
+    setBad(next);
+    const first = Object.keys(next).find((f) => next[f]);
+    onInvalid(first ? `condition.${first}` : null);
+  };
   const ports = (field: "ports" | "exclude_ports", text: string) => {
     const parsed = parsePorts(text);
-    if (parsed === null) onInvalid(`condition.${field}`);
-    else { onInvalid(null); onChange({ ...value, [field]: parsed }); }
+    mark(field, parsed === null);
+    if (parsed !== null) onChange({ ...value, [field]: parsed });
   };
+  const sideProps = (side: "src" | "dst" | "either" | "src_exclude" | "dst_exclude" | "either_exclude") => ({
+    name: side, value: value[side], choices, onInvalid: (problem: string | null) => mark(`${side}.ips`, problem !== null),
+    onChange: (next: EndpointFilter | null) => onChange({ ...value, [side]: next }),
+  });
+  const portsError = (field: "ports" | "exclude_ports") => bad[field]
+    ? <span className="field-error" id={`cond-${field}-error`} role="alert" data-role={`${field}-error`}>{t("rule_ports_invalid")}</span> : null;
   const common = section !== "rest";
   const rest = section !== "common";
   return (
     <div className="stack" data-role="condition">
       {common && <div className="form-grid">
-        <Side name="src" value={value.src} choices={choices} onChange={(src) => onChange({ ...value, src })} />
-        <Side name="dst" value={value.dst} choices={choices} onChange={(dst) => onChange({ ...value, dst })} />
+        <Side {...sideProps("src")} />
+        <Side {...sideProps("dst")} />
       </div>}
       {rest && <details open={Boolean(value.either)}>
         <summary>{t("cond_either")}</summary>
-        <Side name="either" value={value.either} choices={choices} onChange={(either) => onChange({ ...value, either })} />
+        <Side {...sideProps("either")} />
       </details>}
       {common && <><label>
         {t("cond_ports")}
-        <input name="ports" defaultValue={portsText(value.ports)} placeholder={t("cond_ports_placeholder")}
+        <input name="ports" defaultValue={portsText(value.ports)} placeholder={t("cond_ports_placeholder")} aria-invalid={bad.ports || undefined}
+               aria-describedby={bad.ports ? "cond-ports-error" : undefined}
                onBlur={(e) => ports("ports", e.target.value)} />
+        {portsError("ports")}
       </label>
       <p className="hint">{t("cond_ports_hint")}</p></>}
       {rest && <HrefPicker name="service" kind="service" title={t("cond_services")} hint={t("cond_services_hint")} picked={value.services ?? []}
@@ -352,18 +405,17 @@ export function ConditionEditor({ value, choices, onChange, onInvalid, full = fa
         <summary>{t("cond_exclusions")}</summary>
         <div className="stack">
           <div className="form-grid">
-            <Side name="src_exclude" value={value.src_exclude} choices={choices}
-                  onChange={(src_exclude) => onChange({ ...value, src_exclude })} />
-            <Side name="dst_exclude" value={value.dst_exclude} choices={choices}
-                  onChange={(dst_exclude) => onChange({ ...value, dst_exclude })} />
+            <Side {...sideProps("src_exclude")} />
+            <Side {...sideProps("dst_exclude")} />
           </div>
-          <Side name="either_exclude" value={value.either_exclude} choices={choices}
-                onChange={(either_exclude) => onChange({ ...value, either_exclude })} />
+          <Side {...sideProps("either_exclude")} />
           <label>
             {t("cond_exclude_ports")}
-            <input name="exclude_ports" defaultValue={portsText(value.exclude_ports)}
+            <input name="exclude_ports" defaultValue={portsText(value.exclude_ports)} aria-invalid={bad.exclude_ports || undefined}
+                   aria-describedby={bad.exclude_ports ? "cond-exclude_ports-error" : undefined}
                    placeholder={t("cond_ports_placeholder")}
                    onBlur={(e) => ports("exclude_ports", e.target.value)} />
+            {portsError("exclude_ports")}
           </label>
           <HrefPicker name="exclude_service" kind="service" title={t("cond_exclude_services")} picked={value.exclude_services ?? []}
                       options={services} gone={t("cond_service_gone")} addKey="cond_add_service"

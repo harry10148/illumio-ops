@@ -68,3 +68,41 @@ export function shortTime(iso: string, now: Date = new Date()): string {
   if (p.year === n.year) return `${pad(p.month)}-${pad(p.day)} ${timePart(p)}`;
   return datePart(p);
 }
+
+// ── what a person types ──────────────────────────────────────────────
+// A date and a time typed on a page are of the zone the page shows every other time in, not of the browser's: somebody
+// abroad, or on a server's own desktop, would else set a schedule hours away from what they read.
+
+/** The zone the console's times are in, to name beside a box one is typed into. */
+export function zoneName(): string {
+  const z = zone();
+  return z === "browser" ? Intl.DateTimeFormat().resolvedOptions().timeZone : /^[+-]/.test(z) ? `UTC${z}` : z;
+}
+
+/** A time as a datetime-local box takes it, in the display zone. */
+export function toLocalInput(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const p = parts(date, zone());
+  return `${datePart(p)}T${timePart(p)}`;
+}
+
+const DAY = 86_400_000;
+
+/** The instant (UTC, ISO) a datetime-local box says in the display zone; null when it says none: empty, or an hour the
+ * zone skips when its clocks go forward. One it has twice is the first of the two. */
+export function fromLocalInput(local: string): string | null {
+  const wanted = Date.parse(`${local}Z`);
+  if (Number.isNaN(wanted)) return null;
+  // the zone's distance from UTC on either side of a change of its clocks: a zone is never more than 14 hours away
+  for (const guess of [wanted - offset(wanted - DAY), wanted - offset(wanted + DAY)].sort((a, b) => a - b)) {
+    if (toLocalInput(new Date(guess).toISOString()) === local.slice(0, 16)) return new Date(guess).toISOString();
+  }
+  return null;
+}
+
+/** The display zone's distance from UTC at an instant, in milliseconds. */
+function offset(at: number): number {
+  const p = parts(new Date(at), zone());
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(at / 1000) * 1000;
+}

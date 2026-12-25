@@ -11,10 +11,11 @@ from illumio_ops.pce.health import ProbeResult, probe_pce
 from illumio_ops.services.context import AppContext
 
 _UPSERT = (
-    "INSERT INTO pce_probe (id, checked_at, results_json, pce_url, org_id, consecutive_failures) "
-    "VALUES (1, ?, ?, ?, ?, ?) "
+    "INSERT INTO pce_probe (id, checked_at, results_json, pce_url, org_id, consecutive_failures, since) "
+    "VALUES (1, ?, ?, ?, ?, ?, ?) "
     "ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at, results_json = excluded.results_json, "
-    "pce_url = excluded.pce_url, org_id = excluded.org_id, consecutive_failures = excluded.consecutive_failures"
+    "pce_url = excluded.pce_url, org_id = excluded.org_id, consecutive_failures = excluded.consecutive_failures, "
+    "since = excluded.since"
 )
 
 
@@ -33,13 +34,15 @@ def run_probe(ctx: AppContext) -> list[ProbeResult]:
          "notes": list(r.notes)}
         for r in results
     ])
+    at = datetime.now(UTC).isoformat()
     with ctx.db() as conn:
-        failed = 0
-        if not all(r.ok for r in results):
-            row = conn.execute("SELECT pce_url, org_id, consecutive_failures FROM pce_probe WHERE id = 1").fetchone()
-            same = row is not None and (row["pce_url"], row["org_id"]) == (s.pce.url, s.pce.org_id)
-            failed = (row["consecutive_failures"] if same else 0) + 1
-        conn.execute(_UPSERT, (datetime.now(UTC).isoformat(), payload, s.pce.url, s.pce.org_id, failed))
+        row = conn.execute("SELECT pce_url, org_id, consecutive_failures, since FROM pce_probe WHERE id = 1").fetchone()
+        if row is not None and (row["pce_url"], row["org_id"]) != (s.pce.url, s.pce.org_id):
+            row = None
+        before = row["consecutive_failures"] if row is not None else 0
+        failed = 0 if all(r.ok for r in results) else before + 1
+        since = row["since"] if row is not None and (before > 0) == (failed > 0) else at
+        conn.execute(_UPSERT, (at, payload, s.pce.url, s.pce.org_id, failed, since))
     return results
 
 
@@ -58,12 +61,22 @@ def latest(ctx: AppContext) -> tuple[datetime, list[ProbeResult]] | None:
 
 def failing_streak(ctx: AppContext) -> int:
     """How many probes of the PCE configured now have failed in a row, ending with the stored one."""
+    return _streak(ctx)[0]
+
+
+def same_since(ctx: AppContext) -> datetime | None:
+    """The first of the checks that went the way the stored one did, failing or passing; None when that is not known."""
+    since = _streak(ctx)[1]
+    return datetime.fromisoformat(since) if since else None
+
+
+def _streak(ctx: AppContext) -> tuple[int, str | None]:
     pce = ctx.settings.current().pce
     with ctx.db() as conn:
-        row = conn.execute("SELECT consecutive_failures, pce_url, org_id FROM pce_probe WHERE id = 1").fetchone()
+        row = conn.execute("SELECT consecutive_failures, since, pce_url, org_id FROM pce_probe WHERE id = 1").fetchone()
     if row is None or (row["pce_url"], row["org_id"]) != (pce.url, pce.org_id):
-        return 0
-    return int(row["consecutive_failures"])
+        return 0, None
+    return int(row["consecutive_failures"]), row["since"]
 
 
 def forget(ctx: AppContext) -> None:

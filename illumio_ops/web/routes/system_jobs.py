@@ -1,18 +1,20 @@
-"""System › Background jobs, and the focus list the detection page shows."""
+"""System › Background jobs, diagnostics, and the focus list the detection page shows."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
-from flask import Blueprint
+from flask import Blueprint, Response, request
+from flask_login import current_user
 from pydantic import BaseModel
 
 from illumio_ops.jobs.scheduler import job_intervals
-from illumio_ops.services import home
+from illumio_ops.services import diagnostics, home
 from illumio_ops.services.collect.guard import BindingMismatch
 from illumio_ops.services.home import AttentionCounts, FocusView
 from illumio_ops.store.job_health import list_health
 from illumio_ops.web.auth import get_ctx
 from illumio_ops.web.contract import ApiFailure, api_route, operation
+from illumio_ops.web.errors import api_error
 
 
 class JobView(BaseModel):
@@ -77,3 +79,23 @@ def home_attention() -> AttentionCounts:
         return home.attention_counts(get_ctx())
     except BindingMismatch:
         raise ApiFailure(409, "pce_switched", "wb_pce_switched") from None
+
+
+@bp.get("/system/diagnostics/export")
+def export_diagnostics() -> Response | tuple[Response, int]:
+    ctx = get_ctx()
+    if not current_user.is_authenticated:
+        return api_error(401, "auth_required", "err_auth_required")
+    if ctx.settings.current().web.must_change_password:
+        return api_error(423, "password_change_required", "err_password_change_required")
+    now = datetime.now(UTC)
+    try:
+        data = diagnostics.build(ctx, keep_names=request.args.get("keep_names") == "1", now=now)
+    except diagnostics.SecretFound as exc:
+        return api_error(500, "diagnostics_failed", "diag_blocked", params={"file": str(exc)})
+    resp = Response(data, mimetype="application/zip")
+    name = f"illumio-ops-diagnostics-{now:%Y%m%dT%H%M%SZ}.zip"
+    resp.headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp

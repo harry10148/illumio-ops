@@ -4,6 +4,8 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { type ApiError, call } from "../../api/client";
 import type { ChannelsInput, ConditionChoices, DetectorKind, RulePreview, RuleWrite, Severity, SystemCheck } from "../../api/generated";
 import { NO_CHOICES, Side } from "../../components/ConditionEditor";
+import { NumberInput } from "../../components/NumberInput";
+import { Confirm } from "../../components/Confirm";
 import { Disclosure, Purpose } from "../../components/ui";
 import { t } from "../../i18n";
 import { useNavigateHere } from "../../shell/here";
@@ -12,6 +14,7 @@ import { useUnsavedChanges } from "../../shell/unsaved";
 import { CHANNEL_KEYS, CHECK_KEYS, CHECKS, DETECTOR_GROUPS, DETECTOR_KEYS, SEVERITY_KEYS, word } from "./common";
 import { blank } from "./rules/model";
 import { ScenarioList } from "./ScenarioList";
+import "./alerts.css";
 import { type Scenario, scenarioOf } from "./scenarios";
 
 type Rule = RuleWrite["rule"];
@@ -31,13 +34,24 @@ function advancedHolds(rule: Rule, start: Rule): boolean {
   return Object.keys(now).some((key) => !shown.includes(key) && !same(now[key], then[key]));
 }
 
-export function Num({ name, value, onChange, ariaLabel, "aria-invalid": invalid }: {
+// what the rule takes (domain/alertrules.py): the browser says it at the box when the form is sent
+const LIMITS: Record<string, { min?: number; max?: number }> = {
+  cooldown_minutes: { min: 0, max: 10080 }, throttle_count: { min: 1, max: 1000 }, throttle_period: { min: 1, max: 10080 },
+  threshold_count: { min: 1 }, window_minutes: { min: 1, max: 1440 },
+};
+
+/** A number of a rule as it is typed ("0." on the way to 0.5, a cleared box): the rule keeps its last number while
+ * the box holds none, and the form is not sent until it does. */
+export function Num({ name, value, onChange, ariaLabel, "aria-invalid": invalid, whole = true, min, max }: {
   name: string; value: number; onChange: (n: number) => void; ariaLabel?: string; "aria-invalid"?: boolean;
+  whole?: boolean; min?: number; max?: number;
 }) {
   const labels: Record<string, string> = { cooldown_minutes: "rule_cooldown", throttle_count: "rule_throttle_at_most",
     throttle_period: "rule_throttle", threshold_count: "rule_form_event_accumulate", window_minutes: "rule_form_flow_lookback", threshold: "rule_form_flow_traffic_clause" };
-  return <input name={name} aria-invalid={invalid} aria-label={ariaLabel ?? t(labels[name] ?? "rule_form_flow_lookback")} inputMode="decimal" className="narrow" value={String(value)}
-                onChange={(e) => onChange(Number(e.target.value))} />;
+  const limit = LIMITS[name] ?? {};
+  return <span className="num-box"><NumberInput name={name} value={value} whole={whole} min={min ?? limit.min} max={max ?? limit.max}
+    invalid={invalid} label={ariaLabel ?? t(labels[name] ?? "rule_form_flow_lookback")}
+    onChange={(n) => { if (n !== null) onChange(n); }} /></span>;
 }
 
 /** Legacy /alerts/rules routes remain for detection/system rules; event and traffic rules use the new page. */
@@ -97,6 +111,7 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [channels, setChannels] = useState<ChannelsInput | null>(null);
+  const [drafts] = useState<Record<string, Rule>>({});
 
   useEffect(() => {
     void call("alert_rules.list").then((env) => {
@@ -298,7 +313,12 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
         ) : (
           <>
             {id === "new" && <label>{t("rule_type")}
-              <select name="type" value={rule.type} onChange={(e) => setRule(blank(e.target.value as "lateral" | "system"))}>
+              <select name="type" value={rule.type} onChange={(e) => {
+                // what the other kind had is kept, and back when it is picked again
+                const next = e.target.value as "lateral" | "system";
+                drafts[rule.type] = rule;
+                setRule(drafts[next] ?? blank(next));
+              }}>
                 <option value="lateral">{t("alert_type_lateral")}</option>
                 <option value="system">{t("alert_type_system")}</option>
               </select>
@@ -322,13 +342,10 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
           </div>
         )}
         <div className="actions spaced">
-          {id !== "new" && (confirmDelete ? (
-            <>
-              <span>{t("rule_delete_confirm")}</span>
-              <button type="button" className="btn-danger" data-role="delete-confirm" onClick={() => void remove()}>{t("rule_delete")}</button>
-              <button type="button" className="btn-quiet" onClick={() => setConfirmDelete(false)}>{t("btn_cancel")}</button>
-            </>
-          ) : <button type="button" className="btn-danger" onClick={() => setConfirmDelete(true)}>{t("rule_delete")}</button>)}
+          {id !== "new" && (confirmDelete
+            ? <Confirm text={t("rule_delete_confirm_named", { name: rule.name || (rule.pack_key ? t(rule.pack_key) : "") })}
+                action={t("rule_delete")} role="delete-confirm-row" onConfirm={() => void remove()} onCancel={() => setConfirmDelete(false)} />
+            : <button type="button" className="btn-danger" data-role="rule-delete" onClick={() => setConfirmDelete(true)}>{t("rule_delete")}</button>)}
           {!noTrial && <button type="button" className="btn-quiet" onClick={() => void runPreview()}>{t("rule_preview")}</button>}
           <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("btn_save")}</button>
         </div>
@@ -338,4 +355,4 @@ function RuleForm({ id, scenario }: { id: string; scenario: Scenario | null }) {
 }
 
 registerNav({ section: "watch", path: "/alerts/rules/:id", labelKey: "rule_editor_title", order: 13, component: RuleEditor,
-              hidden: true });
+              hidden: true, under: "/alert-rules" });

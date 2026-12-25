@@ -96,6 +96,9 @@ class ReportItem(BaseModel):
     lookback_days: int | None
     lang: Language | None
     custom_name: str | None = None  # a custom report's name (None also when it was deleted since)
+    # Of a finished report's files, those no longer on disk (removed by hand, a data copy without them): the list
+    # says so instead of a link that opens a 404.
+    missing_files: list[str] = []
 
 
 class ReportPage(BaseModel):
@@ -179,12 +182,24 @@ def _item(ctx: AppContext, row: store.ReportRow) -> ReportItem:
                       email_detail=row.email_detail,
                       lookback_days=None if row.params.get("period_from") else row.params.get("lookback_days"),
                       lang=Language(lang) if lang else None, custom_name=custom.name if custom else None,
-                      conclusion=row.conclusion)
+                      conclusion=row.conclusion, missing_files=_missing(ctx, row))
+
+
+def _missing(ctx: AppContext, row: store.ReportRow) -> list[str]:
+    if row.status is not ReportStatus.DONE:
+        return []
+    folder = ctx.paths.reports_dir / str(row.id)
+    return [f for f in row.files if not (folder / f).is_file()]
 
 
 def list_reports(ctx: AppContext, *, page: int) -> ReportPage:
+    """A page past the last (its last report just deleted, an old link) is the last one: `page` says which."""
     with ctx.db() as conn:
         rows, total = store.list_reports(conn, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
+        last = max(1, -(-total // PAGE_SIZE))
+        if page > last:
+            page = last
+            rows, total = store.list_reports(conn, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
     return ReportPage(items=[_item(ctx, r) for r in rows], total=total, page=page, page_size=PAGE_SIZE)
 
 

@@ -1,11 +1,16 @@
 // Save the workbench's analysis segment as a section of a custom report (spec §6.5.3 存成排程報表, P6e): its
-// conditions, view and grouping without the period — the report gives the period each time it is made.
+// conditions, view and grouping without the period — the report gives the period each time it is made. A save is sent
+// once (the server refuses the same section twice as well); what is typed while it is under way stays, and a title or
+// name typed and not saved is asked about before the page is left.
 import { type FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../api/client";
 import type { CustomReport, CustomSectionAdd } from "../../api/generated";
 import { t } from "../../i18n";
+import { announce } from "../../shell/announce";
+import { useAct } from "../../shell/requests";
+import { confirmLeave, useUnsavedChanges } from "../../shell/unsaved";
 import type { Req } from "./conditions";
 
 const NEW = "new";
@@ -18,28 +23,42 @@ export function SaveSection({ req }: { req: Req }) {
   const [title, setTitle] = useState("");
   const [saved, setSaved] = useState<CustomReport | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [listFailed, setListFailed] = useState(false);
+  const [busy, act] = useAct();
+  const dirty = open && (title.trim() !== "" || (target === NEW && name.trim() !== ""));
+  useUnsavedChanges(dirty);
 
   useEffect(() => {
-    if (!open || reports) return;
+    if (!open || reports || listFailed) return;
     void call("custom_reports.list").then((env) => {
       if (env.ok && env.data) setReports(env.data.reports);
-      else setError(env.error);
+      else { setError(env.error); setListFailed(true); }
     });
-  }, [open, reports]);
+  }, [open, reports, listFailed]);
 
-  async function save(e: FormEvent) {
+  const save = (e: FormEvent) => {
     e.preventDefault();
-    setError(null);
-    const env = await call("custom_reports.add_section", {
-      report_id: target === NEW ? null : Number(target), name: target === NEW ? name : null, title,
-      request: req as CustomSectionAdd["request"],
+    return act(async () => {
+      setError(null);
+      const sent = { target, name, title };
+      const env = await call("custom_reports.add_section", {
+        report_id: sent.target === NEW ? null : Number(sent.target), name: sent.target === NEW ? sent.name : null,
+        title: sent.title, request: req as CustomSectionAdd["request"],
+      });
+      if (env.ok && env.data) {
+        const into = env.data;
+        setSaved(into);
+        setReports(null);
+        // what was typed while it was saved stays; a new report is the one the next section goes into
+        setTitle((now) => (now === sent.title ? "" : now));
+        if (sent.target === NEW) {
+          setTarget((now) => (now === NEW ? String(into.id) : now));
+          setName((now) => (now === sent.name ? "" : now));
+        }
+        announce(t("cust_saved", { name: into.name, n: String(into.sections.length) }));
+      } else setError(env.error);
     });
-    if (env.ok && env.data) {
-      setSaved(env.data);
-      setReports(null);
-      setTitle("");
-    } else setError(env.error);
-  }
+  };
 
   if (!open) {
     return (
@@ -70,15 +89,25 @@ export function SaveSection({ req }: { req: Req }) {
           <input name="section-title" value={title} maxLength={120} required onChange={(e) => setTitle(e.target.value)} />
         </label>
       </div>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && (
+        <p className="form-error" role="alert" data-role="save-section-error">
+          {listFailed && <>{t("cust_list_failed")} </>}{t(error.message_key, error.params)}
+          {listFailed && <> <button type="button" className="btn-quiet" onClick={() => { setError(null); setListFailed(false); }}>{t("btn_try_again")}</button></>}
+        </p>
+      )}
       {saved && (
         <p className="hint" data-role="save-section-done">
           {t("cust_saved", { name: saved.name, n: String(saved.sections.length) })} <Link to="/reports">{t("nav_reports")}</Link>
         </p>
       )}
       <div className="row">
-        <button type="submit" className="btn-primary">{t("cust_save")}</button>
-        <button type="button" className="btn-quiet" onClick={() => setOpen(false)}>{t("q_close")}</button>
+        <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("cust_save")}</button>
+        <button type="button" className="btn-quiet" onClick={() => {
+          if (dirty && !confirmLeave()) return;
+          setOpen(false);
+          setTitle("");
+          setName("");
+        }}>{t("q_close")}</button>
       </div>
     </form>
   );

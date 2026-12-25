@@ -115,12 +115,15 @@ def test_action_filter_and_search_cross_category(context, live_app):
     expect(picker.locator("input[data-event-type]:not([data-event-type$='.delete'])")).to_have_count(0)
     visible_types = types.evaluate_all("els => els.map(e => e.dataset.eventType)")
     assert visible_types and all(event_type.endswith(".delete") for event_type in visible_types)
-    # Choose a category other than the category containing user.sign_in, then search globally.
+    # Choose a category other than the category containing user.sign_in: the search stays in it (6.31.0, review B21)
+    # until all categories are asked for.
     user_category = next(event.category for event in catalog() if event.event_type == "user.sign_in")
     other_category = next(event.category for event in catalog() if event.category != user_category)
     picker.locator(f"button[data-category='{other_category}']").click()
     picker.locator("input[name=event_search]").fill("user.sign_in")
     picker.locator("input[name=event_verb][value=all]").check()
+    expect(picker.locator("input[data-event-type]")).to_have_count(0)
+    picker.locator("[data-role=event-search-all]").click()
     expect(picker.locator("input[data-event-type='user.sign_in']")).to_be_visible()
     expect(picker.locator("input[data-event-type]")).to_have_count(1)
 

@@ -51,6 +51,7 @@ class RhcStatus(BaseModel):
     detail: str | None
     write_key: bool
     saas: bool
+    pce_url: str = ""  # the PCE read: an enable is confirmed for it (another one set meanwhile is not turned on)
 
 
 class EnableResult(BaseModel):
@@ -151,7 +152,7 @@ def _read_status(ctx: AppContext, cfg: PceSettings) -> RhcStatus:
     def status(state: RhcState, pce: bool | None, ven: bool | None, reason: str | None,
                detail: str | None = None) -> RhcStatus:
         return RhcStatus(state=state, pce_report=pce, ven_scopes=ven, reason_key=reason, detail=detail,
-                         write_key=write_key, saas=saas)
+                         write_key=write_key, saas=saas, pce_url=cfg.url)
     try:
         with _client(ctx, cfg) as client:
             tpl = client.request("GET", TEMPLATE, timeout=30)
@@ -188,11 +189,13 @@ def _fw_content(body: Any) -> dict[str, Any] | None:
     return {k: v for k, v in body.items() if k not in _FW_META} if isinstance(body, dict) else None
 
 
-def enable_rhc(ctx: AppContext) -> EnableResult:
+def enable_rhc(ctx: AppContext, *, confirmed: list[str] | None = None, pce_url: str | None = None) -> EnableResult:
     """Turns on whichever half is off: the template, then the VENs' draft firewall_settings, then provisions only
     firewall_settings. Everything is read first, so a refusal writes nothing; the first failed write stops it and
     says which steps were done. One run uses the settings it started with and stops if they change (final review
-    #3). Callers confirm with the person first: this provisions policy."""
+    #3). Callers confirm with the person first: this provisions policy. confirmed: the steps the person was shown, and
+    pce_url the PCE they were shown for — a step not among them (the VENs' half turned off meanwhile), or another PCE,
+    stops it before anything is written."""
     done: list[str] = []
     skipped: list[str] = []
     cfg = ctx.settings.current().pce
@@ -206,6 +209,8 @@ def enable_rhc(ctx: AppContext) -> EnableResult:
         return _cache_key(ctx.settings.current().pce) != _cache_key(cfg)
     if not _has_write_key(cfg):
         return fail("rhc_err_no_write_key")
+    if pce_url is not None and pce_url != cfg.url:
+        return fail("rhc_err_pce_changed")
     try:
         with _ENABLE_LOCK, ctx.pce_write_client(cfg) as client:  # one enable at a time from this product
             tpl = client.request("GET", TEMPLATE, timeout=30)
@@ -226,6 +231,9 @@ def enable_rhc(ctx: AppContext) -> EnableResult:
                 skipped.append(STEPS[0])
             if not need_vens:
                 skipped.extend(STEPS[1:])
+            planned = [s for s in STEPS if s not in skipped]
+            if confirmed is not None and any(s not in confirmed for s in planned):
+                return fail("rhc_err_steps_changed")
             if need_vens:
                 # Provisioning firewall_settings ships the whole draft object: someone's unreviewed edits would
                 # reach every VEN. Refused, and nothing written (5.x checked only after enabling the template).

@@ -1,18 +1,24 @@
-import { type FormEvent, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { type ApiError, call } from "../../../api/client";
 import type { ChannelsInput, ConditionChoices, EventRule, PackRule, RulePreview, RuleWrite, RulesView, Severity, ThresholdType } from "../../../api/generated";
 import { NO_CHOICES } from "../../../components/ConditionEditor";
+import { Confirm } from "../../../components/Confirm";
 import { Disclosure } from "../../../components/ui";
 import { t } from "../../../i18n";
 import { CHANNEL_KEYS, SEVERITY_KEYS, TYPE_KEYS, word } from "../common";
+import { announce } from "../../../shell/announce";
+import { focusSoon } from "../../../shell/focus";
 import { useSearchParamsHere } from "../../../shell/here";
+import { useAct } from "../../../shell/requests";
 import { useUnsavedChanges } from "../../../shell/unsaved";
 import { Num } from "../RuleEditor";
 import { blank, differsFromPack, fromTemplate, restored, stateOf, switchMetric, withState, type FlowRule, type State } from "./model";
 import { EventCondition } from "./EventCondition";
 import { FlowCondition } from "./FlowCondition";
+import { partsDiffering, same } from "./diff";
+import { choiceKeys } from "./keys";
 
 type Rule = RuleWrite["rule"];
 type FlowType = FlowRule["type"];
@@ -37,21 +43,19 @@ const WHY_KEYS: Record<string, string> = {
   rule_high_blocked: "rule_why_high_blocked",
 };
 
-function same(left: unknown, right: unknown): boolean {
-  const normalize = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(normalize);
-    if (value && typeof value === "object") {
-      const record = value as Record<string, unknown>;
-      return Object.fromEntries(Object.keys(record).sort().map((key) => [key, normalize(record[key])]));
-    }
-    return value;
-  };
-  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
-}
-
 function comparableRule(rule: Rule): Record<string, unknown> {
   const { enabled: _enabled, notify: _notify, ...rest } = rule;
   return rest;
+}
+
+/** Where the address still says this form: an answer that comes back after the user opened another rule, or the
+ * channels, must not close what they opened. */
+function stillEditing(id: string): boolean {
+  return new URLSearchParams(window.location.search).get("rule") === id;
+}
+
+function editLink(id: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-rule-id="${id}"] .rules-edit-cell a`);
 }
 
 function Step({ number, label, children, kind }: { number: number; label: string; children: ReactNode; kind?: string }) {
@@ -83,10 +87,12 @@ function stateLabel(state: State): string {
   return t("rules_state_notify");
 }
 
-export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, stateSaving = false, sharedState }: {
+export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, onDeleted, stateSaving = false, sharedState }: {
   id: string; view: RulesView | null; pack: PackRule[];
   onView: (next: RulesView) => void; onStateChange: (id: string, state: State) => void; stateSaving?: boolean;
-  onCreated?: () => void;
+  /** created: the id of the rule just created, when the form goes on as its own (more was typed while it saved) */
+  onCreated?: (created?: string) => void;
+  onDeleted?: (name: string) => void;
   sharedState?: State;
 }) {
   const [params, setParams] = useSearchParamsHere();  // saving and deleting write it after an answer
@@ -95,17 +101,34 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
   const [baseline, setBaseline] = useState<Rule | null>(() => isNew ? blank(params.get("kind") === "flow" ? "traffic" : "event") : null);
   const [revision, setRevision] = useState<number | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  // a conflict: the rule as the other person left it, beside this draft
+  const [theirs, setTheirs] = useState<Rule | null>(null);
   const [preview, setPreview] = useState<RulePreview | null>(null);
   const [channels, setChannels] = useState<ChannelsInput | null>(null);
+  const [channelsFailed, setChannelsFailed] = useState(false);
   const [choices, setChoices] = useState<ConditionChoices>(NO_CHOICES);
   const [busy, setBusy] = useState(false);
   const saveInFlight = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  // what the parts of the form found wrong in what is typed (a port, an empty severity, a match line): no save until put right
+  const [problems, setProblems] = useState<Record<string, string | null>>({});
+  const problem = useCallback((source: string, value: string | null) => {
+    setProblems((now) => (now[source] ?? null) === value ? now : { ...now, [source]: value });
+  }, []);
+  const ports = useCallback((field: string | null) => problem("ports", field), [problem]);
   const [fieldsSeq, setFieldsSeq] = useState(0);
   const [touched, setTouched] = useState({ window: false, threshold: false });
   const initialTemplateApplied = useRef(false);
   const templateParam = params.get("template");
+  const ruleRef = useRef(rule);
+  ruleRef.current = rule;
+  const form = useRef<HTMLFormElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // switching between an event rule and a traffic rule while making one keeps what each had
+  const drafts = useRef<Partial<Record<"event" | "flow", Rule>>>({});
+  const previewAsked = useRef(0);
   useEffect(() => {
     if (!isNew && view) {
       const found = view.items.find((item) => item.rule.id === id)?.rule;
@@ -130,12 +153,20 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     initialTemplateApplied.current = true;
   }, [isNew, pack, templateParam]);
 
+  const loadChannels = useCallback(() => {
+    setChannelsFailed(false);
+    void call("system.channels.get").then((env) => {
+      if (!mounted.current) return;
+      if (env.ok && env.data) setChannels(env.data.channels);
+      else setChannelsFailed(true);  // not "no channel is on": that is not known
+    });
+  }, []);
   useEffect(() => {
     let active = true;
-    void call("system.channels.get").then((env) => { if (active && env.ok && env.data) setChannels(env.data.channels); });
+    loadChannels();
     void call("alert_rules.condition_choices").then((env) => { if (active && env.ok && env.data) setChoices(env.data); });
     return () => { active = false; };
-  }, []);
+  }, [loadChannels]);
 
   // The row saves state immediately. Reflect that shared value without replacing other form edits.
   useEffect(() => {
@@ -149,6 +180,14 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     setRule((value) => value ? { ...value, enabled: current.enabled, notify: current.notify } as Rule : value);
   }, [view, id, isNew, sharedState]);
 
+  const ready = Boolean(rule && revision !== null);
+  const focused = useRef(false);
+  useEffect(() => {  // opened: the focus goes to it, not left on the row's link far below
+    if (!ready || focused.current) return;
+    focused.current = true;
+    focusSoon(() => heading.current);
+  }, [ready]);
+
   const dirty = Boolean(rule && baseline && (isNew ? !same(rule, baseline) : !same(comparableRule(rule), comparableRule(baseline))));
   useUnsavedChanges(dirty);
   const flow = rule?.type === "traffic" || rule?.type === "bandwidth" || rule?.type === "volume";
@@ -159,23 +198,38 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
   }, [rule?.type, rule?.pack_key, pack]);
   const advancedDiffers = Boolean(rule && reference &&
     (!same(rule.cooldown_minutes, reference.cooldown_minutes) || !same(rule.throttle, reference.throttle)));
-  const set = (patch: Partial<Rule>) => { setRule((current) => current ? { ...current, ...patch } as Rule : current); setPreview(null); };
+  const set = (patch: Partial<Rule>) => {
+    previewAsked.current += 1;  // a trial asked before this change is not this rule's
+    setRule((current) => current ? { ...current, ...patch } as Rule : current);
+    setPreview(null);
+  };
   const fieldError = (name: string): ReactElement | null => error?.field && error.field.includes(name)
     ? <span className="field-error" data-field={error.field} role="alert">{t(error.message_key, error.params)}</span> : null;
   const invalid = (name: string) => Boolean(error?.field?.includes(name)) || undefined;
+  const wrong = Object.values(problems).some(Boolean);
+  const gone = Boolean(!isNew && view && !view.items.some((item) => item.rule.id === id));
+  const shownName = view?.items.find((item) => item.rule.id === id)?.display_name || baseline?.name || rule?.name || "";
+
+  function backToList(target: string | null) {
+    focusSoon(() => (target ? editLink(target) : null) ?? document.querySelector<HTMLElement>("[data-role=rules-new]"));
+  }
 
   function close() {
     if (dirty && !window.confirm(t("rule_form_unsaved_confirm"))) return;
     setParams({}, { replace: false });
+    backToList(isNew ? null : id);
   }
 
   function chooseKind(next: "event" | "flow") {
     if (!isNew || !rule) return;
-    // the whole rule is replaced, not merged: a rule refuses the other kind's fields
-    const keep = { id: rule.id, name: rule.name, enabled: rule.enabled, notify: rule.notify };
-    if (next === "event" && rule.type !== "event") setRule({ ...blank("event"), ...keep } as Rule);
-    else if (next === "flow" && !flow) setRule({ ...blank("traffic"), ...keep } as Rule);
-    else return;
+    const now = rule.type === "event" ? "event" : "flow";
+    if (now === next) return;
+    drafts.current[now] = rule;
+    // the whole rule is replaced, not merged: a rule refuses the other kind's fields; what the other kind had is back
+    const keep = { name: rule.name, enabled: rule.enabled, notify: rule.notify };
+    const back = drafts.current[next];
+    setRule((back ? { ...back, ...keep } : { ...blank(next === "event" ? "event" : "traffic"), id: rule.id, ...keep }) as Rule);
+    setFieldsSeq((sequence) => sequence + 1);
     setPreview(null);
   }
 
@@ -185,40 +239,89 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     setPreview(null);
   }
 
+  /** Enter in a box sends the rule as the box now says (not as it said before the box was left); on a tick box, a
+   * choice or the event search it sends nothing. */
+  function keys(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    const box = event.target;
+    if (!(box instanceof HTMLInputElement)) return;
+    if (box.type === "checkbox" || box.type === "radio" || box.type === "search") { event.preventDefault(); return; }
+    event.preventDefault();
+    box.blur();  // the boxes read when left (ports, addresses) take what was typed first
+    window.setTimeout(() => form.current?.requestSubmit(), 0);
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!rule || revision === null || saveInFlight.current || localError) return;
+    if (!rule || revision === null || saveInFlight.current) return;
+    if (wrong) {  // the box that says what is wrong takes the focus (unfolded, and in sight)
+      announce(t("rule_form_fix_first"));
+      const box = form.current?.querySelector<HTMLElement>("[aria-invalid=true]");
+      const fold = box?.closest("details");
+      if (fold && !fold.open) fold.open = true;
+      if (box) focusSoon(() => box);
+      return;
+    }
     saveInFlight.current = true;
     setBusy(true);
     setError(null);
+    setTheirs(null);
+    const sent = rule;
+    const finish = () => { saveInFlight.current = false; setBusy(false); };
     const latest = await call("alert_rules.list");
     if (!latest.ok || !latest.data) {
-      saveInFlight.current = false;
-      setBusy(false);
+      finish();
       setError(latest.error);
       return;
     }
     const current = latest.data.items.find((item) => item.rule.id === id)?.rule;
-    if (!isNew && (!current || !baseline || !same(comparableRule(current), comparableRule(baseline)))) {
-      saveInFlight.current = false;
-      setBusy(false);
-      setRevision(latest.data.revision);
-      onView(latest.data);
-      setError({ code: "rule_conflict", message_key: "rule_form_conflict", params: {}, field: null });
+    if (!isNew && !current) {  // deleted elsewhere: what was typed stays, and can be kept as a new rule
+      finish();
+      setError({ code: "rule_gone", message_key: "rule_form_gone_draft", params: {}, field: null });
+      announce(t("rule_form_gone_draft"));
       return;
     }
+    if (!isNew && (!current || !baseline || !same(comparableRule(current), comparableRule(baseline)))) {
+      finish();
+      setRevision(latest.data.revision);
+      setTheirs(current ?? null);
+      onView(latest.data);
+      setError({ code: "rule_conflict", message_key: "rule_form_conflict_both", params: {}, field: null });
+      announce(t("rule_form_conflict_both"));
+      return;
+    }
+    // Off, record only and notify are saved by their own control at once: the state stored now is the one meant,
+    // not the one this form was opened with (another person may have switched the rule off since).
+    const body = (current ? { ...sent, enabled: current.enabled, notify: current.notify } : sent) as Rule;
     const before = new Set(latest.data.items.map((item) => item.rule.id));
     const result = isNew
-      ? await call("alert_rules.create", { revision: latest.data.revision, rule })
-      : await call("alert_rules.update", { revision: latest.data.revision, rule }, { rule_id: id });
-    saveInFlight.current = false;
-    setBusy(false);
-    if (!result.ok || !result.data) { setError(result.error); return; }
+      ? await call("alert_rules.create", { revision: latest.data.revision, rule: body })
+      : await call("alert_rules.update", { revision: latest.data.revision, rule: body }, { rule_id: id });
+    finish();
+    if (!result.ok || !result.data) {
+      setError(result.error);
+      if (result.error) announce(t(result.error.message_key, result.error.params));
+      return;
+    }
     onView(result.data);
-    // saved: the form closes and the rule's row is shown and marked for a moment (new and edited alike)
     const target = isNew ? result.data.items.find((item) => !before.has(item.rule.id))?.rule.id : id;
+    const saved = result.data.items.find((item) => item.rule.id === target);
+    const name = saved?.display_name || body.name;
+    if (!mounted.current) return;
+    if (!same(ruleRef.current, sent)) {
+      // typed on while it was saving: that is not saved yet, and stays (the form goes on as the saved rule's)
+      if (saved) setBaseline(saved.rule);
+      setRevision(result.data.revision);
+      if (isNew && target) { onCreated?.(target); if (stillEditing(id)) setParams({ rule: target }, { replace: true }); }
+      announce(t("rule_saved_typed_on", { name }));
+      return;
+    }
     if (isNew) onCreated?.();
+    // saved: the form closes and the rule's row is shown and marked for a moment (new and edited alike)
+    if (!stillEditing(id)) return;
     setParams({}, { replace: true });
+    announce(t("rule_saved_named", { name }));
+    backToList(target ?? null);
     if (target) window.setTimeout(() => {
       const row = document.querySelector<HTMLElement>(`[data-rule-id="${target}"]`);
       row?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
@@ -227,32 +330,84 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     }, 80);
   }
 
-  async function reloadConflict() {
-    const fresh = await call("alert_rules.list");
-    if (!fresh.ok || !fresh.data) { setError(fresh.error); return; }
-    const current = fresh.data.items.find((item) => item.rule.id === id)?.rule;
-    if (!current) { setParams({}, { replace: true }); onView(fresh.data); return; }
-    setRule(current);
-    setBaseline(current);
-    setRevision(fresh.data.revision);
-    setError(null);
-    onView(fresh.data);
-    setFieldsSeq((sequence) => sequence + 1);
+  /** A rule deleted elsewhere: what was typed becomes a new rule of its own. */
+  async function saveAsNew() {
+    if (!rule || saveInFlight.current) return;
+    saveInFlight.current = true;
+    setBusy(true);
+    const latest = await call("alert_rules.list");
+    const copy = { ...rule, pack_key: null, name: rule.name.trim() || (rule.pack_key ? t(rule.pack_key) : "") } as Rule;
+    const result = latest.ok && latest.data
+      ? await call("alert_rules.create", { revision: latest.data.revision, rule: copy }) : latest;
+    saveInFlight.current = false;
+    setBusy(false);
+    if (!result.ok || !result.data) { setError(result.error); return; }
+    const data = result.data as RulesView;
+    const before = new Set((latest.data as RulesView).items.map((item) => item.rule.id));
+    onView(data);
+    const target = data.items.find((item) => !before.has(item.rule.id))?.rule.id ?? null;
+    setBaseline(rule);  // nothing left unsaved: the form may go
+    if (stillEditing(id)) setParams({}, { replace: true });
+    announce(t("rule_saved_named", { name: copy.name }));
+    backToList(target);
   }
 
-  async function remove() {
-    if (isNew) return;
+  /** The conflict, answered: send this draft over the other person's version, or take theirs instead of it. */
+  function keepMine() {
+    if (!theirs) return;
+    setBaseline(theirs);
+    setTheirs(null);
+    setError(null);
+    window.setTimeout(() => form.current?.requestSubmit(), 0);
+  }
+  function takeTheirs() {
+    if (!theirs || !window.confirm(t("rule_conflict_take_confirm"))) return;
+    setRule(theirs);
+    setBaseline(theirs);
+    setTheirs(null);
+    setError(null);
+    setFieldsSeq((sequence) => sequence + 1);
+    announce(t("rule_conflict_taken"));
+  }
+
+  const [deleting, act] = useAct();  // the confirmation pressed twice sends one DELETE
+  const remove = () => act(async () => {
+    if (isNew || !baseline) return;
     const fresh = await call("alert_rules.list");
     if (!fresh.ok || !fresh.data) { setError(fresh.error); setConfirmDelete(false); return; }
-    const result = await call("alert_rules.delete", { revision: fresh.data.revision }, { rule_id: id });
-    if (result.ok && result.data) { onView(result.data); setParams({}, { replace: true }); }
+    const current = fresh.data.items.find((item) => item.rule.id === id)?.rule;
+    if (current && !same(comparableRule(current), comparableRule(baseline))) {
+      // what was confirmed is not what would be deleted: show the change first
+      setConfirmDelete(false);
+      setRevision(fresh.data.revision);
+      setTheirs(current);
+      onView(fresh.data);
+      setError({ code: "rule_conflict", message_key: "rule_delete_changed", params: {}, field: null });
+      announce(t("rule_delete_changed"));
+      return;
+    }
+    const result = current ? await call("alert_rules.delete", { revision: fresh.data.revision }, { rule_id: id }) : fresh;
+    if (result.ok && result.data) {
+      setBaseline(rule);
+      onView(result.data as RulesView);
+      if (stillEditing(id)) setParams({}, { replace: true });
+      announce(t("rule_deleted_named", { name: shownName }));
+      onDeleted?.(shownName);
+      backToList(null);
+    }
     else { setError(result.error); setConfirmDelete(false); }
-  }
+  });
 
   async function runPreview() {
     if (!rule) return;
+    const asked = ++previewAsked.current;
     const result = await call("alert_rules.preview", { rule, hours: 24 });
-    if (result.ok && result.data) { setPreview(result.data); setError(null); }
+    if (asked !== previewAsked.current || !mounted.current) return;  // the rule was changed since: not its answer
+    if (result.ok && result.data) {
+      setPreview(result.data);
+      setError(null);
+      announce(result.data.status === "not_applicable" ? t("rule_preview_na") : t("rule_preview_result", { n: String(result.data.would_fire) }));
+    }
     else setError(result.error);
   }
 
@@ -262,6 +417,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     if (!isNew) onStateChange(id, state);
   }
 
+  if (gone && !baseline) return <p className="notice" data-role="rule-gone">{t("rules_gone")}</p>;
   if (!rule || revision === null) return <section className="card rule-form-loading" data-role="rule-form-loading">{t("loading")}</section>;
 
   const eventRule = rule.type === "event" ? rule : null;
@@ -273,11 +429,13 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
   const whyKey = rule.pack_key ? WHY_KEYS[rule.pack_key] : undefined;
   const restoreTemplate = rule.pack_key ? pack.find((entry) => entry.name_key === rule.pack_key) : undefined;
   const canRestore = Boolean(!isNew && restoreTemplate && differsFromPack(rule, pack));
-  const headingName = view?.items.find((item) => item.rule.id === id)?.display_name || baseline?.name || rule.name;
+  const headingName = shownName;
   const channelsOn = channels ? Object.keys(CHANNEL_KEYS).filter((key) => key !== "-")
     .filter((key) => channels[key as keyof ChannelsInput].enabled) as (keyof ChannelsInput)[] : [];
   const hasNameError = Boolean(error?.field?.includes("name"));
   const state = stateOf(rule);
+  const conflict = error?.code === "rule_conflict" && theirs && baseline;
+  const showGone = gone || error?.code === "rule_gone";
 
   function chooseTemplate(key: string) {
     if (!rule) return;
@@ -306,13 +464,20 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     setPreview(null);
   }
 
-  return <form className="card stack rule-form" data-role="rule-form" data-dirty={dirty} onSubmit={(event) => void save(event)}>
+  return <form ref={form} className="card stack rule-form" data-role="rule-form" data-dirty={dirty} onSubmit={(event) => void save(event)}
+    onKeyDown={keys}
+    // a box the browser refuses inside a folded part: unfolded, so that what it says can be seen
+    onInvalidCapture={(event) => { const fold = (event.target as HTMLElement).closest("details"); if (fold && !fold.open) fold.open = true; }}>
     <header className="rule-form-head">
-      <div><h2>{isNew ? t("rule_form_new_title") : t("rule_form_edit_title", { name: headingName })}</h2>
+      <div><h2 ref={heading} tabIndex={-1} data-role="rule-form-title">{isNew ? t("rule_form_new_title") : t("rule_form_edit_title", { name: headingName })}</h2>
         {!isNew && whyKey && <p className="hint">{t(whyKey)}</p>}
       </div>
       <button type="button" className="btn-text" onClick={close}>{t("rule_form_close")}</button>
     </header>
+    {showGone && <div className="notice" role="alert" data-role="rule-gone">
+      <p>{t("rule_form_gone_draft")}</p>
+      <button type="button" className="btn-quiet" data-role="rule-save-as-new" disabled={busy} onClick={() => void saveAsNew()}>{t("rule_save_as_new")}</button>
+    </div>}
     {isNew && <div className="rule-template-picker">
       <label>{t("rule_template_label")}
         <select name="template" value={selectedTemplate?.name_key ?? ""} onChange={(event) => chooseTemplate(event.target.value)}>
@@ -340,16 +505,15 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
     <Step number={2} label={t("rule_form_step_condition")} kind={rule.type}>
       {eventRule && <EventCondition rule={eventRule as EventRule} set={(patch) => set(patch)} fieldError={fieldError} fieldsSeq={fieldsSeq}
         forceOpen={Boolean(error?.field?.includes("match_fields") || error?.field?.includes("event_types"))}
-        items={view?.items ?? []} onInvalid={setLocalError} onOpenOwner={(ownerId) => {
+        items={view?.items ?? []} onProblem={problem} onOpenOwner={(ownerId) => {
           if (dirty && !window.confirm(t("rule_form_unsaved_confirm"))) return;
           setParams({ rule: ownerId });
         }} />}
       {flowRule && <FlowCondition key={`flow-condition-${fieldsSeq}`} condition={flowRule.condition} choices={choices}
-        onChange={(condition) => set({ condition })} onInvalid={setLocalError}
+        onChange={(condition) => set({ condition })} onInvalid={ports}
         forceMoreOpen={Boolean(error?.field?.includes("condition."))}
         forceAdvancedOpen={Boolean(error?.field?.includes("condition."))}
         forceExclusionsOpen={Boolean(error?.field?.includes("exclude"))} />}
-      {localError && localError !== "event_severity_empty" && <p className="field-error" data-field={localError} role="alert">{t("rule_ports_invalid")}</p>}
       {fieldError("condition")}
     </Step>
     <Step number={3} label={t("rule_form_step_threshold")}>
@@ -379,7 +543,7 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
             setTouched((value) => ({ ...value, window: true })); set({ window_minutes: n });
           }} />{" "}
           {flowClause(flowRule.type)}{" "}
-          <Num name="threshold" ariaLabel={t(flowRule.type === "traffic" ? "rule_form_flow_traffic_clause" : flowRule.type === "bandwidth" ? "rule_form_flow_bandwidth_clause" : "rule_form_flow_volume_clause")} value={flowRule.type === "traffic" ? flowRule.threshold_connections : flowRule.type === "bandwidth" ? flowRule.threshold_mbps : flowRule.threshold_mb}
+          <Num name="threshold" whole={flowRule.type === "traffic"} min={flowRule.type === "traffic" ? 1 : 0} ariaLabel={t(flowRule.type === "traffic" ? "rule_form_flow_traffic_clause" : flowRule.type === "bandwidth" ? "rule_form_flow_bandwidth_clause" : "rule_form_flow_volume_clause")} value={flowRule.type === "traffic" ? flowRule.threshold_connections : flowRule.type === "bandwidth" ? flowRule.threshold_mbps : flowRule.threshold_mb}
             onChange={(n) => {
               setTouched((value) => ({ ...value, threshold: true }));
               if (flowRule.type === "traffic") set({ threshold_connections: n });
@@ -409,9 +573,10 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
           </select>{fieldError("severity")}
         </label>
       </div>
-      <div className="rule-form-segments rules-state" role="radiogroup" aria-label={t("rules_state_label", { name: rule.name || t("alert_type_event") })} data-role="form-rule-state">
+      <div className="rule-form-segments rules-state" role="radiogroup" aria-label={t("rules_state_label", { name: rule.name || t("alert_type_event") })} data-role="form-rule-state" aria-busy={stateSaving || undefined}>
         {(["off", "rec", "on"] as State[]).map((value) => <label key={value}>
-          <input type="radio" name="form_rule_state" value={value} checked={state === value} disabled={stateSaving}
+          <input type="radio" name="form_rule_state" value={value} checked={state === value} aria-disabled={stateSaving || undefined}
+            onKeyDown={(e) => choiceKeys(e, () => { if (state !== value && !isNew) setStatus(value); })}
             onChange={() => setStatus(value)} />
           <span>{stateLabel(value)}</span>
         </label>)}
@@ -432,28 +597,36 @@ export function RuleForm({ id, view, pack, onView, onStateChange, onCreated, sta
           {fieldError("throttle")}
         </div>
       </Disclosure>
-      <p className="hint" data-role="notify-channels">
+      {channelsFailed ? <p className="notice" data-role="notify-channels" data-failed="">{t("rule_channels_unread")}{" "}
+        <button type="button" className="btn-text" onClick={loadChannels}>{t("btn_try_again")}</button></p>
+        : channels && <p className="hint" data-role="notify-channels">
         {channelsOn.length ? t("scn_channels_on", { channels: channelsOn.map((key) => word(CHANNEL_KEYS, key)).join(t("list_separator")) }) : t("scn_channels_none")} {" "}
         <Link to="/alert-rules?tab=channels">{t("nav_system_channels")}</Link>
-      </p>
+      </p>}
     </Step>
-    {error && !error.field && <p className="form-error" role="alert" data-role="rule-form-error">
-      {t(error.message_key, error.params)}
-      {error.code === "rule_conflict" && <button type="button" className="btn-quiet" onClick={() => void reloadConflict()}>{t("btn_reload")}</button>}
-    </p>}
-    {preview && <div className="card" data-role="preview">
+    {error && !error.field && error.code !== "rule_gone" && <div className="form-error" role="alert" data-role="rule-form-error">
+      <p>{t(error.message_key, error.params)}</p>
+      {conflict && <>
+        <p data-role="conflict-theirs">{t("rule_conflict_theirs", { parts: partsDiffering(baseline, theirs) || t("rule_conflict_nothing") })}</p>
+        <p data-role="conflict-mine">{t("rule_conflict_mine", { parts: partsDiffering(baseline, rule) || t("rule_conflict_nothing") })}</p>
+        <div className="row">
+          <button type="button" className="btn-quiet" data-role="conflict-keep-mine" onClick={keepMine}>{t("rule_conflict_keep_mine")}</button>
+          <button type="button" className="btn-quiet" data-role="conflict-take-theirs" onClick={takeTheirs}>{t("rule_conflict_take_theirs")}</button>
+        </div>
+      </>}
+    </div>}
+    {preview && <div className="card" data-role="preview" role="status">
       {preview.status === "not_applicable" ? <p>{t("rule_preview_na")}</p> : <p>{t("rule_preview_result", { n: String(preview.would_fire) })}</p>}
       {preview.coverage_note && <p className="hint">{t(preview.coverage_note)}</p>}
     </div>}
     <footer className="rule-form-actions">
       {canRestore && <button type="button" className="btn-quiet" onClick={restoreDefault}>{t("rule_restore_default")}</button>}
-      {!isNew && (confirmDelete ? <>
-        <span>{t("rule_delete_confirm")}</span>
-        <button type="button" className="btn-danger" data-role="delete-confirm" onClick={() => void remove()}>{t("rule_delete")}</button>
-        <button type="button" className="btn-quiet" onClick={() => setConfirmDelete(false)}>{t("btn_cancel")}</button>
-      </> : <button type="button" className="btn-danger" onClick={() => setConfirmDelete(true)}>{t("rule_delete")}</button>)}
+      {!isNew && !showGone && (confirmDelete
+        ? <Confirm text={t("rule_delete_confirm_named", { name: shownName })} action={t("rule_delete")} role="delete-confirm-row" busy={deleting}
+            onConfirm={() => void remove()} onCancel={() => setConfirmDelete(false)} />
+        : <button type="button" className="btn-danger" data-role="rule-delete" onClick={() => setConfirmDelete(true)}>{t("rule_delete")}</button>)}
       <button type="button" className="btn-quiet" onClick={() => void runPreview()}>{t("rule_preview")}</button>
-      <button type="submit" className="btn-primary" disabled={busy || stateSaving || (customNameRequired && rule.name.trim() === "")} aria-busy={busy || undefined}>{isNew ? t("rule_form_create") : t("btn_save")}</button>
+      <button type="submit" className="btn-primary" disabled={busy || stateSaving || showGone || (customNameRequired && rule.name.trim() === "")} aria-busy={busy || undefined}>{isNew ? t("rule_form_create") : t("btn_save")}</button>
     </footer>
   </form>;
 }

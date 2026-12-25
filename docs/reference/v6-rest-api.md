@@ -80,7 +80,7 @@ verified_against:
 | `custom_reports.add_section` | POST | `/api/custom-reports/sections` | `CustomSectionAdd` | `CustomReport` |
 | `custom_reports.delete` | DELETE | `/api/custom-reports/<int:report_id>` | — | `Empty` |
 | `custom_reports.list` | GET | `/api/custom-reports` | — | `CustomReportList` |
-| `custom_reports.remove_section` | POST | `/api/custom-reports/<int:report_id>/sections/<int:index>/remove` | `Empty` | `CustomReport` |
+| `custom_reports.remove_section` | POST | `/api/custom-reports/<int:report_id>/sections/<int:index>/remove` | `SectionRemove` | `CustomReport` |
 | `custom_reports.rename` | POST | `/api/custom-reports/<int:report_id>/rename` | `CustomRename` | `CustomReport` |
 | `custom_reports.section_request` | GET | `/api/custom-reports/<int:report_id>/sections/<int:index>/request` | — | `SectionRequest` |
 
@@ -213,7 +213,7 @@ The catalog's `entries` are the 12 report types this build can generate: `weekly
 | `system.collection.clear` | POST | `/api/system/collection/clear` | `ClearRequest` | `CollectedCleared` |
 | `system.collection.data` | GET | `/api/system/collection/data` | — | `DataStatus` |
 | `system.collection.get` | GET | `/api/system/collection` | — | `CollectionView` |
-| `system.collection.retention_run` | POST | `/api/system/collection/retention/run` | `Empty` | `RetentionQueued` |
+| `system.collection.retention_run` | POST | `/api/system/collection/retention/run` | `RetentionRun` | `RetentionQueued` |
 | `system.collection.status` | GET | `/api/system/collection/status` | — | `CollectionStatus` |
 | `system.collection.update` | PUT | `/api/system/collection` | `CollectionUpdate` | `CollectionView` |
 | `system.display.get` | GET | `/api/system/display` | — | `DisplayView` |

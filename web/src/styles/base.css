@@ -16,6 +16,9 @@ h1 { font-family: var(--font-display); font-size: var(--fs-title); font-weight: 
 h2 { font-size: var(--fs-ui); font-weight: var(--fw-strong); margin: 0 0 var(--space-4); }
 .muted { color: var(--text-3); }
 
+/* the console, and while the session is over the sign-in in front of it (App.tsx) */
+.app-page { height: 100%; }
+.app-page[hidden] { display: none; }
 /* ── shell: left navigation (brand, mode and collection, sections), content ── */
 .shell {
   display: grid;

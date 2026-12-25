@@ -66,7 +66,7 @@ def test_predicted_view_not_saved(ctx):
 def test_remove_rename_delete(ctx):
     rep = cr.add_section(ctx, report_id=None, name="R", title="a", request=_ranking(), by="a", now=NOW)
     rep = cr.add_section(ctx, report_id=rep.id, name=None, title="b", request=_events(), by="a", now=NOW)
-    rep = cr.remove_section(ctx, rep.id, 0, now=NOW)
+    rep = cr.remove_section(ctx, rep.id, 0, version=rep.version, now=NOW)
     assert [s.title for s in rep.sections] == ["b"]
     assert cr.rename(ctx, rep.id, "R2", now=NOW).name == "R2"
     cr.delete(ctx, rep.id)

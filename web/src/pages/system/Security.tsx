@@ -1,135 +1,115 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { type ApiError, call, setCsrfToken } from "../../api/client";
 import type { SecurityView } from "../../api/generated";
+import { NumberInput } from "../../components/NumberInput";
 import { Purpose } from "../../components/ui";
 import { t } from "../../i18n";
 import { notifyMeChanged } from "../../shell/Shell";
 import { registerNav } from "../../shell/nav";
-import { useUnsavedChanges } from "../../shell/unsaved";
+import { ConflictNote, useSavedForm } from "../../shell/savedForm";
+import { splitList } from "../../typed";
+import { afterSave } from "./afterSave";
 import { PasswordChange } from "../PasswordChange";
 
-const toList = (text: string) => text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+const readSecurity = () => call("system.security.get");
 
-interface AllowedProps {
-  view: SecurityView;
-  onSaved: (v: SecurityView) => void;
-  onReload: () => void;
+function Unread({ error, onRetry, role }: { error: ApiError; onRetry: () => void; role: string }) {
+  return (
+    <p className="form-error" role="alert" data-role={role}>
+      {t(error.message_key, error.params)}{" "}
+      <button type="button" className="btn-quiet inline-action" onClick={onRetry}>{t("btn_try_again")}</button>
+    </p>
+  );
 }
 
-function AllowedAddresses({ view, onSaved, onReload }: AllowedProps) {
-  const [text, setText] = useState(view.allowed_ips.join("\n"));
-  const [error, setError] = useState<ApiError | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  useUnsavedChanges(text !== view.allowed_ips.join("\n"), formRef);
+/** Who may sign in from where. Its own part of the settings: a session limit saved meanwhile is no conflict. */
+function AllowedAddresses({ requesterIp, again }: { requesterIp: string; again: number }) {
+  const at = useSavedForm<SecurityView, { allowed_ips: string }>({
+    read: readSecurity,
+    write: (revision, f, extra) => call("system.security.update", {
+      revision, allowed_ips: splitList(f.allowed_ips), confirm_lockout: extra === true,
+    }),
+    toForm: (v) => ({ allowed_ips: v.allowed_ips.join("\n") }),
+  });
+  const { form, error } = at;
+  useEffect(() => { if (again) void at.refresh(); }, [again]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save(confirmLockout: boolean) {
-    setBusy(true);
-    const env = await call("system.security.update", {
-      revision: view.revision, allowed_ips: toList(text), confirm_lockout: confirmLockout,
-    });
-    setBusy(false);
-    if (env.ok && env.data) {
-      setError(null);
-      setSaved(true);
-      setText(env.data.allowed_ips.join("\n"));
-      onSaved(env.data);
-    } else {
-      setSaved(false);
-      setError(env.error);
-    }
+    const kept = await at.submit(confirmLockout);
+    afterSave(at.ref.current, kept !== null);
   }
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    void save(false);
-  };
-
+  if (!form) return error ? <Unread error={error} onRetry={() => void at.reload()} role="allowed-unread" /> : <p className="card muted">{t("loading")}</p>;
   return (
-    <form ref={formRef} className="card" onSubmit={submit}>
+    <form ref={at.ref} className="card" onSubmit={(e: FormEvent) => { e.preventDefault(); void save(false); }} data-role="allowed-addresses">
       <h2>{t("security_allowed_title")}</h2>
       <p className="muted">{t("security_allowed_intro")}</p>
       <label className="block">
         {t("security_allowed_label")}
-        <textarea name="allowed_ips" rows={6} className="mono" value={text}
-                  onChange={(e) => { setText(e.target.value); setSaved(false); }}
+        <textarea name="allowed_ips" rows={6} className="mono" value={form.allowed_ips}
+                  onChange={(e) => { at.set({ allowed_ips: e.target.value }); if (error?.code === "would_lock_out") at.setError(null); }}
                   placeholder={"192.168.1.10\n10.0.0.0/8"} />
-        <span className="hint">{t("security_your_address", { ip: view.requester_ip })}</span>
+        <span className="hint">{t("security_your_address", { ip: requesterIp })}</span>
       </label>
       {error && (
         <div className="form-error" role="alert">
           {t(error.message_key, error.params)}
           {error.code === "would_lock_out" && (
-            <button type="button" className="btn-quiet inline-action" disabled={busy} aria-busy={busy || undefined} onClick={() => void save(true)}>
+            <button type="button" className="btn-quiet inline-action" disabled={at.busy} aria-busy={at.busy || undefined} onClick={() => void save(true)}>
               {t("security_save_anyway")}
-            </button>
-          )}
-          {error.code === "stale_revision" && (
-            <button type="button" className="btn-quiet inline-action" onClick={onReload}>
-              {t("btn_reload")}
             </button>
           )}
         </div>
       )}
-      {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
+      <ConflictNote at={at} labels={{ allowed_ips: t("security_allowed_label") }} />
+      {at.saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
       <div className="actions spaced">
-        <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("security_save_addresses")}</button>
+        <button type="submit" className="btn-primary" disabled={at.busy} aria-busy={at.busy || undefined}>{t("security_save_addresses")}</button>
       </div>
     </form>
   );
 }
 
 /** How long a sign-in lasts: unused, and at the longest. */
-function SessionLimits({ view, onSaved, onReload }: AllowedProps) {
-  const [idle, setIdle] = useState(String(view.idle_timeout_minutes));
-  const [hours, setHours] = useState(String(view.lifetime_hours));
-  const [error, setError] = useState<ApiError | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  useUnsavedChanges(idle !== String(view.idle_timeout_minutes) || hours !== String(view.lifetime_hours), formRef);
+function SessionLimits({ again }: { again: number }) {
+  const at = useSavedForm<SecurityView, { idle: number | null; hours: number | null }>({
+    read: readSecurity,
+    write: (revision, f) => call("system.security.session", { revision, idle_timeout_minutes: f.idle ?? NaN, lifetime_hours: f.hours ?? NaN }),
+    toForm: (v) => ({ idle: v.idle_timeout_minutes, hours: v.lifetime_hours }),
+  });
+  const { form, error } = at;
+  useEffect(() => { if (again) void at.refresh(); }, [again]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    const env = await call("system.security.session", {
-      revision: view.revision, idle_timeout_minutes: Number(idle), lifetime_hours: Number(hours),
-    });
-    setBusy(false);
-    setSaved(env.ok);
-    setError(env.error);
-    if (env.ok && env.data) onSaved(env.data);
+    const kept = await at.submit();
+    afterSave(at.ref.current, kept !== null);
   }
 
+  if (!form) return error ? <Unread error={error} onRetry={() => void at.reload()} role="session-unread" /> : <p className="card muted">{t("loading")}</p>;
+  const fieldOf = (name: string) => (error?.field?.endsWith(name) ? { invalid: true, describedBy: "session-limits-error" } : {});
   return (
-    <form ref={formRef} className="card" onSubmit={submit} data-role="session-limits">
+    <form ref={at.ref} className="card" onSubmit={submit} data-role="session-limits">
       <h2>{t("security_session_title")}</h2>
       <div className="row">
         <label>
           {t("security_session_idle")}
-          <input type="number" name="idle_timeout_minutes" min={5} max={480} step={1} required value={idle}
-                 onChange={(e) => { setIdle(e.target.value); setSaved(false); }} />
+          <NumberInput name="idle_timeout_minutes" min={5} max={480} value={form.idle} {...fieldOf("idle_timeout_minutes")}
+                       onChange={(v) => at.set({ idle: v })} />
         </label>
         <label>
           {t("security_session_lifetime")}
-          <input type="number" name="lifetime_hours" min={1} max={24} step={1} required value={hours}
-                 onChange={(e) => { setHours(e.target.value); setSaved(false); }} />
+          <NumberInput name="lifetime_hours" min={1} max={24} value={form.hours} {...fieldOf("lifetime_hours")}
+                       onChange={(v) => at.set({ hours: v })} />
         </label>
       </div>
       <p className="hint">{t("security_session_hint")}</p>
-      {error && (
-        <div className="form-error" role="alert">
-          {t(error.message_key, error.params)}
-          {error.code === "stale_revision" && (
-            <button type="button" className="btn-quiet inline-action" onClick={onReload}>{t("btn_reload")}</button>
-          )}
-        </div>
-      )}
-      {saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
+      {error && <div className="form-error" role="alert" id="session-limits-error">{t(error.message_key, error.params)}</div>}
+      <ConflictNote at={at} labels={{ idle: t("security_session_idle"), hours: t("security_session_lifetime") }} />
+      {at.saved && <p className="form-ok" role="status">{t("saved_ok")}</p>}
       <div className="actions spaced">
-        <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy || undefined}>{t("security_session_save")}</button>
+        <button type="submit" className="btn-primary" disabled={at.busy} aria-busy={at.busy || undefined}>{t("security_session_save")}</button>
       </div>
     </form>
   );
@@ -196,34 +176,36 @@ export function Security() {
   const [view, setView] = useState<SecurityView | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [changed, setChanged] = useState(false);
+  // a rename or a password change saves the settings too: the forms below take the new revision, nothing typed lost
+  const [again, setAgain] = useState(0);
 
   const load = useCallback(async () => {
     const env = await call("system.security.get");
-    if (env.ok && env.data) setView(env.data);
+    if (env.ok && env.data) { setView(env.data); setError(null); }
     else setError(env.error);
   }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+  const savedElsewhere = () => { notifyMeChanged(); void load(); setAgain((n) => n + 1); };
 
   return (
     <section className="page stack">
       <div className="page-title"><h1>{t("nav_system_security")}</h1><Purpose>{t("purpose_system_security")}</Purpose></div>
-      {error && <p className="form-error" role="alert">{t(error.message_key, error.params)}</p>}
+      {error && !view && <Unread error={error} onRetry={() => void load()} role="security-unread" />}
+      {!view && !error && <p className="muted">{t("loading")}</p>}
       {view && (
         <>
-          {/* a rename saves the settings too: reload so the next save is not stale */}
           <div className="card-pair">
-          <Username view={view} onChanged={() => { notifyMeChanged(); void load(); }} />
+          <Username view={view} onChanged={savedElsewhere} />
           <div>
-            {/* a password change saves the settings too: reload so the next save is not stale */}
-            <PasswordChange requireOld onChanged={() => { setChanged(true); notifyMeChanged(); void load(); }} />
+            <PasswordChange requireOld onEdit={() => setChanged(false)} onChanged={() => { setChanged(true); savedElsewhere(); }} />
             {changed && <p className="form-ok" role="status">{t("security_password_changed")}</p>}
           </div>
           </div>
-          <SessionLimits view={view} onSaved={setView} onReload={() => void load()} />
-          <AllowedAddresses view={view} onSaved={setView} onReload={() => void load()} />
+          <SessionLimits again={again} />
+          <AllowedAddresses requesterIp={view.requester_ip} again={again} />
         </>
       )}
     </section>
