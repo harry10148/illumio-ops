@@ -6,7 +6,7 @@ import { Purpose } from "../../components/ui";
 import { t } from "../../i18n";
 import type { Tone } from "../../components/ui";
 import { formatTimeSeconds } from "../../time";
-import { useSearchParamsHere } from "../../shell/here";
+import { useBackForward, useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { useLatest } from "../../shell/requests";
 
@@ -16,14 +16,17 @@ const LEVEL_TONES: Record<string, Tone> = { ERROR: "crit", CRITICAL: "crit", WAR
 const LEVELS = ["INFO", "WARNING", "ERROR"] as const;
 type Level = (typeof LEVELS)[number];
 
+interface Asked { level: Level | ""; module: string; contains: string }
+function askedOf(params: URLSearchParams): Asked {
+  const level = params.get("level") ?? "";
+  return { level: (LEVELS as readonly string[]).includes(level) ? level as Level : "", module: params.get("module") ?? "",
+    contains: params.get("contains") ?? "" };
+}
+
 export function Logs() {
   // what is searched is in the address (review C17): Back, a reload or a link shows the same lines
   const [params, setParams] = useSearchParamsHere();
-  const asked: { level: Level | ""; module: string; contains: string } = {
-    level: (LEVELS as readonly string[]).includes(params.get("level") ?? "") ? (params.get("level") as Level) : "",
-    module: params.get("module") ?? "",
-    contains: params.get("contains") ?? "",
-  };
+  const asked = askedOf(params);
   const [level, setLevel] = useState<Level | "">(asked.level);
   const [module, setModule] = useState(asked.module);
   const [contains, setContains] = useState(asked.contains);
@@ -41,6 +44,11 @@ export function Logs() {
     if (searched.current === key) { searched.current = null; return; }
     setLevel(asked.level); setModule(asked.module); setContains(asked.contains);
   }, [key]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useBackForward((p) => {
+    const now = askedOf(p);
+    searched.current = null;
+    setLevel(now.level); setModule(now.module); setContains(now.contains);
+  });
 
   useEffect(() => {
     const mine = latest();  // an earlier search answering last is not shown (review A57)

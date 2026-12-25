@@ -17,7 +17,7 @@ import { Purpose } from "../../components/ui";
 import { t, useLang } from "../../i18n";
 import { announce } from "../../shell/announce";
 import { focusSoon } from "../../shell/focus";
-import { useSearchParamsHere } from "../../shell/here";
+import { useBackForward, useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { useAct, useLatest } from "../../shell/requests";
 
@@ -70,6 +70,7 @@ export function Dlq() {
     if (sent.current === filter) { sent.current = null; return; }
     setTyped((was) => (was.trim() === filter ? was : filter));
   }, [filter]);
+  useBackForward((p) => { sent.current = null; setTyped(p.get("error") ?? ""); });
   useEffect(() => {
     if (typed.trim() === filter) return;
     const timer = window.setTimeout(() => { sent.current = typed.trim(); update({ error: typed.trim() }); }, 300);

@@ -739,6 +739,38 @@ def test_the_operator_log_text_box_follows_the_address(context, live_app):
     expect(page.locator("input[name=text]")).to_have_value("first")
 
 
+@pytest.mark.parametrize(("path", "ready", "box", "param"), [
+    ("/system/operations", "[data-role=operator-log]", "input[name=text]", "text"),
+    ("/system/logs", "input[name=contains]", "input[name=contains]", "contains"),
+    ("/", "[data-role=alerts-home]", "input[type=search]", "text"),
+])
+def test_back_before_the_search_was_drawn_puts_the_box_back_too(context, live_app, path, ready, box, param):
+    """Two moves drawn as one: the address was then what it was when it was last drawn, and the box kept the search
+    taken back (CI, 2026-12-25)."""
+    _pce(live_app.ctx, BASE)  # without one the alerts page is the steps to set one
+    page = context.new_page()
+    # React draws when its message to itself arrives: held back, the page is as slow as it likes to be
+    page.add_init_script("""(() => {
+        const post = MessagePort.prototype.postMessage, held = [];
+        MessagePort.prototype.postMessage = function (...a) { if (window.__slow) held.push([this, a]); else post.apply(this, a); };
+        window.__draw = () => { window.__slow = false; for (const [port, a] of held.splice(0)) post.apply(port, a); };
+    })()""")
+    sign_in(page, live_app.url)
+    page.goto(live_app.url + path)
+    page.wait_for_selector(ready)
+    page.fill(box, "first")
+    page.press(box, "Enter")
+    _wait(page, f"location.search.includes('{param}=first')")
+    page.wait_for_load_state("networkidle")
+    page.fill(box, "second")
+    page.evaluate("(box) => { window.__slow = true; document.querySelector(box).form.requestSubmit(); }", box)
+    _wait(page, f"location.search.includes('{param}=second')")
+    page.evaluate("history.back()")
+    _wait(page, f"location.search.includes('{param}=first')")
+    page.evaluate("window.__draw()")
+    expect(page.locator(box)).to_have_value("first")
+
+
 def test_an_operator_log_that_cannot_be_read_has_a_retry(context, live_app):
     page = context.new_page()
     sign_in(page, live_app.url)

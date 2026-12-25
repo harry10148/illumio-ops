@@ -10,7 +10,7 @@ import { DataTable, DetailPane, KpiStrip, PageHead, Segmented, SeverityTag, Tag,
 import { t, useLang } from "../../i18n";
 import { announce } from "../../shell/announce";
 import { focusSoon } from "../../shell/focus";
-import { useSearchParamsHere } from "../../shell/here";
+import { useBackForward, useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { notifyShellStatus, useBasicMode, useShellStatus } from "../../shell/status";
 import { AlertBody, AlertHosts, categoryWord } from "./AlertBody";
@@ -182,6 +182,7 @@ export function AlertsHome() {
   const text = params.get("text") ?? "";
   const [typed, setTyped] = useState(text);
   useEffect(() => setTyped(text), [text]);  // back and forward: the box says what the list was searched for
+  useBackForward((p) => setTyped(p.get("text") ?? ""));
   const mainHost = params.get("host");         // only the alerts filed under one host: picked from the by-host view
   const byHost = params.get("view") === "host" && !mainHost && !device;
   const page = Math.max(1, Number(params.get("page") ?? 1) || 1);

@@ -5,7 +5,7 @@ import { type ApiError, call } from "../../api/client";
 import type { OperatorEntry, OperatorLog } from "../../api/generated";
 import { DataTable, Disclosure, PageHead, Segmented, Tag, type Tone } from "../../components/ui";
 import { t } from "../../i18n";
-import { useSearchParamsHere } from "../../shell/here";
+import { useBackForward, useSearchParamsHere } from "../../shell/here";
 import { registerNav } from "../../shell/nav";
 import { formatTimeSeconds } from "../../time";
 
@@ -54,6 +54,7 @@ export function Operations() {
     if (searched.current === text) { searched.current = null; return; }
     setTyped(text);
   }, [text]);
+  useBackForward((p) => { searched.current = null; setTyped(p.get("text") ?? ""); });
 
   const update = (changes: Record<string, string | null>) => setParams(() => {
     const next = new URLSearchParams(window.location.search);
