@@ -27,7 +27,9 @@ const PARTS: [string, (rule: Record<string, unknown>) => unknown][] = [
   ["rule_severity", (r) => r.severity],
   ["rule_cooldown_short", (r) => [r.cooldown_minutes, r.throttle]],
   ["rules_col_state", (r) => [r.enabled, r.notify]],
+  ["rule_notify_from", (r) => r.notify_min_severity],
 ];
+// every field of a rule is in one of the parts (tests/web/test_rule_parts.py): one left out here was put back without a word
 
 /** The parts two versions differ in ("" when none). */
 export function partsDiffering(left: Rule, right: Rule, skip: string[] = []): string {
@@ -49,7 +51,11 @@ export function packChange(rule: Rule, pack: PackRule[]): string | null {
     const sev = (s: Rule["severity"]) => s ? word(SEVERITY_KEYS, s) : t("rule_severity_from_event_short");
     parts.push(`${t("rule_severity")} ${sev(rule.severity)} → ${sev(back.severity)}`);
   }
-  const rest = partsDiffering(rule, { ...back, name: rule.name } as Rule, ["rules_col_state", "rule_severity"]);
+  if (rule.type === "lateral" && back.type === "lateral" && rule.notify_min_severity !== back.notify_min_severity) {
+    const from = (s: Rule["severity"] | undefined) => s ? word(SEVERITY_KEYS, s) : t("rule_notify_from_all");
+    parts.push(`${t("rule_notify_from")} ${from(rule.notify_min_severity)} → ${from(back.notify_min_severity)}`);
+  }
+  const rest = partsDiffering(rule, { ...back, name: rule.name } as Rule, ["rules_col_state", "rule_severity", "rule_notify_from"]);
   if (rest) parts.push(rest);
   return parts.length ? parts.join(t("rule_change_separator")) : null;
 }

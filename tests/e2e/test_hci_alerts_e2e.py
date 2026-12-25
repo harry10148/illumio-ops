@@ -205,6 +205,7 @@ def test_an_address_range_is_refused_at_its_field(context, live_app):
 def test_resetting_built_in_rules_lists_what_changes_first(context, live_app):
     def off(d):
         next(r for r in d["alerts"]["rules"] if r["pack_key"] == "rule_agent_tampering").update(enabled=False)
+        next(r for r in d["alerts"]["rules"] if r["pack_key"] == "rule_anomaly_volume").update(notify_min_severity="medium")
     live_app.ctx.settings.update(live_app.ctx.settings.current().revision, off)
     page = context.new_page()
     sign_in(page, live_app.url)
@@ -213,11 +214,15 @@ def test_resetting_built_in_rules_lists_what_changes_first(context, live_app):
     pack.locator("summary").click()
     pack.get_by_role("button", name="Reset built-in rules").click()
     changes = pack.locator("[data-role=pack-changes] li")
-    expect(changes).to_have_count(1)
+    expect(changes).to_have_count(2)
     expect(changes.first).to_contain_text("Off → Notify")
+    expect(changes.nth(1)).to_contain_text("Medium → Send all")  # from which severity it notifies: said to be as shipped
     pack.locator("[data-role=confirm-yes]").click()
-    expect(pack.locator("[data-role=pack-done]")).to_have_text("1 put back and 0 added among the built-in rules.")
+    expect(pack.locator("[data-role=pack-done]")).to_have_text("2 put back and 0 added among the built-in rules.")
     assert next(r for r in live_app.ctx.settings.current().alerts.rules if r.pack_key == "rule_agent_tampering").enabled
+    pack.get_by_role("button", name="Reset built-in rules").click()  # nothing left to put back: nothing is asked
+    expect(pack.locator("[data-role=pack-nothing]")).to_be_visible()
+    expect(pack.locator("[data-role=confirm-yes]")).to_have_count(0)
 
 
 # ── an alert ────────────────────────────────────────────────────────────────

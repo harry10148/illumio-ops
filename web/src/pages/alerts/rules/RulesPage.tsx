@@ -253,10 +253,12 @@ export function RulesPage({ embedded = false }: { embedded?: boolean }) {
               ? <><p>{t("rules_pack_replace_lists", { n: String(packChanges.length) })}</p>
                 <ul data-role="pack-changes">{packChanges.map((c) => <li key={c.name}>{t("rules_pack_change_item", { name: c.name, change: c.change })}</li>)}</ul></>
               : <p>{t("rules_pack_replace_none")}</p>)}
-            <Confirm text={confirm === "replace" ? t("rules_pack_replace_confirm_n", { n: String(packChanges.length), added: String(view.pack_missing) })
+            {confirm === "replace" && packChanges.length === 0 && view.pack_missing === 0
+              ? <button type="button" className="btn-quiet" data-role="pack-nothing" onClick={() => setConfirm(null)}>{t("rule_form_close")}</button>
+              : <Confirm text={confirm === "replace" ? t("rules_pack_replace_confirm_n", { n: String(packChanges.length), added: String(view.pack_missing) })
                              : t("rules_pack_append_confirm_n", { n: String(view.pack_missing) })}
                      action={t(confirm === "replace" ? "rules_pack_replace" : "rules_pack_append")} busy={packing}
-                     onConfirm={() => void applyPack(confirm)} onCancel={() => setConfirm(null)} />
+                     onConfirm={() => void applyPack(confirm)} onCancel={() => setConfirm(null)} />}
           </div> : <div className="row">
             <button type="button" className="btn-quiet" onClick={() => { setPackDone(null); setConfirm("append_missing"); }}>{t("rules_pack_append")}</button>
             <button type="button" className="btn-quiet" onClick={() => { setPackDone(null); setConfirm("replace"); }}>{t("rules_pack_replace")}</button>
