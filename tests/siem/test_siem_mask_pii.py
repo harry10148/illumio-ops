@@ -209,3 +209,20 @@ def test_a_directory_principal_is_masked():
         "href": "/orgs/1/auth_security_principals/1", "name": "CORP\\alice", "display_name": "Alice Wang", "type": "user"}}}]}
     out = mask_event(event, mask_pii=True)["resource_changes"][0]["resource"]["auth_security_principal"]
     assert (out["name"], out["display_name"], out["type"]) == ("[REDACTED]", "[REDACTED]", "user")
+
+
+def test_the_account_typed_at_a_failed_sign_in_is_masked():
+    """The PCE keeps it in the notifications, which CEF sends whole: often a mail address, now and then a password typed
+    into the wrong field."""
+    from illumio_ops.siem.formatters.cef import CEFFormatter
+    from illumio_ops.siem.formatters.cef_pce import PceNativeCEFFormatter
+    event = {"href": "/orgs/1/events/1", "event_type": "user.sign_in", "status": "failure", "severity": "warning",
+             "timestamp": "2026-12-26T00:00:00Z", "created_by": {"system": {}}, "resource_changes": [],
+             "notifications": [{"notification_type": "user.login_failed", "info": {
+                 "associated_user": {"supplied_username": "alice.wang@corp.example"}, "src_ip": "10.30.5.77"}}]}
+    masked = mask_event(event, mask_pii=True)
+    for formatter in (CEFFormatter(), PceNativeCEFFormatter()):
+        assert "alice.wang" in formatter.format_event(event)
+        line = formatter.format_event(masked)
+        assert "alice.wang" not in line and "10.30.5.77" not in line and "supplied_username" in line
+    assert event["notifications"][0]["info"]["associated_user"]["supplied_username"] == "alice.wang@corp.example"

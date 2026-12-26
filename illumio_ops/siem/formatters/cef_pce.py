@@ -110,13 +110,15 @@ def _compact_json(obj: object) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
-def _resource_changes_chunks(rc: list[Any]) -> tuple[str, str, bool]:
-    """(cs2 value, cs3 continuation, whether entries were left out) following the PCE's own chunking."""
-    text, short = _compact_json(rc), False
+def _resource_changes_chunks(rc: list[Any]) -> tuple[str, str, bool, bool]:
+    """(cs2 value, cs3 continuation, whether each entry's changes were left out, whether more was) following the PCE's
+    own chunking: it drops the changes too, and says nothing of it."""
+    text, slimmed, short = _compact_json(rc), False, False
     if len(text) > 2 * _CS2_CHUNK:
         slim = [{k: v for k, v in e.items() if k != "changes"} if isinstance(e, dict) else e for e in rc]
+        slimmed = slim != rc
         text, short = fit_json(slim, 2 * _CS2_CHUNK)
-    return text[:_CS2_CHUNK], text[_CS2_CHUNK:], short
+    return text[:_CS2_CHUNK], text[_CS2_CHUNK:], slimmed, short
 
 
 def _href_tail(href: object) -> str:
@@ -230,8 +232,9 @@ class PceNativeCEFFormatter(Formatter):
             if action.get("http_status_code") is not None:
                 self._kv(ext, "reason", action["http_status_code"], TEXT_LIMIT)
         rc = event.get("resource_changes") or []
-        cs2, cs3, was = _resource_changes_chunks(rc) if rc else ("", "", False)
-        short += ["resource_changes"] if was else []
+        cs2, cs3, slimmed, was = _resource_changes_chunks(rc) if rc else ("", "", False, False)
+        # The line that is to be the PCE's own keeps to it: what the PCE leaves out unsaid is left out unsaid.
+        short += ["resource_changes"] if was or (slimmed and self._arcsight) else []
         self._kv(ext, "cs2", cs2)
         if cs2 or not self._arcsight:
             ext.append("cs2Label=resource_changes")

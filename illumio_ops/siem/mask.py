@@ -9,8 +9,9 @@ forwarding to an external SIEM:
   3. `resource_changes[].changes[*].{before,after}` — free-text values
      such as rule descriptions and label assignments, which often carry
      internal project / customer names.
-  4. `notifications[].info.{user.username,user.name,user.email,src_ip}` —
-     the same actor / client IP again, forwarded verbatim by `cef_pce` (cs4).
+  4. `notifications[].info` — the same actor / client IP again, and the
+     account somebody typed at a sign-in that failed
+     (`associated_user.supplied_username`); forwarded verbatim in CEF's cs4.
 
 Masking is opt-in **per destination** (settings: siem.destinations[].mask_pii)
 so an internal SOC and an external managed-SIEM can coexist with different
@@ -43,7 +44,9 @@ def _mask_action(event: dict[str, Any]) -> None:
         action["src_ip"] = REDACTED
 
 
-_USER_KEYS = ("username", "name", "full_name", "display_name", "email")
+_USER_KEYS = ("username", "name", "full_name", "display_name", "email", "supplied_username")
+# associated_user: whom a sign-in was tried as; auth_security_principal: a directory's user or group
+_USER_OBJECTS = ("user", "associated_user", "auth_security_principal")
 
 
 def _redact_before_after(node: Any) -> None:
@@ -64,7 +67,7 @@ def _redact_users(node: Any) -> None:
     and email."""
     if isinstance(node, dict):
         for k, v in node.items():
-            if k in ("user", "auth_security_principal") and isinstance(v, dict):  # the latter: a directory's user or group
+            if k in _USER_OBJECTS and isinstance(v, dict):
                 for key in _USER_KEYS:
                     if v.get(key):
                         v[key] = REDACTED
@@ -96,9 +99,9 @@ def _mask_top_level_actor(event: dict[str, Any]) -> None:
 
 
 def _mask_notifications(event: dict[str, Any]) -> None:
-    """cs4 (cef_pce) forwards notifications verbatim; the PCE puts the
-    acting user's email and the client IP inside `info`, same PII as
-    created_by / action."""
+    """CEF's cs4 forwards notifications verbatim; the PCE puts the acting
+    user's email, the account typed at a failed sign-in and the client IP
+    inside `info`, same PII as created_by / action."""
     notes = event.get("notifications")
     if not isinstance(notes, list):
         return
@@ -108,11 +111,7 @@ def _mask_notifications(event: dict[str, Any]) -> None:
         info = entry.get("info")
         if not isinstance(info, dict):
             continue
-        user = info.get("user")
-        if isinstance(user, dict):
-            for key in ("username", "name", "email"):
-                if user.get(key):
-                    user[key] = REDACTED
+        _redact_users(info)
         if info.get("src_ip"):
             info["src_ip"] = REDACTED
 

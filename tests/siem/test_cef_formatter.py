@@ -11,6 +11,7 @@ from illumio_ops.siem.formatters.cef import (
     _cef_escape,
     _cef_header_escape,
 )
+from illumio_ops.siem.formatters.cef_pce import PceNativeCEFFormatter
 
 
 def _ext(line: str) -> dict[str, str]:
@@ -76,6 +77,18 @@ def test_cef_audit_action_has_a_fixed_key_whatever_the_status():
                                        "changes": {"x": {"before": "a" * 5000, "after": ""}}}]}
     e = _ext(CEFFormatter().format_event(big))
     assert list(e)[-3:] == ["cs3", "cs3Label", "act"]
+
+
+def test_changes_left_out_for_length_are_said_except_on_the_pces_own_line():
+    ev = {"event_type": "a.b", "status": "success", "severity": "info", "href": "/e/1", "timestamp": "2026-01-01T00:00:00Z",
+          "created_by": {"system": {}}, "resource_changes": [{"uuid": "u", "resource": {"workload": {"href": "/w/1"}},
+                                                              "changes": {"x": {"before": "a" * 9000, "after": ""}}}]}
+    e = _ext(CEFFormatter().format_event(ev))
+    assert json.loads(e["cs2"]) == [{"uuid": "u", "resource": {"workload": {"href": "/w/1"}}}]
+    assert e["flexString1"] == "resource_changes" and e["flexString1Label"] == "truncated_fields"
+    assert "flexString1" not in PceNativeCEFFormatter().format_event(ev)  # the PCE leaves them out and says nothing
+    ev["resource_changes"][0]["changes"]["x"]["before"] = "a" * 5000
+    assert "flexString1" not in _ext(CEFFormatter().format_event(ev))
 
 
 def test_cef_audit_omits_empty_values_unlike_graylog_dialect():
