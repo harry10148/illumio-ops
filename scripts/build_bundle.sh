@@ -9,9 +9,11 @@
 #     install.sh
 #     rollback.sh             goes back to 5.x after an upgrade (copied into the prefix)
 #     illumio-ops.service.in
+#     docs/                   the documents of docs/ as PDF files
 #     THIRD_PARTY_NOTICES     licences of the wheels, the web interface's packages, the fonts and CPython
 #
-# PYTHON (default python3) must have pip-tools for the lock freshness check.
+# PYTHON (default python3) must have the development packages (requirements-dev.txt): pip-tools for the lock freshness
+# check, and Playwright with its Chromium for the documents, which also need a Traditional Chinese font.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -80,6 +82,11 @@ rsync -a --exclude '__pycache__' --exclude '*.pyc' illumio_ops/ "$STAGE/illumio_
 cp "$LOCK" scripts/install.sh scripts/rollback.sh scripts/restore-previous.sh scripts/uninstall.sh scripts/backup.sh scripts/diagnostics.sh scripts/preflight.sh \
     scripts/illumio-ops.service.in "$STAGE/"
 chmod +x "$STAGE/install.sh" "$STAGE/rollback.sh" "$STAGE/restore-previous.sh" "$STAGE/uninstall.sh" "$STAGE/backup.sh" "$STAGE/diagnostics.sh" "$STAGE/preflight.sh"
+
+echo "==> Documents (PDF; dated by the commit, so that they come out the same)"
+"$PYTHON" scripts/gen_docs.py
+git diff --exit-code docs >/dev/null || { echo "ERROR: the documents' generated tables are not committed (scripts/gen_docs.py)" >&2; exit 1; }
+"$PYTHON" scripts/docs_pdf.py "$STAGE/docs"
 
 echo "==> Third-party notices (fails when a shipped package states no licence)"
 PY_LICENSE="$(ls "$STAGE"/python/lib/python3.*/LICENSE.txt 2>/dev/null | head -1)"

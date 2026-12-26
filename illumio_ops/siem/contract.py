@@ -1,4 +1,4 @@
-"""The fields a forwarded line may carry: what SOC rules are written against (docs/guide/v6-siem-east-west.md lists
+"""The fields a forwarded line may carry: what SOC rules are written against (docs/4-siem.md lists
 them), and the check every line passes before it is sent. The check reads the finished line with a parser of its own, as
 a receiver would, never what the formatter meant to write: a line that does not hold goes to the DLQ with the reason,
 and a renamed or invented field stops the tests.

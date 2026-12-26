@@ -1,4 +1,4 @@
-"""Rule schedules (UI redesign spec §4.5; the 5.x semantics of docs/legacy-5.x/guide/automation.md §1): a weekly
+"""Rule schedules (UI redesign spec §4.5; as 5.x had them): a weekly
 window — on the listed days from start to end in the schedule's own time zone, across midnight when start is later
 than end — in which an active rule or rule set is enabled (or disabled), or an expiry after which it is disabled.
 Pure: what the target should be at a moment, when that next changes, and the fixed-English note the target's

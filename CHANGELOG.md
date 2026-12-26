@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/) —
 a plain `<major>.<minor>.<patch>` scheme. (Tags through v4.0.0 carried a
 `-topic-slug` codename suffix; the codename was retired in 4.1.0.)
 
+## [6.33.0] - 2026-12-26
+
+The documents were written again, for the people who install, use and maintain the product, and go out with it.
+
+### Added
+
+- The installation bundle has the documents as PDF files in `docs/`: quick start, installation and operations, user's guide,
+  SIEM integration, architecture and development, and the API reference. They are in Traditional Chinese.
+- The user's guide goes by what somebody wants to do (deal with an alert, look into a connection, isolate a host, get fewer
+  notifications), and lists what every built-in alert and detection means and what to do about it. Those tables, the
+  defaults and the API reference are taken from the program; a test stops a release whose documents name a page, a report
+  or a number the program does not have.
+- `scripts/demo_pce.py`: a made-up company's PCE, for development without one and for the guide's pictures.
+
+### Fixed
+
+- Investigate and the host page said that a part of the period had not been collected nearly every time they were opened:
+  the few minutes since the last collection counted as a gap. They do so when the collection is more than half an hour late.
+- Opening a group on the alerts list pushed the notification column off the page.
+
+### Removed
+
+- The 5.x documents and design files, the English README and the document index. They are in the history up to `v6.32.0`.
+
 ## [6.32.0] - 2026-12-26
 
 Fewer notifications, without losing an alert: most of what one installation sent in four days came while its owner was

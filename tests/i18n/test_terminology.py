@@ -69,8 +69,7 @@ MAINLAND = {
     r"帶過(?![來去])": "遷移（「帶過」在台灣讀作略過；「帶過來」不算）",
 }
 ROOT = Path(__file__).resolve().parents[2]
-ZH_DOCS = [ROOT / "README_zh.md", ROOT / "docs" / "INDEX.md", *sorted((ROOT / "docs" / "guide").glob("*.md")),
-           ROOT / "docs" / "reference" / "v6-rest-api.md", ROOT / "scripts" / "gen_api_reference.py"]
+ZH_DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), ROOT / "scripts" / "gen_docs.py"]
 
 
 @pytest.mark.parametrize("pattern", list(MAINLAND))

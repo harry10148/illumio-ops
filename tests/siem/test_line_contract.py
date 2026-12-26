@@ -102,12 +102,12 @@ def _lines():
 
 def test_the_lines_are_the_ones_the_socs_rules_were_written_against():
     """A changed line here is a changed product for whoever has rules on it. To take a wanted change:
-    python -m tests.siem.test_line_contract, and say it in the changelog and in docs/guide/v6-siem-east-west.md."""
+    python -m tests.siem.test_line_contract, and say it in the changelog and in docs/4-siem.md."""
     assert _lines() == json.loads(GOLDEN.read_text(encoding="utf-8"))
 
 
 def test_the_guide_names_every_field():
-    guide = (Path(__file__).resolve().parents[2] / "docs/guide/v6-siem-east-west.md").read_text(encoding="utf-8")
+    guide = (Path(__file__).resolve().parents[2] / "docs/4-siem.md").read_text(encoding="utf-8")
     keys = {k for k in contract.OPS_CEF if not k.endswith("Label")} | {
         k for k in contract.OPS_JSON if not k.startswith("dst_")}  # the guide writes dst_* once for the four
     assert sorted(k for k in keys if f"`{k}`" not in guide) == []

@@ -6,7 +6,7 @@ CEF lines (input illumio, raw syslog text) on event_href and diff field by field
 
 Graylog's CEF codec keeps only parsed fields (csN/cnN resolved to their labels,
 rt to epoch ms), so the PCE side is parsed here the same way before comparing.
-Tolerated (documented in docs/guide/siem.md): device_version, dst, dvchost,
+Tolerated: device_version, dst, dvchost,
 and rt's zone suffix.
 """
 from __future__ import annotations

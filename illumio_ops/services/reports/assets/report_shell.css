@@ -1,20 +1,7 @@
-/* ===========================================================================
-   PORTED FROM design/v3/reports/shell.css — that file stays the design
-   authority for the report shell. Any product-side edit must be annotated
-   back into it; see report_shell.py's module docstring for the deltas.
-   port-marker: shell-css-port-v3
-   (Do not remove or reword the marker: scripts/audit_i18n_usage.py scopes its
-   Cat C exemption to the literal containing this exact token, and the design
-   commentary below is CJK.)
-   =========================================================================== */
-
 /* ============================================================================
-   design/v3 報表殼 — 「儀表印本 (instrument printout)」
-   自 design/v2/reports/shell.css 複製，**只改色票 token**，版面與規則不動。
-   v2 那份留在原地當歷史底本（design/v2/reports/reskinned/ 的已審 PDF 由它產）；
-   本檔起是報表殼的設計權威。
+   報表殼 — 「儀表印本 (instrument printout)」。報表的外觀都在這個檔。
 
-   設計立場（v2 沿用）
+   設計立場
      · 報表是 GUI 的紙本對應：恆亮、白紙、髮絲線，沒有陰影劇場、沒有大圓角
        ——資訊是主角，容器要退到後面。
      · 簽名元素＝章節左側的「tone 導軌 + 等寬章號」：跨頁時導軌延續，
@@ -41,9 +28,6 @@
        階梯上比頁面底色低一階的值，讓紙面仍然浮得起來：
        paper #FFFFFF > surface-2 #F7F4EE > canvas #F0EDE6 > track #EEEAE2
        > line #E6E2DA。
-     · 字型與級距不動。design/v3 的 spec §「報表」原本還列了字型改 Montserrat、
-       --fs-body/--fs-ui 加大、tone 改品牌語意色；2026-09-06 的裁決把範圍收到
-       主色/底色/線框，那三項不做。
 
    本檔只用 tokens.css 契約內的 token 名（tone、surface、text、space、font、
    radius、line、track、accent 各族），值取亮色那一套。

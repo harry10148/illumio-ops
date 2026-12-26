@@ -1,5 +1,0 @@
-{
- "code": "not_traffic",
- "error": "only traffic and bandwidth alerts carry a flow query",
- "ok": false
-}
