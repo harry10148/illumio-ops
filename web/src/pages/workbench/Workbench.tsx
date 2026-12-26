@@ -6,6 +6,7 @@ import type {
   AggRow, DimensionTop, EventRow, FlowRow, PeerPrecedent, PullInfo, SegmentDimension, SegmentMetric, SegmentResult, WorkbenchMeta,
 } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
+import { missing } from "../../components/gaps";
 import { EventCaller } from "../../components/EventCaller";
 import { HostLink } from "../../components/HostLink";
 import { Disclosure, Purpose, Reason, TabPanel, Tabs } from "../../components/ui";
@@ -72,11 +73,12 @@ function Coverage({ result, bytes }: { result: SegmentResult; bytes: boolean }) 
   const lang = useLang();
   const c = result.coverage;
   const fc = result.field_coverage;
+  const gaps = missing(c.gaps);
   return (
     <div className="stack" data-role="coverage">
-      {c.gaps.length > 0 && <div className="notice" data-role="wb-gaps">{t("wb_gaps", { n: String(c.gaps.length) })}
+      {gaps.length > 0 && <div className="notice" data-role="wb-gaps">{t("wb_gaps", { n: String(gaps.length) })}
         <Disclosure summary={t("wb_gaps_list")}><ul className="plain-list">
-          {(c.gaps as [string, string, unknown][]).map(([from, to]) => <li key={`${from}|${to}`} className="num">{formatTime(from, lang)} – {formatTime(to, lang)}</li>)}
+          {gaps.map(([from, to]) => <li key={`${from}|${to}`} className="num">{formatTime(from, lang)} – {formatTime(to, lang)}</li>)}
         </ul></Disclosure></div>}
       {c.truncated && <p className="notice">{t("wb_truncated")}</p>}
       {c.source !== "store" && <p className="hint">{t("wb_from_pce")}</p>}

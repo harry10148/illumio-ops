@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { type ApiError, call } from "../../api/client";
 import type { AggRow, DenyProposal, DenySimulationView, FlowRow } from "../../api/generated";
 import { formatTime } from "../../components/ProbeResults";
+import { missing } from "../../components/gaps";
 import { t, useLang } from "../../i18n";
 import { announce } from "../../shell/announce";
 import { focusSoon } from "../../shell/focus";
@@ -109,7 +110,7 @@ export function Simulation({ suggestion, criticalSet, onClose }: {
           <p data-role="sim-counts">{t("lat_sim_counts", { connections: sim.blocked_connections.toLocaleString(),
             flows: sim.blocked_flows.toLocaleString(), start: formatTime(String(sim.window[0]), lang),
             end: formatTime(String(sim.window[1]), lang) })}</p>
-          {sim.coverage.gaps.length > 0 && <p className="notice" data-role="caveat">{t("wb_gaps", { n: String(sim.coverage.gaps.length) })}</p>}
+          {missing(sim.coverage.gaps).length > 0 && <p className="notice" data-role="caveat">{t("wb_gaps", { n: String(missing(sim.coverage.gaps).length) })}</p>}
           {sim.coverage.truncated && <p className="notice" data-role="caveat">{t("wb_truncated")}</p>}
           {sim.limit_hit && <p className="hint" data-role="caveat">{t("lat_sim_limit_hit")}</p>}
           {sim.reach_change.length === 0 ? (

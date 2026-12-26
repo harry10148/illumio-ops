@@ -8,6 +8,7 @@ import type {
   AlertList, Coverage, DimensionTop, EndpointFilter, EventRow, FlowCondition1, FlowRow, HostProfile as Profile, HostRansomware, HostTamper, PullInfo, QuarantineAction, QuarantineOutcome, RankedValue, SegmentDimension,
 } from "../../api/generated";
 import { Confirm } from "../../components/Confirm";
+import { missing } from "../../components/gaps";
 import { formatTime } from "../../components/ProbeResults";
 import { HostLink } from "../../components/HostLink";
 import { Disclosure, HostName, NeedsAdvanced, Panel, Purpose, SeverityTag, shortTime } from "../../components/ui";
@@ -98,7 +99,8 @@ const GapsContext = createContext<((sentence: string) => () => void) | null>(nul
 /** What the numbers below do not include (a gap in the collection, a PCE answer cut at its limit): never silent. */
 function Caveats({ coverage, limitHit }: { coverage: Coverage; limitHit?: boolean }) {
   const report = useContext(GapsContext);
-  const gaps = coverage.gaps.length > 0 ? t("wb_gaps", { n: String(coverage.gaps.length) }) : null;
+  const absent = missing(coverage.gaps).length;
+  const gaps = absent > 0 ? t("wb_gaps", { n: String(absent) }) : null;
   // registered for as long as this section shows it: the page's sentence goes when its last section does, never before
   useEffect(() => (gaps && report ? report(gaps) : undefined), [gaps, report]);
   return (

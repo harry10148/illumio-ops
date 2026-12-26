@@ -7,6 +7,7 @@ import type {
   AggRow, DenySimulationView, QuarantineOutcome, QuarantinePreview, QuarantineRuleRef,
 } from "../../api/generated";
 import { InlineDialog, type Tone } from "../../components/ui";
+import { missing } from "../../components/gaps";
 import { t } from "../../i18n";
 import { announce } from "../../shell/announce";
 import { useAct } from "../../shell/requests";
@@ -63,12 +64,13 @@ function Traffic({ title, view, rowsOf }: { title: string; view: DenySimulationV
   if (!view) return null;
   const sim = view.simulation;
   const rows: AggRow[] = sim[rowsOf].slice(0, TOP);
+  const gaps = missing(sim.coverage.gaps).length;
   return (
     <div className="stack" data-role={`q-traffic-${rowsOf}`}>
       <h3>{title}</h3>
       <p>{t("q_traffic_counts", { connections: sim.blocked_connections.toLocaleString(), flows: sim.blocked_flows.toLocaleString() })}</p>
       {view.pull && <Pulled info={view.pull} />}
-      {sim.coverage.gaps.length > 0 && <p className="notice">{t("wb_gaps", { n: String(sim.coverage.gaps.length) })}</p>}
+      {gaps > 0 && <p className="notice">{t("wb_gaps", { n: String(gaps) })}</p>}
       {sim.coverage.truncated && <p className="notice">{t("wb_truncated")}</p>}
       <ul className="plain-list">
         {rows.map((r) => {

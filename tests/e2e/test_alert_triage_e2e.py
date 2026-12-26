@@ -69,6 +69,24 @@ def test_grouped_row_expands_and_member_selects_detail(context, live_app):
     expect(page.locator("[data-role=alert-side]")).to_be_visible()
 
 
+def test_an_open_group_keeps_the_notification_column_on_the_list(context, live_app):
+    """The sentences of an open group stood on one line each, and pushed the last column off the list (6.32.0)."""
+    at = datetime.now(UTC).replace(minute=10, second=0, microsecond=0)
+    for minutes in (0, 20):
+        _host(live_app.ctx, seed(live_app.ctx, at=at + timedelta(minutes=minutes)))
+    with live_app.ctx.db() as conn:
+        conn.execute("UPDATE alerts SET params_json = json_set(params_json, '$.free', ?)",
+                     ("three gigabytes on the volume that holds the databases, the reports and the archive of this server",))
+    page = context.new_page()
+    page.set_viewport_size({"width": 1120, "height": 900})
+    sign_in(page, live_app.url)
+    page.get_by_role("button", name="Expand 2 alerts").click()
+    expect(page.locator("[data-role=alert-group-members] [data-member-id]")).to_have_count(2)
+    right = "(e) => e.getBoundingClientRect().right"
+    column = page.locator("[data-role=alert-list] thead th").last.evaluate(right)
+    assert column <= page.locator("[data-role=alert-side]").evaluate("(e) => e.getBoundingClientRect().left") + 1
+
+
 def test_a_withdrawn_alert_is_out_of_the_list_and_the_counts_and_can_be_shown(context, live_app):
     """6.21.0: an alert whose connections were the reply half of others is kept, marked, and counted nowhere."""
     seed(live_app.ctx)

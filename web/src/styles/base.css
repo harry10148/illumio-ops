@@ -120,6 +120,8 @@ p.badge, div.badge { display: block; padding: var(--space-2) var(--space-4); lin
 .list-notes { justify-content: space-between; }
 .list-notes p { margin: 0; }
 .alert-group-members { display: grid; justify-items: start; gap: var(--space-1); margin-top: var(--space-2); }
+/* An alert's sentence wraps like the row above it: on one line, an open group pushed the notification column off the list. */
+.alert-group-members .btn-text { height: auto; white-space: normal; text-align: left; }
 .kpi:first-child { border-left: 0; }
 .kpi[data-tone="muted"] { box-shadow: none; }
 .kpi-label { display: flex; align-items: center; gap: var(--space-3); color: var(--text-2); font-size: var(--fs-micro);
