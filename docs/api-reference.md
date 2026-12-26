@@ -1,9 +1,10 @@
 # API 參考
 
-> 本頁由 `scripts/gen_docs.py` 從 API 契約產生，請勿手改。
+給要整合或維護的工程師：網頁介面使用的每一個 API 操作。
 
-這些是網頁介面自己使用的 API，共 131 個操作，不是對外承諾不變的介面：版本更新時可能會改。每個操作的請求與回應欄位
-（JSON Schema）在原始碼的 `web/src/api/contracts.json`，以下只列操作、方法、路徑與模型名稱。
+<!-- 本頁由 scripts/gen_docs.py 從 API 契約產生，請勿手改。 -->
+
+這些 API 共 131 個操作，供網頁介面自己使用，不是對外承諾不變的介面，版本更新時可能會改。以下列出操作、方法、路徑與模型名稱。每個模型的欄位（JSON Schema）在原始碼的 `web/src/api/contracts.json`。
 
 ## 共通規則
 
@@ -15,8 +16,10 @@
 - 回應一律是同一種外層格式：
 
 ```
-{"ok": true,  "data": <回應模型>, "error": null, "meta": {"partial": false, "truncated": false, "notes": []}}
-{"ok": false, "data": null, "error": {"code": "...", "message_key": "...", "params": {}, "field": null}, "meta": {...}}
+成功  {"ok": true, "data": <回應模型>, "error": null,
+       "meta": {"partial": false, "truncated": false, "notes": []}}
+失敗  {"ok": false, "data": null,
+       "error": {"code": "...", "message_key": "...", "params": {}, "field": null}, "meta": {...}}
 ```
 
 - `error.message_key` 是介面字典的鍵，文字由 `GET /api/i18n/<語系>` 取得。

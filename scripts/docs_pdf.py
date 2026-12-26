@@ -44,7 +44,7 @@ body { margin: 0; color: #313638; font: 9.6pt/1.65 Montserrat, "Microsoft JhengH
 header { border-top: 5pt solid #FF5500; padding: 26pt 0 14pt; margin-bottom: 16pt; border-bottom: .6pt solid #cfc8ba }
 header p { margin: 0; color: #5c6467 } header .name { font-weight: 600; color: #313638; letter-spacing: .02em }
 h1 { font-size: 27pt; line-height: 1.25; margin: 4pt 0 8pt; font-weight: 600 }
-nav { break-after: page } nav ol { list-style: none; margin: 0; padding: 0; columns: 1 }
+nav { break-after: page } nav.short { break-after: auto } nav ol { list-style: none; margin: 0; padding: 0; columns: 1 }
 nav li { display: flex; gap: 6pt; align-items: baseline; padding: 2.6pt 0; break-inside: avoid }
 nav li.sub { padding: 1pt 0 1pt 14pt; color: #5c6467; font-size: 8.8pt }
 nav a { color: inherit; text-decoration: none } nav i { flex: 1; border-bottom: .6pt dotted #a9a294 }
@@ -66,6 +66,10 @@ FOOT = ('<div style="width:100%%;margin:0 17mm;font:7pt \'Noto Sans CJK TC\',san
         '<span>illumio-ops %s　%s</span><span class="pageNumber"></span></div>')
 
 
+CUT = """[...document.querySelectorAll('pre, table, figure')].filter((e) => e.scrollWidth > e.clientWidth + 1
+  || e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map((e) => e.innerText.slice(0, 80))"""
+
+
 def built_at() -> datetime:
     epoch = os.environ.get("SOURCE_DATE_EPOCH") or subprocess.run(["git", "-C", str(REPO), "log", "-1", "--format=%ct"],
                                                                  capture_output=True, text=True, check=True).stdout
@@ -85,7 +89,7 @@ def _links(text: str, names: dict[str, str]) -> str:
 def page(path: Path, pages: dict[str, int]) -> tuple[str, str]:
     """(title, the document as one HTML page). `pages` holds each heading's page once it is known."""
     names = titles()
-    text = re.sub(r"<!-- /?gen:[a-z-]+ -->\n", "", path.read_text(encoding="utf-8"))
+    text = re.sub(r"<!-- .*? -->\n", "", path.read_text(encoding="utf-8"))
     title, _, rest = _links(text, names).partition("\n")
     rest = rest.lstrip("\n")
     intro, _, rest = rest.partition("\n\n") if not rest.startswith(("#", ">", "|")) else ("", "", rest)
@@ -111,7 +115,7 @@ def page(path: Path, pages: dict[str, int]) -> tuple[str, str]:
     font = base64.b64encode((FONTS / "Montserrat-VF.woff2").read_bytes()).decode()
     return name, (f'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>{html.escape(name)}</title><style>{CSS % {"font": font}}</style></head><body>'
                   f'<header><p class="name">illumio-ops</p><h1>{name}</h1><p>{md.renderInline(intro)}</p>'
-                  f'<p>適用版本 {__version__}　{built_at().astimezone(TAIPEI):%Y-%m-%d}</p></header><nav><ol>{toc}</ol></nav><main>{body}</main></body></html>')
+                  f'<p>適用版本 {__version__}　{built_at().astimezone(TAIPEI):%Y-%m-%d}</p></header><nav{' class=short' if len(heads) < 10 else ''}><ol>{toc}</ol></nav><main>{body}</main></body></html>')
 
 
 def _where(pdf: Path) -> dict[str, int]:
@@ -159,13 +163,15 @@ def build(out: Path) -> list[Path]:
     made: list[Path] = []
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         browser = p.chromium.launch()
-        tab: Any = browser.new_page()
+        tab: Any = browser.new_page(viewport={"width": 665, "height": 990})  # what an A4 page has between its margins
         for path in sorted(DOCS.glob("*.md")):
             draft, pages = Path(tmp) / "draft.pdf", {}
             for _ in range(2):  # once to learn the pages, once with them in the contents list
                 title, text = page(path, pages)
                 tab.set_content(text, wait_until="load")
                 tab.evaluate("document.fonts.ready")
+                if cut := tab.evaluate(CUT):  # a line longer than the paper would lose its end, and nobody would know
+                    raise SystemExit(f"{path.name}: wider than the page: {cut}")
                 tab.pdf(path=draft, prefer_css_page_size=True, display_header_footer=True, header_template="<span></span>",
                         footer_template=FOOT % (__version__, title), outline=True, tagged=True, print_background=True)
                 pages = _where(draft)
