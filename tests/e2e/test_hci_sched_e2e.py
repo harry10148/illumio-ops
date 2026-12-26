@@ -432,7 +432,8 @@ def test_the_ruleset_search_is_in_the_address(context, live_app, monkeypatch):
     page = _open(context, live_app, "/rule-schedules/rulesets")
     expect(page.locator("[data-role=rsb-count]")).to_be_visible()
     page.fill("input[name=rsb_q]", "back")
-    page.get_by_role("button", name="Search").click()
+    with page.expect_response("**/api/rule-schedules/rulesets?q=back"):  # a reload before it takes the question back
+        page.get_by_role("button", name="Search").click()
     expect(page).to_have_url(f"{live_app.url}/rule-schedules/rulesets?q=back")
     page.reload()
     expect(page.locator("input[name=rsb_q]")).to_have_value("back")
