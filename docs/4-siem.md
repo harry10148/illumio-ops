@@ -21,7 +21,7 @@ PCE ──API──> illumio-ops ──syslog／TLS／Splunk HEC──> SIEM
 | 新連線 | — | 基準期滿之後才開始 |
 | 操作紀錄 | ✓ | ✓ |
 
-- 告警只送「會通知」的：設為只記錄、嚴重度沒達到規則的通知標準、已標記為不再通知，或已撤回的，都不送。維護時段與通道門檻不影響 SIEM。
+- 告警只送「會通知」的：設為只記錄、嚴重度沒達到規則的通知標準、標記「這類以後不再發通知」之後新發生的，或已撤回的，都不送。維護時段與通道門檻不影響 SIEM。
 - 偵測是另外送的，不受告警規則影響，所以同一件事可能同時有一筆偵測和一筆告警。
 - 新連線以來源、目的、port、協定為一種組合，只看 49152 以下的 port。
 
@@ -40,27 +40,27 @@ PCE ──API──> illumio-ops ──syslog／TLS／Splunk HEC──> SIEM
 |---|---|
 | 傳輸方式 | 優先選 TLS 或 Splunk HEC。UDP 沒有確認機制，網路不穩時會遺失 |
 | 格式 | Splunk 用 JSON；其他 SIEM 用 CEF。已經有為 PCE 原生 syslog 寫的規則時，選「與 PCE 原生相同」 |
-| 遮罩個人資料 | 郵件地址、帳號與管理者的來源位址會換成 `[REDACTED]` 或省略，操作紀錄裡改變前後的文字也會遮罩。流量兩端的主機位址會保留 |
+| 遮罩個人資料 | 郵件地址、帳號與管理者的來源位址會換成 `[REDACTED]` 或省略，操作紀錄裡改變前後的文字也會遮罩。流量兩端的主機位址，以及 PCE 服務帳號的名稱會保留 |
 | 排除公網位址 | 新連線只送內部之間的，預設開啟。避免網際網路的掃描灌進 SIEM |
 
 第一次開啟時從當下開始送，不會補送以前的資料。
 
 ## 3. 送達與重送
 
-- **可能重複**：沒有確認送完的那一批會重送。請排除重複：illumio-ops 自己的事件用 `externalId`（JSON 為 `external_id`），PCE 稽核事件用 `cs1`（JSON 為 `pce_event_id`）。
+- **可能重複**：沒有確認送完的那一批會重送。請排除重複：illumio-ops 自己的事件用 `externalId`（JSON 為 `external_id`），PCE 稽核事件用 `cs1`（JSON 為 `pce_event_id`）。`externalId` 是流水號，清除已收集的資料、還原或退回之後可能重新使用，所以只比對幾天內的重複，不要永久排除。
 - **目的地連不上時**，會停在原處每 30 秒重試，恢復後接著送。中斷超過 30 分鐘會告警。
-- **個別紀錄送不出去時**，會移到 DLQ，讓後面的繼續送：格式不合、目的地明確拒收，或重試太多次（預設設定下，整個目的地中斷約 8 小時後，也會開始把紀錄移進 DLQ）。DLQ 在「SIEM 轉送」頁可以檢視、重送或清除，滿了就會停止轉送。
+- **個別紀錄送不出去時**，會移到 DLQ，讓後面的繼續送：格式不合、目的地明確拒收，或重試太多次（預設設定下，整個目的地中斷約 8 小時後，也會開始把紀錄移進 DLQ）。DLQ 在「SIEM 轉送」頁可以檢視、重送或清除。DLQ 滿了之後，再遇到送不出去的紀錄，那個來源就會停住。
 - **中斷太久會遺失**：還沒送出的資料一樣受保留天數限制，其中新連線只留 14 天。
 - 新連線會等 15 分鐘再送，以確認方向。只由網路設備回報的部分偵測也是。
 
-「已送出」只代表傳輸時沒有出錯。UDP 沒有任何確認，SIEM 也可能收下後沒有保存。要確認 SIEM 真的留下，從 SIEM 匯出最近 7 天的紀錄，一行一筆，每行要有 `externalId`、`external_id` 或 PCE 事件的 href，再到主機上比對：
+「已送出」只代表傳輸時沒有出錯。UDP 沒有任何確認，SIEM 也可能收下後沒有保存。要確認 SIEM 真的留下，從 SIEM 匯出最近 8 天的紀錄，一行一筆，每行要有 `externalId`、`external_id` 或 PCE 事件的 href，再到主機上比對：
 
 ```
 sudo -u illumio-ops env PYTHONPATH=/opt/illumio-ops /opt/illumio-ops/python/bin/python3 -m illumio_ops.crosscheck \
   siem --received received.txt --days 7 --out /tmp/siem-check
 ```
 
-有多個目的地時，加上 `--destination <名稱>`。結果會逐種列出應該送了幾筆、收到幾筆，以及少了哪些（最多列 50 筆）。最近 30 分鐘不比對。期間要選在目的地啟用之後，否則啟用前的也會被當成少收。
+有多個目的地時，加上 `--destination <名稱>`。結果會逐種列出應該送了幾筆、收到幾筆，以及少了哪些（最多列 50 筆）。比對的是 30 分鐘前往回 7 天，所以匯出時多抓一天。期間要選在目的地啟用之後，否則啟用前的也會被當成少收。
 
 ## 4. 查詢範例
 
@@ -148,7 +148,7 @@ Graylog  cat:illumio_ops_operation AND event_class_id:operation.auth.login AND a
 | 欄位 | 內容 |
 |---|---|
 | `source` | 固定為 `illumio-ops` |
-| `kind`、`id`、`external_id`、`signature` | 種類、編號、不重複的識別碼、Signature ID |
+| `kind`、`id`、`external_id`、`signature` | 種類、編號、排除重複用的識別碼、Signature ID |
 | `time` | 發生時間（ISO 8601，UTC） |
 | `name`、`severity`、`summary` | 名稱、嚴重度、一句話說明 |
 | `src_ip`、`src_host`、`src_href`、`src_labels` | 來源。目的端為 `dst_ip`、`dst_host`、`dst_href`、`dst_labels` |
@@ -177,7 +177,7 @@ Graylog  cat:illumio_ops_operation AND event_class_id:operation.auth.login AND a
 
 - Signature ID 是 `<event_type>.<status>`，例如 `user.sign_in.success`。PCE 沒有給 status 時，只有 `<event_type>`。
 - `cat` 是 `audit_events`，`outcome` 是結果，`cs1` 是事件 href。
-- `cs2` 是變更內容（JSON）。超過 3,995 字時接續在 `cs3`，要把兩段接起來才能解析；再長會省略細節，並在 `flexString1` 註明。
+- `cs2` 是變更內容（JSON）。超過 3,995 字時接續在 `cs3`，要把兩段接起來才能解析；再長會省略每一項改變前後的值，並在 `flexString1` 註明（「與 PCE 原生相同」的格式和 PCE 一樣，省略時不註明）。
 - `cef`、`syslog_cef` 格式另外在最後加上 `act`，內容是動作名稱，例如 `sign_in`，方便分組統計。「與 PCE 原生相同」的格式不加。
 - 依 `act` 統計時請先篩選 `cat`，因為 illumio-ops 自己的事件也用 `act` 表示判定。
 - 請依欄位名稱解析，不要依位置。沒有值的欄位可能省略，「與 PCE 原生相同」的格式則和 PCE 一樣，部分會留空。

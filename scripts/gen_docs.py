@@ -59,7 +59,7 @@ def _guide(key: str) -> str:
 def _when(rule: EventRule) -> str:
     status = "，只算失敗" if rule.status == "failure" else ""
     often = "每次發生" if rule.threshold is ThresholdType.IMMEDIATE else f"{rule.window_minutes} 分鐘內 {rule.threshold_count} 次"
-    return f"{often}{status}"
+    return f"{often}{status}；{rule.cooldown_minutes} 分鐘內不重複"
 
 
 def event_rules() -> str:

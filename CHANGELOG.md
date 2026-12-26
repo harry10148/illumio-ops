@@ -26,6 +26,10 @@ The documents were written again, for the people who install, use and maintain t
 - Investigate and the host page said that a part of the period had not been collected nearly every time they were opened:
   the few minutes since the last collection counted as a gap. They do so when the collection is more than half an hour late.
 - Opening a group on the alerts list pushed the notification column off the page.
+- SIEM: a destination that has personal data masked still got the account somebody typed at a PCE sign-in that failed, in CEF
+  (`cs4`). It is masked now.
+- SIEM: a relayed audit event whose changes were left out for their length says so in `flexString1`. The formats that are the
+  PCE's own stay as the PCE writes them.
 
 ### Removed
 
